@@ -1,7 +1,0 @@
-name = "crypto"
-version = "0.1.0"
-kind = "runtime"
-module = "leafs/crypto"
-ffi = "src/leafs/crypto_ffi.mjs"
-runtime_builtin = "node:crypto, Bun.password"
-description = "SHA-256 hashing, Argon2id password hashing/verification, and CSPRNG tokens"

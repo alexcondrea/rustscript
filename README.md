@@ -16,7 +16,6 @@ llm-lang-bench/
 │   ├── template/                    # Blank starter app copied by `cli.mjs new`
 │   └── leafs/                       # Standalone Gleam package (`name = "leafs"`)
 │       ├── gleam.toml
-│       ├── specs/*.leaf.toml        # Per-leaf capability manifests
 │       ├── src/leafs/               # fx, http, sql, crypto, json, ui
 │       └── test/leafs_test.gleam    # Standalone Leaf contract test suite
 ├── apps/

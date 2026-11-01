@@ -1,6 +1,0 @@
-name = "http"
-version = "0.1.0"
-kind = "runtime"
-module = "leafs/http"
-ffi = "src/leafs/http_ffi.mjs"
-description = "HTTP Request/Response types, cookies, form parsing, base_url, and test builders"

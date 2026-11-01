@@ -2,7 +2,7 @@
 
 ## Milestone 1: The "Next.js for Agents" Framework on Gleam + Bun (Completed)
 - **True Framework vs. App Separation**:
-  - `framework/leafs/` is a standalone Gleam package (`name = "leafs"`) with per-leaf `specs/*.leaf.toml` manifests and its own `test/leafs_test.gleam` contract suite.
+  - `framework/leafs/` is a standalone Gleam package (`name = "leafs"`) with its own `gleam.toml` and `test/leafs_test.gleam` contract suite.
   - `bun framework/cli.mjs new apps/<name>` generates isolated applications in `apps/<name>/` (such as `apps/fitboard/`) from `framework/template/`.
   - `framework/runtime/server.mjs` dynamically loads any app's compiled router and runs `boot()`, `seed()`, and `handle(req)`.
 - **Roc-Style Effects as Data (`leafs/fx`)**: Pure `Effect(Response)` free monad (`Done`, `Fetch`, `SqlExec`, `SqlRun`, `SqlBatch`, `SqlQuery`, `GetEnv`, `NowUnix`, `RandomToken`, `Log`) with `fx.run_world` for deterministic, zero-network testing.
