@@ -1,0 +1,10 @@
+{
+  "name": "fitboard-bench",
+  "version": "1.0.0",
+  "scripts": {
+    "build": "gleam build",
+    "check": "bun framework/guardrail.mjs",
+    "dev": "gleam build && bun framework/server.mjs",
+    "test": "gleam test && bun test test/"
+  }
+}
