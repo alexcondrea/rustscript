@@ -1,0 +1,11 @@
+{
+  "name": "fitboard",
+  "version": "0.1.0",
+  "scripts": {
+    "build": "gleam build --warnings-as-errors",
+    "check": "bun ../../framework/guardrail/check.mjs .",
+    "dev": "gleam build --warnings-as-errors && bun ../../framework/runtime/server.mjs",
+    "seed": "gleam build --warnings-as-errors && bun ../../framework/runtime/server.mjs seed",
+    "test": "gleam test && bun test test/"
+  }
+}

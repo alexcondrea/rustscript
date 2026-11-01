@@ -1,29 +1,49 @@
 # LLM-Native Language & Architecture Benchmark (`llm-lang-bench`)
 
-A "Next.js for Agents" framework built on **Pure Gleam $\rightarrow$ Bun**, pairing a minimal, zero-null, exhaustive functional core with **Roc-style Effects as Data (`leafs/fx`)** and quarantined capability **Leafs (`src/leafs/*`)**.
+A "Next.js for Agents" framework built on **Pure Gleam $\rightarrow$ Bun**, pairing a minimal, zero-null, exhaustive functional core with **Roc-style Effects as Data (`leafs/fx`)** and a standalone, checksum-locked **Leafs package (`framework/leafs`)**.
 
 ---
 
-## Architecture Overview
+## Repository Layout
 
-* **Layer 1 — Pure Application (`src/app/*.gleam`)**: Agents write 100% of business logic, routing, validation, matching, OpenAPI specs, and HTML/HTMX views here. `@external`, `todo`, `panic`, and `let assert` are banned.
-* **Layer 2 — Protected Leafs (`src/leafs/*`)**: Checksum-locked capability contracts (`fx`, `http`, `sql`, `crypto`, `json`, `ui`). Side effects are returned as pure `fx.Effect(Response)` data values, allowing deterministic in-memory testing (`fx.run_world`) with zero network calls.
-* **Layer 3 — Bun Runtime (`framework/server.mjs` & `framework/guardrail.mjs`)**: Executes `Effect` values in production on `Bun.serve` + `bun:sqlite`, and enforces platform checksums, AST purity, and `gleam build --warnings-as-errors`.
+```text
+llm-lang-bench/
+├── framework/                       # Protected Framework (SHA-256 locked by guardrail)
+│   ├── cli.mjs                      # `bun framework/cli.mjs new apps/<name>`
+│   ├── platform-lock.json           # SHA-256 lockfile of all framework & leaf files
+│   ├── guardrail/check.mjs          # 4-stage purity, doc-compiler, and type gatekeeper
+│   ├── runtime/server.mjs           # Generic Bun server, seeder runner & Effect interpreter
+│   ├── template/                    # Blank starter app copied by `cli.mjs new`
+│   └── leafs/                       # Standalone Gleam package (`name = "leafs"`)
+│       ├── gleam.toml
+│       ├── specs/*.leaf.toml        # Per-leaf capability manifests
+│       ├── src/leafs/               # fx, http, sql, crypto, json, ui
+│       └── test/leafs_test.gleam    # Standalone Leaf contract test suite
+├── apps/
+│   └── fitboard/                    # Benchmark app generated from framework/template
+│       ├── REQUIREMENTS.md          # Fitboard benchmark specification
+│       ├── gleam.toml               # Depends on `leafs = { path = "../../framework/leafs" }`
+│       ├── src/app/router.gleam     # Blank starter route (`GET /`, `GET /health`, `seed()`)
+│       └── test/                    # App unit & E2E HTTP tests
+└── AGENTS.md, NORTH_STAR.md, GOAL.md
+```
 
 ---
 
-## Quick Commands
+## Quick Commands (Root or inside `apps/fitboard/`)
 
-* `bun run check` — Verifies platform lockfile, `src/app/` purity rules, Rosetta Stone doc parity, and `gleam build --warnings-as-errors`.
-* `bun run test` — Runs `gleam test` (unit + Rosetta Stone + Leaf contracts) and `bun test` (over-the-wire HTTP tests).
-* `bun run dev` — Starts the Bun HTTP server on port 3000.
-* `bun run reset-app` — Resets `src/app/` and `test/e2e.test.mjs` to the blank starter template before a benchmark run.
+* `bun run check` — Verifies framework lockfile, scans `src/app/` with a full-file tokenizer, extracts and compiles `AGENTS.md` Rosetta Stone blocks, and runs `gleam build --warnings-as-errors`.
+* `bun run test` — Runs `framework/leafs` contract tests + `apps/fitboard` unit and E2E HTTP tests.
+* `bun run new apps/<name>` — Creates a new blank Gleam + Leafs application from `framework/template/`.
+* `bun run reset apps/fitboard` — Resets `apps/fitboard/src/app/` and `test/` to the blank starter template.
+* `bun run dev` — Starts the Bun HTTP server for `apps/fitboard`.
+* `bun run seed` — Runs `router.seed()` against the local SQLite database.
 
 ---
 
 ## Documentation
 
-* **[Agent Guide & 150-Line Rosetta Stone](AGENTS.md)** — Single source of truth for agents (verified to compile in CI).
+* **[Agent Guide & 150-Line Rosetta Stone](AGENTS.md)** — Single source of truth for agents (extracted and compiled in CI).
 * **[North Star Architecture](NORTH_STAR.md)** — Deep dive into the Gleam + Leafs design.
-* **[Fitboard Benchmark Requirements](fitboard/REQUIREMENTS.md)** — End-to-end benchmark specification used to evaluate agents building on the framework.
+* **[Fitboard Benchmark Requirements](apps/fitboard/REQUIREMENTS.md)** — End-to-end benchmark specification.
 * **[Roadmap & Goals](GOAL.md)** — Milestone progression and upcoming experiments.

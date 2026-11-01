@@ -1,0 +1,5 @@
+name = "fx"
+version = "0.1.0"
+kind = "pure"
+module = "leafs/fx"
+description = "Roc-style Effects as Data (Free Monad) and deterministic test interpreter"

@@ -1,0 +1,5 @@
+name = "ui"
+version = "0.1.0"
+kind = "pure"
+module = "leafs/ui"
+description = "Pure Gleam typed HTML combinators, HTMX attributes, and generic page shell"

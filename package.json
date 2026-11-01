@@ -1,11 +1,14 @@
 {
-  "name": "app-bench",
+  "name": "llm-lang-bench",
   "version": "1.0.0",
   "scripts": {
-    "build": "gleam build --warnings-as-errors",
-    "check": "bun framework/guardrail.mjs",
-    "dev": "gleam build --warnings-as-errors && bun framework/server.mjs",
-    "test": "gleam test && bun test test/",
-    "reset-app": "bun framework/cli.mjs reset-app"
+    "new": "bun framework/cli.mjs new",
+    "reset": "bun framework/cli.mjs reset",
+    "check": "bun framework/guardrail/check.mjs apps/fitboard",
+    "test:leafs": "cd framework/leafs && gleam test",
+    "test:app": "cd apps/fitboard && bun run test",
+    "test": "bun run test:leafs && bun run test:app",
+    "dev": "cd apps/fitboard && bun run dev",
+    "seed": "cd apps/fitboard && bun run seed"
   }
 }

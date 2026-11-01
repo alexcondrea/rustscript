@@ -1,19 +1,21 @@
 # Agent Guide & Rosetta Stone (`llm-lang-bench`)
 
-This workspace runs the **Gleam + Leafs Framework** on **Bun** (`target = "javascript"`, `runtime = "bun"`).
+This repository contains the **Gleam + Leafs Framework** (`framework/`) and isolated benchmark applications (`apps/<name>/`) running on **Bun** (`target = "javascript"`, `runtime = "bun"`).
 
 ---
 
 ## 1. Golden Rules (Enforced by `bun run check`)
 
-1. **Application Workspace (`src/app/*.gleam`)**: Write 100% of your routes, domain types, validation, matching logic, HTML/HTMX views, and OpenAPI documents inside `src/app/`.
-2. **Protected Platform (`src/leafs/*`, `framework/*`, `gleam.toml`)**: Do **not** modify or add files in `src/leafs/` or `framework/`. The guardrail verifies checksums of all platform files.
-3. **Strict Purity**: `@external`, `todo`, and `panic` are **banned** inside `src/app/`. Only `gleam/*`, `leafs/*`, and `app/*` modules may be imported.
-4. **Effects as Data (`leafs/fx`)**: Route handlers are pure functions `Request -> Effect(Response)`. All side effects (SQL queries, outbound HTTP `fetch`, env vars, clock, random tokens) are returned as `Effect` values and executed by the runtime (or by `fx.run_world` in deterministic tests).
+1. **Application Workspace (`apps/<app>/src/app/*.gleam` & `apps/<app>/test/*`)**: Write 100% of your routes, domain types, validation, matching logic, HTML/HTMX views, OpenAPI documents, and tests inside the target app's `src/app/` and `test/` folders.
+2. **Protected Framework (`framework/*`, `AGENTS.md`, `gleam.toml`, `package.json`)**: Do **not** modify or add files in `framework/` or modify project manifests. The guardrail verifies SHA-256 checksums of all protected files.
+3. **Strict Purity**: `@external`, `todo`, `panic`, and `let assert` are **banned** inside `src/app/`. Only `gleam/*`, `leafs/*`, and `app/*` modules may be imported.
+4. **Effects as Data (`leafs/fx`)**: Route handlers are pure functions `Request -> Effect(Response)`. All side effects (SQL queries, atomic batch transactions, outbound HTTP `fetch`, env vars, clock, random tokens, logs) are returned as `Effect` values and executed by the runtime (or by `fx.run_world` in deterministic tests).
 
 ---
 
 ## 2. The 150-Line Rosetta Stone (Compilable Gleam Primer)
+
+> Every code block in this section is extracted and compiled with `gleam build --warnings-as-errors` during `bun run check`.
 
 Gleam has only **6 core constructs**:
 
@@ -98,7 +100,7 @@ pub fn handle_create_task(req: http.Request) -> fx.Effect(http.Response) {
 
 ---
 
-## 3. Framework Leafs Reference (`src/leafs/*`)
+## 3. Framework Leafs Reference (`leafs/*`)
 
 ### `leafs/fx` (Effects as Data & Deterministic Test Interpreter)
 ```gleam
@@ -107,12 +109,14 @@ pub type World
 
 pub fn done(value: a) -> Effect(a)
 pub fn fetch(req: http.OutboundRequest, next: fn(Result(http.Response, String)) -> Effect(a)) -> Effect(a)
-pub fn sql_exec(sql_str: String, next: fn(Result(Int, String)) -> Effect(a)) -> Effect(a)
+pub fn sql_exec(sql_str: String, next: fn(Result(Nil, String)) -> Effect(a)) -> Effect(a)
 pub fn sql_run(sql_str: String, params: List(sql.SqlVal), next: fn(Result(Int, String)) -> Effect(a)) -> Effect(a)
+pub fn sql_batch(statements: List(sql.Statement), next: fn(Result(Int, String)) -> Effect(a)) -> Effect(a)
 pub fn sql_query(sql_str: String, params: List(sql.SqlVal), next: fn(Result(List(sql.Row), String)) -> Effect(a)) -> Effect(a)
 pub fn env(key: String, next: fn(Option(String)) -> Effect(a)) -> Effect(a)
 pub fn now_unix(next: fn(Int) -> Effect(a)) -> Effect(a)
 pub fn random_token(prefix: String, bytes: Int, next: fn(String) -> Effect(a)) -> Effect(a)
+pub fn log(message: String, next: fn(Nil) -> Effect(a)) -> Effect(a)
 pub fn try(res: Result(ok, err), on_error: fn(err) -> a, next: fn(ok) -> Effect(a)) -> Effect(a)
 pub fn map(effect: Effect(a), f: fn(a) -> b) -> Effect(b)
 pub fn then(effect: Effect(a), next: fn(a) -> Effect(b)) -> Effect(b)
@@ -125,7 +129,7 @@ pub fn with_clock(world: World, unix_ts: Int) -> World
 pub fn run_world(effect: Effect(a), world: World) -> a
 ```
 
-### `leafs/http` (Inbound/Outbound HTTP, Forms, Cookies, Test Builders)
+### `leafs/http` (Inbound/Outbound HTTP, Forms, Cookies, Origin, Test Builders)
 ```gleam
 pub type Method { Get Post Patch Put Delete Options Head Other(String) }
 pub type Request {
@@ -151,6 +155,7 @@ pub fn redirect(to: String) -> Response
 pub fn set_header(res: Response, key: String, val: String) -> Response
 
 pub fn get_header(req: Request, key: String) -> Result(String, Nil)
+pub fn base_url(req: Request) -> String
 pub fn get_query(req: Request, key: String) -> Result(String, Nil)
 pub fn get_bearer_token(req: Request) -> Result(String, Nil)
 pub fn parse_form(body: String) -> List(#(String, String))
@@ -168,15 +173,18 @@ pub fn test_with_bearer(req: Request, token: String) -> Request
 pub fn test_with_cookie(req: Request, name: String, val: String) -> Request
 ```
 
-### `leafs/sql` (Parameterized SQLite & Row Decoders)
+### `leafs/sql` (Parameterized SQLite, Transactions & Row Decoders)
 ```gleam
 pub type Db
 pub type Row
 pub type SqlVal { Text(String) Int(Int) Float(Float) Bool(Bool) Null }
+pub type Statement { Statement(sql: String, params: List(SqlVal)) }
 
+pub fn statement(sql: String, params: List(SqlVal)) -> Statement
 pub fn open(path: String) -> Db
-pub fn exec(db: Db, sql: String) -> Result(Int, String)
+pub fn exec(db: Db, sql: String) -> Result(Nil, String)
 pub fn run(db: Db, sql: String, params: List(SqlVal)) -> Result(Int, String)
+pub fn batch(db: Db, statements: List(Statement)) -> Result(Int, String)
 pub fn query(db: Db, sql: String, params: List(SqlVal)) -> Result(List(Row), String)
 
 pub fn get_string(row: Row, col: String) -> Result(String, Nil)
@@ -195,7 +203,7 @@ pub fn verify_password(password: String, hash: String) -> Bool
 pub fn random_token(prefix: String, length: Int) -> String
 ```
 
-### `leafs/json` (JSON Encoding & Decoding)
+### `leafs/json` (JSON Encoding, Property Decoders & Value Decoders)
 ```gleam
 pub type Json
 pub type Value
@@ -218,6 +226,13 @@ pub fn get_object(val: Value, key: String) -> Result(Value, Nil)
 pub fn get_list(val: Value, key: String) -> Result(List(Value), Nil)
 pub fn get_optional_string(val: Value, key: String) -> Option(String)
 pub fn get_optional_int(val: Value, key: String) -> Option(Int)
+
+// Direct Value decoders (for list items or top-level arrays):
+pub fn as_string(val: Value) -> Result(String, Nil)
+pub fn as_int(val: Value) -> Result(Int, Nil)
+pub fn as_float(val: Value) -> Result(Float, Nil)
+pub fn as_bool(val: Value) -> Result(Bool, Nil)
+pub fn as_list(val: Value) -> Result(List(Value), Nil)
 ```
 
 ### `leafs/ui` (Typed HTML + HTMX + Generic Shell)
@@ -287,8 +302,13 @@ pub fn page_shell(
 
 ---
 
-## 4. Verification Protocol
+## 4. Application Entrypoint & Verification Protocol
+
+Every application in `apps/<name>/src/app/router.gleam` exports:
+* `pub fn boot() -> fx.Effect(Result(Nil, String))` — Runs DDL schema migrations when the server or seeder starts.
+* `pub fn seed() -> fx.Effect(String)` — Seeds local data and returns a summary string printed by `bun run seed`.
+* `pub fn handle(req: http.Request) -> fx.Effect(http.Response)` — Main HTTP handler.
 
 Every change must pass:
-1. `bun run check` — Verifies platform integrity, bans `@external`/`todo`/`panic` in `src/app/`, and runs `gleam build --warnings-as-errors`.
-2. `bun run test` — Runs `gleam test` (unit + Rosetta Stone + Leaf contracts) and `bun test` (over-the-wire HTTP tests).
+1. `bun run check` — Verifies framework lockfile, scans `src/app/` with a full-file tokenizer, extracts and compiles `AGENTS.md` code blocks, and runs `gleam build --warnings-as-errors`.
+2. `bun run test` — Runs `framework/leafs` contract tests, app `gleam test`, and app `bun test` E2E tests.

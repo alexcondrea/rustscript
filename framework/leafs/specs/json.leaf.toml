@@ -1,0 +1,6 @@
+name = "json"
+version = "0.1.0"
+kind = "runtime"
+module = "leafs/json"
+ffi = "src/leafs/json_ffi.mjs"
+description = "Type-safe JSON generation, parsing, property decoders, and primitive value decoders"
