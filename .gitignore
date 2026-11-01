@@ -1,0 +1,40 @@
+# Gleam & Build Outputs
+build/
+**/build/
+dist/
+**/dist/
+*.beam
+
+# Dependencies
+/node_modules/
+**/node_modules/
+/vendor/
+**/vendor/
+
+# Environment files
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+
+# Databases & local state
+*.sqlite
+*.sqlite-journal
+**/*.sqlite
+**/*.sqlite-journal
+
+# Screenshots & Visual verification output
+screenshots/
+**/screenshots/
+
+# OS and Editor files
+*.log
+.DS_Store
+Thumbs.db
+.gemini/
+.idea/
+.vscode/
+*.swp
+*~

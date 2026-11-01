@@ -1,0 +1,7 @@
+# Cursor AI Rules (`llm-lang-bench`)
+
+- Pure Gleam is the primary language for application logic (`src/app/*.gleam` or `src/fitboard/*.gleam`).
+- Never author raw PHP/Laravel boilerplate or untyped templates.
+- `@external` is strictly prohibited in application domain code; external capabilities must be accessed via typed Leafs (`leafs/*`).
+- Fitboard (`fitboard/REQUIREMENTS.md`) is our benchmark application for type safety, API routing, and HTMX UI.
+- Consult `NORTH_STAR.md` and `AGENTS.md` before implementing new features or experiments.

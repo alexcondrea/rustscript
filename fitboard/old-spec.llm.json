@@ -1,0 +1,224 @@
+{
+  "$schema": "https://raw.githubusercontent.com/owner/llm-lang-bench/main/schema/decision-schema.json",
+  "recipes": [
+    {
+      "use": "postgres",
+      "config": {
+        "default_driver": "sqlite",
+        "production_driver": "pgsql"
+      }
+    }
+  ],
+  "enums": [
+    { "name": "AccountType", "values": ["recruiter", "candidate"] },
+    { "name": "Workplace", "values": ["remote", "hybrid", "onsite"] },
+    { "name": "EmploymentType", "values": ["full_time", "part_time", "contract"] },
+    { "name": "Seniority", "values": ["intern", "junior", "mid", "senior", "lead"] },
+    { "name": "JobStatus", "values": ["open", "closed"] },
+    { "name": "RequirementKind", "values": ["must", "nice"] },
+    { "name": "ApplicationStatus", "values": ["applied", "reviewing", "rejected", "accepted"] }
+  ],
+  "types": [
+    {
+      "name": "CreateJobInput",
+      "fields": [
+        { "name": "title", "type": "string", "nullable": false },
+        { "name": "company", "type": "string", "nullable": false },
+        { "name": "location", "type": "string", "nullable": true },
+        { "name": "workplace", "type": "string", "nullable": false },
+        { "name": "employment_type", "type": "string", "nullable": true },
+        { "name": "seniority", "type": "string", "nullable": true },
+        { "name": "description", "type": "string", "nullable": false },
+        { "name": "requirements", "type": "string", "nullable": false }
+      ]
+    },
+    {
+      "name": "FilterJobsInput",
+      "fields": [
+        { "name": "q", "type": "string", "nullable": true },
+        { "name": "workplace", "type": "string", "nullable": true },
+        { "name": "employment_type", "type": "string", "nullable": true },
+        { "name": "limit", "type": "int", "nullable": true }
+      ]
+    },
+    {
+      "name": "JobList",
+      "fields": [
+        { "name": "total_jobs", "type": "int", "nullable": false },
+        { "name": "jobs_text", "type": "string", "nullable": false }
+      ]
+    },
+    {
+      "name": "ApplyInput",
+      "fields": [
+        { "name": "job_id", "type": "int", "nullable": false },
+        { "name": "cv_text", "type": "string", "nullable": false },
+        { "name": "note", "type": "string", "nullable": true }
+      ]
+    },
+    {
+      "name": "MatchInput",
+      "fields": [
+        { "name": "cv_text", "type": "string", "nullable": false },
+        { "name": "limit", "type": "int", "nullable": true }
+      ]
+    },
+    {
+      "name": "MatchResult",
+      "fields": [
+        { "name": "matches_text", "type": "string", "nullable": false }
+      ]
+    }
+  ],
+  "entities": [
+    {
+      "name": "Account",
+      "table": "accounts",
+      "tenant_scoped": true,
+      "fields": [
+        { "name": "name", "type": "string", "nullable": false },
+        { "name": "email", "type": "string", "nullable": false },
+        { "name": "password_hash", "type": "string", "nullable": false },
+        { "name": "account_type", "type": "string", "nullable": false }
+      ]
+    },
+    {
+      "name": "Owner",
+      "table": "owners",
+      "tenant_scoped": true,
+      "fields": [
+        { "name": "account_id", "type": "integer", "nullable": false }
+      ]
+    },
+    {
+      "name": "Candidate",
+      "table": "candidates",
+      "tenant_scoped": true,
+      "fields": [
+        { "name": "account_id", "type": "integer", "nullable": false }
+      ]
+    },
+    {
+      "name": "ApiKey",
+      "table": "api_keys",
+      "tenant_scoped": true,
+      "fields": [
+        { "name": "owner_id", "type": "integer", "nullable": false },
+        { "name": "secret_hash", "type": "string", "nullable": false },
+        { "name": "prefix", "type": "string", "nullable": false },
+        { "name": "revoked_at", "type": "datetime", "nullable": true }
+      ]
+    },
+    {
+      "name": "Job",
+      "table": "jobs",
+      "tenant_scoped": true,
+      "fields": [
+        { "name": "owner_id", "type": "integer", "nullable": false },
+        { "name": "title", "type": "string", "nullable": false },
+        { "name": "company", "type": "string", "nullable": false },
+        { "name": "location", "type": "string", "nullable": true },
+        { "name": "workplace", "type": "string", "nullable": false },
+        { "name": "employment_type", "type": "string", "nullable": true },
+        { "name": "seniority", "type": "string", "nullable": true },
+        { "name": "description", "type": "string", "nullable": false },
+        { "name": "status", "type": "string", "nullable": false, "default": "open" }
+      ]
+    },
+    {
+      "name": "Requirement",
+      "table": "requirements",
+      "tenant_scoped": true,
+      "fields": [
+        { "name": "job_id", "type": "integer", "nullable": false },
+        { "name": "text", "type": "string", "nullable": false },
+        { "name": "kind", "type": "string", "nullable": false },
+        { "name": "sort_order", "type": "integer", "nullable": false, "default": 0 }
+      ]
+    },
+    {
+      "name": "MatchCache",
+      "table": "match_cache",
+      "tenant_scoped": true,
+      "fields": [
+        { "name": "cv_hash", "type": "string", "nullable": false },
+        { "name": "requirements_hash", "type": "string", "nullable": false },
+        { "name": "job_id", "type": "integer", "nullable": false },
+        { "name": "score", "type": "integer", "nullable": false },
+        { "name": "payload", "type": "json", "nullable": false }
+      ]
+    },
+    {
+      "name": "Application",
+      "table": "applications",
+      "tenant_scoped": true,
+      "fields": [
+        { "name": "candidate_id", "type": "integer", "nullable": false },
+        { "name": "job_id", "type": "integer", "nullable": false },
+        { "name": "cv_text", "type": "string", "nullable": false },
+        { "name": "note", "type": "string", "nullable": true },
+        { "name": "status", "type": "string", "nullable": false, "default": "applied" },
+        { "name": "score", "type": "integer", "nullable": true },
+        { "name": "match_payload", "type": "json", "nullable": true },
+        { "name": "cv_hash", "type": "string", "nullable": false },
+        { "name": "requirements_hash", "type": "string", "nullable": false }
+      ]
+    }
+  ],
+  "ops": [
+    {
+      "name": "CreateJob",
+      "kind": "deterministic",
+      "input_type": "CreateJobInput",
+      "output_type": "Job",
+      "entity": "Job",
+      "operation_type": "create",
+      "guards": ["recruiter_key", "valid_required_fields", "idempotency_key"],
+      "instruction": "Create an open job with at least one must-have requirement, enforce location unless remote, and return the existing job for a repeated idempotency key."
+    },
+    {
+      "name": "SearchJobs",
+      "kind": "deterministic",
+      "input_type": "FilterJobsInput",
+      "output_type": "JobList",
+      "entity": "Job",
+      "operation_type": "list",
+      "guards": ["public", "open_jobs_only"],
+      "instruction": "List open jobs with query, workplace, employment type filters and a maximum page size of fifty."
+    },
+    {
+      "name": "MatchJobs",
+      "kind": "ai_op",
+      "input_type": "MatchInput",
+      "output_type": "MatchResult",
+      "entity": "MatchCache",
+      "operation_type": "classify",
+      "guards": ["candidate_key", "nonempty_cv", "fresh_cache"],
+      "instruction": "Score open jobs against only their written requirement rows and the supplied CV using structured score, summary, met and gaps output."
+    },
+    {
+      "name": "ApplyToJob",
+      "kind": "deterministic",
+      "input_type": "ApplyInput",
+      "output_type": "Application",
+      "entity": "Application",
+      "operation_type": "create",
+      "guards": ["candidate_key", "job_open", "unique_candidate_job", "match_snapshot"],
+      "instruction": "Save the candidate CV and note with the current match snapshot; permit null score if matching is unavailable."
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "jobs.index",
+      "route": "/jobs",
+      "method": "GET",
+      "auth_required": false,
+      "fields": [
+        { "name": "q", "ui_type": "text", "required": false },
+        { "name": "workplace", "ui_type": "select", "required": false, "options_source": "Workplace.cases" },
+        { "name": "employment_type", "ui_type": "select", "required": false, "options_source": "EmploymentType.cases" }
+      ],
+      "submit_op": "SearchJobs"
+    }
+  ]
+}
