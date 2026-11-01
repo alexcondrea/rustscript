@@ -1,10 +1,11 @@
 {
-  "name": "fitboard-bench",
+  "name": "app-bench",
   "version": "1.0.0",
   "scripts": {
-    "build": "gleam build",
+    "build": "gleam build --warnings-as-errors",
     "check": "bun framework/guardrail.mjs",
-    "dev": "gleam build && bun framework/server.mjs",
-    "test": "gleam test && bun test test/"
+    "dev": "gleam build --warnings-as-errors && bun framework/server.mjs",
+    "test": "gleam test && bun test test/",
+    "reset-app": "bun framework/cli.mjs reset-app"
   }
 }

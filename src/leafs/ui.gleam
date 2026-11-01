@@ -1,5 +1,5 @@
 // src/leafs/ui.gleam
-// Platform Leaf: Pure Gleam typed HTML combinators, HTMX attributes, and shell layout.
+// Platform Leaf: Pure Gleam typed HTML combinators, HTMX attributes, and generic shell layout.
 
 import gleam/list
 import gleam/string
@@ -23,6 +23,26 @@ pub fn span(attrs: List(Attribute), children: List(Html)) -> Html {
   Element("span", attrs, children)
 }
 
+pub fn section(attrs: List(Attribute), children: List(Html)) -> Html {
+  Element("section", attrs, children)
+}
+
+pub fn header(attrs: List(Attribute), children: List(Html)) -> Html {
+  Element("header", attrs, children)
+}
+
+pub fn footer(attrs: List(Attribute), children: List(Html)) -> Html {
+  Element("footer", attrs, children)
+}
+
+pub fn nav(attrs: List(Attribute), children: List(Html)) -> Html {
+  Element("nav", attrs, children)
+}
+
+pub fn main_el(attrs: List(Attribute), children: List(Html)) -> Html {
+  Element("main", attrs, children)
+}
+
 pub fn h1(attrs: List(Attribute), children: List(Html)) -> Html {
   Element("h1", attrs, children)
 }
@@ -39,6 +59,14 @@ pub fn p(attrs: List(Attribute), children: List(Html)) -> Html {
   Element("p", attrs, children)
 }
 
+pub fn pre(attrs: List(Attribute), children: List(Html)) -> Html {
+  Element("pre", attrs, children)
+}
+
+pub fn code(attrs: List(Attribute), children: List(Html)) -> Html {
+  Element("code", attrs, children)
+}
+
 pub fn a(attrs: List(Attribute), children: List(Html)) -> Html {
   Element("a", attrs, children)
 }
@@ -53,6 +81,18 @@ pub fn form(attrs: List(Attribute), children: List(Html)) -> Html {
 
 pub fn input(attrs: List(Attribute)) -> Html {
   Element("input", attrs, [])
+}
+
+pub fn textarea(attrs: List(Attribute), content: String) -> Html {
+  Element("textarea", attrs, [TextNode(content)])
+}
+
+pub fn select(attrs: List(Attribute), children: List(Html)) -> Html {
+  Element("select", attrs, children)
+}
+
+pub fn option(attrs: List(Attribute), label_str: String) -> Html {
+  Element("option", attrs, [TextNode(label_str)])
 }
 
 pub fn label(attrs: List(Attribute), children: List(Html)) -> Html {
@@ -112,6 +152,14 @@ pub fn href(url: String) -> Attribute {
   Attribute("href", url)
 }
 
+pub fn action(url: String) -> Attribute {
+  Attribute("action", url)
+}
+
+pub fn method(m: String) -> Attribute {
+  Attribute("method", m)
+}
+
 pub fn attr_type(val: String) -> Attribute {
   Attribute("type", val)
 }
@@ -145,6 +193,10 @@ pub fn hx_patch(url: String) -> Attribute {
   Attribute("hx-patch", url)
 }
 
+pub fn hx_delete(url: String) -> Attribute {
+  Attribute("hx-delete", url)
+}
+
 pub fn hx_target(selector: String) -> Attribute {
   Attribute("hx-target", selector)
 }
@@ -163,9 +215,13 @@ pub fn render(node: Html) -> String {
         [] -> ""
         _ ->
           " "
-          <> attrs
-          |> list.map(fn(a) { a.name <> "=\"" <> escape_html(a.value) <> "\"" })
-          |> string.join(" ")
+          <> {
+            attrs
+            |> list.map(fn(a) {
+              a.name <> "=\"" <> escape_html(a.value) <> "\""
+            })
+            |> string.join(" ")
+          }
       }
       let rendered_children =
         children
@@ -174,40 +230,74 @@ pub fn render(node: Html) -> String {
 
       case tag {
         "input" -> "<" <> tag <> rendered_attrs <> " />"
-        _ -> "<" <> tag <> rendered_attrs <> ">" <> rendered_children <> "</" <> tag <> ">"
+        _ ->
+          "<"
+          <> tag
+          <> rendered_attrs
+          <> ">"
+          <> rendered_children
+          <> "</"
+          <> tag
+          <> ">"
       }
     }
   }
 }
 
-pub fn page_shell(title_str: String, active_nav: String, content: Html) -> Html {
+pub fn page_shell(
+  title_str: String,
+  brand: String,
+  nav_links: List(#(String, String)),
+  active_nav: String,
+  content: Html,
+) -> Html {
+  let nav_html =
+    nav_links
+    |> list.map(fn(item) {
+      let #(label_text, path) = item
+      "<a href=\""
+      <> escape_html(path)
+      <> "\" class=\""
+      <> nav_class(path, active_nav)
+      <> "\">"
+      <> escape_html(label_text)
+      <> "</a>"
+    })
+    |> string.join("\n        ")
+
   raw(
     "<!DOCTYPE html>\n"
     <> "<html lang=\"en\" class=\"h-full bg-slate-50 text-slate-900\">\n"
     <> "<head>\n"
     <> "  <meta charset=\"UTF-8\">\n"
     <> "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n"
-    <> "  <title>" <> escape_html(title_str) <> " - Fitboard</title>\n"
+    <> "  <title>"
+    <> escape_html(title_str)
+    <> " - "
+    <> escape_html(brand)
+    <> "</title>\n"
     <> "  <script src=\"https://cdn.tailwindcss.com\"></script>\n"
     <> "  <script src=\"https://unpkg.com/htmx.org@1.9.12\"></script>\n"
     <> "</head>\n"
     <> "<body class=\"min-h-full flex flex-col font-sans\">\n"
     <> "  <header class=\"border-b border-slate-200 bg-white sticky top-0 z-10\">\n"
     <> "    <div class=\"max-w-5xl mx-auto px-4 h-14 flex items-center justify-between\">\n"
-    <> "      <a href=\"/\" class=\"font-black text-lg text-indigo-600 tracking-tight\">Fitboard</a>\n"
+    <> "      <a href=\"/\" class=\"font-black text-lg text-indigo-600 tracking-tight\">"
+    <> escape_html(brand)
+    <> "</a>\n"
     <> "      <nav class=\"flex gap-4 text-sm font-medium text-slate-600\">\n"
-    <> "        <a href=\"/\" class=\"" <> nav_class("/", active_nav) <> "\">Home</a>\n"
-    <> "        <a href=\"/jobs\" class=\"" <> nav_class("/jobs", active_nav) <> "\">Board</a>\n"
-    <> "        <a href=\"/connect\" class=\"" <> nav_class("/connect", active_nav) <> "\">Connect</a>\n"
-    <> "        <a href=\"/login\" class=\"" <> nav_class("/login", active_nav) <> "\">Log in</a>\n"
+    <> "        "
+    <> nav_html
+    <> "\n"
     <> "      </nav>\n"
     <> "    </div>\n"
     <> "  </header>\n"
     <> "  <main class=\"max-w-5xl mx-auto px-4 py-8 flex-1 w-full\">\n"
-    <> render(content) <> "\n"
+    <> render(content)
+    <> "\n"
     <> "  </main>\n"
     <> "</body>\n"
-    <> "</html>"
+    <> "</html>",
   )
 }
 

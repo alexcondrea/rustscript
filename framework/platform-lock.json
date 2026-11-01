@@ -1,0 +1,17 @@
+{
+  "gleam.toml": "7cb8b0ad73e1c047986a5bd08cf2cf32ea307e6bce2951c0032e6823920c7f2b",
+  "framework/server.mjs": "f6159c99ad67adb0a1c0c654aa2c758ddc47cc98404560affbd433ce0aff7f85",
+  "framework/cli.mjs": "6a3ab6ba5539eb56882c03ecdfb9c22ce31d7bffe173e400ad3b3c9869d9f941",
+  "framework/template/router.gleam": "9055deb811c42c5393b6fa3c3caf1ab3c234c379a16ffb83a67326d99d8f6bd7",
+  "framework/template/e2e.test.mjs": "e5d99b02c1e6e7c95cb5d656491e46fef630df8dd61729f34c6fc8842eed082c",
+  "src/leafs/crypto.gleam": "ea66e628b525d0b4d0357d5d8b1966121a102779c2efed2f6c8a5d35afbaadf8",
+  "src/leafs/crypto_ffi.mjs": "c8bf6738a73f6902004f82039f5042d721dcead4f5e1387e71a14f8e1fd073ad",
+  "src/leafs/fx.gleam": "efbf467ead6ad4bc77aa22bc1b3b5fdb73823989aabb1c90eeb25cc2e00a3bde",
+  "src/leafs/http.gleam": "0a6ab22e337620f22cfd8b20f825d6a84c2958a49327992e4f010fa852c1fc6f",
+  "src/leafs/http_ffi.mjs": "156e9630adde6d31e6b55a4b8f19a115a3b95d525da0bfd81175734642e27457",
+  "src/leafs/json.gleam": "f2c5d376f0e5d3ecb0db6c24986ded0e4672911689328109553a5504d88cc64d",
+  "src/leafs/json_ffi.mjs": "19847660f48c1fbf6c652115a4c8d875ca9c13913a4edae68ef0943c7a0e3e7a",
+  "src/leafs/sql.gleam": "a82c94ac57996f4133e6ad7cf4f20e9979216781aed40dfec5a54fc22d3504bf",
+  "src/leafs/sql_ffi.mjs": "b810eab34d9fc2b09f6e739fda8b99940910fd898bbb7cc2600602e37c03e6e0",
+  "src/leafs/ui.gleam": "66af62f18e09c47250d0cdcf633d2b01c8aeb58ffccb1905df9ebf4176755094"
+}

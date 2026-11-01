@@ -46,6 +46,9 @@ pub fn get_float(val: Value, key: String) -> Result(Float, Nil)
 @external(javascript, "./json_ffi.mjs", "get_bool")
 pub fn get_bool(val: Value, key: String) -> Result(Bool, Nil)
 
+@external(javascript, "./json_ffi.mjs", "get_object")
+pub fn get_object(val: Value, key: String) -> Result(Value, Nil)
+
 @external(javascript, "./json_ffi.mjs", "get_list")
 pub fn get_list(val: Value, key: String) -> Result(List(Value), Nil)
 

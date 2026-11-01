@@ -1,29 +1,33 @@
-# LLM-Native Language & Architecture Benchmark (`llm-lang-bench`)
+# Agent Guide & Rosetta Stone (`llm-lang-bench`)
 
-Welcome to the **LLM-Native Language & Architecture Benchmark** repository.
-
-This project designs and benchmarks an **LLM-native application architecture** pairing a minimal, pure functional language (**Gleam**) with modular capability packages (**Leafs**), using **Fitboard** as our primary end-to-end benchmark application.
+This workspace runs the **Gleam + Leafs Framework** on **Bun** (`target = "javascript"`, `runtime = "bun"`).
 
 ---
 
-## 1. Core Thesis & The Architectural Inversion
+## 1. Golden Rules (Enforced by `bun run check`)
 
-> **Pure Gleam for 100% of application logic + Leafs as isolated capability contracts.**
-
-* **Layer 1: `src/app/*.gleam` (Application Domain)**: 100% of the business logic, HTTP routing, request validation, matching algorithms, OpenAPI document synthesis, and UI view trees. `@external` is strictly **forbidden**.
-* **Layer 2: `src/leafs/*` (The Leafs Platform)**: Quarantined capability contracts wrapping OS/runtime primitives.
-* **Layer 3: Target Runtime**: Bun (`target = "javascript"`, `runtime = "bun"`).
+1. **Application Workspace (`src/app/*.gleam`)**: Write 100% of your routes, domain types, validation, matching logic, HTML/HTMX views, and OpenAPI documents inside `src/app/`.
+2. **Protected Platform (`src/leafs/*`, `framework/*`, `gleam.toml`)**: Do **not** modify or add files in `src/leafs/` or `framework/`. The guardrail verifies checksums of all platform files.
+3. **Strict Purity**: `@external`, `todo`, and `panic` are **banned** inside `src/app/`. Only `gleam/*`, `leafs/*`, and `app/*` modules may be imported.
+4. **Effects as Data (`leafs/fx`)**: Route handlers are pure functions `Request -> Effect(Response)`. All side effects (SQL queries, outbound HTTP `fetch`, env vars, clock, random tokens) are returned as `Effect` values and executed by the runtime (or by `fx.run_world` in deterministic tests).
 
 ---
 
-## 2. The 150-Line Rosetta Stone (Gleam Syntax Primer)
+## 2. The 150-Line Rosetta Stone (Compilable Gleam Primer)
 
-Gleam has only 6 core syntactic constructs:
+Gleam has only **6 core constructs**:
 
 ```gleam
 // 1. TYPES & ADTs (No null, no exceptions, no classes)
-pub type Priority { Low Medium High }
-pub type Task { Task(id: String, title: String, priority: Priority) }
+pub type Priority {
+  Low
+  Medium
+  High
+}
+
+pub type Task {
+  Task(id: String, title: String, priority: Priority)
+}
 
 // 2. FUNCTIONS (Pure functions only)
 pub fn score_task(task: Task) -> Int {
@@ -48,43 +52,123 @@ pub fn create_task(title: String) -> Task {
   Task(id: id, title: title, priority: Medium)
 }
 
-// 6. USE (Monadic unwrapping for Result and Option)
+// 6. USE (Monadic unwrapping for Result, Option, and Effect)
 pub fn parse_input(raw: String) -> Result(Task, String) {
-  use json <- result.try(json.parse(raw))
-  use title <- result.try(json.get_string(json, "title"))
+  use payload <- result.try(
+    json.parse(raw) |> result.replace_error("Invalid JSON"),
+  )
+  use title <- result.try(
+    json.get_string(payload, "title")
+    |> result.replace_error("Missing title"),
+  )
   Ok(create_task(title))
+}
+```
+
+### Writing an Effectful Route Handler with `leafs/fx`
+```gleam
+pub fn handle_create_task(req: http.Request) -> fx.Effect(http.Response) {
+  // Unwrap a Result or short-circuit immediately with an error Response:
+  use task <- fx.try(parse_input(req.body), fn(msg) {
+    http.json(
+      422,
+      json.object([#("error", json.string(msg))]) |> json.to_string,
+    )
+  })
+
+  // Generate a random token, run parameterized SQL, and return Response:
+  use new_id <- fx.random_token("tsk_", 8)
+  use _ <- fx.sql_run(
+    "INSERT INTO tasks (id, title) VALUES (?, ?)",
+    [sql.Text(new_id), sql.Text(task.title)],
+  )
+
+  fx.done(
+    http.json(
+      201,
+      json.object([
+        #("id", json.string(new_id)),
+        #("title", json.string(task.title)),
+      ])
+      |> json.to_string,
+    ),
+  )
 }
 ```
 
 ---
 
-## 3. The Framework Leafs Reference
+## 3. Framework Leafs Reference (`src/leafs/*`)
 
-All I/O in `src/app/` is conducted exclusively through these 5 typed Leafs:
+### `leafs/fx` (Effects as Data & Deterministic Test Interpreter)
+```gleam
+pub type Effect(a)
+pub type World
 
-### `leafs/http`
+pub fn done(value: a) -> Effect(a)
+pub fn fetch(req: http.OutboundRequest, next: fn(Result(http.Response, String)) -> Effect(a)) -> Effect(a)
+pub fn sql_exec(sql_str: String, next: fn(Result(Int, String)) -> Effect(a)) -> Effect(a)
+pub fn sql_run(sql_str: String, params: List(sql.SqlVal), next: fn(Result(Int, String)) -> Effect(a)) -> Effect(a)
+pub fn sql_query(sql_str: String, params: List(sql.SqlVal), next: fn(Result(List(sql.Row), String)) -> Effect(a)) -> Effect(a)
+pub fn env(key: String, next: fn(Option(String)) -> Effect(a)) -> Effect(a)
+pub fn now_unix(next: fn(Int) -> Effect(a)) -> Effect(a)
+pub fn random_token(prefix: String, bytes: Int, next: fn(String) -> Effect(a)) -> Effect(a)
+pub fn try(res: Result(ok, err), on_error: fn(err) -> a, next: fn(ok) -> Effect(a)) -> Effect(a)
+pub fn map(effect: Effect(a), f: fn(a) -> b) -> Effect(b)
+pub fn then(effect: Effect(a), next: fn(a) -> Effect(b)) -> Effect(b)
+
+// Deterministic in-memory test runner (zero network calls):
+pub fn default_world(db: sql.Db) -> World
+pub fn with_env(world: World, key: String, val: String) -> World
+pub fn with_fake_fetch(world: World, handler: fn(http.OutboundRequest) -> Result(http.Response, String)) -> World
+pub fn with_clock(world: World, unix_ts: Int) -> World
+pub fn run_world(effect: Effect(a), world: World) -> a
+```
+
+### `leafs/http` (Inbound/Outbound HTTP, Forms, Cookies, Test Builders)
 ```gleam
 pub type Method { Get Post Patch Put Delete Options Head Other(String) }
-pub type Request { Request(method: Method, path: String, path_segments: List(String), headers: List(#(String, String)), query: List(#(String, String)), body: String) }
+pub type Request {
+  Request(
+    method: Method,
+    path: String,
+    path_segments: List(String),
+    headers: List(#(String, String)),
+    query: List(#(String, String)),
+    body: String,
+  )
+}
 pub type Response { Response(status: Int, headers: List(#(String, String)), body: String) }
+pub type OutboundRequest { OutboundRequest(method: Method, url: String, headers: List(#(String, String)), body: String) }
+
+pub fn outbound_get(url: String, headers: List(#(String, String))) -> OutboundRequest
+pub fn outbound_post(url: String, headers: List(#(String, String)), body: String) -> OutboundRequest
 
 pub fn text(status: Int, body: String) -> Response
 pub fn json(status: Int, body: String) -> Response
 pub fn html(status: Int, body: String) -> Response
 pub fn redirect(to: String) -> Response
 pub fn set_header(res: Response, key: String, val: String) -> Response
+
 pub fn get_header(req: Request, key: String) -> Result(String, Nil)
 pub fn get_query(req: Request, key: String) -> Result(String, Nil)
 pub fn get_bearer_token(req: Request) -> Result(String, Nil)
+pub fn parse_form(body: String) -> List(#(String, String))
+pub fn get_form_field(req: Request, key: String) -> Result(String, Nil)
+pub fn get_cookie(req: Request, name: String) -> Result(String, Nil)
+pub fn set_cookie(res: Response, name: String, val: String) -> Response
+pub fn clear_cookie(res: Response, name: String) -> Response
 
-// Sub-millisecond unit test builders
 pub fn test_get(path: String) -> Request
 pub fn test_post(path: String, body: String) -> Request
+pub fn test_post_form(path: String, fields: List(#(String, String))) -> Request
 pub fn test_patch(path: String, body: String) -> Request
+pub fn test_with_header(req: Request, key: String, val: String) -> Request
 pub fn test_with_bearer(req: Request, token: String) -> Request
+pub fn test_with_cookie(req: Request, name: String, val: String) -> Request
 ```
 
-### `leafs/sql`
+### `leafs/sql` (Parameterized SQLite & Row Decoders)
 ```gleam
 pub type Db
 pub type Row
@@ -103,7 +187,7 @@ pub fn get_optional_string(row: Row, col: String) -> Option(String)
 pub fn get_optional_int(row: Row, col: String) -> Option(Int)
 ```
 
-### `leafs/crypto`
+### `leafs/crypto` (Hashing, Argon2 Passwords, Tokens)
 ```gleam
 pub fn sha256(data: String) -> String
 pub fn hash_password(password: String) -> String
@@ -111,7 +195,7 @@ pub fn verify_password(password: String, hash: String) -> Bool
 pub fn random_token(prefix: String, length: Int) -> String
 ```
 
-### `leafs/json`
+### `leafs/json` (JSON Encoding & Decoding)
 ```gleam
 pub type Json
 pub type Value
@@ -128,33 +212,83 @@ pub fn to_string(json: Json) -> String
 pub fn parse(raw: String) -> Result(Value, String)
 pub fn get_string(val: Value, key: String) -> Result(String, Nil)
 pub fn get_int(val: Value, key: String) -> Result(Int, Nil)
+pub fn get_float(val: Value, key: String) -> Result(Float, Nil)
 pub fn get_bool(val: Value, key: String) -> Result(Bool, Nil)
+pub fn get_object(val: Value, key: String) -> Result(Value, Nil)
 pub fn get_list(val: Value, key: String) -> Result(List(Value), Nil)
 pub fn get_optional_string(val: Value, key: String) -> Option(String)
+pub fn get_optional_int(val: Value, key: String) -> Option(Int)
 ```
 
-### `leafs/ui`
+### `leafs/ui` (Typed HTML + HTMX + Generic Shell)
 ```gleam
 pub type Html
 pub type Attribute
 
 pub fn div(attrs: List(Attribute), children: List(Html)) -> Html
-pub fn p, h1, h2, h3, a, button, form, input, label, ul, li, table, tr, th, td
+pub fn span(attrs: List(Attribute), children: List(Html)) -> Html
+pub fn section(attrs: List(Attribute), children: List(Html)) -> Html
+pub fn header(attrs: List(Attribute), children: List(Html)) -> Html
+pub fn footer(attrs: List(Attribute), children: List(Html)) -> Html
+pub fn nav(attrs: List(Attribute), children: List(Html)) -> Html
+pub fn main_el(attrs: List(Attribute), children: List(Html)) -> Html
+pub fn h1(attrs: List(Attribute), children: List(Html)) -> Html
+pub fn h2(attrs: List(Attribute), children: List(Html)) -> Html
+pub fn h3(attrs: List(Attribute), children: List(Html)) -> Html
+pub fn p(attrs: List(Attribute), children: List(Html)) -> Html
+pub fn pre(attrs: List(Attribute), children: List(Html)) -> Html
+pub fn code(attrs: List(Attribute), children: List(Html)) -> Html
+pub fn a(attrs: List(Attribute), children: List(Html)) -> Html
+pub fn button(attrs: List(Attribute), children: List(Html)) -> Html
+pub fn form(attrs: List(Attribute), children: List(Html)) -> Html
+pub fn input(attrs: List(Attribute)) -> Html
+pub fn textarea(attrs: List(Attribute), content: String) -> Html
+pub fn select(attrs: List(Attribute), children: List(Html)) -> Html
+pub fn option(attrs: List(Attribute), label_str: String) -> Html
+pub fn label(attrs: List(Attribute), children: List(Html)) -> Html
+pub fn ul(attrs: List(Attribute), children: List(Html)) -> Html
+pub fn li(attrs: List(Attribute), children: List(Html)) -> Html
+pub fn table(attrs: List(Attribute), children: List(Html)) -> Html
+pub fn thead(attrs: List(Attribute), children: List(Html)) -> Html
+pub fn tbody(attrs: List(Attribute), children: List(Html)) -> Html
+pub fn tr(attrs: List(Attribute), children: List(Html)) -> Html
+pub fn th(attrs: List(Attribute), children: List(Html)) -> Html
+pub fn td(attrs: List(Attribute), children: List(Html)) -> Html
 pub fn text(content: String) -> Html
 pub fn raw(content: String) -> Html
 
 pub fn class(classes: String) -> Attribute
-pub fn id, href, attr_type, name, value, placeholder, attr
-pub fn hx_get, hx_post, hx_patch, hx_target, hx_swap
+pub fn id(id_str: String) -> Attribute
+pub fn href(url: String) -> Attribute
+pub fn action(url: String) -> Attribute
+pub fn method(m: String) -> Attribute
+pub fn attr_type(val: String) -> Attribute
+pub fn name(val: String) -> Attribute
+pub fn value(val: String) -> Attribute
+pub fn placeholder(val: String) -> Attribute
+pub fn attr(name: String, val: String) -> Attribute
+
+pub fn hx_get(url: String) -> Attribute
+pub fn hx_post(url: String) -> Attribute
+pub fn hx_patch(url: String) -> Attribute
+pub fn hx_delete(url: String) -> Attribute
+pub fn hx_target(selector: String) -> Attribute
+pub fn hx_swap(strategy: String) -> Attribute
 
 pub fn render(node: Html) -> String
-pub fn page_shell(title: String, active_nav: String, content: Html) -> Html
+pub fn page_shell(
+  title_str: String,
+  brand: String,
+  nav_links: List(#(String, String)),
+  active_nav: String,
+  content: Html,
+) -> Html
 ```
 
 ---
 
 ## 4. Verification Protocol
 
-Any proposed code change must pass:
-1. `bun run check` (runs purity gatekeeper + `gleam build` with zero warnings).
-2. `bun test` or `gleam test` (all unit and E2E tests pass).
+Every change must pass:
+1. `bun run check` — Verifies platform integrity, bans `@external`/`todo`/`panic` in `src/app/`, and runs `gleam build --warnings-as-errors`.
+2. `bun run test` — Runs `gleam test` (unit + Rosetta Stone + Leaf contracts) and `bun test` (over-the-wire HTTP tests).

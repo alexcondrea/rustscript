@@ -1,52 +1,27 @@
-# Autonomous Iteration Goal: Gleam + Leafs Architecture & Fitboard Benchmark
+# Milestone Roadmap (`llm-lang-bench`)
 
-```bash
-/goal Read AGENTS.md, NORTH_STAR.md, and fitboard/REQUIREMENTS.md. Execute the 4-phase milestone roadmap for the Gleam + Leafs platform: (1) author the 150-line Gleam + Leafs Rosetta Stone cheat-sheet and verify fast models implementing Fitboard core modules pass `gleam check`, (2) implement the AST purity gatekeeper (banning `@external` in application domain) and diagnostic self-repair loop, (3) create the micro `leaf` package manager and 3 core capability leafs (`leafs/http`, `leafs/crypto`, `leafs/sql`), and (4) build the live Fitboard benchmark application on Bun + Gleam with typed HTMX UI combinators (`leafs/ui`) and OpenAPI documentation.
-```
-
----
-
-## 4-Phase Milestone Roadmap
-
-### Milestone 1: The 150-Line Rosetta Stone & Fitboard Type Suite
-- Author `docs/rosetta-stone.gleam` (< 150 lines):
-  - Document the 6 core concepts: `type` (ADTs & records), `pub fn`, `let`, `case` pattern matching, `use` syntactic sugar, and `|>` pipelines.
-  - Zero jargon, dense, high-signal reference for small/fast models.
-- Implement the core Fitboard domain types in `src/fitboard/types.gleam`:
-  - `User`, `AccountType` (Recruiter, Candidate)
-  - `ApiKey`, `Job`, `Requirement`, `MatchResult`, `Application`
-  - Strongly typed request/response DTOs for recruiter and candidate flows.
-- Verify that fast models (`gemini-2.0-flash`, `claude-3-5-haiku`, `gpt-4o-mini`) can generate 100% valid Gleam code matching this schema on the first pass with `gleam check`.
+## Milestone 1: The "Next.js for Agents" Framework on Gleam + Bun (Completed)
+- **Roc-Style Effects as Data (`src/leafs/fx.gleam`)**: Pure `Effect(Response)` free monad for SQL, outbound HTTP `fetch`, env vars, clock, and random tokens, paired with `fx.run_world` for deterministic, zero-network testing.
+- **Complete, Domain-Free Capability Leafs (`src/leafs/*`)**:
+  - `leafs/http`: Inbound/outbound requests, URL-encoded form parsing, cookie helpers, Bearer token extraction, and test builders.
+  - `leafs/sql`: Parameterized `bun:sqlite` queries, multi-statement `exec`, and typed row decoders.
+  - `leafs/crypto`: SHA-256, `Bun.password` Argon2id hashing/verification, and CSPRNG tokens.
+  - `leafs/json`: Safe JSON construction and nested object/list/primitive decoders.
+  - `leafs/ui`: Domain-agnostic typed HTML combinators, HTMX attributes, and generic `page_shell`.
+- **Hardened Guardrail (`framework/guardrail.mjs`)**:
+  - SHA-256 lockfile (`framework/platform-lock.json`) preventing agents from modifying `src/leafs/`, `framework/`, or `gleam.toml`.
+  - Purity scanner banning `@external`, `todo`, `panic`, `let assert`, and unauthorized imports in `src/app/`.
+  - CI verification that the Rosetta Stone examples in `AGENTS.md` compile and pass tests in `test/app_bench_test.gleam`.
+  - Enforces `gleam build --warnings-as-errors`.
+- **Blank Starter Template (`framework/template/` + `bun run reset-app`)**: Ensures `src/app/` starts with zero Fitboard contamination before any benchmark run.
 
 ---
 
-### Milestone 2: Purity Gatekeeper & Diagnostic Self-Repair Loop
-- Build a lightweight AST checker that enforces the **Purity Rule**:
-  - Prohibit `@external` annotations inside `src/app/` or `src/fitboard/`.
-  - Ensure all external interactions occur through `leafs/*` contracts.
-- Benchmark compiler error self-repair:
-  - Feed compiler error outputs from `gleam check` back into fast models.
-  - Measure single-turn repair rate for type mismatches, non-exhaustive `case` expressions, and unused variables.
+## Milestone 2: First Agent Benchmark Run on Fitboard
+- Spawn an isolated agent given only `AGENTS.md` and `fitboard/REQUIREMENTS.md` to build the complete Fitboard application inside `src/app/`.
+- Measure compilation pass rate, guardrail self-repair turns, and test coverage across all Fitboard acceptance criteria.
 
 ---
 
-### Milestone 3: Micro `leaf` Package Manager & Core Capability Leafs
-- Define `leaf.toml` package specification and manifest format.
-- Build reference Leafs:
-  - `leafs/http`: Request, Response, Status, Method, Query, and Header types.
-  - `leafs/crypto`: Key hashing (SHA-256), bearer token parsing, and secure random token generation.
-  - `leafs/sql`: Parameterized query contract and SQLite/Postgres adapter interfaces.
-- Add contract tests (`test/leafs/*_test.gleam`) validating each Leaf contract independently.
-
----
-
-### Milestone 4: Live Fitboard Benchmark on Bun + Gleam with Typed HTMX
-- Implement `leafs/ui`:
-  - Pure typed HTML combinators (`div`, `span`, `table`, `form`, `input`, `button`).
-  - Typed HTMX attributes (`hx_get`, `hx_post`, `hx_target`, `hx_swap`).
-- Implement the Fitboard application in `src/fitboard/`:
-  - Public routes: `GET /`, `GET /jobs`, `GET /jobs/{id}`, `GET /agents.md`, `GET /llms.txt`, `GET /openapi.json`.
-  - Recruiter API: `POST /api/jobs`, `GET /api/jobs/{id}/applicants`.
-  - Candidate API: `POST /api/matches`, `POST /api/jobs/{id}/applications`.
-  - Auth middleware: Bearer token validation and account-type enforcement.
-- Run live on Bun target with automated contract and HTTP tests.
+## Milestone 3: Leafs Package CLI (`leaf add <pkg>`)
+- Extract `leaf.toml` manifest handling so external or `npm`-wrapped leafs (e.g., `xlsx`) can be added and contract-tested independently.

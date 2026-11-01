@@ -1,59 +1,29 @@
 # LLM-Native Language & Architecture Benchmark (`llm-lang-bench`)
 
-A research and benchmark platform pioneering the **Gleam + Leafs Architecture**: pairing a minimal, pure functional language (**Gleam**) with modular capability packages (**Leafs**) to achieve zero-hallucination, high-leverage application engineering with small/fast AI models.
+A "Next.js for Agents" framework built on **Pure Gleam $\rightarrow$ Bun**, pairing a minimal, zero-null, exhaustive functional core with **Roc-style Effects as Data (`leafs/fx`)** and quarantined capability **Leafs (`src/leafs/*`)**.
 
 ---
 
-## The North Star Architecture
+## Architecture Overview
 
-We invert the traditional DSL + compiler model:
-- **100% Pure Application Logic (`src/app/*.gleam`)**: Authored in Gleam with only 6 core concepts (`type`, `pub fn`, `let`, `case`, `use`, `|>`), with exhaustive pattern matching and zero `null` or unhandled exceptions. `@external` is strictly prohibited in application code.
-- **Leafs Capability Platform (`leafs/*`)**: Reusable, strongly typed contracts for I/O, networking, database, cryptography, and UI (`leafs/http`, `leafs/sql`, `leafs/crypto`, `leafs/ui`).
-- **Target Runtime**: High-performance JavaScript running on Bun or Node, or BEAM (Erlang/OTP).
-
-```mermaid
-flowchart TD
-    LLM["Fast LLM Agent (Writes ONLY src/app/*.gleam)"]
-    Guard["AST & Compiler Guardrail (gleam check + zero-@external rule)"]
-    App["Pure Application Layer (Routing, Domain Types, Matching, UI Trees, OpenAPI)"]
-
-    subgraph LeafsRepo["Leafs Package System (leafs/*)"]
-        direction LR
-        OSLeafs["OS Primitive Leafs (http, sql, crypto, fs, time)"]
-        WrappedLeafs["Wrapped npm/Native Leafs (xlsx, etc. behind *_ffi.mjs)"]
-        PureLeafs["Pure Community Leafs (ui/htmx, openapi, auth)"]
-    end
-
-    Runtime["Target Runtime (Bun / Node / BEAM)"]
-
-    LLM --> Guard
-    Guard -->|" Actionable compiler diff on error "| LLM
-    Guard -->|" Verified AST "| App
-    App --> OSLeafs
-    App --> WrappedLeafs
-    App --> PureLeafs
-    OSLeafs --> Runtime
-    WrappedLeafs --> Runtime
-    PureLeafs --> OSLeafs
-```
+* **Layer 1 — Pure Application (`src/app/*.gleam`)**: Agents write 100% of business logic, routing, validation, matching, OpenAPI specs, and HTML/HTMX views here. `@external`, `todo`, `panic`, and `let assert` are banned.
+* **Layer 2 — Protected Leafs (`src/leafs/*`)**: Checksum-locked capability contracts (`fx`, `http`, `sql`, `crypto`, `json`, `ui`). Side effects are returned as pure `fx.Effect(Response)` data values, allowing deterministic in-memory testing (`fx.run_world`) with zero network calls.
+* **Layer 3 — Bun Runtime (`framework/server.mjs` & `framework/guardrail.mjs`)**: Executes `Effect` values in production on `Bun.serve` + `bun:sqlite`, and enforces platform checksums, AST purity, and `gleam build --warnings-as-errors`.
 
 ---
 
-## Primary Benchmark: Fitboard
+## Quick Commands
 
-Our primary end-to-end benchmark application is **Fitboard** (`fitboard/REQUIREMENTS.md`):
-- Multi-actor job board for Recruiters and Candidates.
-- Custom API key authentication (`Authorization: Bearer <key>`).
-- Recruiter flow: `POST /api/jobs`, viewing applicants ranked by match score.
-- Candidate flow: matching CVs via structured AI output (`POST /api/matches`), submitting applications (`POST /api/jobs/{id}/applications`).
-- Agent discovery: `GET /agents.md`, `GET /openapi.json`, `GET /llms.txt`.
-- Server-rendered reactive UI powered by HTMX (`leafs/ui`).
+* `bun run check` — Verifies platform lockfile, `src/app/` purity rules, Rosetta Stone doc parity, and `gleam build --warnings-as-errors`.
+* `bun run test` — Runs `gleam test` (unit + Rosetta Stone + Leaf contracts) and `bun test` (over-the-wire HTTP tests).
+* `bun run dev` — Starts the Bun HTTP server on port 3000.
+* `bun run reset-app` — Resets `src/app/` and `test/e2e.test.mjs` to the blank starter template before a benchmark run.
 
 ---
 
-## Documentation Links
+## Documentation
 
-- **[North Star Architecture](NORTH_STAR.md)**: Deep dive into the Gleam + Leafs architecture, FFI quarantine, and gradual purification.
-- **[Agent Guidelines](AGENTS.md)**: Architectural conventions, type safety rules, and purity constraints for AI agents.
-- **[Fitboard Requirements](fitboard/REQUIREMENTS.md)**: Complete benchmark functional specifications.
-- **[Milestone Roadmap](GOAL.md)**: 4-phase iteration roadmap from the 150-line Rosetta Stone to live Bun deployment.
+* **[Agent Guide & 150-Line Rosetta Stone](AGENTS.md)** — Single source of truth for agents (verified to compile in CI).
+* **[North Star Architecture](NORTH_STAR.md)** — Deep dive into the Gleam + Leafs design.
+* **[Fitboard Benchmark Requirements](fitboard/REQUIREMENTS.md)** — End-to-end benchmark specification used to evaluate agents building on the framework.
+* **[Roadmap & Goals](GOAL.md)** — Milestone progression and upcoming experiments.

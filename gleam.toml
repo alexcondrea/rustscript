@@ -1,4 +1,4 @@
-name = "fitboard_bench"
+name = "app_bench"
 version = "0.1.0"
 target = "javascript"
 

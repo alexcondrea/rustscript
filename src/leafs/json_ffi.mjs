@@ -80,6 +80,20 @@ export function get_bool(val, key) {
   return new Error(undefined);
 }
 
+export function get_object(val, key) {
+  if (
+    val &&
+    typeof val === "object" &&
+    key in val &&
+    val[key] !== null &&
+    typeof val[key] === "object" &&
+    !Array.isArray(val[key])
+  ) {
+    return new Ok(val[key]);
+  }
+  return new Error(undefined);
+}
+
 export function get_list(val, key) {
   if (val && typeof val === "object" && key in val && Array.isArray(val[key])) {
     return new Ok(toList(val[key]));
@@ -88,8 +102,8 @@ export function get_list(val, key) {
 }
 
 export function get_optional_string(val, key) {
-  if (val && typeof val === "object" && key in val && val[key] !== null && val[key] !== undefined) {
-    return new Some(String(val[key]));
+  if (val && typeof val === "object" && key in val && typeof val[key] === "string") {
+    return new Some(val[key]);
   }
   return new None();
 }

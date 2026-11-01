@@ -9,8 +9,8 @@ export function open(path) {
 
 export function exec(db, sql) {
   try {
-    db.run(sql);
-    return new Ok(1);
+    db.exec(sql);
+    return new Ok(0);
   } catch (err) {
     return new Error(String(err.message || err));
   }
@@ -21,6 +21,8 @@ function unpackParams(params) {
   for (const p of params) {
     if (p instanceof Null) {
       result.push(null);
+    } else if (typeof p[0] === "boolean") {
+      result.push(p[0] ? 1 : 0);
     } else {
       result.push(p[0]);
     }
@@ -31,9 +33,9 @@ function unpackParams(params) {
 export function run(db, sql, params) {
   try {
     const rawParams = unpackParams(params);
-    const query = db.query(sql);
-    const info = query.run(...rawParams);
-    return new Ok(info.changes || 0);
+    const stmt = db.query(sql);
+    const info = stmt.run(...rawParams);
+    return new Ok(typeof info.changes === "number" ? info.changes : 0);
   } catch (err) {
     return new Error(String(err.message || err));
   }
@@ -88,8 +90,8 @@ export function get_optional_string(row, col) {
 }
 
 export function get_optional_int(row, col) {
-  if (row && col in row && row[col] !== null && row[col] !== undefined) {
-    return new Some(Math.round(Number(row[col])));
+  if (row && col in row && typeof row[col] === "number") {
+    return new Some(Math.round(row[col]));
   }
   return new None();
 }
