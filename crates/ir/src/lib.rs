@@ -958,11 +958,20 @@ impl<'a> Lowerer<'a> {
                 base,
                 field,
                 optional,
-                ..
+                span,
             } => {
                 let base_ir = self.lower_expr(base);
                 if *optional {
-                    // Desugar `base?.field`
+                    if self.env.try_chain_spans.contains(span) {
+                        return IrExpr::GetField {
+                            base: Box::new(IrExpr::Try {
+                                expr: Box::new(base_ir),
+                                in_test: self.in_test,
+                            }),
+                            field: field.clone(),
+                        };
+                    }
+                    // Desugar `base?.field` on `Option`
                     let v_name = self.fresh_tmp("optf");
                     IrExpr::Match {
                         scrutinee: Box::new(base_ir),
@@ -1013,8 +1022,8 @@ impl<'a> Lowerer<'a> {
                 optional,
                 type_args,
                 args,
-                ..
-            } => self.lower_method_call(receiver, method, *optional, type_args, args),
+                span,
+            } => self.lower_method_call(receiver, method, *optional, type_args, args, *span),
             ast::Expr::Try(inner, _) => IrExpr::Try {
                 expr: Box::new(self.lower_expr(inner)),
                 in_test: self.in_test,
@@ -1406,6 +1415,7 @@ impl<'a> Lowerer<'a> {
         optional: bool,
         type_args: &[ast::TypeExpr],
         args: &[ast::CallArg],
+        span: rsc_diagnostics::Span,
     ) -> IrExpr {
         let first_type_arg = type_args.first().map(|te| self.lower_simple_type(te));
 
@@ -1460,6 +1470,20 @@ impl<'a> Lowerer<'a> {
 
         // 2. Desugar `recv?.method(...)`
         if optional {
+            if self.env.try_chain_spans.contains(&span) {
+                let recv_ir = self.lower_expr(receiver);
+                let ir_args = args.iter().map(|a| self.lower_expr(&a.value)).collect();
+                return IrExpr::CallMethodByName {
+                    method: method.to_string(),
+                    type_arg: first_type_arg,
+                    receiver: Box::new(IrExpr::Try {
+                        expr: Box::new(recv_ir),
+                        in_test: self.in_test,
+                    }),
+                    writeback: None,
+                    args: ir_args,
+                };
+            }
             let v_name = self.fresh_tmp("optm");
             let recv_ir = self.lower_expr(receiver);
             let inner_call = IrExpr::CallMethodByName {

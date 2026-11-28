@@ -1340,42 +1340,70 @@ impl<'a> Parser<'a> {
 
     fn parse_mock_expr(&mut self) -> Expr {
         let start = self.expect(&TokenKind::Mock);
-        let (capability, _) = self.expect_ident("capability name");
-        self.expect(&TokenKind::LBrace);
-        let mut arms = Vec::new();
-        while self.kind() != &TokenKind::RBrace && self.kind() != &TokenKind::Eof {
-            let a_start = self.cur().span;
-            let (method, _) = self.expect_ident("capability method name");
-            self.expect(&TokenKind::LParen);
-            let mut params = Vec::new();
-            while self.kind() != &TokenKind::RParen && self.kind() != &TokenKind::Eof {
-                let (p, _) = self.expect_ident("mock parameter");
-                params.push(p);
-                if !self.eat(&TokenKind::Comma) {
-                    break;
+        let mut clauses: Vec<(String, Vec<MockArm>, Span)> = Vec::new();
+
+        loop {
+            let c_start = self.cur().span;
+            let (capability, _) = self.expect_ident("capability name");
+            self.expect(&TokenKind::LBrace);
+            let mut arms = Vec::new();
+            while self.kind() != &TokenKind::RBrace && self.kind() != &TokenKind::Eof {
+                let a_start = self.cur().span;
+                let (method, _) = self.expect_ident("capability method name");
+                self.expect(&TokenKind::LParen);
+                let mut params = Vec::new();
+                while self.kind() != &TokenKind::RParen && self.kind() != &TokenKind::Eof {
+                    let (p, _) = self.expect_ident("mock parameter");
+                    params.push(p);
+                    if !self.eat(&TokenKind::Comma) {
+                        break;
+                    }
                 }
+                self.expect(&TokenKind::RParen);
+                self.expect(&TokenKind::FatArrow);
+                let body = self.parse_expr();
+                self.eat(&TokenKind::Comma);
+                arms.push(MockArm {
+                    method,
+                    params,
+                    body,
+                    span: a_start.merge(self.prev_span()),
+                });
             }
-            self.expect(&TokenKind::RParen);
-            self.expect(&TokenKind::FatArrow);
-            let body = self.parse_expr();
-            self.eat(&TokenKind::Comma);
-            arms.push(MockArm {
-                method,
-                params,
-                body,
-                span: a_start.merge(self.prev_span()),
-            });
+            let c_end = self.expect(&TokenKind::RBrace);
+            clauses.push((capability, arms, c_start.merge(c_end)));
+
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
         }
-        self.expect(&TokenKind::RBrace);
+
         self.expect(&TokenKind::In);
-        let body = self.parse_block();
-        let span = start.merge(body.span);
-        Expr::Mock {
-            capability,
-            arms,
-            body,
-            span,
+        let mut current_body = self.parse_block();
+        let total_end = current_body.span;
+
+        while let Some((capability, arms, c_span)) = clauses.pop() {
+            let span = if clauses.is_empty() {
+                start.merge(total_end)
+            } else {
+                c_span.merge(total_end)
+            };
+            let mock_expr = Expr::Mock {
+                capability,
+                arms,
+                body: current_body,
+                span,
+            };
+            if clauses.is_empty() {
+                return mock_expr;
+            }
+            current_body = Block {
+                stmts: Vec::new(),
+                tail: Some(Box::new(mock_expr)),
+                span,
+            };
         }
+        unreachable!()
     }
 
     // --- `<Html>` Elements ---

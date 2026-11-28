@@ -2041,6 +2041,9 @@ impl Vm {
             }
         }
 
+        if method == "clone" {
+            return Ok((false, recv.clone()));
+        }
         // Built-in value methods
         match (recv, method) {
             (v @ (Value::Int(_) | Value::Float(_) | Value::Decimal(_) | Value::Bool(_)), "to_string") => {

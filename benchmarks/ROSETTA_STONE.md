@@ -1,0 +1,94 @@
+# RustScript (`.rsx`) — 100-Line Rosetta Stone
+
+## 1. Imports, Types & Literals (No Semicolons Needed)
+```rust
+use std/sql::{Sql}
+use std/http::{Http, Method, Request, Response, Error}
+use std/json::{Json}
+use std/crypto::{Crypto}
+use std/fs::{Fs}
+use std/env::{Env}
+use std/clock::{Clock}
+use std/proc::{Proc, ProcOutput}
+use std/log::{Log}
+```
+- **Primitives:** `Int` (`42`), `Float` (`3.14`), `Decimal` (`19.99d`, `0d`, `"${19.99d}" == "19.99"`, `Decimal.from_int(n)`, `Decimal.parse(s) -> Decimal?`), `Bool`, `String` (`"hi ${x}"`, auto-dedented `"""..."""`), `Bytes` (`Bytes.from_utf8(s)`), `DateTime` (`DateTime.parse("2026-11-28T12:00:00Z") -> DateTime?`, `DateTime.from_unix(sec)`), `Html`, `Json`, `Unit` (`()`).
+- **Optionals & Results:** `T?` (`Some(v)` / `None`), `x?.field`, `x?.method()`, `a ?? b ?? fallback`. `Result<T, E>` (`Ok(v)` / `Err(e)`), `?` early-return unwrap.
+- **Collections (Safe Indexing!):**
+  - `List<T>` (`[1, 2]`): `items[i]` returns **`T?`** (unwrap via `??` or `let Some(x) = items[0] else`). Methods: `.len()`, `.is_empty()`, `.contains(x)`, `.sum()`, `.push(x)`/`pop()` (on `var`), `.map(fn(x) { ... })`, `.filter(fn(x) { ... })`, `.group_by(fn(x) { ... })`.
+  - `Map<K, V>` (`{"k": v}`, empty `{}`): `m[k]` returns **`V?`**. Mutate `var m: Map<String, Int> = {}` via `m[k] = v` or `m.insert(k, v)`. Methods: `.len()`, `.get(k)`, `.contains_key(k)`, `.keys()`, `.values()`.
+
+## 2. Structs, Enums, `impl` & Copy-on-Write (`let` vs `var`)
+```rust
+pub struct Item { pub sku: String, pub price: Decimal, pub qty: Int = 1, pub note: String? = None }
+pub enum Status { Pending, Paid { receipt_id: String }, Failed(String) } // JSON: {"type":"Paid","receipt_id":"..."}
+
+impl Item {
+    pub fn subtotal(self) -> Decimal { self.price * Decimal.from_int(self.qty) }
+    pub fn add_qty(mut self, extra: Int) { self.qty += extra }
+}
+// Spread & CoW mutation (`base` is never mutated when `draft` changes):
+let base = Item { sku: "A1", price: 9.50d }
+var draft = Item { ...base, qty: 2 }
+draft.add_qty(1)
+```
+
+## 3. Control Flow & `<Html>` Views (Quote Static Text in `<Html>`!)
+```rust
+// `for` is an expression returning `List<U>` when tail has a value (`continue` skips items):
+let lines: List<String> = for it in cart {
+    if it.qty <= 0 { continue }
+    "${it.sku}: ${it.subtotal()}"
+}
+// `let ... else` keeps happy path flat (`else` MUST diverge with `return`, `break`, or `continue`):
+let Some(id) = Int.parse(raw_id) else { return Ok(Http.bad_request("invalid id")) }
+
+// `<Html>` auto-escapes Strings and splices Html / List<Html>. Static text inside tags MUST be `"..."` or `${expr}`:
+pub fn CartView(items: List<Item>) -> Html {
+    <section class="cart">
+        <h1>"Your Cart"</h1>
+        <ul>${for it in items { <li data-sku=${it.sku}><strong>${it.sku}</strong>"${it.qty}x"</li> }}</ul>
+    </section>
+}
+```
+
+## 4. Standard Capability Leafs (`!Cap` Required on Callers Unless Discharged by `mock`)
+- `Error`: `pub struct Error { pub message: String }` (shared across `Sql`, `Http`, `Crypto`, `Fs`, `Env`, `Proc`).
+- `Sql` (`!Sql`): `Sql.query<T>(sql, params = []) -> Result<List<T>, Error>`, `Sql.query_optional<T>(sql, params = []) -> Result<T?, Error>`, `Sql.execute(sql, params = []) -> Result<Int, Error>`. (`params` accepts mixed scalars `[1, "abc", 9.99d, None]`; rows decode into any `struct` by column name).
+- `Http`:
+  - Pure builders (NO `!Http` needed): `Http.json(val, status: 200)`, `Http.html(h, status: 200)`, `Http.text(s, status: 200)`, `Http.bad_request(msg)`, `Http.not_found(msg = "Not found")`, `Http.redirect(loc, status: 302)`, `Http.static_file(dir, req) -> Response?`.
+  - Network (`!Http`): `Http.get(url, headers = {}) -> Result<Response, Error>`, `Http.post_json<T, R>(url, body) -> Result<R, Error>`.
+  - `Request`: fields `method` (`Method::Get|Post|Put|Patch|Delete`), `path: String`, `segments: List<String>`, `query: Map<String, String>`, `headers: Map<String, String>`, `body: String`; helpers `Request.get("/a?k=v")`, `Request.post("/a", body)`, `req.with_header(k, v)`, `req.accepts_html()`. `Response`: `status`, `headers`, `body`, `res.body_text()`.
+- `Json` (pure): `Json.encode(val) -> String`, `Json.decode<T>(raw) -> Result<T, String>`.
+- `Crypto`: pure `Crypto.sha256(s)`, `Crypto.hmac_sha256(k, m)`, `Crypto.verify_password(pw, hash)`; `!Crypto`: `Crypto.hash_password(pw) -> Result<String, Error>`, `Crypto.random_token(bytes = 32) -> String`.
+- `Fs` (`!Fs`): `read_text(p)`, `write_text(p, s)`, `exists(p) -> Bool`, `list_dir(p)`, `create_dir_all(p)`, `remove(p)`, `temp_dir() -> String`.
+- `Env` (`!Env`): `Env.get(k) -> String?`, `Env.require(k) -> Result<String, Error>`, `Env.args() -> List<String>`.
+- `Clock` (`!Clock`): `Clock.now() -> DateTime`, `Clock.unix_ms() -> Int`, `Clock.sleep_ms(ms)`.
+- `Proc` (`!Proc`): `Proc.run(prog, args = []) -> Result<ProcOutput, Error>`. `Log` (`!Log`): `Log.info(msg, fields = {})`.
+
+## 5. Routing & Deterministic `test` + `mock` (`?` Allowed Inside `test`!)
+```rust
+pub fn routes(req: Request) -> Result<Response, Error> !Sql {
+    match (req.method, req.segments) {
+        (Method::Get, ["items", raw]) => {
+            let Some(id) = Int.parse(raw) else { return Ok(Http.bad_request("bad id")) }
+            let Some(row) = Sql.query_optional<Item>("SELECT sku, price, qty FROM item WHERE id = ?", [id])? else {
+                return Ok(Http.not_found())
+            }
+            Ok(Http.json(row))
+        }
+        _ => Ok(Http.not_found()),
+    }
+}
+
+test "GET /items/:id returns 200 and 404 deterministically" {
+    mock Sql {
+        query_optional(_sql, params) => {
+            if params == [1] { Ok(Some(Item { sku: "A1", price: 10.00d })) } else { Ok(None) }
+        }
+    } in {
+        assert_eq(routes(Request.get("/items/1"))?.status, 200)
+        assert_eq(routes(Request.get("/items/9"))?.status, 404)
+    }
+}
+```

@@ -149,6 +149,8 @@ pub struct TypeEnv {
     pub methods: HashMap<(String, String), FnInfo>,
     /// Tracks span start of every `for` expression whose body evaluates to a `List<U>` (as opposed to `()`).
     pub list_for_spans: BTreeSet<Span>,
+    /// Spans of `expr?.field` or `expr?.method()` where `expr` is `Result<T, E>` (meaning `(expr?).field`).
+    pub try_chain_spans: BTreeSet<Span>,
 }
 
 pub fn check_module(module: &Module) -> (TypeEnv, Vec<Diagnostic>) {
@@ -204,6 +206,7 @@ impl TypeChecker {
                 functions: HashMap::new(),
                 methods: HashMap::new(),
                 list_for_spans: BTreeSet::new(),
+                try_chain_spans: BTreeSet::new(),
             },
             subst: HashMap::new(),
             next_var: 0,
@@ -1392,6 +1395,25 @@ impl TypeChecker {
                     self.env.list_for_spans.insert(*span);
                     Ty::List(Box::new(resolved_body))
                 } else {
+                    if let Some(Expr::If {
+                        else_branch: None,
+                        span: if_span,
+                        ..
+                    }) = body.tail.as_deref()
+                    {
+                        if matches!(expected.map(|e| self.resolve(e)), Some(Ty::List(_))) {
+                            self.diagnostics.push(
+                                Diagnostic::error(
+                                    "typeck",
+                                    "`if` without `else` at the end of a `for` loop evaluates to `()`, not a list element",
+                                    *if_span,
+                                )
+                                .with_help(
+                                    "filter in `for` expressions with `if !cond { continue }` followed by the yielded value",
+                                ),
+                            );
+                        }
+                    }
                     Ty::Unit
                 }
             }
@@ -1868,11 +1890,35 @@ impl TypeChecker {
         let (unwrapped, wrap_opt) = if optional {
             match resolved_base {
                 Ty::Option(inner) => (*inner, true),
+                Ty::Result(ok_ty, err_ty) => {
+                    // `res?.field` on `Result<T, E>` means `(res?).field`!
+                    self.env.try_chain_spans.insert(span);
+                    if !self.in_test {
+                        let ret = self.resolve(&self.current_ret);
+                        match ret {
+                            Ty::Result(_, fn_err) => {
+                                self.unify(&fn_err, &err_ty, span);
+                            }
+                            _ => {
+                                self.diagnostics.push(Diagnostic::error(
+                                    "typeck",
+                                    format!(
+                                        "cannot use `?` on `Result` in function `{}` returning `{}`",
+                                        self.current_fn_name,
+                                        ret.display()
+                                    ),
+                                    span,
+                                ));
+                            }
+                        }
+                    }
+                    (*ok_ty, false)
+                }
                 Ty::Error => return Ty::Error,
                 other => {
                     self.diagnostics.push(Diagnostic::error(
                         "typeck",
-                        format!("`?.` requires an optional receiver `T?`, found `{}`", other.display()),
+                        format!("`?.` requires an optional `T?` or `Result<T, E>` receiver, found `{}`", other.display()),
                         base.span(),
                     ));
                     (other, true)
@@ -2266,11 +2312,21 @@ impl TypeChecker {
         let (unwrapped, wrap_opt) = if optional {
             match resolved_recv {
                 Ty::Option(inner) => (*inner, true),
+                Ty::Result(ok_ty, err_ty) => {
+                    self.env.try_chain_spans.insert(span);
+                    if !self.in_test {
+                        let ret = self.resolve(&self.current_ret);
+                        if let Ty::Result(_, fn_err) = ret {
+                            self.unify(&fn_err, &err_ty, span);
+                        }
+                    }
+                    (*ok_ty, false)
+                }
                 Ty::Error => return Ty::Error,
                 other => {
                     self.diagnostics.push(Diagnostic::error(
                         "typeck",
-                        format!("`?.` requires an optional receiver `T?`, found `{}`", other.display()),
+                        format!("`?.` requires an optional `T?` or `Result<T, E>` receiver, found `{}`", other.display()),
                         receiver.span(),
                     ));
                     (other, true)
@@ -2366,6 +2422,10 @@ impl TypeChecker {
         span: Span,
     ) -> Ty {
         let resolved = self.resolve(recv_ty);
+        if method == "clone" {
+            self.expect_arg_types("clone", args, &[], span);
+            return resolved;
+        }
         match (&resolved, method) {
             (Ty::Error, _) => Ty::Error,
 
