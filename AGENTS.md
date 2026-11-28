@@ -28,7 +28,7 @@ llm-lang-bench/
 │   ├── typeck/           # Bidirectional typechecking, exhaustiveness, `!Capability` checking
 │   ├── ir/               # Desugared Typed IR (shared boundary for VM today, Wasm later)
 │   ├── vm/               # Register bytecode compiler, CoW runtime values, Tokio fiber loop
-│   ├── leafs/            # Native Capability Leafs (`std/sql`, `std/http`, `std/json`, `std/crypto`)
+│   ├── leafs/            # Native Capability Leafs (`std/sql`, `std/http`, `std/json`, `std/crypto`, `std/fs`, `std/env`, `std/clock`, `std/proc`, `std/log`)
 │   └── cli/              # `rsc` binary (`run`, `test`, `check`, `dev`, `doc`)
 ├── examples/
 │   └── degrees/          # Reference `degrees` + `degree_label` app

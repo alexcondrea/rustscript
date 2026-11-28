@@ -1,0 +1,22 @@
+[package]
+name = "rsc-leafs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rsc-diagnostics = { path = "../diagnostics" }
+rsc-parser = { path = "../parser" }
+rsc-typeck = { path = "../typeck" }
+rsc-ir = { path = "../ir" }
+rsc-vm = { path = "../vm" }
+
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs", "sync", "time"] }
+axum = { version = "0.8" }
+rusqlite = { version = "0.34", features = ["bundled"] }
+serde_json = "1"
+sha2 = "0.10"
+hmac = "0.12"
+argon2 = { version = "0.5", features = ["std"] }
+rand = "0.8"
+ureq = { version = "2.12", features = ["json"] }

@@ -34,6 +34,11 @@ RustScript is built pragmatically in three focused milestones—proving fast byt
   - `std/http` — HTTP server & client Leaf backed by `axum`/`hyper` + `Http.static("./web/dist")` asset serving.
   - `std/json` — Zero-boilerplate `struct` / flat `{ "type": "..." }` `enum` codecs + dynamic `Json` value escape hatch.
   - `std/crypto` — Password hashing (`Argon2`), HMAC/SHA-256, CSPRNG tokens.
+  - `std/fs` — Filesystem operations (`read_text`, `read_bytes`, `write_text`, `write_bytes`, `exists`, `list_dir`, `create_dir_all`, `remove`, `temp_dir`).
+  - `std/env` — Process configuration (`get`, `require`, `args`, `cwd`), mockable in tests without mutating global env state.
+  - `std/clock` — Wall clock & timers (`now`, `unix_ms`, `sleep_ms`), allowing deterministic time travel via `mock Clock`.
+  - `std/proc` — External subprocess execution (`Proc.run(program, args) -> Result<ProcOutput, Error>`).
+  - `std/log` — Structured logging (`info`, `warn`, `error`, `debug` with `Map<String, String>` fields).
 - **Views, Capabilities & Tooling:**
   - Native XSS-safe `<Html>` expressions.
   - Full compile-time `!Capability` verification + `mock Capability { ... } in { ... }` test isolation.

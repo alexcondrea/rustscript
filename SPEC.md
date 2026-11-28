@@ -258,6 +258,22 @@ pub fn count_degrees() -> Result<Int, Error> !Sql {
 }
 ```
 
+#### The 9 Standard Capability Leafs
+
+RustScript v0.1 ships with 9 standard library capability leafs covering core data, networking, file I/O, OS integration, and system utilities:
+
+| Leaf Module | Capability | Description & Key Functions |
+| :--- | :--- | :--- |
+| **`std/sql`** | `!Sql` | Parameterized SQLite queries (`query<T>`, `query_optional<T>`, `execute`) with zero-boilerplate struct row decoding. |
+| **`std/http`** | `!Http` | Pure response builders (`json`, `html`, `text`, `bad_request`, `not_found`, `redirect`, `static_file`) + `!Http` client (`get`, `post_json`). |
+| **`std/json`** | — | Zero-`#[derive]` JSON codecs (`Json.encode<T>`, `Json.decode<T>`) and dynamic `Json.parse`. |
+| **`std/crypto`** | `!Crypto` | Cryptographic utilities: deterministic `sha256`, `hmac_sha256`, `verify_password`, plus `!Crypto` Argon2id `hash_password` and CSPRNG `random_token`. |
+| **`std/fs`** | `!Fs` | Filesystem operations (`read_text`, `read_bytes`, `write_text`, `write_bytes`, `exists`, `list_dir`, `create_dir_all`, `remove`, `temp_dir`). |
+| **`std/env`** | `!Env` | Process configuration (`get`, `require`, `args`, `cwd`), mockable in tests without mutating global env state. |
+| **`std/clock`** | `!Clock` | Wall clock & timers (`now`, `unix_ms`, `sleep_ms`), allowing deterministic time travel via `mock Clock`. |
+| **`std/proc`** | `!Proc` | External subprocess execution (`Proc.run(program, args) -> Result<ProcOutput, Error>`). |
+| **`std/log`** | `!Log` | Structured logging (`info`, `warn`, `error`, `debug` with `Map<String, String>` fields). |
+
 ### Colorless Concurrency + `concurrent(...)`
 
 All Leaf I/O suspends lightweight VM fibers on Tokio transparently—no `async` or `await` keywords exist. When you want parallel fan-out, call `concurrent(...)`:

@@ -9,8 +9,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use rsc_ir::{
-    Decimal, FuncId, IrBinOp, IrEnumPatternPayload, IrEnumPayload, IrExpr, IrFunction, IrHtmlChild,
-    IrLValue, IrMatchArm, IrPattern, IrProgram, IrStmt, IrUnaryOp,
+    Decimal, FuncId, IrBinOp, IrEnumDef, IrEnumPatternPayload, IrEnumPayload, IrExpr, IrFunction,
+    IrHtmlChild, IrLValue, IrMatchArm, IrPattern, IrProgram, IrStmt, IrStructDef, IrUnaryOp, Ty,
 };
 
 pub type Reg = u16;
@@ -430,6 +430,7 @@ pub enum Instr {
         dst: Reg,
         group: String,
         method: String,
+        type_arg: Option<Ty>,
         args: Vec<Reg>,
         writeback_reg: Option<(Reg, Vec<LValueStep>)>,
     },
@@ -444,6 +445,7 @@ pub enum Instr {
         dst: Reg,
         cap: String,
         method: String,
+        type_arg: Option<Ty>,
         args: Vec<Reg>,
     },
     PushMock {
@@ -487,7 +489,10 @@ pub struct BytecodeChunk {
 #[derive(Debug, Clone)]
 pub struct CompiledProgram {
     pub chunks: Vec<BytecodeChunk>,
+    pub fn_by_name: HashMap<String, FuncId>,
     pub method_lookup: HashMap<(String, String), (FuncId, bool)>,
+    pub structs: HashMap<String, IrStructDef>,
+    pub enums: HashMap<String, IrEnumDef>,
     pub tests: Vec<(String, FuncId)>,
     pub entry_fn: Option<FuncId>,
 }
@@ -512,7 +517,10 @@ pub fn compile_program(ir: &IrProgram) -> CompiledProgram {
 
     CompiledProgram {
         chunks,
+        fn_by_name: ir.fn_by_name.clone(),
         method_lookup,
+        structs: ir.structs.clone(),
+        enums: ir.enums.clone(),
         tests,
         entry_fn: ir.entry_fn,
     }
@@ -906,9 +914,9 @@ impl FnCompiler {
             IrExpr::CallBuiltin {
                 group,
                 method,
+                type_arg,
                 args,
                 writeback,
-                ..
             } => {
                 let wb = writeback.as_ref().and_then(|lv| self.compile_lvalue(lv));
                 let arg_regs = self.compile_args(args);
@@ -916,6 +924,7 @@ impl FnCompiler {
                     dst,
                     group: group.clone(),
                     method: method.clone(),
+                    type_arg: type_arg.clone(),
                     args: arg_regs,
                     writeback_reg: wb,
                 });
@@ -975,12 +984,18 @@ impl FnCompiler {
                     writeback_reg: wb,
                 });
             }
-            IrExpr::CallCapability { cap, method, args } => {
+            IrExpr::CallCapability {
+                cap,
+                method,
+                type_arg,
+                args,
+            } => {
                 let arg_regs = self.compile_args(args);
                 self.emit(Instr::CallCapability {
                     dst,
                     cap: cap.clone(),
                     method: method.clone(),
+                    type_arg: type_arg.clone(),
                     args: arg_regs,
                 });
             }
@@ -1301,13 +1316,21 @@ fn pattern_bind_order(pat: &IrPattern) -> Vec<String> {
 // 3. Register Bytecode Virtual Machine (`Vm`)
 // ============================================================================
 
+pub struct CapabilityCallCtx<'a> {
+    pub cap: &'a str,
+    pub method: &'a str,
+    pub type_arg: Option<&'a Ty>,
+    pub program: &'a CompiledProgram,
+}
+
 pub type HostCapabilityHandler =
-    Box<dyn Fn(&str, &str, &[Value]) -> Result<Value, String> + Send + Sync>;
+    Arc<dyn Fn(&CapabilityCallCtx<'_>, &[Value]) -> Result<Value, String> + Send + Sync>;
 
 pub struct Vm {
-    program: CompiledProgram,
+    program: Arc<CompiledProgram>,
     mock_stack: Vec<(String, HashMap<String, Value>)>,
     host_caps: HashMap<String, HostCapabilityHandler>,
+    builtin_ext: Option<HostCapabilityHandler>,
     pub stdout: Vec<String>,
 }
 
@@ -1320,16 +1343,40 @@ pub struct TestOutcome {
 
 impl Vm {
     pub fn new(program: CompiledProgram) -> Self {
+        Self::from_arc(Arc::new(program))
+    }
+
+    pub fn from_arc(program: Arc<CompiledProgram>) -> Self {
         Self {
             program,
             mock_stack: Vec::new(),
             host_caps: HashMap::new(),
+            builtin_ext: None,
             stdout: Vec::new(),
         }
     }
 
+    pub fn program(&self) -> &Arc<CompiledProgram> {
+        &self.program
+    }
+
     pub fn register_capability(&mut self, cap_name: impl Into<String>, handler: HostCapabilityHandler) {
         self.host_caps.insert(cap_name.into(), handler);
+    }
+
+    pub fn set_builtin_extension(&mut self, handler: HostCapabilityHandler) {
+        self.builtin_ext = Some(handler);
+    }
+
+    pub fn has_function(&self, name: &str) -> bool {
+        self.program.fn_by_name.contains_key(name)
+    }
+
+    pub fn call_named(&mut self, name: &str, args: &[Value]) -> Result<Value, String> {
+        let Some(&fid) = self.program.fn_by_name.get(name) else {
+            return Err(format!("function `{name}` is not defined"));
+        };
+        self.call_func(fid, args, &[])
     }
 
     pub fn run_main(&mut self) -> Result<Value, String> {
@@ -1676,12 +1723,14 @@ impl Vm {
                     dst,
                     group,
                     method,
+                    type_arg,
                     args,
                     ..
                 } => {
                     let call_args: Vec<Value> =
                         args.iter().map(|&r| regs[r as usize].clone()).collect();
-                    regs[*dst as usize] = self.exec_builtin(group, method, &call_args)?;
+                    regs[*dst as usize] =
+                        self.exec_builtin(group, method, type_arg.as_ref(), &call_args)?;
                 }
                 Instr::CallMethodByName {
                     dst,
@@ -1723,11 +1772,13 @@ impl Vm {
                     dst,
                     cap,
                     method,
+                    type_arg,
                     args,
                 } => {
                     let call_args: Vec<Value> =
                         args.iter().map(|&r| regs[r as usize].clone()).collect();
-                    regs[*dst as usize] = self.dispatch_capability(cap, method, &call_args)?;
+                    regs[*dst as usize] =
+                        self.dispatch_capability(cap, method, type_arg.as_ref(), &call_args)?;
                 }
                 Instr::PushMock {
                     capability,
@@ -1759,21 +1810,28 @@ impl Vm {
         &mut self,
         cap: &str,
         method: &str,
+        type_arg: Option<&Ty>,
         args: &[Value],
     ) -> Result<Value, String> {
         for (mock_cap, handlers) in self.mock_stack.iter().rev() {
             if mock_cap == cap {
                 if let Some(Value::Closure(cl)) = handlers.get(method).cloned() {
                     return self.call_func(cl.func_id, args, &cl.captures);
-                } else {
+                } else if !self.host_caps.contains_key(cap) {
                     return Err(format!(
                         "`mock {cap}` did not provide a handler for `{cap}.{method}`"
                     ));
                 }
             }
         }
-        if let Some(host_fn) = self.host_caps.get(cap) {
-            return host_fn(cap, method, args);
+        if let Some(host_fn) = self.host_caps.get(cap).cloned() {
+            let ctx = CapabilityCallCtx {
+                cap,
+                method,
+                type_arg,
+                program: &self.program,
+            };
+            return host_fn(&ctx, args);
         }
         Err(format!(
             "capability `{cap}.{method}` called without an active `mock {cap}` or host provider"
@@ -1784,6 +1842,7 @@ impl Vm {
         &mut self,
         group: &str,
         method: &str,
+        type_arg: Option<&Ty>,
         args: &[Value],
     ) -> Result<Value, String> {
         match (group, method) {
@@ -1813,11 +1872,60 @@ impl Vm {
                 }
             }
             ("Core", "concurrent") => {
-                let mut out = Vec::with_capacity(args.len());
-                for a in args {
-                    if let Value::Closure(cl) = a {
+                // Parallel execution across worker threads sharing `Arc<CompiledProgram>` + host Leafs!
+                let closures: Vec<Arc<ClosureVal>> = args
+                    .iter()
+                    .filter_map(|a| {
+                        if let Value::Closure(cl) = a {
+                            Some(cl.clone())
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+
+                if closures.len() <= 1 {
+                    let mut out = Vec::with_capacity(closures.len());
+                    for cl in closures {
                         out.push(self.call_func(cl.func_id, &[], &cl.captures)?);
                     }
+                    return Ok(Value::Tuple(Arc::new(out)));
+                }
+
+                let prog = self.program.clone();
+                let mocks = self.mock_stack.clone();
+                let caps = self.host_caps.clone();
+                let ext = self.builtin_ext.clone();
+
+                let results: Vec<Result<Value, String>> = std::thread::scope(|s| {
+                    let handles: Vec<_> = closures
+                        .into_iter()
+                        .map(|cl| {
+                            let prog = prog.clone();
+                            let mocks = mocks.clone();
+                            let caps = caps.clone();
+                            let ext = ext.clone();
+                            s.spawn(move || {
+                                let mut sub_vm = Vm {
+                                    program: prog,
+                                    mock_stack: mocks,
+                                    host_caps: caps,
+                                    builtin_ext: ext,
+                                    stdout: Vec::new(),
+                                };
+                                sub_vm.call_func(cl.func_id, &[], &cl.captures)
+                            })
+                        })
+                        .collect();
+                    handles
+                        .into_iter()
+                        .map(|h| h.join().unwrap_or_else(|_| Err("concurrent task panicked".into())))
+                        .collect()
+                });
+
+                let mut out = Vec::with_capacity(results.len());
+                for r in results {
+                    out.push(r?);
                 }
                 Ok(Value::Tuple(Arc::new(out)))
             }
@@ -1886,7 +1994,18 @@ impl Vm {
                 ))
             }
             ("Json", "encode") => Ok(Value::String(Arc::new(args[0].to_json()))),
-            _ => Err(format!("unknown builtin `{group}.{method}`")),
+            _ => {
+                if let Some(ext) = self.builtin_ext.clone() {
+                    let ctx = CapabilityCallCtx {
+                        cap: group,
+                        method,
+                        type_arg,
+                        program: &self.program,
+                    };
+                    return ext(&ctx, args);
+                }
+                Err(format!("unknown builtin `{group}.{method}`"))
+            }
         }
     }
 

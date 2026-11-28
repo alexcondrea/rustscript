@@ -1,0 +1,471 @@
+//! Frozen `.rsx` capability & type contracts for RustScript standard Leafs
+//! (`std/sql`, `std/http`, `std/json`, `std/crypto`, `std/fs`, `std/env`,
+//! `std/clock`, `std/proc`, `std/log`).
+//!
+//! Used both by `rsc doc` to inspect standard Leaf APIs and by the compiler
+//! pipeline (`preamble_for_imports`) to inject deduplicated declarations for
+//! `use std/*::{...}` imports.
+
+use rsc_parser::ast::{Item, Module};
+
+const ERROR_DECL: &str = r#"pub struct Error {
+    pub message: String,
+}"#;
+
+const SQL_CONTRACT_BODY: &str = r#"pub capability Sql {
+    fn query<T>(sql: String, params: List<SqlParam> = []) -> Result<List<T>, Error>
+    fn query_optional<T>(sql: String, params: List<SqlParam> = []) -> Result<T?, Error>
+    fn execute(sql: String, params: List<SqlParam> = []) -> Result<Int, Error>
+}"#;
+
+const HTTP_CONTRACT_BODY: &str = r#"pub enum Method {
+    Get,
+    Post,
+    Put,
+    Patch,
+    Delete,
+    Options,
+    Head,
+}
+
+pub struct Request {
+    pub method: Method,
+    pub path: String,
+    pub segments: List<String>,
+    pub query: Map<String, String>,
+    pub headers: Map<String, String>,
+    pub body: String = "",
+}
+
+impl Request {
+    pub fn get(url: String) -> Request {
+        let parts = url.split("?")
+        let path = parts[0] ?? "/"
+        var segments: List<String> = []
+        for seg in path.split("/") {
+            if !seg.is_empty() {
+                segments.push(seg)
+            }
+        }
+        var query: Map<String, String> = {}
+        let qs = parts[1] ?? ""
+        for pair in qs.split("&") {
+            if !pair.is_empty() {
+                let kv = pair.split("=")
+                let k = kv[0] ?? ""
+                let v = kv[1] ?? ""
+                if !k.is_empty() {
+                    query[k] = v
+                }
+            }
+        }
+        Request {
+            method: Method::Get,
+            path: path,
+            segments: segments,
+            query: query,
+            headers: {},
+            body: "",
+        }
+    }
+
+    pub fn post(url: String, body: String = "") -> Request {
+        let base = Request.get(url)
+        Request { ...base, method: Method::Post, body: body }
+    }
+
+    pub fn with_header(self, name: String, value: String) -> Request {
+        var next_headers = self.headers
+        next_headers[name] = value
+        Request { ...self, headers: next_headers }
+    }
+
+    pub fn accepts_html(self) -> Bool {
+        let accept = self.headers["accept"] ?? self.headers["Accept"] ?? ""
+        accept.contains("text/html")
+    }
+}
+
+pub struct Response {
+    pub status: Int = 200,
+    pub headers: Map<String, String> = {},
+    pub body: String = "",
+}
+
+impl Response {
+    pub fn body_text(self) -> String {
+        self.body
+    }
+
+    pub fn with_header(self, name: String, value: String) -> Response {
+        var next_headers = self.headers
+        next_headers[name] = value
+        Response { ...self, headers: next_headers }
+    }
+}
+
+pub capability Http {
+    fn json<T>(data: T, status: Int = 200) -> Response
+    fn html(markup: Html, status: Int = 200) -> Response
+    fn text(body: String, status: Int = 200) -> Response
+    fn bad_request(message: String) -> Response
+    fn not_found(message: String = "Not found") -> Response
+    fn redirect(location: String, status: Int = 302) -> Response
+    fn static_file(dir: String, req: Request) -> Response?
+    fn get(url: String, headers: Map<String, String> = {}) -> Result<Response, Error> !Http
+    fn post_json<T, R>(url: String, body: T) -> Result<R, Error> !Http
+}"#;
+
+const CRYPTO_CONTRACT_BODY: &str = r#"pub capability Crypto {
+    fn sha256(input: String) -> String
+    fn hmac_sha256(key: String, message: String) -> String
+    fn verify_password(password: String, hash: String) -> Bool
+    fn hash_password(password: String) -> Result<String, Error> !Crypto
+    fn random_token(bytes: Int = 32) -> String !Crypto
+}"#;
+
+const FS_CONTRACT_BODY: &str = r#"pub capability Fs {
+    fn read_text(path: String) -> Result<String, Error>
+    fn read_bytes(path: String) -> Result<Bytes, Error>
+    fn write_text(path: String, content: String) -> Result<Unit, Error>
+    fn write_bytes(path: String, data: Bytes) -> Result<Unit, Error>
+    fn exists(path: String) -> Bool
+    fn list_dir(path: String) -> Result<List<String>, Error>
+    fn create_dir_all(path: String) -> Result<Unit, Error>
+    fn remove(path: String) -> Result<Unit, Error>
+    fn temp_dir() -> String
+}"#;
+
+const ENV_CONTRACT_BODY: &str = r#"pub capability Env {
+    fn get(key: String) -> String?
+    fn require(key: String) -> Result<String, Error>
+    fn args() -> List<String>
+    fn cwd() -> Result<String, Error>
+}"#;
+
+const CLOCK_CONTRACT_BODY: &str = r#"pub capability Clock {
+    fn now() -> DateTime
+    fn unix_ms() -> Int
+    fn sleep_ms(ms: Int) -> Unit
+}"#;
+
+const PROC_CONTRACT_BODY: &str = r#"pub struct ProcOutput {
+    pub status: Int,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+pub capability Proc {
+    fn run(program: String, args: List<String> = []) -> Result<ProcOutput, Error>
+}"#;
+
+const LOG_CONTRACT_BODY: &str = r#"pub capability Log {
+    fn info(message: String, fields: Map<String, String> = {}) -> Unit
+    fn warn(message: String, fields: Map<String, String> = {}) -> Unit
+    fn error(message: String, fields: Map<String, String> = {}) -> Unit
+    fn debug(message: String, fields: Map<String, String> = {}) -> Unit
+}"#;
+
+const SQL_FULL_CONTRACT: &str = r#"pub struct Error {
+    pub message: String,
+}
+
+pub capability Sql {
+    fn query<T>(sql: String, params: List<SqlParam> = []) -> Result<List<T>, Error>
+    fn query_optional<T>(sql: String, params: List<SqlParam> = []) -> Result<T?, Error>
+    fn execute(sql: String, params: List<SqlParam> = []) -> Result<Int, Error>
+}
+"#;
+
+const HTTP_FULL_CONTRACT: &str = r#"pub struct Error {
+    pub message: String,
+}
+
+pub enum Method {
+    Get,
+    Post,
+    Put,
+    Patch,
+    Delete,
+    Options,
+    Head,
+}
+
+pub struct Request {
+    pub method: Method,
+    pub path: String,
+    pub segments: List<String>,
+    pub query: Map<String, String>,
+    pub headers: Map<String, String>,
+    pub body: String = "",
+}
+
+impl Request {
+    pub fn get(url: String) -> Request {
+        let parts = url.split("?")
+        let path = parts[0] ?? "/"
+        var segments: List<String> = []
+        for seg in path.split("/") {
+            if !seg.is_empty() {
+                segments.push(seg)
+            }
+        }
+        var query: Map<String, String> = {}
+        let qs = parts[1] ?? ""
+        for pair in qs.split("&") {
+            if !pair.is_empty() {
+                let kv = pair.split("=")
+                let k = kv[0] ?? ""
+                let v = kv[1] ?? ""
+                if !k.is_empty() {
+                    query[k] = v
+                }
+            }
+        }
+        Request {
+            method: Method::Get,
+            path: path,
+            segments: segments,
+            query: query,
+            headers: {},
+            body: "",
+        }
+    }
+
+    pub fn post(url: String, body: String = "") -> Request {
+        let base = Request.get(url)
+        Request { ...base, method: Method::Post, body: body }
+    }
+
+    pub fn with_header(self, name: String, value: String) -> Request {
+        var next_headers = self.headers
+        next_headers[name] = value
+        Request { ...self, headers: next_headers }
+    }
+
+    pub fn accepts_html(self) -> Bool {
+        let accept = self.headers["accept"] ?? self.headers["Accept"] ?? ""
+        accept.contains("text/html")
+    }
+}
+
+pub struct Response {
+    pub status: Int = 200,
+    pub headers: Map<String, String> = {},
+    pub body: String = "",
+}
+
+impl Response {
+    pub fn body_text(self) -> String {
+        self.body
+    }
+
+    pub fn with_header(self, name: String, value: String) -> Response {
+        var next_headers = self.headers
+        next_headers[name] = value
+        Response { ...self, headers: next_headers }
+    }
+}
+
+pub capability Http {
+    fn json<T>(data: T, status: Int = 200) -> Response
+    fn html(markup: Html, status: Int = 200) -> Response
+    fn text(body: String, status: Int = 200) -> Response
+    fn bad_request(message: String) -> Response
+    fn not_found(message: String = "Not found") -> Response
+    fn redirect(location: String, status: Int = 302) -> Response
+    fn static_file(dir: String, req: Request) -> Response?
+    fn get(url: String, headers: Map<String, String> = {}) -> Result<Response, Error> !Http
+    fn post_json<T, R>(url: String, body: T) -> Result<R, Error> !Http
+}
+"#;
+
+const CRYPTO_FULL_CONTRACT: &str = r#"pub struct Error {
+    pub message: String,
+}
+
+pub capability Crypto {
+    fn sha256(input: String) -> String
+    fn hmac_sha256(key: String, message: String) -> String
+    fn verify_password(password: String, hash: String) -> Bool
+    fn hash_password(password: String) -> Result<String, Error> !Crypto
+    fn random_token(bytes: Int = 32) -> String !Crypto
+}
+"#;
+
+const JSON_FULL_CONTRACT: &str = r#"// Built-in JSON codec (`Json.encode`, `Json.decode<T>`, `Json.parse`)
+pub capability Json {
+    fn encode<T>(val: T) -> String
+    fn decode<T>(raw: String) -> Result<T, String>
+    fn parse(raw: String) -> Result<Json, String>
+}
+"#;
+
+const FS_FULL_CONTRACT: &str = r#"pub struct Error {
+    pub message: String,
+}
+
+pub capability Fs {
+    fn read_text(path: String) -> Result<String, Error>
+    fn read_bytes(path: String) -> Result<Bytes, Error>
+    fn write_text(path: String, content: String) -> Result<Unit, Error>
+    fn write_bytes(path: String, data: Bytes) -> Result<Unit, Error>
+    fn exists(path: String) -> Bool
+    fn list_dir(path: String) -> Result<List<String>, Error>
+    fn create_dir_all(path: String) -> Result<Unit, Error>
+    fn remove(path: String) -> Result<Unit, Error>
+    fn temp_dir() -> String
+}
+"#;
+
+const ENV_FULL_CONTRACT: &str = r#"pub struct Error {
+    pub message: String,
+}
+
+pub capability Env {
+    fn get(key: String) -> String?
+    fn require(key: String) -> Result<String, Error>
+    fn args() -> List<String>
+    fn cwd() -> Result<String, Error>
+}
+"#;
+
+const CLOCK_FULL_CONTRACT: &str = r#"pub capability Clock {
+    fn now() -> DateTime
+    fn unix_ms() -> Int
+    fn sleep_ms(ms: Int) -> Unit
+}
+"#;
+
+const PROC_FULL_CONTRACT: &str = r#"pub struct Error {
+    pub message: String,
+}
+
+pub struct ProcOutput {
+    pub status: Int,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+pub capability Proc {
+    fn run(program: String, args: List<String> = []) -> Result<ProcOutput, Error>
+}
+"#;
+
+const LOG_FULL_CONTRACT: &str = r#"pub capability Log {
+    fn info(message: String, fields: Map<String, String> = {}) -> Unit
+    fn warn(message: String, fields: Map<String, String> = {}) -> Unit
+    fn error(message: String, fields: Map<String, String> = {}) -> Unit
+    fn debug(message: String, fields: Map<String, String> = {}) -> Unit
+}
+"#;
+
+const STD_LEAFS: &[&str] = &[
+    "std/sql",
+    "std/http",
+    "std/json",
+    "std/crypto",
+    "std/fs",
+    "std/env",
+    "std/clock",
+    "std/proc",
+    "std/log",
+];
+
+/// Returns the list of standard Capability Leaf module paths.
+pub fn list_std_leafs() -> &'static [&'static str] {
+    STD_LEAFS
+}
+
+/// Returns the canonical `.rsx` contract for a standard Leaf module path.
+pub fn leaf_contract(module_path: &str) -> Option<&'static str> {
+    match module_path {
+        "std/sql" => Some(SQL_FULL_CONTRACT),
+        "std/http" => Some(HTTP_FULL_CONTRACT),
+        "std/crypto" => Some(CRYPTO_FULL_CONTRACT),
+        "std/json" => Some(JSON_FULL_CONTRACT),
+        "std/fs" => Some(FS_FULL_CONTRACT),
+        "std/env" => Some(ENV_FULL_CONTRACT),
+        "std/clock" => Some(CLOCK_FULL_CONTRACT),
+        "std/proc" => Some(PROC_FULL_CONTRACT),
+        "std/log" => Some(LOG_FULL_CONTRACT),
+        _ => None,
+    }
+}
+
+/// Inspects `use` declarations in `module` and returns deduplicated `.rsx` preamble source
+/// for any imported `std/*` Leafs so shared types like `Error` are never declared twice.
+pub fn preamble_for_imports(module: &Module) -> String {
+    let mut need_sql = false;
+    let mut need_http = false;
+    let mut need_crypto = false;
+    let mut need_fs = false;
+    let mut need_env = false;
+    let mut need_clock = false;
+    let mut need_proc = false;
+    let mut need_log = false;
+
+    let user_declares_error = module.items.iter().any(|item| match item {
+        Item::Struct(s) => s.name == "Error",
+        Item::Enum(e) => e.name == "Error",
+        _ => false,
+    });
+
+    for item in &module.items {
+        if let Item::Use(u) = item {
+            match u.path.join("/").as_str() {
+                "std/sql" => need_sql = true,
+                "std/http" => need_http = true,
+                "std/crypto" => need_crypto = true,
+                "std/fs" => need_fs = true,
+                "std/env" => need_env = true,
+                "std/clock" => need_clock = true,
+                "std/proc" => need_proc = true,
+                "std/log" => need_log = true,
+                // `Json` (`Json.encode`, `Json.decode`, `Json.parse`) is built directly into
+                // the typechecker, IR, and VM, so no preamble declarations are needed.
+                "std/json" => {}
+                _ => {}
+            }
+        }
+    }
+
+    let mut sections: Vec<&'static str> = Vec::new();
+    if (need_sql || need_http || need_crypto || need_fs || need_env || need_proc)
+        && !user_declares_error
+    {
+        sections.push(ERROR_DECL);
+    }
+    if need_sql {
+        sections.push(SQL_CONTRACT_BODY);
+    }
+    if need_http {
+        sections.push(HTTP_CONTRACT_BODY);
+    }
+    if need_crypto {
+        sections.push(CRYPTO_CONTRACT_BODY);
+    }
+    if need_fs {
+        sections.push(FS_CONTRACT_BODY);
+    }
+    if need_env {
+        sections.push(ENV_CONTRACT_BODY);
+    }
+    if need_clock {
+        sections.push(CLOCK_CONTRACT_BODY);
+    }
+    if need_proc {
+        sections.push(PROC_CONTRACT_BODY);
+    }
+    if need_log {
+        sections.push(LOG_CONTRACT_BODY);
+    }
+
+    if sections.is_empty() {
+        String::new()
+    } else {
+        let mut out = sections.join("\n\n");
+        out.push('\n');
+        out
+    }
+}

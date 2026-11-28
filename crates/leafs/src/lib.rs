@@ -1,0 +1,676 @@
+//! Native Capability Leafs (`std/sql`, `std/http`, `std/json`, `std/crypto`,
+//! `std/fs`, `std/env`, `std/clock`, `std/proc`, `std/log`),
+//! frozen `.rsx` Leaf contracts, and Tokio/Axum HTTP server for RustScript.
+
+use std::sync::Arc;
+
+use rsc_vm::{CapabilityCallCtx, StructVal, Value, Vm};
+
+pub mod clock;
+pub mod crypto;
+pub mod dts;
+pub mod env;
+pub mod fs;
+pub mod http;
+pub mod json;
+pub mod log;
+pub mod proc;
+pub mod server;
+pub mod sql;
+pub mod std_contracts;
+
+pub use dts::emit_typescript_dts;
+pub use server::{serve_http, serve_http_async};
+pub use sql::SqlState;
+pub use std_contracts::{leaf_contract, list_std_leafs, preamble_for_imports};
+
+/// Attaches all standard Capability Leafs (`Sql`, `Http`, `Crypto`, `Fs`,
+/// `Env`, `Clock`, `Proc`, `Log`) and the `Json` builtin extension
+/// (`Json.decode<T>`, `Json.parse`) onto a `Vm`.
+pub fn attach_std_leafs(vm: &mut Vm, sql_state: SqlState) {
+    vm.register_capability("Sql", sql::make_sql_handler(sql_state));
+    vm.register_capability("Http", http::make_http_handler());
+    vm.register_capability("Crypto", crypto::make_crypto_handler());
+    vm.register_capability("Fs", fs::make_fs_handler());
+    vm.register_capability("Env", env::make_env_handler());
+    vm.register_capability("Clock", clock::make_clock_handler());
+    vm.register_capability("Proc", proc::make_proc_handler());
+    vm.register_capability("Log", log::make_log_handler());
+    vm.set_builtin_extension(Arc::new(json::handle_json_builtin));
+}
+
+pub(crate) fn make_ok_result(val: Value) -> Value {
+    Value::Result {
+        is_ok: true,
+        val: Box::new(val),
+    }
+}
+
+pub(crate) fn make_error_result(ctx: &CapabilityCallCtx<'_>, msg: String) -> Value {
+    let err_val = if ctx.program.structs.contains_key("Error") {
+        Value::Struct(Arc::new(StructVal {
+            name: "Error".to_string(),
+            fields: vec![("message".to_string(), Value::String(Arc::new(msg)))],
+        }))
+    } else {
+        Value::String(Arc::new(msg))
+    };
+    Value::Result {
+        is_ok: false,
+        val: Box::new(err_val),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rsc_ir::lower_module;
+    use rsc_parser::parse_source;
+    use rsc_typeck::check_module;
+    use rsc_vm::{EnumData, EnumVal, StructVal, Value, compile_program};
+
+    fn compile_with_preamble(src: &str, sql_state: SqlState) -> Vm {
+        let (user_mod, p_diags) = parse_source(0, src);
+        assert!(p_diags.is_empty(), "parse errors on source: {p_diags:#?}");
+        let preamble = preamble_for_imports(&user_mod);
+        let full_src = if preamble.is_empty() {
+            src.to_string()
+        } else {
+            format!("{preamble}\n{src}")
+        };
+        let (module, p_diags2) = parse_source(0, &full_src);
+        assert!(p_diags2.is_empty(), "parse errors with preamble: {p_diags2:#?}");
+        let (env, t_diags) = check_module(&module);
+        assert!(t_diags.is_empty(), "type errors: {t_diags:#?}");
+        let ir = lower_module(&module, &env);
+        let compiled = compile_program(&ir);
+        let mut vm = Vm::new(compiled);
+        attach_std_leafs(&mut vm, sql_state);
+        vm
+    }
+
+    #[test]
+    fn contracts_parse_and_deduplicate_shared_error_type() {
+        assert_eq!(
+            list_std_leafs(),
+            &[
+                "std/sql",
+                "std/http",
+                "std/json",
+                "std/crypto",
+                "std/fs",
+                "std/env",
+                "std/clock",
+                "std/proc",
+                "std/log",
+            ]
+        );
+        for path in list_std_leafs() {
+            let contract = leaf_contract(path).expect("contract exists");
+            let (m, pd) = parse_source(0, contract);
+            assert!(pd.is_empty(), "parse errors in {path}: {pd:#?}");
+            let (_, td) = check_module(&m);
+            assert!(td.is_empty(), "type errors in {path}: {td:#?}");
+        }
+        assert!(leaf_contract("std/unknown").is_none());
+
+        let combined_src = r#"
+use std/sql::{Sql}
+use std/http::{Http, Method, Request, Response, Error}
+use std/crypto::{Crypto}
+use std/json::{Json}
+use std/fs::{Fs}
+use std/env::{Env}
+use std/clock::{Clock}
+use std/proc::{Proc, ProcOutput}
+use std/log::{Log}
+"#;
+        let (m, pd) = parse_source(0, combined_src);
+        assert!(pd.is_empty());
+        let preamble = preamble_for_imports(&m);
+        assert_eq!(preamble.matches("pub struct Error").count(), 1);
+
+        let (pm, pd2) = parse_source(0, &preamble);
+        assert!(pd2.is_empty(), "preamble parse errors: {pd2:#?}");
+        let (_, td2) = check_module(&pm);
+        assert!(td2.is_empty(), "preamble type errors: {td2:#?}");
+    }
+
+    #[test]
+    fn degrees_spec_runs_end_to_end_against_real_in_memory_sqlite() {
+        let degrees_src = r#"
+use std/sql::{Sql}
+use std/http::{Http, Method, Request, Response, Error}
+
+pub struct DegreeRow {
+    pub id: Int,
+    pub code: String,
+    pub years: Int = 3,
+}
+
+pub struct DegreeLabelRow {
+    pub degree_id: Int,
+    pub lang: String,
+    pub label: String,
+}
+
+pub struct Degree {
+    pub id: Int,
+    pub code: String,
+    pub years: Int,
+    pub labels: Map<String, String>,
+}
+
+pub fn DegreeList(degrees: List<Degree>, lang: String) -> Html {
+    <section class="degrees">
+        <h1>"University Degrees"</h1>
+        <ul class="grid">
+            ${for d in degrees {
+                let title = d.labels[lang] ?? d.labels["en"] ?? d.code
+                <li data-id=${"${d.id}"}>
+                    <strong>${title}</strong>
+                    <span>"${d.code} · ${d.years} years"</span>
+                </li>
+            }}
+        </ul>
+    </section>
+}
+
+fn load_all_degrees() -> Result<List<Degree>, Error> !Sql {
+    let rows = Sql.query<DegreeRow>(
+        """
+        SELECT id, code, years
+        FROM degree
+        ORDER BY code ASC
+        """
+    )?
+
+    let label_rows = Sql.query<DegreeLabelRow>(
+        """
+        SELECT degree_id, lang, label
+        FROM degree_label
+        """
+    )?
+
+    let by_degree = label_rows.group_by(fn(r) { r.degree_id })
+
+    let degrees = for row in rows {
+        var labels: Map<String, String> = {}
+        for item in by_degree[row.id] ?? [] {
+            labels[item.lang] = item.label
+        }
+        Degree {
+            id: row.id,
+            code: row.code,
+            years: row.years,
+            labels: labels,
+        }
+    }
+
+    Ok(degrees)
+}
+
+fn load_degree_by_id(id: Int) -> Result<Degree?, Error> !Sql {
+    let Some(row) = Sql.query_optional<DegreeRow>(
+        "SELECT id, code, years FROM degree WHERE id = ?",
+        [id],
+    )? else {
+        return Ok(None)
+    }
+
+    let label_rows = Sql.query<DegreeLabelRow>(
+        "SELECT degree_id, lang, label FROM degree_label WHERE degree_id = ?",
+        [id],
+    )?
+
+    var labels: Map<String, String> = {}
+    for item in label_rows {
+        labels[item.lang] = item.label
+    }
+
+    Ok(Some(Degree {
+        id: row.id,
+        code: row.code,
+        years: row.years,
+        labels: labels,
+    }))
+}
+
+pub fn routes(req: Request) -> Result<Response, Error> !Sql {
+    match (req.method, req.segments) {
+        (Method::Get, ["degrees"]) => {
+            let degrees = load_all_degrees()?
+            let lang = req.query["lang"] ?? "en"
+
+            if req.accepts_html() {
+                Ok(Http.html(DegreeList(degrees, lang)))
+            } else {
+                Ok(Http.json(degrees))
+            }
+        }
+
+        (Method::Get, ["degrees", raw_id]) => {
+            let Some(id) = Int.parse(raw_id) else {
+                return Ok(Http.bad_request("Invalid degree id: ${raw_id}"))
+            }
+
+            let Some(degree) = load_degree_by_id(id)? else {
+                return Ok(Http.not_found("Degree ${id} not found"))
+            }
+
+            Ok(Http.json(degree))
+        }
+
+        _ => Ok(Http.not_found("Not found")),
+    }
+}
+
+pub fn main() -> Result<Bool, Error> !Sql {
+    let html_res = routes(Request.get("/degrees?lang=ro").with_header("Accept", "text/html"))?
+    assert_eq(html_res.status, 200)
+    assert(html_res.body_text().contains("Informatică"))
+
+    let json_res = routes(Request.get("/degrees"))?
+    assert_eq(json_res.status, 200)
+    assert(json_res.body_text().contains("BSC-CS"))
+
+    let one_res = routes(Request.get("/degrees/1"))?
+    assert_eq(one_res.status, 200)
+    assert(one_res.body_text().contains("Computer Science"))
+
+    let missing = routes(Request.get("/degrees/999"))?
+    assert_eq(missing.status, 404)
+
+    let bad = routes(Request.get("/degrees/not-an-int"))?
+    assert_eq(bad.status, 400)
+    Ok(true)
+}
+"#;
+        let sql_state = SqlState::in_memory().expect("in-memory sqlite");
+        sql_state
+            .execute_batch(
+                "CREATE TABLE degree (id INTEGER PRIMARY KEY, code TEXT NOT NULL, years INTEGER NOT NULL);
+                 CREATE TABLE degree_label (degree_id INTEGER NOT NULL, lang TEXT NOT NULL, label TEXT NOT NULL);
+                 INSERT INTO degree (id, code, years) VALUES (1, 'BSC-CS', 3);
+                 INSERT INTO degree_label (degree_id, lang, label) VALUES (1, 'en', 'Computer Science');
+                 INSERT INTO degree_label (degree_id, lang, label) VALUES (1, 'ro', 'Informatică');",
+            )
+            .expect("seed sqlite");
+
+        let mut vm = compile_with_preamble(degrees_src, sql_state);
+        let res = vm.run_main().expect("main execution succeeds");
+        assert_eq!(
+            res,
+            Value::Result {
+                is_ok: true,
+                val: Box::new(Value::Bool(true)),
+            }
+        );
+    }
+
+    #[test]
+    fn sql_errors_and_unselected_field_defaults_work_cleanly() {
+        let src = r#"
+use std/sql::{Sql}
+
+pub struct ItemRow {
+    pub id: Int,
+    pub title: String,
+    pub weight: Int = 7,
+    pub note: String?,
+}
+
+pub fn run_checks() -> Result<Bool, Error> !Sql {
+    Sql.execute("CREATE TABLE item (id INTEGER PRIMARY KEY, title TEXT NOT NULL)")?
+    Sql.execute("INSERT INTO item (id, title) VALUES (?, ?)", [1, "Widget"])?
+    let rows = Sql.query<ItemRow>("SELECT id, title FROM item")?
+    assert_eq(rows.len(), 1)
+    let first = rows[0] ?? ItemRow { id: 0, title: "", note: None }
+    assert_eq(first.weight, 7)
+    assert(first.note.is_none())
+
+    let bad = Sql.query<ItemRow>("SELECT * FROM nonexistent_table")
+    assert(bad.is_err())
+    Ok(true)
+}
+"#;
+        let sql_state = SqlState::in_memory().expect("in-memory sqlite");
+        let mut vm = compile_with_preamble(src, sql_state);
+        let res = vm.call_named("run_checks", &[]).expect("run_checks succeeds");
+        assert_eq!(
+            res,
+            Value::Result {
+                is_ok: true,
+                val: Box::new(Value::Bool(true)),
+            }
+        );
+    }
+
+    #[test]
+    fn json_decode_handles_structs_flat_enums_decimals_and_parse() {
+        let src = r#"
+use std/json::{Json}
+
+pub enum OrderStatus {
+    Pending,
+    Paid { receipt_id: String },
+    Failed { code: Int },
+}
+
+pub struct Order {
+    pub id: Int,
+    pub total: Decimal,
+    pub status: OrderStatus,
+    pub note: String?,
+    pub currency: String = "USD",
+}
+
+pub fn parse_sample() -> Result<Json, String> {
+    Json.parse("{\"ok\":true,\"items\":[1,2]}")
+}
+
+test "Json.decode<OrderStatus> and Json.decode<Order>" {
+    let paid = Json.decode<OrderStatus>("{\"type\":\"Paid\",\"receipt_id\":\"rcpt_99\"}")?
+    match paid {
+        OrderStatus::Paid { receipt_id } => assert_eq(receipt_id, "rcpt_99"),
+        _ => assert(false),
+    }
+
+    let pending = Json.decode<OrderStatus>("{\"type\":\"Pending\"}")?
+    assert_eq(pending, OrderStatus::Pending)
+
+    let raw = "{\"id\":42,\"total\":\"19.95\",\"status\":{\"type\":\"Paid\",\"receipt_id\":\"r1\"}}"
+    let order = Json.decode<Order>(raw)?
+    assert_eq(order.id, 42)
+    assert_eq(order.total, 19.95d)
+    assert_eq(order.currency, "USD")
+    assert(order.note.is_none())
+
+    let bad = Json.decode<OrderStatus>("{\"type\":\"Unknown\"}")
+    assert(bad.is_err())
+}
+"#;
+        let sql_state = SqlState::in_memory().expect("in-memory sqlite");
+        let mut vm = compile_with_preamble(src, sql_state);
+        let outcomes = vm.run_tests();
+        assert_eq!(outcomes.len(), 1);
+        assert!(outcomes[0].passed, "failed: {:?}", outcomes[0].error);
+
+        let parsed = vm.call_named("parse_sample", &[]).expect("parse_sample succeeds");
+        let Value::Result { is_ok: true, val } = parsed else {
+            panic!("expected Ok(Json), got {parsed:?}");
+        };
+        let Value::Enum(ev) = *val else {
+            panic!("expected Json enum");
+        };
+        assert_eq!(ev.enum_name, "Json");
+        assert_eq!(ev.variant, "Obj");
+    }
+
+    #[test]
+    fn crypto_sha256_hmac_argon2_and_random_token() {
+        let src = r#"
+use std/crypto::{Crypto}
+
+pub fn verify_crypto() -> Result<Bool, Error> !Crypto {
+    let digest = Crypto.sha256("abc")
+    assert_eq(digest, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+
+    let mac = Crypto.hmac_sha256("key", "The quick brown fox jumps over the lazy dog")
+    assert_eq(mac, "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8")
+
+    let pw_hash = Crypto.hash_password("hunter2")?
+    assert(Crypto.verify_password("hunter2", pw_hash))
+    assert(!Crypto.verify_password("wrong", pw_hash))
+    assert(!Crypto.verify_password("hunter2", "not-a-phc-hash"))
+
+    let t1 = Crypto.random_token(16)
+    let t2 = Crypto.random_token(16)
+    assert_eq(t1.len(), 32)
+    assert(t1 != t2)
+    Ok(true)
+}
+"#;
+        let sql_state = SqlState::in_memory().expect("in-memory sqlite");
+        let mut vm = compile_with_preamble(src, sql_state);
+        let res = vm.call_named("verify_crypto", &[]).expect("verify_crypto succeeds");
+        assert_eq!(
+            res,
+            Value::Result {
+                is_ok: true,
+                val: Box::new(Value::Bool(true)),
+            }
+        );
+    }
+
+    #[test]
+    fn http_pure_helpers_and_safe_static_files() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "rsc_leafs_static_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(temp_dir.join("assets")).unwrap();
+        std::fs::write(temp_dir.join("index.html"), "<h1>Home</h1>").unwrap();
+        std::fs::write(temp_dir.join("assets/app.js"), "console.log(1);").unwrap();
+
+        let dir_str = temp_dir.to_string_lossy().replace('\\', "\\\\");
+        let src = format!(
+            r#"
+use std/http::{{Http, Method, Request, Response, Error}}
+
+test "Http helpers, Request/Response builders, and static_file traversal protection" {{
+    let txt = Http.text("hello", 201).with_header("x-custom", "yes")
+    assert_eq(txt.status, 201)
+    assert_eq(txt.body_text(), "hello")
+    assert_eq(txt.headers["x-custom"] ?? "", "yes")
+
+    let redir = Http.redirect("/login")
+    assert_eq(redir.status, 302)
+    assert_eq(redir.headers["location"] ?? "", "/login")
+
+    let post_req = Request.post("/submit", "payload")
+    assert_eq(post_req.method, Method::Post)
+    assert_eq(post_req.body, "payload")
+
+    let js = Http.static_file("{dir_str}", Request.get("/assets/app.js"))
+    assert(js.is_some())
+    let js_res = js ?? Http.not_found()
+    assert_eq(js_res.body_text(), "console.log(1);")
+
+    let traversal = Http.static_file("{dir_str}", Request.get("/../../etc/passwd"))
+    assert(traversal.is_none())
+}}
+"#
+        );
+
+        let sql_state = SqlState::in_memory().expect("in-memory sqlite");
+        let mut vm = compile_with_preamble(&src, sql_state);
+        let outcomes = vm.run_tests();
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        assert_eq!(outcomes.len(), 1);
+        assert!(outcomes[0].passed, "failed: {:?}", outcomes[0].error);
+    }
+
+    #[test]
+    fn server_request_and_response_conversion_helpers() {
+        let req = server::build_rsc_request(
+            &axum::http::Method::POST,
+            &"/degrees/1?lang=ro".parse().unwrap(),
+            &axum::http::HeaderMap::new(),
+            "{\"ok\":true}".to_string(),
+        );
+        let Value::Struct(s) = req else {
+            panic!("expected Request struct");
+        };
+        assert_eq!(s.name, "Request");
+        assert!(s.fields.iter().any(|(k, v)| k == "path" && v == &Value::String(Arc::new("/degrees/1".into()))));
+        assert!(s.fields.iter().any(|(k, v)| k == "method"
+            && v == &Value::Enum(Arc::new(EnumVal {
+                enum_name: "Method".into(),
+                variant: "Post".into(),
+                data: EnumData::Unit,
+            }))));
+
+        let resp_val = Value::Result {
+            is_ok: true,
+            val: Box::new(Value::Struct(Arc::new(StructVal {
+                name: "Response".into(),
+                fields: vec![
+                    ("status".into(), Value::Int(201)),
+                    (
+                        "headers".into(),
+                        Value::Map(Arc::new(vec![(
+                            Value::String(Arc::new("content-type".into())),
+                            Value::String(Arc::new("application/json".into())),
+                        )])),
+                    ),
+                    ("body".into(), Value::String(Arc::new("{\"id\":1}".into()))),
+                ],
+            }))),
+        };
+        let axum_resp = server::rsc_result_to_axum(resp_val);
+        assert_eq!(axum_resp.status(), axum::http::StatusCode::CREATED);
+    }
+
+    #[test]
+    fn fs_env_clock_proc_and_log_execute_real_operations() {
+        let base_dir = std::env::temp_dir().join(format!("rsc_leafs_os_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base_dir);
+        let dir_str = base_dir.to_string_lossy().replace('\\', "\\\\");
+
+        // Ensure a known unset env var name
+        let missing_var = format!("RSC_MISSING_TEST_VAR_{}", std::process::id());
+
+        let src = format!(
+            r#"
+use std/fs::{{Fs}}
+use std/env::{{Env}}
+use std/clock::{{Clock}}
+use std/proc::{{Proc, ProcOutput}}
+use std/log::{{Log}}
+
+pub fn verify_os_leafs() -> Result<Bool, Error> !Fs, !Env, !Clock, !Proc, !Log {{
+    let tmp = Fs.temp_dir()
+    assert(!tmp.is_empty())
+
+    let root = "{dir_str}"
+    let nested = "{dir_str}/sub"
+    Fs.create_dir_all(nested)?
+    assert(Fs.exists(nested))
+
+    Fs.write_text("{dir_str}/b.txt", "bravo")?
+    Fs.write_bytes("{dir_str}/a.bin", Bytes.from_utf8("alpha"))?
+    assert_eq(Fs.read_text("{dir_str}/b.txt")?, "bravo")
+    let bin = Fs.read_bytes("{dir_str}/a.bin")?
+    assert_eq(bin.len(), 5)
+
+    let entries = Fs.list_dir(root)?
+    assert_eq(entries, ["a.bin", "b.txt", "sub"])
+
+    Fs.remove("{dir_str}/b.txt")?
+    assert(!Fs.exists("{dir_str}/b.txt"))
+    Fs.remove(root)?
+    assert(!Fs.exists(root))
+
+    let missing = Fs.read_text("{dir_str}/does_not_exist.txt")
+    assert(missing.is_err())
+
+    assert(Env.get("{missing_var}").is_none())
+    let req_err = Env.require("{missing_var}")
+    assert(req_err.is_err())
+    assert(!Env.args().is_empty())
+    let cwd = Env.cwd()?
+    assert(!cwd.is_empty())
+
+    let t1 = Clock.unix_ms()
+    let dt = Clock.now()
+    Clock.sleep_ms(2)
+    let t2 = Clock.unix_ms()
+    assert(dt.unix() > 0)
+    assert(t2 >= t1)
+
+    let echo_res = Proc.run("echo", ["hello-rsc"])?
+    assert_eq(echo_res.status, 0)
+    assert(echo_res.stdout.contains("hello-rsc"))
+    let echo_default = Proc.run("echo")?
+    assert_eq(echo_default.status, 0)
+    let bad_proc = Proc.run("rsc_definitely_nonexistent_binary_xyz")
+    assert(bad_proc.is_err())
+
+    Log.info("leafs test")
+    Log.warn("warn msg", {{ "component": "leafs" }})
+    Log.error("err msg", {{ "code": "E1" }})
+    Log.debug("debug msg")
+
+    Ok(true)
+}}
+"#
+        );
+
+        let sql_state = SqlState::in_memory().expect("in-memory sqlite");
+        let mut vm = compile_with_preamble(&src, sql_state);
+        let res = vm
+            .call_named("verify_os_leafs", &[])
+            .expect("verify_os_leafs succeeds");
+        let _ = std::fs::remove_dir_all(&base_dir);
+        assert_eq!(
+            res,
+            Value::Result {
+                is_ok: true,
+                val: Box::new(Value::Bool(true)),
+            }
+        );
+
+        let formatted = log::format_log_line(
+            "INFO",
+            "started",
+            &[(
+                Value::String(Arc::new("port".into())),
+                Value::String(Arc::new("8080".into())),
+            )],
+        );
+        assert_eq!(formatted, "[INFO] started port=8080");
+    }
+
+    #[test]
+    fn deterministic_mock_clock_env_and_fs_in_test_block() {
+        let src = r#"
+use std/fs::{Fs}
+use std/env::{Env}
+use std/clock::{Clock}
+
+fn build_banner() -> Result<String, Error> !Clock, !Env, !Fs {
+    let app = Env.require("APP_NAME")?
+    let ts = Clock.now().unix()
+    let cfg = Fs.read_text("/etc/banner.txt")?
+    Ok("${app}@${ts}:${cfg}")
+}
+
+test "mock Clock, Env, and Fs provide deterministic execution" {
+    let banner = mock Clock {
+        now() => DateTime.from_unix(1700000000),
+        unix_ms() => 1700000000000,
+        sleep_ms(_ms) => (),
+    } in {
+        mock Env {
+            get(key) => if key == "APP_NAME" { Some("rustscript") } else { None },
+            require(key) => Ok("rustscript-${key}"),
+        } in {
+            mock Fs {
+                read_text(path) => Ok("loaded(${path})"),
+            } in {
+                build_banner()?
+            }
+        }
+    }
+    assert_eq(banner, "rustscript-APP_NAME@1700000000:loaded(/etc/banner.txt)")
+}
+"#;
+        let sql_state = SqlState::in_memory().expect("in-memory sqlite");
+        let mut vm = compile_with_preamble(src, sql_state);
+        let outcomes = vm.run_tests();
+        assert_eq!(outcomes.len(), 1);
+        assert!(outcomes[0].passed, "failed: {:?}", outcomes[0].error);
+    }
+}

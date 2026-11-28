@@ -17,6 +17,7 @@ pub enum Ty {
     DateTime,
     Html,
     Json,
+    SqlParam,
     List(Box<Ty>),
     Map(Box<Ty>, Box<Ty>),
     Option(Box<Ty>),
@@ -55,6 +56,7 @@ impl Ty {
             Ty::DateTime => "DateTime".into(),
             Ty::Html => "Html".into(),
             Ty::Json => "Json".into(),
+            Ty::SqlParam => "SqlParam".into(),
             Ty::List(t) => format!("List<{}>", t.display()),
             Ty::Map(k, v) => format!("Map<{}, {}>", k.display(), v.display()),
             Ty::Option(t) => format!("{}?", t.display()),
@@ -177,6 +179,22 @@ struct TypeChecker {
 }
 
 impl TypeChecker {
+    fn is_sql_param_compatible(ty: &Ty) -> bool {
+        match ty {
+            Ty::Int
+            | Ty::Float
+            | Ty::Decimal
+            | Ty::Bool
+            | Ty::String
+            | Ty::Bytes
+            | Ty::DateTime
+            | Ty::SqlParam
+            | Ty::Var(_) => true,
+            Ty::Option(inner) => Self::is_sql_param_compatible(inner),
+            _ => false,
+        }
+    }
+
     fn new() -> Self {
         Self {
             env: TypeEnv {
@@ -267,6 +285,14 @@ impl TypeChecker {
             || act == Ty::Never
             || exp == Ty::Never
         {
+            return true;
+        }
+
+        // Allow scalar primitives & optional scalars to pass directly as `SqlParam` without wrapper noise
+        if exp == Ty::SqlParam && Self::is_sql_param_compatible(&act) {
+            return true;
+        }
+        if act == Ty::SqlParam && Self::is_sql_param_compatible(&exp) {
             return true;
         }
 
@@ -464,6 +490,7 @@ impl TypeChecker {
                     "DateTime" => Ty::DateTime,
                     "Html" => Ty::Html,
                     "Json" => Ty::Json,
+                    "SqlParam" => Ty::SqlParam,
                     "List" => {
                         if lowered_args.len() != 1 {
                             self.diagnostics.push(Diagnostic::error(
@@ -633,10 +660,13 @@ impl TypeChecker {
         for item in &module.items {
             match item {
                 Item::Capability(cap) => {
+                    let any_explicit_caps = cap.methods.iter().any(|m| !m.capabilities.is_empty());
                     let mut methods = HashMap::new();
                     for m in &cap.methods {
                         let mut fn_info = self.lower_fn_sig(m, &[]);
-                        fn_info.caps.insert(cap.name.clone());
+                        if !any_explicit_caps {
+                            fn_info.caps.insert(cap.name.clone());
+                        }
                         methods.insert(m.name.clone(), fn_info);
                     }
                     self.env.capabilities.insert(cap.name.clone(), methods);

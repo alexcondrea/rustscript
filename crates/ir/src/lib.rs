@@ -11,7 +11,7 @@ use std::fmt;
 
 pub use rsc_parser::ast::UnaryOp as IrUnaryOp;
 use rsc_parser::ast::{self, AssignOp, BinOp, Receiver};
-use rsc_typeck::{Ty, TypeEnv};
+pub use rsc_typeck::{FieldInfo, Ty, TypeEnv, VariantInfo};
 
 pub type FuncId = usize;
 
@@ -189,9 +189,22 @@ impl fmt::Display for Decimal {
 }
 
 #[derive(Debug, Clone)]
+pub struct IrFieldDef {
+    pub name: String,
+    pub ty: Ty,
+    pub default: Option<IrExpr>,
+}
+
+#[derive(Debug, Clone)]
 pub struct IrStructDef {
     pub name: String,
-    pub fields: Vec<String>,
+    pub fields: Vec<IrFieldDef>,
+}
+
+#[derive(Debug, Clone)]
+pub struct IrEnumDef {
+    pub name: String,
+    pub variants: HashMap<String, rsc_typeck::VariantInfo>,
 }
 
 #[derive(Debug, Clone)]
@@ -213,6 +226,7 @@ pub struct IrTest {
 #[derive(Debug, Clone)]
 pub struct IrProgram {
     pub structs: HashMap<String, IrStructDef>,
+    pub enums: HashMap<String, IrEnumDef>,
     pub functions: Vec<IrFunction>,
     pub fn_by_name: HashMap<String, FuncId>,
     pub tests: Vec<IrTest>,
@@ -401,6 +415,7 @@ pub enum IrExpr {
     CallCapability {
         cap: String,
         method: String,
+        type_arg: Option<Ty>,
         args: Vec<IrExpr>,
     },
     Seq(Vec<IrStmt>, Box<IrExpr>),
@@ -437,6 +452,7 @@ pub fn lower_module(module: &ast::Module, env: &TypeEnv) -> IrProgram {
     let mut lowerer = Lowerer {
         env,
         structs: HashMap::new(),
+        enums: HashMap::new(),
         functions: Vec::new(),
         fn_by_name: HashMap::new(),
         method_ids: HashMap::new(),
@@ -451,6 +467,7 @@ pub fn lower_module(module: &ast::Module, env: &TypeEnv) -> IrProgram {
 struct Lowerer<'a> {
     env: &'a TypeEnv,
     structs: HashMap<String, IrStructDef>,
+    enums: HashMap<String, IrEnumDef>,
     functions: Vec<IrFunction>,
     fn_by_name: HashMap<String, FuncId>,
     method_ids: HashMap<(String, String), (FuncId, bool)>,
@@ -508,11 +525,30 @@ impl<'a> Lowerer<'a> {
 
     fn run(&mut self, module: &ast::Module) -> IrProgram {
         for (name, s_info) in &self.env.structs {
+            let fields = s_info
+                .fields
+                .iter()
+                .map(|f| IrFieldDef {
+                    name: f.name.clone(),
+                    ty: f.ty.clone(),
+                    default: f.default_expr.as_ref().map(|e| self.lower_expr(e)),
+                })
+                .collect();
             self.structs.insert(
                 name.clone(),
                 IrStructDef {
                     name: name.clone(),
-                    fields: s_info.fields.iter().map(|f| f.name.clone()).collect(),
+                    fields,
+                },
+            );
+        }
+
+        for (name, e_info) in &self.env.enums {
+            self.enums.insert(
+                name.clone(),
+                IrEnumDef {
+                    name: name.clone(),
+                    variants: e_info.variants.clone().into_iter().collect(),
                 },
             );
         }
@@ -598,6 +634,7 @@ impl<'a> Lowerer<'a> {
 
         IrProgram {
             structs: std::mem::take(&mut self.structs),
+            enums: std::mem::take(&mut self.enums),
             functions: std::mem::take(&mut self.functions),
             fn_by_name: std::mem::take(&mut self.fn_by_name),
             tests: std::mem::take(&mut self.tests),
@@ -1398,6 +1435,7 @@ impl<'a> Lowerer<'a> {
                         return IrExpr::CallCapability {
                             cap: target.clone(),
                             method: method.to_string(),
+                            type_arg: first_type_arg,
                             args: ordered,
                         };
                     }
