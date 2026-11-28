@@ -1,0 +1,290 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "RustScript",
+  "scopeName": "source.rustscript",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#html-tags" },
+    { "include": "#string-interpolation" },
+    { "include": "#capabilities" },
+    { "include": "#function-declaration" },
+    { "include": "#keywords" },
+    { "include": "#constants" },
+    { "include": "#types" },
+    { "include": "#numbers" },
+    { "include": "#function-call" },
+    { "include": "#operators" },
+    { "include": "#punctuation" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.rustscript",
+          "match": "//.*$"
+        },
+        {
+          "include": "#block-comment"
+        }
+      ]
+    },
+    "block-comment": {
+      "name": "comment.block.rustscript",
+      "begin": "/\\*",
+      "end": "\\*/",
+      "patterns": [
+        { "include": "#block-comment" }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        { "include": "#string-triple" },
+        { "include": "#string-double" }
+      ]
+    },
+    "string-triple": {
+      "name": "string.quoted.triple.rustscript",
+      "begin": "\"\"\"",
+      "beginCaptures": {
+        "0": { "name": "punctuation.definition.string.begin.rustscript" }
+      },
+      "end": "\"\"\"",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.string.end.rustscript" }
+      },
+      "patterns": [
+        { "include": "#string-escape" },
+        { "include": "#string-interpolation" }
+      ]
+    },
+    "string-double": {
+      "name": "string.quoted.double.rustscript",
+      "begin": "\"",
+      "beginCaptures": {
+        "0": { "name": "punctuation.definition.string.begin.rustscript" }
+      },
+      "end": "\"",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.string.end.rustscript" }
+      },
+      "patterns": [
+        { "include": "#string-escape" },
+        { "include": "#string-interpolation" }
+      ]
+    },
+    "string-escape": {
+      "name": "constant.character.escape.rustscript",
+      "match": "\\\\(?:[\"\\\\nt$r0]|u\\{[0-9a-fA-F]+\\})"
+    },
+    "string-interpolation": {
+      "name": "meta.embedded.line.rustscript",
+      "begin": "\\$\\{",
+      "beginCaptures": {
+        "0": { "name": "punctuation.section.embedded.begin.rustscript" }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": { "name": "punctuation.section.embedded.end.rustscript" }
+      },
+      "patterns": [
+        { "include": "#brace-block" },
+        { "include": "$self" }
+      ]
+    },
+    "brace-block": {
+      "begin": "\\{",
+      "beginCaptures": {
+        "0": { "name": "punctuation.section.block.begin.rustscript" }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": { "name": "punctuation.section.block.end.rustscript" }
+      },
+      "patterns": [
+        { "include": "#brace-block" },
+        { "include": "$self" }
+      ]
+    },
+    "html-tags": {
+      "patterns": [
+        {
+          "name": "meta.tag.html.closing.rustscript",
+          "match": "(</)([a-zA-Z][a-zA-Z0-9_-]*)(>)",
+          "captures": {
+            "1": { "name": "punctuation.definition.tag.begin.html.rustscript" },
+            "2": { "name": "entity.name.tag.html.rustscript" },
+            "3": { "name": "punctuation.definition.tag.end.html.rustscript" }
+          }
+        },
+        {
+          "name": "meta.tag.html.open.rustscript",
+          "begin": "(?<![A-Za-z0-9_>])(<)([a-zA-Z][a-zA-Z0-9_-]*)(?=\\s*/?>|\\s+[a-zA-Z_:][a-zA-Z0-9_.:-]*(?:\\s*=|\\s*/?>))",
+          "beginCaptures": {
+            "1": { "name": "punctuation.definition.tag.begin.html.rustscript" },
+            "2": { "name": "entity.name.tag.html.rustscript" }
+          },
+          "end": "/?>",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.tag.end.html.rustscript" }
+          },
+          "patterns": [
+            {
+              "name": "entity.other.attribute-name.html.rustscript",
+              "match": "\\b[a-zA-Z_:][a-zA-Z0-9_.:-]*(?=\\s*=)"
+            },
+            {
+              "name": "entity.other.attribute-name.html.rustscript",
+              "match": "\\b[a-zA-Z_:][a-zA-Z0-9_.:-]*(?=\\s*/?>)"
+            },
+            {
+              "name": "punctuation.separator.key-value.html.rustscript",
+              "match": "="
+            },
+            { "include": "#string-double" },
+            { "include": "#string-interpolation" }
+          ]
+        }
+      ]
+    },
+    "capabilities": {
+      "begin": "(!)\\s*([A-Z][A-Za-z0-9_]*)",
+      "beginCaptures": {
+        "1": { "name": "storage.modifier.capability.rustscript" },
+        "2": { "name": "entity.name.tag.capability.rustscript" }
+      },
+      "end": "(?!\\s*,\\s*!?\\s*[A-Z])",
+      "patterns": [
+        {
+          "match": "(,)\\s*(!)?\\s*([A-Z][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "punctuation.separator.comma.rustscript" },
+            "2": { "name": "storage.modifier.capability.rustscript" },
+            "3": { "name": "entity.name.tag.capability.rustscript" }
+          }
+        }
+      ]
+    },
+    "function-declaration": {
+      "match": "\\b(fn)\\s+([a-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": { "name": "storage.type.rustscript" },
+        "2": { "name": "entity.name.function.rustscript" }
+      }
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.rustscript",
+          "match": "\\b(if|else|for|in|match|return|break|continue|mock)\\b"
+        },
+        {
+          "name": "storage.type.rustscript",
+          "match": "\\b(fn|struct|enum|impl|capability|let|var|test)\\b"
+        },
+        {
+          "name": "keyword.other.rustscript",
+          "match": "\\b(pub|mut|use)\\b"
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        {
+          "name": "constant.language.rustscript",
+          "match": "\\b(true|false|None|Some|Ok|Err)\\b"
+        },
+        {
+          "name": "variable.language.self.rustscript",
+          "match": "\\bself\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "support.type.primitive.rustscript",
+          "match": "\\b(Int|Float|Decimal|Bool|String|Bytes|DateTime|Html|Json|Unit|List|Map|Option|Result|SqlParam|Error|Request|Response|Method|ProcOutput)\\b"
+        },
+        {
+          "name": "entity.name.type.rustscript",
+          "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.decimal.rustscript",
+          "match": "\\b[0-9][0-9_]*(?:\\.[0-9_]+)?d\\b"
+        },
+        {
+          "name": "constant.numeric.float.rustscript",
+          "match": "\\b[0-9][0-9_]*\\.[0-9_]+\\b"
+        },
+        {
+          "name": "constant.numeric.integer.rustscript",
+          "match": "\\b[0-9][0-9_]*\\b"
+        }
+      ]
+    },
+    "function-call": {
+      "match": "\\b([a-z_][A-Za-z0-9_]*)(?=\\s*(?:<[^>]+>)?\\s*\\()",
+      "captures": {
+        "1": { "name": "entity.name.function.call.rustscript" }
+      }
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.optional.rustscript",
+          "match": "\\?\\.|\\?\\?|\\?"
+        },
+        {
+          "name": "keyword.operator.arrow.rustscript",
+          "match": "=>|->"
+        },
+        {
+          "name": "keyword.operator.namespace.rustscript",
+          "match": "::"
+        },
+        {
+          "name": "keyword.operator.spread.rustscript",
+          "match": "\\.\\.\\.|\\.\\."
+        },
+        {
+          "name": "keyword.operator.comparison.rustscript",
+          "match": "==|!=|<=|>="
+        },
+        {
+          "name": "keyword.operator.logical.rustscript",
+          "match": "&&|\\|\\||!"
+        },
+        {
+          "name": "keyword.operator.assignment.rustscript",
+          "match": "\\+=|-=|\\*=|/=|="
+        },
+        {
+          "name": "keyword.operator.arithmetic.rustscript",
+          "match": "[+\\-*/%<>]"
+        }
+      ]
+    },
+    "punctuation": {
+      "patterns": [
+        {
+          "name": "punctuation.separator.comma.rustscript",
+          "match": ","
+        },
+        {
+          "name": "punctuation.separator.colon.rustscript",
+          "match": ":"
+        },
+        {
+          "name": "punctuation.accessor.dot.rustscript",
+          "match": "\\."
+        }
+      ]
+    }
+  }
+}

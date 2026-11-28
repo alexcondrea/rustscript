@@ -1,0 +1,483 @@
+"use strict";
+
+const vscode = require("vscode");
+const { execFile } = require("child_process");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+
+const DEBOUNCE_MS = 150;
+
+/** @type {vscode.DiagnosticCollection} */
+let diagnosticCollection;
+/** @type {vscode.StatusBarItem} */
+let statusBarItem;
+/** @type {vscode.OutputChannel} */
+let outputChannel;
+
+/** @type {Map<string, NodeJS.Timeout>} */
+const pendingTimers = new Map();
+/** @type {Map<string, number>} */
+const checkGenerations = new Map();
+
+/**
+ * Checks whether a document is a RustScript (.rsx) document.
+ * @param {vscode.TextDocument | undefined} doc
+ * @returns {boolean}
+ */
+function isRustScriptDocument(doc) {
+  if (!doc) return false;
+  return doc.languageId === "rustscript" || doc.fileName.endsWith(".rsx");
+}
+
+/**
+ * Finds the workspace folder containing `uri`, or the first open workspace folder.
+ * @param {vscode.Uri | undefined} uri
+ * @returns {string | undefined}
+ */
+function getWorkspaceRoot(uri) {
+  if (uri) {
+    const folder = vscode.workspace.getWorkspaceFolder(uri);
+    if (folder) return folder.uri.fsPath;
+  }
+  const first = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
+  return first ? first.uri.fsPath : undefined;
+}
+
+/**
+ * Resolves the `rsc` executable path:
+ * 1. `rustscript.rscPath` setting
+ * 2. `<workspace>/target/release/rsc`
+ * 3. `<workspace>/target/debug/rsc`
+ * 4. `rsc` on `PATH`
+ * @param {vscode.Uri | undefined} uri
+ * @returns {string}
+ */
+function resolveRscPath(uri) {
+  const config = vscode.workspace.getConfiguration("rustscript", uri);
+  const configured = (config.get("rscPath") || "").trim();
+  const workspaceRoot = getWorkspaceRoot(uri);
+
+  if (configured) {
+    if (workspaceRoot && configured.includes("${workspaceFolder}")) {
+      return configured.replace(/\$\{workspaceFolder\}/g, workspaceRoot);
+    }
+    if (workspaceRoot && !path.isAbsolute(configured) && configured.includes(path.sep)) {
+      return path.resolve(workspaceRoot, configured);
+    }
+    return configured;
+  }
+
+  const exeName = process.platform === "win32" ? "rsc.exe" : "rsc";
+  if (workspaceRoot) {
+    const releaseBin = path.join(workspaceRoot, "target", "release", exeName);
+    if (fs.existsSync(releaseBin)) return releaseBin;
+
+    const debugBin = path.join(workspaceRoot, "target", "debug", exeName);
+    if (fs.existsSync(debugBin)) return debugBin;
+  }
+
+  return "rsc";
+}
+
+/**
+ * Converts an `rsc check --json` diagnostic entry into a `vscode.Diagnostic`.
+ * @param {any} d
+ * @returns {vscode.Diagnostic}
+ */
+function toVscodeDiagnostic(d) {
+  const startLine = Math.max(0, (Number(d.start_line) || 1) - 1);
+  const startCol = Math.max(0, (Number(d.start_col) || 1) - 1);
+  const endLine = Math.max(startLine, (Number(d.end_line || d.start_line) || 1) - 1);
+  let endCol = Math.max(0, (Number(d.end_col || d.start_col) || 1) - 1);
+
+  if (endLine === startLine && endCol <= startCol) {
+    endCol = startCol + 1;
+  }
+
+  const range = new vscode.Range(startLine, startCol, endLine, endCol);
+
+  let message = d.message || "RustScript error";
+  if (d.expected != null && d.found != null) {
+    message += `\nexpected \`${d.expected}\`, found \`${d.found}\``;
+  } else if (d.expected != null) {
+    message += `\nexpected \`${d.expected}\``;
+  } else if (d.found != null) {
+    message += `\nfound \`${d.found}\``;
+  }
+  if (d.help) {
+    message += `\nhelp: ${d.help}`;
+  }
+
+  let severity = vscode.DiagnosticSeverity.Error;
+  if (d.severity === "warning") {
+    severity = vscode.DiagnosticSeverity.Warning;
+  } else if (d.severity === "info") {
+    severity = vscode.DiagnosticSeverity.Information;
+  } else if (d.severity === "hint") {
+    severity = vscode.DiagnosticSeverity.Hint;
+  }
+
+  const diag = new vscode.Diagnostic(range, message, severity);
+  diag.source = `rsc (${d.phase || "check"})`;
+  return diag;
+}
+
+/**
+ * Formats elapsed milliseconds concisely for the status bar.
+ * @param {number} elapsedMs
+ * @returns {string}
+ */
+function formatElapsedMs(elapsedMs) {
+  if (typeof elapsedMs !== "number" || Number.isNaN(elapsedMs)) return "";
+  if (elapsedMs < 1) return `${elapsedMs.toFixed(1)}ms`;
+  return `${Math.round(elapsedMs)}ms`;
+}
+
+/**
+ * Updates the status bar item for the active document.
+ * @param {vscode.TextDocument | undefined} doc
+ * @param {{ ok: boolean, elapsed_ms?: number, diagnostics?: any[], missingBinary?: boolean } | null} result
+ */
+function updateStatusBar(doc, result) {
+  const activeDoc = vscode.window.activeTextEditor && vscode.window.activeTextEditor.document;
+  if (!isRustScriptDocument(activeDoc)) {
+    statusBarItem.hide();
+    return;
+  }
+
+  if (doc && activeDoc && doc.uri.toString() !== activeDoc.uri.toString()) {
+    return;
+  }
+
+  if (!result) {
+    statusBarItem.text = "$(sync~spin) rsc";
+    statusBarItem.tooltip = "RustScript: checking...";
+    statusBarItem.show();
+    return;
+  }
+
+  if (result.missingBinary) {
+    statusBarItem.text = "$(warning) rsc not found";
+    statusBarItem.tooltip = "Could not locate `rsc`. Configure `rustscript.rscPath` or build `target/release/rsc`.";
+    statusBarItem.show();
+    return;
+  }
+
+  const diags = Array.isArray(result.diagnostics) ? result.diagnostics : [];
+  if (result.ok && diags.length === 0) {
+    const timing = formatElapsedMs(result.elapsed_ms);
+    statusBarItem.text = timing ? `$(check) rsc ${timing}` : "$(check) rsc";
+    statusBarItem.tooltip = `RustScript typecheck passed${timing ? ` in ${result.elapsed_ms}ms` : ""}`;
+  } else {
+    const errorCount = diags.filter((d) => !d.severity || d.severity === "error").length || diags.length;
+    const label = errorCount === 1 ? "1 error" : `${errorCount} errors`;
+    statusBarItem.text = `$(error) rsc (${label})`;
+    statusBarItem.tooltip = `RustScript typecheck found ${label}. Click to re-check.`;
+  }
+  statusBarItem.show();
+}
+
+/**
+ * Executes `rsc check --json <targetPath>` and returns parsed JSON output.
+ * @param {string} rscBin
+ * @param {string} targetPath
+ * @param {string} cwd
+ * @returns {Promise<{ ok: boolean, elapsed_ms?: number, diagnostics: any[], missingBinary?: boolean }>}
+ */
+function execRscCheck(rscBin, targetPath, cwd) {
+  return new Promise((resolve) => {
+    execFile(rscBin, ["check", "--json", targetPath], { cwd, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
+      const raw = (stdout || "").trim();
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          resolve({
+            ok: Boolean(parsed.ok),
+            elapsed_ms: parsed.elapsed_ms,
+            diagnostics: Array.isArray(parsed.diagnostics) ? parsed.diagnostics : []
+          });
+          return;
+        } catch (_) {
+          // Fall through to error handling below
+        }
+      }
+
+      if (err && err.code === "ENOENT") {
+        resolve({ ok: false, diagnostics: [], missingBinary: true });
+        return;
+      }
+
+      const fallbackMessage = (stderr || (err && err.message) || "Failed to execute rsc check").trim();
+      resolve({
+        ok: false,
+        diagnostics: [
+          {
+            severity: "error",
+            phase: "cli",
+            message: fallbackMessage,
+            start_line: 1,
+            start_col: 1,
+            end_line: 1,
+            end_col: 1
+          }
+        ]
+      });
+    });
+  });
+}
+
+/**
+ * Runs `rsc check --json` for a document (using a temp file when `doc.isDirty`).
+ * @param {vscode.TextDocument} doc
+ * @returns {Promise<{ ok: boolean, elapsed_ms?: number, diagnostics: any[], missingBinary?: boolean } | null>}
+ */
+async function checkDocument(doc) {
+  if (!isRustScriptDocument(doc)) return null;
+
+  const key = doc.uri.toString();
+  const generation = (checkGenerations.get(key) || 0) + 1;
+  checkGenerations.set(key, generation);
+
+  const rscBin = resolveRscPath(doc.uri);
+  const cwd = getWorkspaceRoot(doc.uri) || path.dirname(doc.uri.fsPath);
+
+  let targetPath = doc.uri.fsPath;
+  let tmpFilePath = null;
+
+  if (doc.isDirty || doc.uri.scheme !== "file") {
+    const suffix = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.rsx`;
+    tmpFilePath = path.join(os.tmpdir(), `rsc-check-${suffix}`);
+    try {
+      await fs.promises.writeFile(tmpFilePath, doc.getText(), "utf8");
+      targetPath = tmpFilePath;
+    } catch (writeErr) {
+      outputChannel.appendLine(`[rsc] Failed to write temp file: ${writeErr.message}`);
+      return null;
+    }
+  }
+
+  let result;
+  try {
+    result = await execRscCheck(rscBin, targetPath, cwd);
+  } finally {
+    if (tmpFilePath) {
+      fs.promises.unlink(tmpFilePath).catch(() => {});
+    }
+  }
+
+  // Discard stale results if a newer edit triggered another check
+  if (checkGenerations.get(key) !== generation) {
+    return null;
+  }
+
+  if (result.missingBinary) {
+    diagnosticCollection.delete(doc.uri);
+    updateStatusBar(doc, result);
+    return result;
+  }
+
+  const vscodeDiags = result.diagnostics.map(toVscodeDiagnostic);
+  diagnosticCollection.set(doc.uri, vscodeDiags);
+  updateStatusBar(doc, result);
+  return result;
+}
+
+/**
+ * Schedules a debounced live typecheck for `doc`.
+ * @param {vscode.TextDocument} doc
+ */
+function scheduleCheck(doc) {
+  if (!isRustScriptDocument(doc)) return;
+
+  const config = vscode.workspace.getConfiguration("rustscript", doc.uri);
+  if (!config.get("checkOnType", true)) return;
+
+  const key = doc.uri.toString();
+  const existing = pendingTimers.get(key);
+  if (existing) clearTimeout(existing);
+
+  const timer = setTimeout(() => {
+    pendingTimers.delete(key);
+    checkDocument(doc);
+  }, DEBOUNCE_MS);
+
+  pendingTimers.set(key, timer);
+}
+
+/**
+ * Runs an `rsc` subcommand (`test` or `run`) in the RustScript output channel.
+ * @param {"test" | "run"} subcommand
+ * @param {vscode.Uri | undefined} targetUri
+ */
+async function runRscSubcommand(subcommand, targetUri) {
+  let doc = null;
+  if (targetUri) {
+    doc = vscode.workspace.textDocuments.find((d) => d.uri.toString() === targetUri.toString()) || null;
+    if (!doc) {
+      try {
+        doc = await vscode.workspace.openTextDocument(targetUri);
+      } catch (_) {
+        doc = null;
+      }
+    }
+  } else if (vscode.window.activeTextEditor) {
+    doc = vscode.window.activeTextEditor.document;
+  }
+
+  if (!doc || !isRustScriptDocument(doc)) {
+    vscode.window.showWarningMessage("Open a RustScript (.rsx) file first.");
+    return;
+  }
+
+  if (doc.isDirty) {
+    await doc.save();
+  }
+
+  const rscBin = resolveRscPath(doc.uri);
+  const filePath = doc.uri.fsPath;
+  const cwd = getWorkspaceRoot(doc.uri) || path.dirname(filePath);
+  const fileName = path.basename(filePath);
+
+  outputChannel.clear();
+  outputChannel.show(true);
+  outputChannel.appendLine(`> ${rscBin} ${subcommand} ${filePath}\n`);
+
+  execFile(rscBin, [subcommand, filePath], { cwd, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
+    if (stdout) outputChannel.appendLine(stdout.trimEnd());
+    if (stderr) outputChannel.appendLine(stderr.trimEnd());
+
+    if (!err) {
+      const okMsg =
+        subcommand === "test"
+          ? `RustScript tests passed for ${fileName}`
+          : `RustScript run completed for ${fileName}`;
+      vscode.window.showInformationMessage(okMsg);
+    } else if (err.code === "ENOENT") {
+      vscode.window.showErrorMessage(
+        "Could not find `rsc`. Set `rustscript.rscPath` or build `target/release/rsc`."
+      );
+    } else {
+      const failMsg =
+        subcommand === "test"
+          ? `RustScript tests failed for ${fileName} (see Output -> RustScript)`
+          : `RustScript run failed for ${fileName} (see Output -> RustScript)`;
+      vscode.window.showErrorMessage(failMsg);
+    }
+  });
+}
+
+/**
+ * CodeLens provider placing `▶ Run RustScript Tests` above `test "..." {` blocks.
+ */
+class RustScriptTestCodeLensProvider {
+  /**
+   * @param {vscode.TextDocument} document
+   * @returns {vscode.CodeLens[]}
+   */
+  provideCodeLenses(document) {
+    if (!isRustScriptDocument(document)) return [];
+
+    const lenses = [];
+    const testPattern = /^\s*test\s+"((?:[^"\\]|\\.)*)"\s*\{/;
+
+    for (let line = 0; line < document.lineCount; line++) {
+      const text = document.lineAt(line).text;
+      if (testPattern.test(text)) {
+        const range = new vscode.Range(line, 0, line, text.length);
+        lenses.push(
+          new vscode.CodeLens(range, {
+            title: "▶ Run RustScript Tests",
+            tooltip: "Run all test blocks in this .rsx file with rsc test",
+            command: "rustscript.runTests",
+            arguments: [document.uri]
+          })
+        );
+      }
+    }
+
+    return lenses;
+  }
+}
+
+/**
+ * Extension activation entry point.
+ * @param {vscode.ExtensionContext} context
+ */
+function activate(context) {
+  diagnosticCollection = vscode.languages.createDiagnosticCollection("rustscript");
+  outputChannel = vscode.window.createOutputChannel("RustScript");
+  statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
+  statusBarItem.command = "rustscript.checkFile";
+
+  context.subscriptions.push(
+    diagnosticCollection,
+    outputChannel,
+    statusBarItem,
+    vscode.languages.registerCodeLensProvider(
+      { language: "rustscript", scheme: "file" },
+      new RustScriptTestCodeLensProvider()
+    ),
+    vscode.commands.registerCommand("rustscript.checkFile", async () => {
+      const editor = vscode.window.activeTextEditor;
+      if (!editor || !isRustScriptDocument(editor.document)) {
+        vscode.window.showWarningMessage("Open a RustScript (.rsx) file first.");
+        return;
+      }
+      await checkDocument(editor.document);
+    }),
+    vscode.commands.registerCommand("rustscript.runTests", (uri) => runRscSubcommand("test", uri)),
+    vscode.commands.registerCommand("rustscript.runFile", (uri) => runRscSubcommand("run", uri)),
+    vscode.workspace.onDidOpenTextDocument((doc) => {
+      if (isRustScriptDocument(doc)) checkDocument(doc);
+    }),
+    vscode.workspace.onDidSaveTextDocument((doc) => {
+      if (isRustScriptDocument(doc)) checkDocument(doc);
+    }),
+    vscode.workspace.onDidChangeTextDocument((event) => {
+      if (isRustScriptDocument(event.document) && event.contentChanges.length > 0) {
+        scheduleCheck(event.document);
+      }
+    }),
+    vscode.workspace.onDidCloseTextDocument((doc) => {
+      const key = doc.uri.toString();
+      const timer = pendingTimers.get(key);
+      if (timer) {
+        clearTimeout(timer);
+        pendingTimers.delete(key);
+      }
+      checkGenerations.delete(key);
+      diagnosticCollection.delete(doc.uri);
+    }),
+    vscode.window.onDidChangeActiveTextEditor((editor) => {
+      if (editor && isRustScriptDocument(editor.document)) {
+        checkDocument(editor.document);
+      } else {
+        statusBarItem.hide();
+      }
+    })
+  );
+
+  // Check already-open .rsx documents on activation
+  for (const doc of vscode.workspace.textDocuments) {
+    if (isRustScriptDocument(doc)) {
+      checkDocument(doc);
+    }
+  }
+  if (!vscode.window.activeTextEditor || !isRustScriptDocument(vscode.window.activeTextEditor.document)) {
+    statusBarItem.hide();
+  }
+}
+
+function deactivate() {
+  for (const timer of pendingTimers.values()) {
+    clearTimeout(timer);
+  }
+  pendingTimers.clear();
+  checkGenerations.clear();
+}
+
+module.exports = {
+  activate,
+  deactivate
+};

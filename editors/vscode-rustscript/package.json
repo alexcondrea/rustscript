@@ -1,0 +1,82 @@
+{
+  "name": "rustscript-vscode",
+  "displayName": "RustScript (.rsx)",
+  "description": "Syntax highlighting, live sub-millisecond typechecking, snippets, and test CodeLenses for RustScript (.rsx).",
+  "publisher": "rustscript",
+  "version": "0.1.0",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Snippets"
+  ],
+  "keywords": [
+    "rustscript",
+    "rsx",
+    "rsc"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:rustscript",
+    "workspaceContains:**/*.rsx"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "rustscript",
+        "aliases": [
+          "RustScript",
+          "rsx"
+        ],
+        "extensions": [
+          ".rsx"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "rustscript",
+        "scopeName": "source.rustscript",
+        "path": "./syntaxes/rustscript.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "rustscript",
+        "path": "./snippets/rustscript.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "rustscript.checkFile",
+        "title": "RustScript: Typecheck Current File"
+      },
+      {
+        "command": "rustscript.runTests",
+        "title": "RustScript: Run Tests in Current File"
+      },
+      {
+        "command": "rustscript.runFile",
+        "title": "RustScript: Run main() in Current File"
+      }
+    ],
+    "configuration": {
+      "title": "RustScript",
+      "properties": {
+        "rustscript.rscPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the rsc binary. Leave empty to auto-discover <workspace>/target/release/rsc, <workspace>/target/debug/rsc, or rsc on PATH."
+        },
+        "rustscript.checkOnType": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run live sub-millisecond typechecking while typing via a temporary file."
+        }
+      }
+    }
+  }
+}

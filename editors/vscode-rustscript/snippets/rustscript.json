@@ -1,0 +1,69 @@
+{
+  "Function": {
+    "prefix": "fn",
+    "body": [
+      "pub fn ${1:name}(${2:arg: Type}) -> ${3:Result<Unit, Error>}${4: !Sql} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Define a RustScript function with optional capability annotation"
+  },
+  "Struct": {
+    "prefix": "struct",
+    "body": [
+      "pub struct ${1:Name} {",
+      "\tpub ${2:id}: ${3:Int},",
+      "\t$0",
+      "}"
+    ],
+    "description": "Define a RustScript struct"
+  },
+  "Enum": {
+    "prefix": "enum",
+    "body": [
+      "pub enum ${1:Status} {",
+      "\t${2:Pending},",
+      "\t${3:Active { id: String }},",
+      "\t$0",
+      "}"
+    ],
+    "description": "Define a RustScript sum type enum"
+  },
+  "HTTP Routes": {
+    "prefix": "routes",
+    "body": [
+      "pub fn routes(req: Request) -> Result<Response, Error>${1: !Sql} {",
+      "\tmatch (req.method, req.segments) {",
+      "\t\t(Method::Get, [\"${2:items}\"]) => {",
+      "\t\t\t$0",
+      "\t\t\tOk(Http.json([]))",
+      "\t\t}",
+      "\t\t_ => Ok(Http.not_found(\"Not found\")),",
+      "\t}",
+      "}"
+    ],
+    "description": "Create a RustScript HTTP routes handler"
+  },
+  "Test Block": {
+    "prefix": "test",
+    "body": [
+      "test \"${1:description}\" {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Create an inline RustScript test block"
+  },
+  "Mock Capability Block": {
+    "prefix": "mock",
+    "body": [
+      "mock ${1:Sql} {",
+      "\t${2:query}(${3:_sql, _params}) => {",
+      "\t\t${4:Ok([])}",
+      "\t}",
+      "} in {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Mock a capability deterministically inside a test"
+  }
+}
