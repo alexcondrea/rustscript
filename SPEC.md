@@ -1,0 +1,465 @@
+# RustScript v0.1 Language Specification & Tour
+
+This document defines the concrete v0.1 syntax, type system, capability model, and standard workflows for **RustScript** (`.rsx`).
+
+> [!IMPORTANT]
+> **Design Rule:** Every feature in v0.1 earns its place by eliminating boilerplate or whole bug classes in real web/application code while keeping grammar rules small enough to fit in a single LLM prompt.
+
+---
+
+## 1. Built-in Types (Applications-First)
+
+JavaScript and TypeScript force application code through three constant traps:
+1. **IEEE-754 `number` for everything** (`0.1 + 0.2 === 0.30000000000000004` in billing code).
+2. **Two empty values** (`null` vs `undefined`) plus truthy/falsy coercion (`"" == 0`).
+3. **Stringly-typed dates and raw HTML concatenation** (timezone bugs and XSS vulnerabilities).
+
+RustScript makes application primitives first-class citizens from day one:
+
+### Primitive Types
+
+| Type | Representation & Guarantees | Example Literal / Construction |
+| :--- | :--- | :--- |
+| `Int` | 64-bit signed integer (`i64`), checked overflow | `42`, `1_000_000` |
+| `Float` | 64-bit IEEE-754 float (`f64`) for scientific/layout math | `3.14159` |
+| `Decimal` | Exact 128-bit base-10 fixed-point for money (`0.10d + 0.20d == 0.30d`) | `19.99d`, `Decimal.parse("19.99")` |
+| `Bool` | Strict boolean (`true` / `false` — zero truthy/falsy coercion) | `true`, `false` |
+| `String` | Single immutable UTF-8 string type (no `String` vs `&str` split) | `"Hello, ${name}!"` |
+| `Bytes` | Immutable byte buffer for files, hashes, and binary payloads | `Bytes.from_utf8("abc")` |
+| `DateTime` | Immutable UTC timestamp with native ISO-8601 JSON codec | `DateTime.parse("2026-11-28T12:00:00Z")` |
+| `Html` | Structured, auto-escaped HTML fragment (XSS-safe by construction) | `<p class="lead">${title}</p>` |
+| `Json` | Explicit dynamic JSON value (`Null`, `Bool`, `Number`, `Str`, `Arr`, `Obj`) | `Json.parse(raw_payload)?` |
+
+### Collections & Optionals
+
+- **`List<T>`** — Dynamic, value-semantic array: `[1, 2, 3]`.
+  - Indexing **never panics**: `items[0]` returns `T?` (`Some(1)` or `None`).
+- **`Map<K, V>`** — Deterministic insertion-ordered hash map: `{"en": "Bachelor", "ro": "Licență"}`.
+  - Lookup returns `V?`: `labels["en"] ?? "Untitled"`.
+- **`T?` (`Option<T>`)** — The **only** empty concept in RustScript (`Some(v)` or `None`).
+  - Supports optional chaining (`user?.profile?.avatar`) and nullish fallback (`lang ?? "en"`).
+
+### Zero `#[derive(...)]` Clutter
+
+Every plain `struct` and `enum` composed of value types automatically supports:
+- Structural equality (`==`, `!=`)
+- Readable debug formatting (`"${degree}"`)
+- Deterministic JSON encoding & strict JSON decoding (`Json.encode(v)`, `Json.decode<Degree>(raw)`)
+- Positional & named SQL row decoding (`Sql.query<DegreeRow>(...)`)
+
+---
+
+## 2. Structs, Enums, `impl` & Value Semantics
+
+### Structs, Defaults, Spread & `let` vs `var`
+
+Fields have explicit types and optional default values. Updating values works cleanly via **TS-style spread** or **local `var` mutation** with Copy-on-Write value semantics:
+
+```rust
+pub struct Degree {
+    pub id: Int,
+    pub code: String,
+    pub years: Int = 3,
+    pub active: Bool = true,
+}
+
+// Construction uses defaults automatically:
+let bsc = Degree { id: 1, code: "BSC-CS" } // years = 3, active = true
+
+// Functional update (TS-style spread):
+let honors = Degree { ...bsc, years: 4 }
+
+// Imperative local update (value semantics — `bsc` is untouched):
+var draft = bsc
+draft.years = 4
+```
+
+### `impl` Dot-Methods (Without Trait-Bound Soup)
+
+Attach methods directly to `struct` and `enum` types for IDE autocomplete and left-to-right readability:
+
+```rust
+impl Degree {
+    pub fn badge(self) -> String {
+        "${self.code} (${self.years}y)"
+    }
+
+    pub fn extend(mut self, extra_years: Int) {
+        self.years = self.years + extra_years
+    }
+}
+
+var d = Degree { id: 1, code: "BSC-CS" }
+d.extend(1)
+let label = d.badge() // "BSC-CS (4y)"
+```
+
+### Enums & Flat Discriminated Union Serialization
+
+Sum types carry named fields and serialize automatically to TypeScript-friendly flat `{ "type": "..." }` objects (never awkward nested `{"Paid": {...}}` wrappers):
+
+```rust
+pub enum OrderStatus {
+    Pending,
+    Paid { receipt_id: String, paid_at: DateTime },
+    Refunded { reason: String },
+}
+```
+
+Serializes directly to JSON:
+```json
+{
+  "type": "Paid",
+  "receipt_id": "rcpt_9921",
+  "paid_at": "2026-11-28T09:30:00Z"
+}
+```
+
+And emits directly to `types.d.ts`:
+```ts
+export type OrderStatus =
+  | { type: "Pending" }
+  | { type: "Paid"; receipt_id: string; paid_at: string }
+  | { type: "Refunded"; reason: string };
+```
+
+---
+
+## 3. Control Flow & Error Handling
+
+### `for` Expressions (Goodbye `.into_iter().filter().map().collect()`)
+
+In RustScript, `for x in items { ... }` is an **expression**. When its body evaluates to a value `U`, the loop evaluates to `List<U>`, and `continue` cleanly skips elements:
+
+```rust
+// Filter + transform in one readable pass:
+let active_codes: List<String> = for d in degrees {
+    if !d.active { continue }
+    "${d.code} (${d.years}y)"
+}
+```
+
+When the body ends with a statement or assignment (`()`), `for` behaves as a standard unit loop:
+
+```rust
+var total = 0.00d
+for item in cart {
+    total = total + item.price
+}
+```
+
+### `let ... else` Guard Unwrapping
+
+Keep the happy path flat on the left margin without pyramid-of-doom indentation:
+
+```rust
+let Some(id) = Int.parse(raw_id) else {
+    return Ok(Http.bad_request("Invalid ID: ${raw_id}"))
+}
+```
+
+### Exhaustive `match` Expressions
+
+The compiler verifies that every `enum`, `Option`, `Result`, boolean, or tuple pattern is handled:
+
+```rust
+let message = match status {
+    OrderStatus::Pending => "Awaiting payment",
+    OrderStatus::Paid { receipt_id, .. } => "Paid (${receipt_id})",
+    OrderStatus::Refunded { reason } => "Refunded: ${reason}",
+}
+```
+
+List segment patterns make HTTP routing concise and type-safe without regex magic:
+
+```rust
+match (req.method, req.segments) {
+    (Method::Get, ["degrees"]) => list_degrees(req),
+    (Method::Get, ["degrees", raw_id]) => get_degree(raw_id),
+    _ => Ok(Http.not_found("Route not found")),
+}
+```
+
+### Honest Errors with `Result<T, E>` and `?`
+
+No exceptions. Any call that can fail returns `Result<T, E>` (`Ok(value)` or `Err(error)`), and `?` unwraps `Ok` or returns `Err` immediately to the caller.
+
+---
+
+## 4. Strings, Inline SQL & Native `<Html>` Views
+
+### `${expr}` String Interpolation & Auto-Trimmed `"""` Strings
+
+- Strings interpolate `${expr}`, so `{` and `}` in JSON snippets or CSS never require escaping.
+- Triple-quoted `"""` multiline strings automatically strip common leading indentation based on the closing `"""`:
+
+```rust
+let sql = """
+    SELECT id, code, years
+    FROM degree
+    WHERE years >= ?
+    ORDER BY code ASC
+    """
+```
+
+### Built-in `<Html>` Expressions
+
+`<Html>` literals construct structured, XSS-escaped `Html` values using the exact same `${expr}`, `if`, and `for` expressions as the rest of the language:
+
+```rust
+pub fn DegreeCard(degree: Degree, title: String) -> Html {
+    <article class="card" data-code=${degree.code}>
+        <h3>${title}</h3>
+        <span class="badge">${degree.badge()}</span>
+        ${if degree.years > 3 {
+            <small class="honors">"Extended Track"</small>
+        }}
+    </article>
+}
+```
+
+- Interpolating a `String` (`${title}`) **escapes HTML entities automatically**.
+- Interpolating an `Html` or `List<Html>` (`${for d in degrees { DegreeCard(d, "...") }}`) **composes without double-escaping**.
+
+### Seamless Frontend Interop (`Http.static` + `types.d.ts`)
+
+Building a rich SPA in Svelte, React, or Vue? Serve your built bundle via `Http.static("./web/dist")` and import the compiler-generated `./.rsc/types.d.ts` directly in TypeScript for 100% shared backend/frontend types.
+
+---
+
+## 5. Modules, Capabilities (`!Sql, !Http`), Concurrency & Testing
+
+### Modules & Explicit `use`
+
+- **Folder = Module:** Every folder under `src/` is a module. Zero `mod.rs` files.
+- **Explicit Imports Only:** `use std/sql::{Sql}` or `use app/billing`. Wildcard `use foo::*` is forbidden.
+
+### Capability Leafs (`capability` & `!`)
+
+Host side effects are declared as capabilities inside Leaf contracts:
+
+```rust
+// Inside `std/sql` Leaf signature contract:
+pub capability Sql {
+    fn query<T>(sql: String, params: List<SqlParam> = []) -> Result<List<T>, Error>
+    fn query_optional<T>(sql: String, params: List<SqlParam> = []) -> Result<T?, Error>
+    fn execute(sql: String, params: List<SqlParam> = []) -> Result<Int, Error>
+}
+```
+
+Any function calling `Sql.*` (or calling another `!Sql` function) must declare `!Sql` in its signature:
+
+```rust
+pub fn count_degrees() -> Result<Int, Error> !Sql {
+    let Some(n) = Sql.query_optional<Int>("SELECT COUNT(*) FROM degree")? else {
+        return Ok(0)
+    }
+    Ok(n)
+}
+```
+
+### Colorless Concurrency + `concurrent(...)`
+
+All Leaf I/O suspends lightweight VM fibers on Tokio transparently—no `async` or `await` keywords exist. When you want parallel fan-out, call `concurrent(...)`:
+
+```rust
+let (degrees, departments) = concurrent(
+    fn() !Sql { Sql.query<DegreeRow>("SELECT id, code, years FROM degree") },
+    fn() !Sql { Sql.query<DeptRow>("SELECT id, name FROM department") },
+)
+```
+
+### Built-in `test` & Deterministic `mock`
+
+Tests live right alongside application code and swap capabilities deterministically in memory without dependency-injection boilerplate:
+
+```rust
+test "count_degrees returns mocked count" {
+    let result = mock Sql {
+        query_optional(sql, _params) => {
+            assert(sql.contains("FROM degree"))
+            Ok(Some(7))
+        }
+    } in {
+        count_degrees()
+    }
+
+    assert_eq(result, Ok(7))
+}
+```
+
+---
+
+## 6. Complete End-to-End Example: `degrees` + `degree_label`
+
+Below is a complete, runnable single-module web service (`src/degrees.rsx`) demonstrating SQL queries, in-memory relational grouping, `<Html>` rendering, JSON negotiation, `!Sql` capabilities, and deterministic Leaf mocking:
+
+```rust
+use std/sql::{Sql}
+use std/http::{Http, Method, Request, Response, Error}
+
+// 1. Database Row Shapes & Domain API Types (Zero #[derive] needed)
+pub struct DegreeRow {
+    pub id: Int,
+    pub code: String,
+    pub years: Int = 3,
+}
+
+pub struct DegreeLabelRow {
+    pub degree_id: Int,
+    pub lang: String,
+    pub label: String,
+}
+
+pub struct Degree {
+    pub id: Int,
+    pub code: String,
+    pub years: Int,
+    pub labels: Map<String, String>,
+}
+
+// 2. Native <Html> View Component
+pub fn DegreeList(degrees: List<Degree>, lang: String) -> Html {
+    <section class="degrees">
+        <h1>"University Degrees"</h1>
+        <ul class="grid">
+            ${for d in degrees {
+                let title = d.labels[lang] ?? d.labels["en"] ?? d.code
+                <li data-id=${"${d.id}"}>
+                    <strong>${title}</strong>
+                    <span>"${d.code} · ${d.years} years"</span>
+                </li>
+            }}
+        </ul>
+    </section>
+}
+
+// 3. Data Access & In-Code Relational Join
+fn load_all_degrees() -> Result<List<Degree>, Error> !Sql {
+    let rows = Sql.query<DegreeRow>(
+        """
+        SELECT id, code, years
+        FROM degree
+        ORDER BY code ASC
+        """
+    )?
+
+    let label_rows = Sql.query<DegreeLabelRow>(
+        """
+        SELECT degree_id, lang, label
+        FROM degree_label
+        """
+    )?
+
+    let by_degree = label_rows.group_by(fn(r) { r.degree_id })
+
+    let degrees = for row in rows {
+        var labels: Map<String, String> = {}
+        for item in by_degree[row.id] ?? [] {
+            labels[item.lang] = item.label
+        }
+        Degree {
+            id: row.id,
+            code: row.code,
+            years: row.years,
+            labels: labels,
+        }
+    }
+
+    Ok(degrees)
+}
+
+fn load_degree_by_id(id: Int) -> Result<Degree?, Error> !Sql {
+    let Some(row) = Sql.query_optional<DegreeRow>(
+        "SELECT id, code, years FROM degree WHERE id = ?",
+        [id],
+    )? else {
+        return Ok(None)
+    }
+
+    let label_rows = Sql.query<DegreeLabelRow>(
+        "SELECT degree_id, lang, label FROM degree_label WHERE degree_id = ?",
+        [id],
+    )?
+
+    var labels: Map<String, String> = {}
+    for item in label_rows {
+        labels[item.lang] = item.label
+    }
+
+    Ok(Some(Degree {
+        id: row.id,
+        code: row.code,
+        years: row.years,
+        labels: labels,
+    }))
+}
+
+// 4. Honest HTTP Router (`Result<Response, Error> !Sql`)
+pub fn routes(req: Request) -> Result<Response, Error> !Sql {
+    match (req.method, req.segments) {
+        (Method::Get, ["degrees"]) => {
+            let degrees = load_all_degrees()?
+            let lang = req.query["lang"] ?? "en"
+
+            if req.accepts_html() {
+                Ok(Http.html(DegreeList(degrees, lang)))
+            } else {
+                Ok(Http.json(degrees))
+            }
+        }
+
+        (Method::Get, ["degrees", raw_id]) => {
+            let Some(id) = Int.parse(raw_id) else {
+                return Ok(Http.bad_request("Invalid degree id: ${raw_id}"))
+            }
+
+            let Some(degree) = load_degree_by_id(id)? else {
+                return Ok(Http.not_found("Degree ${id} not found"))
+            }
+
+            Ok(Http.json(degree))
+        }
+
+        _ => Ok(Http.not_found("Not found")),
+    }
+}
+
+// 5. Deterministic In-Memory Capability Test (`rsc test`)
+test "GET /degrees joins multilingual labels and GET /degrees/:id handles 200/400/404" {
+    mock Sql {
+        query(sql, _params) => {
+            if sql.contains("FROM degree_label") {
+                Ok([
+                    DegreeLabelRow { degree_id: 1, lang: "en", label: "Computer Science" },
+                    DegreeLabelRow { degree_id: 1, lang: "ro", label: "Informatică" },
+                ])
+            } else {
+                Ok([
+                    DegreeRow { id: 1, code: "BSC-CS", years: 3 },
+                ])
+            }
+        }
+        query_optional(_sql, params) => {
+            if params == [1] {
+                Ok(Some(DegreeRow { id: 1, code: "BSC-CS", years: 3 }))
+            } else {
+                Ok(None)
+            }
+        }
+    } in {
+        let list_res = routes(Request.get("/degrees?lang=ro").with_header("Accept", "text/html"))?
+        assert_eq(list_res.status, 200)
+        assert(list_res.body_text().contains("Informatică"))
+
+        let one_res = routes(Request.get("/degrees/1"))?
+        assert_eq(one_res.status, 200)
+
+        let missing = routes(Request.get("/degrees/999"))?
+        assert_eq(missing.status, 404)
+
+        let bad = routes(Request.get("/degrees/not-an-int"))?
+        assert_eq(bad.status, 400)
+    }
+}
+```

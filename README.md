@@ -1,48 +1,72 @@
-# LLM-Native Language & Architecture Benchmark (`llm-lang-bench`)
+# RustScript (`.rsx`)
 
-A "Next.js for Agents" framework built on **Pure Gleam $\rightarrow$ Bun**, pairing a minimal, zero-null, exhaustive functional core with **Roc-style Effects as Data (`leafs/fx`)** and a standalone, checksum-locked **Leafs package (`framework/leafs`)**.
+> **"Rust's types, `match`, and `?`, running instantly like a script with zero borrow-checker."**
+
+**RustScript** is an opinionated, statically typed application language (`*.rsx`) and single-binary toolchain (`rsc`). It combines Rust's algebraic types and explicit error propagation with Swift's value semantics, Go's concurrency ergonomics, and Gleam's capability-isolated package model—compiled to bytecode and executed in memory in milliseconds.
 
 ---
 
-## Repository Layout
+## The 5 Core Goals
 
-```text
-llm-lang-bench/
-├── framework/                       # Protected Framework (SHA-256 locked by guardrail)
-│   ├── cli.mjs                      # `bun framework/cli.mjs new apps/<name>`
-│   ├── platform-lock.json           # SHA-256 lockfile of all framework & leaf files
-│   ├── guardrail/check.mjs          # 4-stage purity, doc-compiler, and type gatekeeper
-│   ├── runtime/server.mjs           # Generic Bun server, seeder runner & Effect interpreter
-│   ├── template/                    # Blank starter app copied by `cli.mjs new`
-│   └── leafs/                       # Standalone Gleam package (`name = "leafs"`)
-│       ├── gleam.toml
-│       ├── src/leafs/               # fx, http, sql, crypto, json, ui
-│       └── test/leafs_test.gleam    # Standalone Leaf contract test suite
-├── apps/
-│   └── fitboard/                    # Benchmark app generated from framework/template
-│       ├── REQUIREMENTS.md          # Fitboard benchmark specification
-│       ├── gleam.toml               # Depends on `leafs = { path = "../../framework/leafs" }`
-│       ├── src/app/router.gleam     # Blank starter route (`GET /`, `GET /health`, `seed()`)
-│       └── test/                    # App unit & E2E HTTP tests
-└── AGENTS.md, NORTH_STAR.md, GOAL.md
+| # | Goal | What It Means in Practice |
+| :- | :--- | :--- |
+| **1** | **Simple & Opinionated** | One obvious way to write code. No inheritance, no trait-bound soup, no `null` vs `undefined`, no wildcard imports. |
+| **2** | **Applications-First** | Value semantics + automatic memory management. Zero lifetimes (`'a`), zero borrow-checker fights, built-in `Decimal`, `DateTime`, and `<Html>`. |
+| **3** | **Instant Ecosystem** | Pure community packages (zero ambient I/O) + **Capability Leafs** (`!Sql`, `!Http`) wrapping battle-tested Rust crates today and Wasm plugins tomorrow. |
+| **4** | **Interpreted Feel, Static Safety** | `rsc run` lexes, parses, typechecks, and runs bytecode in memory in `<10ms`. No 45-second compile-link cycles. |
+| **5** | **Human + LLM Local Reasoning** | Every mutation (`var`), early exit (`?`, `let ... else`), and side effect (`!Sql, Http`) is visible right in the function signature and left margin. |
+
+---
+
+## A 25-Line Taste (`checkout.rsx`)
+
+```rust
+use std/sql::{Sql}
+use std/http::{Http, Error}
+
+pub struct OrderItem { pub sku: String, pub price: Decimal, pub qty: Int = 1 }
+
+pub enum OrderStatus {
+    Paid { receipt_id: String },
+    Declined { reason: String },
+}
+
+pub fn checkout(cart: List<OrderItem>, user_id: Int) -> Result<OrderStatus, Error> !Sql, Http {
+    let Some(user) = Sql.query_optional("SELECT id, email FROM users WHERE id = ?", [user_id])? else {
+        return Ok(OrderStatus::Declined { reason: "Unknown user" })
+    }
+
+    let subtotals = for item in cart {
+        if item.qty <= 0 { continue }
+        item.price * Decimal.from_int(item.qty)
+    }
+
+    let charge = Http.post_json("https://pay.internal/charge", {
+        "email": user.email,
+        "amount": subtotals.sum(),
+    })?
+
+    Sql.execute("INSERT INTO receipts (user_id, tx_id) VALUES (?, ?)", [user.id, charge.id])?
+    Ok(OrderStatus::Paid { receipt_id: "rcpt_${charge.id}" })
+}
 ```
 
 ---
 
-## Quick Commands (Root or inside `apps/fitboard/`)
+## CLI Workflow (`rsc`)
 
-* `bun run check` — Verifies framework lockfile, scans `src/app/` with a full-file tokenizer, extracts and compiles `AGENTS.md` Rosetta Stone blocks, and runs `gleam build --warnings-as-errors`.
-* `bun run test` — Runs `framework/leafs` contract tests + `apps/fitboard` unit and E2E HTTP tests.
-* `bun run new apps/<name>` — Creates a new blank Gleam + Leafs application from `framework/template/`.
-* `bun run reset apps/fitboard` — Resets `apps/fitboard/src/app/` and `test/` to the blank starter template.
-* `bun run dev` — Starts the Bun HTTP server for `apps/fitboard`.
-* `bun run seed` — Runs `router.seed()` against the local SQLite database.
+```bash
+rsc run src/main.rsx     # Parse + typecheck + execute in memory (<10ms)
+rsc test                 # Run inline `test "..."` blocks with deterministic Leaf mocks
+rsc dev                  # Live-reload server + automatic `types.d.ts` emission for frontends
+rsc doc std/sql          # Print compact, LLM-ready type & capability signatures for a Leaf
+```
 
 ---
 
-## Documentation
+## Documentation Map
 
-* **[Agent Guide & 150-Line Rosetta Stone](AGENTS.md)** — Single source of truth for agents (extracted and compiled in CI).
-* **[North Star Architecture](NORTH_STAR.md)** — Deep dive into the Gleam + Leafs design.
-* **[Fitboard Benchmark Requirements](apps/fitboard/REQUIREMENTS.md)** — End-to-end benchmark specification.
-* **[Roadmap & Goals](GOAL.md)** — Milestone progression and upcoming experiments.
+- **[NORTH_STAR.md](./NORTH_STAR.md)** — Philosophy, language lineage, Pure Packages vs. Capability Leafs, and VM-to-Wasm architecture.
+- **[SPEC.md](./SPEC.md)** — Concrete RustScript v0.1 language tour, syntax reference, and full `degrees` end-to-end example.
+- **[ROADMAP.md](./ROADMAP.md)** — Pragmatic 3-milestone v0.1 build plan (`rsc` compiler, Tokio Leafs, LLM Rosetta Stone benchmark).
+- **[AGENTS.md](./AGENTS.md)** — Contributor and AI-agent engineering guide for building the `rsc` Rust workspace.

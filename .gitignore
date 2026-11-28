@@ -1,40 +1,25 @@
-# Gleam & Build Outputs
-build/
-**/build/
-dist/
-**/dist/
-*.beam
+# Rust / Cargo
+/target/
+**/*.rs.bk
 
-# Dependencies
+# RustScript build & generated artifacts
+/.rsc/
+/dist/
+
+# Frontend interop (optional web assets)
 /node_modules/
-**/node_modules/
-/vendor/
-**/vendor/
 
-# Environment files
+# Environment & local databases
 .env
 .env.*
 !.env.example
-**/.env
-**/.env.*
-!**/.env.example
+*.db
+*.db-shm
+*.db-wal
 
-# Databases & local state
-*.sqlite
-*.sqlite-journal
-**/*.sqlite
-**/*.sqlite-journal
-
-# Screenshots & Visual verification output
-screenshots/
-**/screenshots/
-
-# OS and Editor files
-*.log
+# OS & Editor
 .DS_Store
 Thumbs.db
-.gemini/
 .idea/
-.vscode/
-*.swp
-*~
+.vscode/*
+!.vscode/extensions.json
