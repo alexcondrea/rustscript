@@ -1,0 +1,13 @@
+[package]
+name = "rsc-vm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rsc-diagnostics = { path = "../diagnostics" }
+rsc-ir = { path = "../ir" }
+
+[dev-dependencies]
+rsc-parser = { path = "../parser" }
+rsc-typeck = { path = "../typeck" }

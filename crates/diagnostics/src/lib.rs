@@ -1,0 +1,217 @@
+//! Span tracking, source map, and human + LLM actionable diagnostics for RustScript (`rsc`).
+
+use std::fmt;
+
+/// Compact byte-offset span within a source file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Span {
+    pub file_id: u32,
+    pub start: u32,
+    pub end: u32,
+}
+
+impl Span {
+    pub const fn new(file_id: u32, start: u32, end: u32) -> Self {
+        Self { file_id, start, end }
+    }
+
+    pub fn merge(self, other: Span) -> Span {
+        debug_assert_eq!(self.file_id, other.file_id);
+        Span {
+            file_id: self.file_id,
+            start: self.start.min(other.start),
+            end: self.end.max(other.end),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Severity {
+    Error,
+    Warning,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub severity: Severity,
+    pub phase: &'static str,
+    pub message: String,
+    pub span: Span,
+    pub expected: Option<String>,
+    pub found: Option<String>,
+    pub help: Option<String>,
+}
+
+impl Diagnostic {
+    pub fn error(phase: &'static str, message: impl Into<String>, span: Span) -> Self {
+        Self {
+            severity: Severity::Error,
+            phase,
+            message: message.into(),
+            span,
+            expected: None,
+            found: None,
+            help: None,
+        }
+    }
+
+    pub fn with_expected_found(
+        mut self,
+        expected: impl Into<String>,
+        found: impl Into<String>,
+    ) -> Self {
+        self.expected = Some(expected.into());
+        self.found = Some(found.into());
+        self
+    }
+
+    pub fn with_help(mut self, help: impl Into<String>) -> Self {
+        self.help = Some(help.into());
+        self
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct SourceFile {
+    pub id: u32,
+    pub name: String,
+    pub src: String,
+    line_starts: Vec<u32>,
+}
+
+impl SourceFile {
+    pub fn new(id: u32, name: impl Into<String>, src: impl Into<String>) -> Self {
+        let src = src.into();
+        let mut line_starts = vec![0];
+        for (idx, b) in src.bytes().enumerate() {
+            if b == b'\n' {
+                line_starts.push((idx + 1) as u32);
+            }
+        }
+        Self {
+            id,
+            name: name.into(),
+            src,
+            line_starts,
+        }
+    }
+
+    /// Returns 1-based `(line, column)` in UTF-8 characters.
+    pub fn line_col(&self, byte_offset: u32) -> (usize, usize) {
+        let clamped = (byte_offset as usize).min(self.src.len());
+        let line_idx = match self.line_starts.binary_search(&(clamped as u32)) {
+            Ok(i) => i,
+            Err(i) => i.saturating_sub(1),
+        };
+        let line_start = self.line_starts[line_idx] as usize;
+        let slice = &self.src[line_start..clamped];
+        let col = slice.chars().count() + 1;
+        (line_idx + 1, col)
+    }
+
+    pub fn line_text(&self, line_1_based: usize) -> &str {
+        let idx = line_1_based.saturating_sub(1);
+        let Some(&start) = self.line_starts.get(idx) else {
+            return "";
+        };
+        let end = self
+            .line_starts
+            .get(idx + 1)
+            .map(|&n| (n as usize).saturating_sub(1))
+            .unwrap_or(self.src.len());
+        let raw = &self.src[start as usize..end];
+        raw.strip_suffix('\r').unwrap_or(raw)
+    }
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct SourceMap {
+    files: Vec<SourceFile>,
+}
+
+impl SourceMap {
+    pub fn new() -> Self {
+        Self { files: Vec::new() }
+    }
+
+    pub fn add_file(&mut self, name: impl Into<String>, src: impl Into<String>) -> u32 {
+        let id = self.files.len() as u32;
+        self.files.push(SourceFile::new(id, name, src));
+        id
+    }
+
+    pub fn get(&self, id: u32) -> Option<&SourceFile> {
+        self.files.get(id as usize)
+    }
+
+    pub fn render(&self, diag: &Diagnostic) -> String {
+        let mut out = String::new();
+        let sev = match diag.severity {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+        };
+        let _ = fmt::write(
+            &mut out,
+            format_args!("{sev}[{}]: {}\n", diag.phase, diag.message),
+        );
+
+        if let Some(file) = self.get(diag.span.file_id) {
+            let (line, col) = file.line_col(diag.span.start);
+            let (end_line, end_col) = file.line_col(diag.span.end);
+            let _ = fmt::write(
+                &mut out,
+                format_args!("  --> {}:{}:{}\n", file.name, line, col),
+            );
+            let snippet = file.line_text(line);
+            let width = line.to_string().len();
+            let pad = " ".repeat(width);
+            let _ = fmt::write(&mut out, format_args!("  {pad} |\n"));
+            let _ = fmt::write(&mut out, format_args!("  {line} | {snippet}\n"));
+
+            let caret_len = if end_line == line && end_col > col {
+                end_col - col
+            } else {
+                1
+            };
+            let leading = " ".repeat(col.saturating_sub(1));
+            let carets = "^".repeat(caret_len);
+            let _ = fmt::write(&mut out, format_args!("  {pad} | {leading}{carets}\n"));
+        }
+
+        if let (Some(exp), Some(fnd)) = (&diag.expected, &diag.found) {
+            let _ = fmt::write(
+                &mut out,
+                format_args!("  = expected `{exp}`, found `{fnd}`\n"),
+            );
+        }
+        if let Some(help) = &diag.help {
+            let _ = fmt::write(&mut out, format_args!("  = help: {help}\n"));
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renders_actionable_diagnostic_with_span_and_help() {
+        let mut sm = SourceMap::new();
+        let fid = sm.add_file(
+            "src/degrees.rsx",
+            "pub fn load() -> Int {\n    Sql.query(\"SELECT 1\")\n}\n",
+        );
+        let diag = Diagnostic::error(
+            "capability",
+            "function `load` calls `Sql.query`, which requires `!Sql` in its signature",
+            Span::new(fid, 27, 36),
+        )
+        .with_help("change signature to `pub fn load() -> Int !Sql`");
+
+        let rendered = sm.render(&diag);
+        assert!(rendered.contains("--> src/degrees.rsx:2:5"));
+        assert!(rendered.contains("^^^^^^^^^"));
+        assert!(rendered.contains("help: change signature to `pub fn load() -> Int !Sql`"));
+    }
+}

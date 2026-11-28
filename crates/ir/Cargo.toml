@@ -1,0 +1,10 @@
+[package]
+name = "rsc-ir"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rsc-diagnostics = { path = "../diagnostics" }
+rsc-parser = { path = "../parser" }
+rsc-typeck = { path = "../typeck" }
