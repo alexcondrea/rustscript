@@ -25,10 +25,7 @@ fn main() -> ExitCode {
     };
 
     match cmd {
-        "check" => {
-            let target = args.get(1).map(|s| s.as_str()).unwrap_or(".");
-            cmd_check(Path::new(target))
-        }
+        "check" => cmd_check(&args[1..]),
         "run" => {
             let Some(target) = args.get(1) else {
                 eprintln!("error: `rsc run` requires a `.rsx` file or module directory");
@@ -66,7 +63,7 @@ fn print_usage() {
          USAGE:\n  \
            rsc run <file.rsx|dir>                  Parse, typecheck, and execute `main()` in memory\n  \
            rsc test [file.rsx|dir]                 Run inline `test \"...\"` blocks with deterministic mocks\n  \
-           rsc check [file.rsx|dir]                Typecheck `.rsx` sources without executing\n  \
+           rsc check [--json] [file.rsx|dir]       Typecheck `.rsx` sources without executing\n  \
            rsc dev <file.rsx|dir> [options]        Start live-reload HTTP server + emit `.rsc/types.d.ts`\n  \
            rsc doc [std/sql|std/http|...]          Print compact LLM-ready signatures for a Capability Leaf\n  \
            rsc types [file.rsx|dir] [-o out.d.ts]  Emit TypeScript definitions for `pub struct` / `pub enum`\n\n\
@@ -114,13 +111,20 @@ struct CheckedBundle {
     latest_mtime: Option<SystemTime>,
 }
 
+struct CheckFailure {
+    sm: SourceMap,
+    diagnostics: Vec<Diagnostic>,
+}
+
 /// Loads `.rsx` file(s), injects deduplicated `std/*` Leaf contracts while keeping exact per-file
 /// diagnostic spans, and runs bidirectional typechecking.
-fn load_and_check(target: &Path) -> Result<CheckedBundle, String> {
+fn load_and_check_structured(target: &Path) -> Result<CheckedBundle, Result<CheckFailure, String>> {
     let mut files = Vec::new();
-    collect_rsx_files(target, &mut files)?;
+    if let Err(e) = collect_rsx_files(target, &mut files) {
+        return Err(Err(e));
+    }
     if files.is_empty() {
-        return Err(format!("no `.rsx` files found in `{}`", target.display()));
+        return Err(Err(format!("no `.rsx` files found in `{}`", target.display())));
     }
 
     let mut sm = SourceMap::new();
@@ -134,8 +138,10 @@ fn load_and_check(target: &Path) -> Result<CheckedBundle, String> {
                 latest_mtime = Some(latest_mtime.map_or(mtime, |cur| cur.max(mtime)));
             }
         }
-        let src = fs::read_to_string(file_path)
-            .map_err(|e| format!("failed to read `{}`: {e}", file_path.display()))?;
+        let src = match fs::read_to_string(file_path) {
+            Ok(s) => s,
+            Err(e) => return Err(Err(format!("failed to read `{}`: {e}", file_path.display()))),
+        };
         let display = file_path.to_string_lossy().to_string();
         let fid = sm.add_file(display, &src);
         let (module, p_diags) = parse_source(fid, &src);
@@ -176,12 +182,25 @@ fn load_and_check(target: &Path) -> Result<CheckedBundle, String> {
         all_diags.extend(tc_diags);
     }
 
-    let mut rendered = String::new();
-    for d in &all_diags {
-        rendered.push_str(&sm.render(d));
-        rendered.push('\n');
+    Err(Ok(CheckFailure {
+        sm,
+        diagnostics: all_diags,
+    }))
+}
+
+fn load_and_check(target: &Path) -> Result<CheckedBundle, String> {
+    match load_and_check_structured(target) {
+        Ok(b) => Ok(b),
+        Err(Ok(fail)) => {
+            let mut rendered = String::new();
+            for d in &fail.diagnostics {
+                rendered.push_str(&fail.sm.render(d));
+                rendered.push('\n');
+            }
+            Err(rendered)
+        }
+        Err(Err(msg)) => Err(msg),
     }
-    Err(rendered)
 }
 
 fn open_sql_from_env_or(default_db: &str) -> Result<SqlState, String> {
@@ -193,20 +212,111 @@ fn open_sql_from_env_or(default_db: &str) -> Result<SqlState, String> {
     }
 }
 
-fn cmd_check(target: &Path) -> ExitCode {
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn opt_json_str(opt: &Option<String>) -> String {
+    match opt {
+        Some(s) => json_escape(s),
+        None => "null".to_string(),
+    }
+}
+
+fn cmd_check(args: &[String]) -> ExitCode {
+    let mut json_mode = false;
+    let mut target_str = ".";
+    for a in args {
+        if a == "--json" {
+            json_mode = true;
+        } else {
+            target_str = a.as_str();
+        }
+    }
+    let target = Path::new(target_str);
     let t0 = Instant::now();
-    match load_and_check(target) {
-        Ok(bundle) => {
+
+    if !json_mode {
+        return match load_and_check(target) {
+            Ok(bundle) => {
+                let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+                println!(
+                    "ok: checked {} item(s) in `{}` ({elapsed_ms:.2}ms)",
+                    bundle.user_module.items.len(),
+                    target.display()
+                );
+                ExitCode::SUCCESS
+            }
+            Err(msg) => {
+                eprint!("{msg}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+
+    match load_and_check_structured(target) {
+        Ok(_) => {
             let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
             println!(
-                "ok: checked {} item(s) in `{}` ({elapsed_ms:.2}ms)",
-                bundle.user_module.items.len(),
-                target.display()
+                "{{\"ok\":true,\"elapsed_ms\":{elapsed_ms:.3},\"diagnostics\":[]}}"
             );
             ExitCode::SUCCESS
         }
-        Err(msg) => {
-            eprint!("{msg}");
+        Err(Ok(fail)) => {
+            let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            let items: Vec<String> = fail
+                .diagnostics
+                .iter()
+                .map(|d| {
+                    let sev = match d.severity {
+                        rsc_diagnostics::Severity::Error => "error",
+                        rsc_diagnostics::Severity::Warning => "warning",
+                    };
+                    let (file_name, sl, sc, el, ec) = if let Some(f) = fail.sm.get(d.span.file_id) {
+                        let (sl, sc) = f.line_col(d.span.start);
+                        let (el, ec) = f.line_col(d.span.end);
+                        (f.name.as_str(), sl, sc, el, ec)
+                    } else {
+                        (target_str, 1, 1, 1, 2)
+                    };
+                    format!(
+                        "{{\"severity\":{},\"phase\":{},\"message\":{},\"file\":{},\"start_line\":{sl},\"start_col\":{sc},\"end_line\":{el},\"end_col\":{ec},\"expected\":{},\"found\":{},\"help\":{}}}",
+                        json_escape(sev),
+                        json_escape(d.phase),
+                        json_escape(&d.message),
+                        json_escape(file_name),
+                        opt_json_str(&d.expected),
+                        opt_json_str(&d.found),
+                        opt_json_str(&d.help),
+                    )
+                })
+                .collect();
+            println!(
+                "{{\"ok\":false,\"elapsed_ms\":{elapsed_ms:.3},\"diagnostics\":[{}]}}",
+                items.join(",")
+            );
+            ExitCode::FAILURE
+        }
+        Err(Err(err_msg)) => {
+            let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            println!(
+                "{{\"ok\":false,\"elapsed_ms\":{elapsed_ms:.3},\"diagnostics\":[{{\"severity\":\"error\",\"phase\":\"io\",\"message\":{},\"file\":{},\"start_line\":1,\"start_col\":1,\"end_line\":1,\"end_col\":2,\"expected\":null,\"found\":null,\"help\":null}}]}}",
+                json_escape(&err_msg),
+                json_escape(target_str),
+            );
             ExitCode::FAILURE
         }
     }

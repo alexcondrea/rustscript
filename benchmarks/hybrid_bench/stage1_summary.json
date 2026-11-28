@@ -1,0 +1,34 @@
+[
+  {
+    "name": "01_courses",
+    "compTok": 1219,
+    "elapsedSec": 49.91,
+    "tokPerSec": 24.4,
+    "checkOk": false,
+    "testOk": false
+  },
+  {
+    "name": "02_invoice_billing",
+    "compTok": 801,
+    "elapsedSec": 28.57,
+    "tokPerSec": 28,
+    "checkOk": false,
+    "testOk": false
+  },
+  {
+    "name": "03_auth_tokens",
+    "compTok": 606,
+    "elapsedSec": 21.82,
+    "tokPerSec": 27.8,
+    "checkOk": false,
+    "testOk": false
+  },
+  {
+    "name": "04_fs_export",
+    "compTok": 545,
+    "elapsedSec": 19.59,
+    "tokPerSec": 27.8,
+    "checkOk": false,
+    "testOk": false
+  }
+]

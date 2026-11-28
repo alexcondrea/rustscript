@@ -442,6 +442,10 @@ impl<'a> Lexer<'a> {
                         diag = diag.with_help(
                             "RustScript uses double quotes `\"...\"` for all strings",
                         );
+                    } else if ch == '&' {
+                        diag = diag.with_help(
+                            "RustScript has Copy-on-Write value semantics and no `&` references; pass values directly (`x` instead of `&x`)",
+                        );
                     }
                     self.diagnostics.push(diag);
                 }

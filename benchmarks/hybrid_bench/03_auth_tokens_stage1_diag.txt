@@ -1,0 +1,239 @@
+error[parser]: expected `=>`, found `:`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:21:73
+     |
+  21 |         Some(row) => row.active == false ? Ok(AuthResult::Unauthorized) : {
+     |                                                                         ^
+  = expected ``=>``, found ``:``
+
+error[parser]: expected expression, found `:`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:21:73
+     |
+  21 |         Some(row) => row.active == false ? Ok(AuthResult::Unauthorized) : {
+     |                                                                         ^
+
+error[parser]: expected pattern, found `{`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:21:75
+     |
+  21 |         Some(row) => row.active == false ? Ok(AuthResult::Unauthorized) : {
+     |                                                                           ^
+
+error[parser]: expected `=>`, found `let`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:22:13
+     |
+  22 |             let sig = Crypto.hmac_sha256(secret, "${row.id}:${expires_unix}")
+     |             ^^^
+  = expected ``=>``, found ``let``
+
+error[parser]: expected expression, found `let`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:22:13
+     |
+  22 |             let sig = Crypto.hmac_sha256(secret, "${row.id}:${expires_unix}")
+     |             ^^^
+
+error[parser]: expected `=>`, found `=`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:22:21
+     |
+  22 |             let sig = Crypto.hmac_sha256(secret, "${row.id}:${expires_unix}")
+     |                     ^
+  = expected ``=>``, found ``=``
+
+error[parser]: expected expression, found `=`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:22:21
+     |
+  22 |             let sig = Crypto.hmac_sha256(secret, "${row.id}:${expires_unix}")
+     |                     ^
+
+error[parser]: expected `=>`, found `.`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:22:29
+     |
+  22 |             let sig = Crypto.hmac_sha256(secret, "${row.id}:${expires_unix}")
+     |                             ^
+  = expected ``=>``, found ``.``
+
+error[parser]: expected expression, found `.`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:22:29
+     |
+  22 |             let sig = Crypto.hmac_sha256(secret, "${row.id}:${expires_unix}")
+     |                             ^
+
+error[parser]: expected pattern, found interpolated string
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:22:50
+     |
+  22 |             let sig = Crypto.hmac_sha256(secret, "${row.id}:${expires_unix}")
+     |                                                  ^
+
+error[parser]: expected `)`, found `${`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:22:51
+     |
+  22 |             let sig = Crypto.hmac_sha256(secret, "${row.id}:${expires_unix}")
+     |                                                   ^^
+  = expected ``)``, found ``${``
+
+error[parser]: expected `=>`, found `${`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:22:51
+     |
+  22 |             let sig = Crypto.hmac_sha256(secret, "${row.id}:${expires_unix}")
+     |                                                   ^^
+  = expected ``=>``, found ``${``
+
+error[parser]: expected expression, found `${`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:22:51
+     |
+  22 |             let sig = Crypto.hmac_sha256(secret, "${row.id}:${expires_unix}")
+     |                                                   ^^
+
+error[parser]: expected `=>`, found `.`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:22:56
+     |
+  22 |             let sig = Crypto.hmac_sha256(secret, "${row.id}:${expires_unix}")
+     |                                                        ^
+  = expected ``=>``, found ``.``
+
+error[parser]: expected expression, found `.`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:22:56
+     |
+  22 |             let sig = Crypto.hmac_sha256(secret, "${row.id}:${expires_unix}")
+     |                                                        ^
+
+error[parser]: expected `=>`, found `}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:22:59
+     |
+  22 |             let sig = Crypto.hmac_sha256(secret, "${row.id}:${expires_unix}")
+     |                                                           ^
+  = expected ``=>``, found ``}``
+
+error[parser]: expected expression, found `}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:22:59
+     |
+  22 |             let sig = Crypto.hmac_sha256(secret, "${row.id}:${expires_unix}")
+     |                                                           ^
+
+error[parser]: expected pattern, found string segment
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:22:50
+     |
+  22 |             let sig = Crypto.hmac_sha256(secret, "${row.id}:${expires_unix}")
+     |                                                  ^^^^^^^^^^^
+
+error[parser]: expected `=>`, found `${`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:22:61
+     |
+  22 |             let sig = Crypto.hmac_sha256(secret, "${row.id}:${expires_unix}")
+     |                                                             ^^
+  = expected ``=>``, found ``${``
+
+error[parser]: expected expression, found `${`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:22:61
+     |
+  22 |             let sig = Crypto.hmac_sha256(secret, "${row.id}:${expires_unix}")
+     |                                                             ^^
+
+error[parser]: expected `=>`, found `}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:22:75
+     |
+  22 |             let sig = Crypto.hmac_sha256(secret, "${row.id}:${expires_unix}")
+     |                                                                           ^
+  = expected ``=>``, found ``}``
+
+error[parser]: expected expression, found `}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:22:75
+     |
+  22 |             let sig = Crypto.hmac_sha256(secret, "${row.id}:${expires_unix}")
+     |                                                                           ^
+
+error[parser]: expected pattern, found end of interpolated string
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:22:76
+     |
+  22 |             let sig = Crypto.hmac_sha256(secret, "${row.id}:${expires_unix}")
+     |                                                                            ^
+
+error[parser]: expected `=>`, found `)`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:22:77
+     |
+  22 |             let sig = Crypto.hmac_sha256(secret, "${row.id}:${expires_unix}")
+     |                                                                             ^
+  = expected ``=>``, found ``)``
+
+error[parser]: expected expression, found `)`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:22:77
+     |
+  22 |             let sig = Crypto.hmac_sha256(secret, "${row.id}:${expires_unix}")
+     |                                                                             ^
+
+error[parser]: expected `=>`, found `}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:24:9
+     |
+  24 |         }
+     |         ^
+  = expected ``=>``, found ``}``
+
+error[parser]: expected expression, found `}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:24:9
+     |
+  24 |         }
+     |         ^
+
+error[parser]: expected mock parameter, found string literal
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:55:24
+     |
+  55 |         query_optional("SELECT id, email, active FROM users WHERE id = ?", [1]) => Some(UserRow { id: 1, email: "a@b.com", active: true })
+     |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[parser]: expected `)`, found string literal
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:55:24
+     |
+  55 |         query_optional("SELECT id, email, active FROM users WHERE id = ?", [1]) => Some(UserRow { id: 1, email: "a@b.com", active: true })
+     |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = expected ``)``, found `string literal`
+
+error[parser]: expected `=>`, found string literal
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:55:24
+     |
+  55 |         query_optional("SELECT id, email, active FROM users WHERE id = ?", [1]) => Some(UserRow { id: 1, email: "a@b.com", active: true })
+     |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = expected ``=>``, found `string literal`
+
+error[parser]: expected capability method name, found `[`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:55:76
+     |
+  55 |         query_optional("SELECT id, email, active FROM users WHERE id = ?", [1]) => Some(UserRow { id: 1, email: "a@b.com", active: true })
+     |                                                                            ^
+
+error[parser]: expected `(`, found `[`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:55:76
+     |
+  55 |         query_optional("SELECT id, email, active FROM users WHERE id = ?", [1]) => Some(UserRow { id: 1, email: "a@b.com", active: true })
+     |                                                                            ^
+  = expected ``(``, found ``[``
+
+error[parser]: expected mock parameter, found `[`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:55:76
+     |
+  55 |         query_optional("SELECT id, email, active FROM users WHERE id = ?", [1]) => Some(UserRow { id: 1, email: "a@b.com", active: true })
+     |                                                                            ^
+
+error[parser]: expected `)`, found `[`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:55:76
+     |
+  55 |         query_optional("SELECT id, email, active FROM users WHERE id = ?", [1]) => Some(UserRow { id: 1, email: "a@b.com", active: true })
+     |                                                                            ^
+  = expected ``)``, found ``[``
+
+error[parser]: expected `=>`, found `[`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:55:76
+     |
+  55 |         query_optional("SELECT id, email, active FROM users WHERE id = ?", [1]) => Some(UserRow { id: 1, email: "a@b.com", active: true })
+     |                                                                            ^
+  = expected ``=>``, found ``[``
+
+error[parser]: expected capability method name, found `)`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:55:79
+     |
+  55 |         query_optional("SELECT id, email, active FROM users WHERE id = ?", [1]) => Some(UserRow { id: 1, email: "a@b.com", active: true })
+     |                                                                               ^
+
+error[parser]: expected `(`, found `)`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/03_auth_tokens_stage1_nemotron.rsx:55:79
+     |
+  55 |         query_optional("SELECT id, email, active FROM users WHERE id = ?", [1]) => Some(UserRow { id: 1, email: "a@b.com", active: true })
+     |                                                                               ^
+  = expected ``(``, found ``)``

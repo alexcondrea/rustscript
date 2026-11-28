@@ -36,8 +36,26 @@ Running blind zero-shot generations on **Hydrogen** surfaced three real-world er
 
 ---
 
-## 3. Reproducing Locally
+## 3. Hybrid Local-First Pipeline Benchmark (`Nemotron-3-Nano-4B` -> `rsc` -> **Hydrogen** Diff)
+
+Testing the two-stage cost-optimization pipeline via [run_nemotron_drafts.mjs](./run_nemotron_drafts.mjs):
+1. **Stage 1 (`$0.00` Local Draft):** `NVIDIA-Nemotron-3-Nano-4B` (`Q4_K_M`, `2.8 GB` GGUF, `enable_thinking: false`, ~28 tok/s on Vulkan) writes the initial architecture, types, SQL queries, routes, and test scaffolding.
+2. **Stage 2 (Micro-cost Cloud Diff):** `rsc check` / `rsc test` (`<1.5ms`) pinpoints exact syntax/type errors, and **Hydrogen** applies surgical `edit_file` patches—zero **Neon** or **Carbon** tokens used.
+
+| # | Task | Stage 1 (`Nemotron-4B`, `$0`) | Stage 2 (**Hydrogen** Diff) | Final `rsc check` / `rsc test` |
+| :- | :--- | :--- | :--- | :--- |
+| **01** | [01_courses](./hybrid_bench/01_courses_stage2_hydrogen.rsx) | 119 lines (`24.4 tok/s`) | `+82 / -75` lines -> **PASS** | `1.23ms` / `1.63ms` (2/2 tests) |
+| **02** | [02_invoice_billing](./hybrid_bench/02_invoice_billing_stage2_hydrogen.rsx) | 83 lines (`28.0 tok/s`) | `+29 / -28` lines (**65% local kept!**) -> **PASS** | `0.42ms` / `0.99ms` (1/1 test) |
+| **03** | [03_auth_tokens](./hybrid_bench/03_auth_tokens_stage2_hydrogen.rsx) | 60 lines (`27.8 tok/s`) | `+62 / -22` lines -> **PASS** | `0.47ms` / `1.38ms` (4/4 tests) |
+| **04** | [04_fs_export](./hybrid_bench/04_fs_export_stage2_hydrogen.rsx) | 54 lines (`27.8 tok/s`) | `+30 / -29` lines (**45% local kept!**) -> **PASS** | `0.58ms` / `0.72ms` (1/1 test) |
+
+**Result:** **4/4 (100% pass rate)** using **only** a `2.8 GB` local 4B model + **Hydrogen** surgical diffs!
+
+---
+
+## 4. Reproducing Locally
 
 ```bash
 ./benchmarks/eval.sh
+node benchmarks/run_nemotron_drafts.mjs
 ```

@@ -1,0 +1,59 @@
+error[parser]: expected expression, found `${`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/04_fs_export_stage1_nemotron.rsx:19:64
+     |
+  19 |     Fs.write_text("${out_dir}/metrics.csv", "${for m in rows { ${m.name},${m.amount} } }")?;
+     |                                                                ^^
+
+error[parser]: expected expression, found `}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/04_fs_export_stage1_nemotron.rsx:19:72
+     |
+  19 |     Fs.write_text("${out_dir}/metrics.csv", "${for m in rows { ${m.name},${m.amount} } }")?;
+     |                                                                        ^
+
+error[parser]: expected expression, found `,`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/04_fs_export_stage1_nemotron.rsx:19:73
+     |
+  19 |     Fs.write_text("${out_dir}/metrics.csv", "${for m in rows { ${m.name},${m.amount} } }")?;
+     |                                                                         ^
+
+error[parser]: expected expression, found `${`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/04_fs_export_stage1_nemotron.rsx:19:74
+     |
+  19 |     Fs.write_text("${out_dir}/metrics.csv", "${for m in rows { ${m.name},${m.amount} } }")?;
+     |                                                                          ^^
+
+error[parser]: expected expression, found `}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/04_fs_export_stage1_nemotron.rsx:19:84
+     |
+  19 |     Fs.write_text("${out_dir}/metrics.csv", "${for m in rows { ${m.name},${m.amount} } }")?;
+     |                                                                                    ^
+
+error[parser]: expected expression, found `${`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/04_fs_export_stage1_nemotron.rsx:47:65
+     |
+  47 |             write_text(p, s) => assert_eq(s, "${for m in rows { ${m.name},${m.amount} } }")
+     |                                                                 ^^
+
+error[parser]: expected expression, found `}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/04_fs_export_stage1_nemotron.rsx:47:73
+     |
+  47 |             write_text(p, s) => assert_eq(s, "${for m in rows { ${m.name},${m.amount} } }")
+     |                                                                         ^
+
+error[parser]: expected expression, found `,`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/04_fs_export_stage1_nemotron.rsx:47:74
+     |
+  47 |             write_text(p, s) => assert_eq(s, "${for m in rows { ${m.name},${m.amount} } }")
+     |                                                                          ^
+
+error[parser]: expected expression, found `${`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/04_fs_export_stage1_nemotron.rsx:47:75
+     |
+  47 |             write_text(p, s) => assert_eq(s, "${for m in rows { ${m.name},${m.amount} } }")
+     |                                                                           ^^
+
+error[parser]: expected expression, found `}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/04_fs_export_stage1_nemotron.rsx:47:85
+     |
+  47 |             write_text(p, s) => assert_eq(s, "${for m in rows { ${m.name},${m.amount} } }")
+     |                                                                                     ^

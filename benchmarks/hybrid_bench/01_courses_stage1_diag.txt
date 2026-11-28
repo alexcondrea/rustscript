@@ -1,0 +1,836 @@
+error[lexer]: unterminated string literal
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:116:42
+      |
+  116 |         let req = Request.get("/courses/9");
+      |                                          ^
+  = help: add a closing `"`
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:25:47
+     |
+  25 |     let rows = Sql.query_optional<CourseRow>("SELECT id, code, credits FROM course")?;
+     |                                               ^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:25:54
+     |
+  25 |     let rows = Sql.query_optional<CourseRow>("SELECT id, code, credits FROM course")?;
+     |                                                      ^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `,` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:25:56
+     |
+  25 |     let rows = Sql.query_optional<CourseRow>("SELECT id, code, credits FROM course")?;
+     |                                                        ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:25:58
+     |
+  25 |     let rows = Sql.query_optional<CourseRow>("SELECT id, code, credits FROM course")?;
+     |                                                          ^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `,` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:25:62
+     |
+  25 |     let rows = Sql.query_optional<CourseRow>("SELECT id, code, credits FROM course")?;
+     |                                                              ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:25:64
+     |
+  25 |     let rows = Sql.query_optional<CourseRow>("SELECT id, code, credits FROM course")?;
+     |                                                                ^^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:25:72
+     |
+  25 |     let rows = Sql.query_optional<CourseRow>("SELECT id, code, credits FROM course")?;
+     |                                                                        ^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:25:77
+     |
+  25 |     let rows = Sql.query_optional<CourseRow>("SELECT id, code, credits FROM course")?;
+     |                                                                             ^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:26:56
+     |
+  26 |     let tags_by_id = Sql.query_optional<CourseTagRow>("SELECT course_id, tag FROM course_tag").group_by(|r| r.course_id);
+     |                                                        ^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:26:63
+     |
+  26 |     let tags_by_id = Sql.query_optional<CourseTagRow>("SELECT course_id, tag FROM course_tag").group_by(|r| r.course_id);
+     |                                                               ^^^^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `,` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:26:72
+     |
+  26 |     let tags_by_id = Sql.query_optional<CourseTagRow>("SELECT course_id, tag FROM course_tag").group_by(|r| r.course_id);
+     |                                                                        ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:26:74
+     |
+  26 |     let tags_by_id = Sql.query_optional<CourseTagRow>("SELECT course_id, tag FROM course_tag").group_by(|r| r.course_id);
+     |                                                                          ^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:26:78
+     |
+  26 |     let tags_by_id = Sql.query_optional<CourseTagRow>("SELECT course_id, tag FROM course_tag").group_by(|r| r.course_id);
+     |                                                                              ^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:26:83
+     |
+  26 |     let tags_by_id = Sql.query_optional<CourseTagRow>("SELECT course_id, tag FROM course_tag").group_by(|r| r.course_id);
+     |                                                                                   ^^^^^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:44:25
+     |
+  44 |         (Method::Get, ["courses"]) => {
+     |                         ^^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:45:57
+     |
+  45 |             let min = if Some(min_str) = req.query.get("min") { Int.parse(min_str) } else { 0 };
+     |                                                         ^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:54:25
+     |
+  54 |         (Method::Get, ["courses", id_str]) => {
+     |                         ^^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:55:81
+     |
+  55 |             let Some(id) = Int.parse(id_str) else { return Ok(Http.bad_request("invalid id")) };
+     |                                                                                 ^^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:55:89
+     |
+  55 |             let Some(id) = Int.parse(id_str) else { return Ok(Http.bad_request("invalid id")) };
+     |                                                                                         ^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:57:48
+     |
+  57 |             if !Sql.query_optional<CourseRow>("SELECT * FROM course WHERE id = ?", [id]).is_ok() {
+     |                                                ^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `*` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:57:55
+     |
+  57 |             if !Sql.query_optional<CourseRow>("SELECT * FROM course WHERE id = ?", [id]).is_ok() {
+     |                                                       ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:57:57
+     |
+  57 |             if !Sql.query_optional<CourseRow>("SELECT * FROM course WHERE id = ?", [id]).is_ok() {
+     |                                                         ^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:57:62
+     |
+  57 |             if !Sql.query_optional<CourseRow>("SELECT * FROM course WHERE id = ?", [id]).is_ok() {
+     |                                                              ^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:57:69
+     |
+  57 |             if !Sql.query_optional<CourseRow>("SELECT * FROM course WHERE id = ?", [id]).is_ok() {
+     |                                                                     ^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:57:75
+     |
+  57 |             if !Sql.query_optional<CourseRow>("SELECT * FROM course WHERE id = ?", [id]).is_ok() {
+     |                                                                           ^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `=` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:57:78
+     |
+  57 |             if !Sql.query_optional<CourseRow>("SELECT * FROM course WHERE id = ?", [id]).is_ok() {
+     |                                                                              ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `?` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:57:80
+     |
+  57 |             if !Sql.query_optional<CourseRow>("SELECT * FROM course WHERE id = ?", [id]).is_ok() {
+     |                                                                                ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:61:54
+     |
+  61 |             let row = Sql.query_optional<CourseRow>("SELECT * FROM course WHERE id = ?", [id])?;
+     |                                                      ^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `*` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:61:61
+     |
+  61 |             let row = Sql.query_optional<CourseRow>("SELECT * FROM course WHERE id = ?", [id])?;
+     |                                                             ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:61:63
+     |
+  61 |             let row = Sql.query_optional<CourseRow>("SELECT * FROM course WHERE id = ?", [id])?;
+     |                                                               ^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:61:68
+     |
+  61 |             let row = Sql.query_optional<CourseRow>("SELECT * FROM course WHERE id = ?", [id])?;
+     |                                                                    ^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:61:75
+     |
+  61 |             let row = Sql.query_optional<CourseRow>("SELECT * FROM course WHERE id = ?", [id])?;
+     |                                                                           ^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:61:81
+     |
+  61 |             let row = Sql.query_optional<CourseRow>("SELECT * FROM course WHERE id = ?", [id])?;
+     |                                                                                 ^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `=` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:61:84
+     |
+  61 |             let row = Sql.query_optional<CourseRow>("SELECT * FROM course WHERE id = ?", [id])?;
+     |                                                                                    ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `?` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:61:86
+     |
+  61 |             let row = Sql.query_optional<CourseRow>("SELECT * FROM course WHERE id = ?", [id])?;
+     |                                                                                      ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:62:64
+     |
+  62 |             let tags_by_id = Sql.query_optional<CourseTagRow>("SELECT course_id, tag FROM course_tag").group_by(|r| r.course_id);
+     |                                                                ^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:62:71
+     |
+  62 |             let tags_by_id = Sql.query_optional<CourseTagRow>("SELECT course_id, tag FROM course_tag").group_by(|r| r.course_id);
+     |                                                                       ^^^^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `,` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:62:80
+     |
+  62 |             let tags_by_id = Sql.query_optional<CourseTagRow>("SELECT course_id, tag FROM course_tag").group_by(|r| r.course_id);
+     |                                                                                ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:62:82
+     |
+  62 |             let tags_by_id = Sql.query_optional<CourseTagRow>("SELECT course_id, tag FROM course_tag").group_by(|r| r.course_id);
+     |                                                                                  ^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:62:86
+     |
+  62 |             let tags_by_id = Sql.query_optional<CourseTagRow>("SELECT course_id, tag FROM course_tag").group_by(|r| r.course_id);
+     |                                                                                      ^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:62:91
+     |
+  62 |             let tags_by_id = Sql.query_optional<CourseTagRow>("SELECT course_id, tag FROM course_tag").group_by(|r| r.course_id);
+     |                                                                                           ^^^^^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:78:7
+     |
+  78 | test "GET /courses returns HTML with filtered courses" {
+     |       ^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `/` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:78:11
+     |
+  78 | test "GET /courses returns HTML with filtered courses" {
+     |           ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:78:12
+     |
+  78 | test "GET /courses returns HTML with filtered courses" {
+     |            ^^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:78:20
+     |
+  78 | test "GET /courses returns HTML with filtered courses" {
+     |                    ^^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:78:28
+     |
+  78 | test "GET /courses returns HTML with filtered courses" {
+     |                            ^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:78:33
+     |
+  78 | test "GET /courses returns HTML with filtered courses" {
+     |                                 ^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:78:38
+     |
+  78 | test "GET /courses returns HTML with filtered courses" {
+     |                                      ^^^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:78:47
+     |
+  78 | test "GET /courses returns HTML with filtered courses" {
+     |                                               ^^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:81:66
+     |
+  81 |             if params == [1] { Ok(Some(CourseRow { id: 1, code: "CS101", credits: 3 })) } else { Ok(None) }
+     |                                                                  ^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:83:39
+     |
+  83 |         query_optional<CourseTagRow>("SELECT course_id, tag FROM course_tag") => {
+     |                                       ^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:83:46
+     |
+  83 |         query_optional<CourseTagRow>("SELECT course_id, tag FROM course_tag") => {
+     |                                              ^^^^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `,` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:83:55
+     |
+  83 |         query_optional<CourseTagRow>("SELECT course_id, tag FROM course_tag") => {
+     |                                                       ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:83:57
+     |
+  83 |         query_optional<CourseTagRow>("SELECT course_id, tag FROM course_tag") => {
+     |                                                         ^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:83:61
+     |
+  83 |         query_optional<CourseTagRow>("SELECT course_id, tag FROM course_tag") => {
+     |                                                             ^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:83:66
+     |
+  83 |         query_optional<CourseTagRow>("SELECT course_id, tag FROM course_tag") => {
+     |                                                                  ^^^^^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:84:75
+     |
+  84 |             if params == [1] { Ok(Some(CourseTagRow { course_id: 1, tag: "intro" })) } else { Ok([]) }
+     |                                                                           ^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `/` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:87:32
+     |
+  87 |         let req = Request.get("/courses");
+     |                                ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:87:33
+     |
+  87 |         let req = Request.get("/courses");
+     |                                 ^^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:89:45
+     |
+  89 |         assert!(routes(req)?.body.contains("CS101"));
+     |                                             ^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected integer literal inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:90:45
+     |
+  90 |         assert!(routes(req)?.body.contains("3 credits"));
+     |                                             ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:90:47
+     |
+  90 |         assert!(routes(req)?.body.contains("3 credits"));
+     |                                               ^^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `/` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:92:36
+     |
+  92 |         let req_min = Request.get("/courses?min=4");
+     |                                    ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:92:37
+     |
+  92 |         let req_min = Request.get("/courses?min=4");
+     |                                     ^^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `?` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:92:44
+     |
+  92 |         let req_min = Request.get("/courses?min=4");
+     |                                            ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:92:45
+     |
+  92 |         let req_min = Request.get("/courses?min=4");
+     |                                             ^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `=` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:92:48
+     |
+  92 |         let req_min = Request.get("/courses?min=4");
+     |                                                ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected integer literal inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:92:49
+     |
+  92 |         let req_min = Request.get("/courses?min=4");
+     |                                                 ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:98:7
+     |
+  98 | test "GET /courses/:id returns JSON Course" {
+     |       ^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `/` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:98:11
+     |
+  98 | test "GET /courses/:id returns JSON Course" {
+     |           ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:98:12
+     |
+  98 | test "GET /courses/:id returns JSON Course" {
+     |            ^^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `/` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:98:19
+     |
+  98 | test "GET /courses/:id returns JSON Course" {
+     |                   ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `:` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:98:20
+     |
+  98 | test "GET /courses/:id returns JSON Course" {
+     |                    ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:98:21
+     |
+  98 | test "GET /courses/:id returns JSON Course" {
+     |                     ^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:98:24
+     |
+  98 | test "GET /courses/:id returns JSON Course" {
+     |                        ^^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:98:32
+     |
+  98 | test "GET /courses/:id returns JSON Course" {
+     |                                ^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:98:37
+     |
+  98 | test "GET /courses/:id returns JSON Course" {
+     |                                     ^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:100:75
+      |
+  100 |         query_optional(_sql, params) => Ok(Some(CourseRow { id: 1, code: "CS101", credits: 3 }))
+      |                                                                           ^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `/` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:102:32
+      |
+  102 |         let req = Request.get("/courses/1");
+      |                                ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:102:33
+      |
+  102 |         let req = Request.get("/courses/1");
+      |                                 ^^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `/` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:102:40
+      |
+  102 |         let req = Request.get("/courses/1");
+      |                                        ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected integer literal inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:102:41
+      |
+  102 |         let req = Request.get("/courses/1");
+      |                                         ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:104:45
+      |
+  104 |         assert!(routes(req)?.body.contains("id": 1));
+      |                                             ^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:105:45
+      |
+  105 |         assert!(routes(req)?.body.contains("code": "CS101"));
+      |                                             ^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:105:53
+      |
+  105 |         assert!(routes(req)?.body.contains("code": "CS101"));
+      |                                                     ^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `/` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:107:36
+      |
+  107 |         let req_bad = Request.get("/courses/abc");
+      |                                    ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:107:37
+      |
+  107 |         let req_bad = Request.get("/courses/abc");
+      |                                     ^^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `/` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:107:44
+      |
+  107 |         let req_bad = Request.get("/courses/abc");
+      |                                            ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:107:45
+      |
+  107 |         let req_bad = Request.get("/courses/abc");
+      |                                             ^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:112:7
+      |
+  112 | test "GET /courses/:id returns 404 if missing" {
+      |       ^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `/` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:112:11
+      |
+  112 | test "GET /courses/:id returns 404 if missing" {
+      |           ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:112:12
+      |
+  112 | test "GET /courses/:id returns 404 if missing" {
+      |            ^^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `/` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:112:19
+      |
+  112 | test "GET /courses/:id returns 404 if missing" {
+      |                   ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `:` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:112:20
+      |
+  112 | test "GET /courses/:id returns 404 if missing" {
+      |                    ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:112:21
+      |
+  112 | test "GET /courses/:id returns 404 if missing" {
+      |                     ^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:112:24
+      |
+  112 | test "GET /courses/:id returns 404 if missing" {
+      |                        ^^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected integer literal inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:112:32
+      |
+  112 | test "GET /courses/:id returns 404 if missing" {
+      |                                ^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `if` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:112:36
+      |
+  112 | test "GET /courses/:id returns 404 if missing" {
+      |                                    ^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:112:39
+      |
+  112 | test "GET /courses/:id returns 404 if missing" {
+      |                                       ^^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `/` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:116:32
+      |
+  116 |         let req = Request.get("/courses/9");
+      |                                ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected identifier inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:116:33
+      |
+  116 |         let req = Request.get("/courses/9");
+      |                                 ^^^^^^^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `/` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:116:40
+      |
+  116 |         let req = Request.get("/courses/9");
+      |                                        ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected integer literal inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:116:41
+      |
+  116 |         let req = Request.get("/courses/9");
+      |                                         ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: unexpected `}` inside `<li>`; wrap text in quotes `"..."` or `${expr}`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:119:2
+      |
+  119 | }
+      |  ^
+  = help: use `"text"` for static text or `${expr}` for dynamic values inside HTML
+
+error[parser]: expected `</`, found end of file
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:120:1
+      |
+  120 | 
+      | ^
+  = expected ``</``, found `end of file`
+
+error[parser]: expected closing HTML tag name, found end of file
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:120:1
+      |
+  120 | 
+      | ^
+
+error[parser]: expected `>`, found end of file
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:120:1
+      |
+  120 | 
+      | ^
+  = expected ``>``, found `end of file`
+
+error[parser]: mismatched HTML closing tag `</_error>` for `<li>`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:120:1
+      |
+  120 | 
+      | ^
+  = expected `</li>`, found `</_error>`
+
+error[parser]: expected `}`, found end of file
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:120:1
+      |
+  120 | 
+      | ^
+  = expected ``}``, found `end of file`
+
+error[parser]: expected `}`, found end of file
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:120:1
+      |
+  120 | 
+      | ^
+  = expected ``}``, found `end of file`
+
+error[parser]: expected `</`, found end of file
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:120:1
+      |
+  120 | 
+      | ^
+  = expected ``</``, found `end of file`
+
+error[parser]: expected closing HTML tag name, found end of file
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:120:1
+      |
+  120 | 
+      | ^
+
+error[parser]: expected `>`, found end of file
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:120:1
+      |
+  120 | 
+      | ^
+  = expected ``>``, found `end of file`
+
+error[parser]: mismatched HTML closing tag `</_error>` for `<ul>`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:120:1
+      |
+  120 | 
+      | ^
+  = expected `</ul>`, found `</_error>`
+
+error[parser]: expected `</`, found end of file
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:120:1
+      |
+  120 | 
+      | ^
+  = expected ``</``, found `end of file`
+
+error[parser]: expected closing HTML tag name, found end of file
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:120:1
+      |
+  120 | 
+      | ^
+
+error[parser]: expected `>`, found end of file
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:120:1
+      |
+  120 | 
+      | ^
+  = expected ``>``, found `end of file`
+
+error[parser]: mismatched HTML closing tag `</_error>` for `<section>`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:120:1
+      |
+  120 | 
+      | ^
+  = expected `</section>`, found `</_error>`
+
+error[parser]: expected `}`, found end of file
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/01_courses_stage1_nemotron.rsx:120:1
+      |
+  120 | 
+      | ^
+  = expected ``}``, found `end of file`

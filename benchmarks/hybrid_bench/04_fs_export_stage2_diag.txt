@@ -1,0 +1,14 @@
+error[typeck]: type mismatch: expected `Result<(), Error>`, found `()`
+  --> benchmarks/hybrid_bench/04_fs_export_stage2_hydrogen.rsx:39:13
+     |
+  39 |             create_dir_all(_p) => {}
+     |             ^^^^^^^^^^^^^^^^^^^^^^^^
+  = expected `Result<(), Error>`, found `()`
+
+error[typeck]: type mismatch: expected `Result<(), Error>`, found `()`
+  --> benchmarks/hybrid_bench/04_fs_export_stage2_hydrogen.rsx:40:13
+     |
+  40 |             write_text(_p, s) => {
+     |             ^
+  = expected `Result<(), Error>`, found `()`
+

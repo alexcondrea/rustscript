@@ -481,6 +481,7 @@ pub enum LValueStep {
 pub struct BytecodeChunk {
     pub id: FuncId,
     pub name: String,
+    pub param_count: usize,
     pub num_regs: usize,
     pub mutates_self: bool,
     pub code: Vec<Instr>,
@@ -563,6 +564,7 @@ fn compile_function(func: &IrFunction) -> BytecodeChunk {
     BytecodeChunk {
         id: func.id,
         name: func.name.clone(),
+        param_count: func.params.len(),
         num_regs: c.next_reg as usize,
         mutates_self: func.mutates_self,
         code: c.code,
@@ -1425,12 +1427,13 @@ impl Vm {
         captures: &[Value],
     ) -> Result<(Option<Value>, Value), String> {
         let chunk = self.program.chunks[func_id].clone();
-        let mut regs = vec![Value::Unit; chunk.num_regs.max(args.len() + captures.len() + 1)];
-        for (i, v) in args.iter().enumerate() {
+        let cap_offset = chunk.param_count;
+        let mut regs = vec![Value::Unit; chunk.num_regs.max(cap_offset + captures.len() + 1)];
+        for (i, v) in args.iter().take(cap_offset).enumerate() {
             regs[i] = v.clone();
         }
         for (i, c) in captures.iter().enumerate() {
-            regs[args.len() + i] = c.clone();
+            regs[cap_offset + i] = c.clone();
         }
 
         let mock_depth_on_entry = self.mock_stack.len();
@@ -2123,6 +2126,17 @@ impl Vm {
             (Value::List(items), "contains") => {
                 Ok((false, Value::Bool(items.iter().any(|x| x == &args[0]))))
             }
+            (Value::List(items), "join") => {
+                let Value::String(sep) = &args[0] else {
+                    return Err("List.join expects String separator".into());
+                };
+                let joined = items
+                    .iter()
+                    .map(|v| v.to_string())
+                    .collect::<Vec<_>>()
+                    .join(sep.as_str());
+                Ok((false, Value::String(Arc::new(joined))))
+            }
             (Value::List(items), "sum") => {
                 if items.is_empty() {
                     return Ok((false, Value::Decimal(Decimal::from_int(0))));
@@ -2484,6 +2498,11 @@ fn eval_binary(op: IrBinOp, lhs: &Value, rhs: &Value) -> Result<Value, String> {
             )),
             (Value::String(a), Value::String(b)) => {
                 Ok(Value::String(Arc::new(format!("{a}{b}"))))
+            }
+            (Value::List(a), Value::List(b)) => {
+                let mut combined = (**a).clone();
+                combined.extend(b.iter().cloned());
+                Ok(Value::List(Arc::new(combined)))
             }
             _ => Err(format!("invalid `+` between `{lhs}` and `{rhs}`")),
         },

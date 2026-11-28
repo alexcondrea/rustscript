@@ -15,7 +15,7 @@ use std/log::{Log}
 - **Primitives:** `Int` (`42`), `Float` (`3.14`), `Decimal` (`19.99d`, `0d`, `"${19.99d}" == "19.99"`, `Decimal.from_int(n)`, `Decimal.parse(s) -> Decimal?`), `Bool`, `String` (`"hi ${x}"`, auto-dedented `"""..."""`), `Bytes` (`Bytes.from_utf8(s)`), `DateTime` (`DateTime.parse("2026-11-28T12:00:00Z") -> DateTime?`, `DateTime.from_unix(sec)`), `Html`, `Json`, `Unit` (`()`).
 - **Optionals & Results:** `T?` (`Some(v)` / `None`), `x?.field`, `x?.method()`, `a ?? b ?? fallback`. `Result<T, E>` (`Ok(v)` / `Err(e)`), `?` early-return unwrap.
 - **Collections (Safe Indexing!):**
-  - `List<T>` (`[1, 2]`): `items[i]` returns **`T?`** (unwrap via `??` or `let Some(x) = items[0] else`). Methods: `.len()`, `.is_empty()`, `.contains(x)`, `.sum()`, `.push(x)`/`pop()` (on `var`), `.map(fn(x) { ... })`, `.filter(fn(x) { ... })`, `.group_by(fn(x) { ... })`.
+  - `List<T>` (`[1, 2]`): `items[i]` returns **`T?`** (unwrap via `??` or `let Some(x) = items[0] else`). Methods: `.len()`, `.is_empty()`, `.contains(x)`, `.join(sep)` (on `List<String>`), `.sum()`, `.push(x)`/`pop()` (on `var`), `.map(fn(x) { ... })`, `.filter(fn(x) { ... })`, `.group_by(fn(x) { ... })`.
   - `Map<K, V>` (`{"k": v}`, empty `{}`): `m[k]` returns **`V?`**. Mutate `var m: Map<String, Int> = {}` via `m[k] = v` or `m.insert(k, v)`. Methods: `.len()`, `.get(k)`, `.contains_key(k)`, `.keys()`, `.values()`.
 
 ## 2. Structs, Enums, `impl` & Copy-on-Write (`let` vs `var`)
@@ -27,7 +27,7 @@ impl Item {
     pub fn subtotal(self) -> Decimal { self.price * Decimal.from_int(self.qty) }
     pub fn add_qty(mut self, extra: Int) { self.qty += extra }
 }
-// Spread & CoW mutation (`base` is never mutated when `draft` changes):
+- **NOT Rust:** NO `&` references/borrows, NO `let mut` (always use `var`), NO `|x|` closures (always use `fn(x) { ... }`), NO `assert_eq!` `!` macros (call `assert_eq(a, b)`), NO `::new()` on `List`/`Map` (use `[]` and `{}`).
 let base = Item { sku: "A1", price: 9.50d }
 var draft = Item { ...base, qty: 2 }
 draft.add_qty(1)

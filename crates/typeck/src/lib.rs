@@ -1147,11 +1147,20 @@ impl TypeChecker {
                         }
                     }
                 }
-                self.diagnostics.push(Diagnostic::error(
+                let mut diag = Diagnostic::error(
                     "typeck",
                     format!("unknown path `{}`", segs.join("::")),
                     *span,
-                ));
+                );
+                if segs.len() == 2 {
+                    let hint = match (segs[0].as_str(), segs[1].as_str()) {
+                        ("List", "new") => "write `[]` instead of `List::new()`".to_string(),
+                        ("Map", "new") => "write `{}` instead of `Map::new()`".to_string(),
+                        (t, m) => format!("use `.` for static methods (`{t}.{m}(...)` instead of `{t}::{m}(...)`)"),
+                    };
+                    diag = diag.with_help(hint);
+                }
+                self.diagnostics.push(diag);
                 Ty::Error
             }
             Expr::Tuple(elems, _) => {
@@ -1861,8 +1870,8 @@ impl TypeChecker {
                 let r = self.check_expr(rhs, Some(&l));
                 self.unify(&l, &r, span);
                 let resolved = self.resolve(&l);
-                if op == BinOp::Add && resolved == Ty::String {
-                    return Ty::String;
+                if op == BinOp::Add && (resolved == Ty::String || matches!(resolved, Ty::List(_))) {
+                    return resolved;
                 }
                 if !matches!(resolved, Ty::Int | Ty::Float | Ty::Decimal | Ty::Error) {
                     self.diagnostics.push(Diagnostic::error(
@@ -2164,6 +2173,21 @@ impl TypeChecker {
                         };
                     }
                 }
+                let hint = match (e_name.as_str(), v_name.as_str()) {
+                    ("List", "new") => "use `[]` (e.g. `var items: List<T> = []`) instead of `List::new()`".to_string(),
+                    ("List", "from") => "use `[...]` directly instead of `List::from([...])`".to_string(),
+                    ("Map", "new") => "use `{}` (e.g. `var m: Map<K, V> = {}`) instead of `Map::new()`".to_string(),
+                    (t, m) => format!("use `.` instead of `::` for static calls (`{t}.{m}(...)`)"),
+                };
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        format!("`{e_name}::{v_name}` is not an enum variant"),
+                        span,
+                    )
+                    .with_help(hint),
+                );
+                return Ty::Error;
             }
         }
 
@@ -2509,6 +2533,18 @@ impl TypeChecker {
             (Ty::List(elem), "contains") => {
                 self.expect_arg_types("contains", args, &[*elem.clone()], span);
                 Ty::Bool
+            }
+            (Ty::List(elem), "join") => {
+                let inner = self.resolve(elem);
+                if !matches!(inner, Ty::String | Ty::Error) {
+                    self.diagnostics.push(Diagnostic::error(
+                        "typeck",
+                        format!("`.join(sep)` requires `List<String>`, found `List<{}>`", inner.display()),
+                        span,
+                    ));
+                }
+                self.expect_arg_types("join", args, &[Ty::String], span);
+                Ty::String
             }
             (Ty::List(elem), "sum") => {
                 self.expect_arg_types("sum", args, &[], span);

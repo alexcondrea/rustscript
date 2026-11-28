@@ -1,0 +1,166 @@
+error[lexer]: unexpected character `&`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/02_invoice_billing_stage1_nemotron.rsx:29:15
+     |
+  29 |         match &self.discount {
+     |               ^
+  = help: RustScript has Copy-on-Write value semantics and no `&` references; pass values directly (`x` instead of `&x`)
+
+error[parser]: Rust-style `|x| ...` closures are not used in RustScript
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/02_invoice_billing_stage1_nemotron.rsx:24:34
+     |
+  24 |         self.items.iter().filter(|i| i.qty > 0).map(|i| i.line_total()).sum()
+     |                                  ^
+  = help: write closures as `fn(x) { ... }` instead of `|x| ...`
+
+error[parser]: expected `)`, found identifier
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/02_invoice_billing_stage1_nemotron.rsx:24:35
+     |
+  24 |         self.items.iter().filter(|i| i.qty > 0).map(|i| i.line_total()).sum()
+     |                                   ^
+  = expected ``)``, found `identifier`
+
+error[parser]: Rust-style `|x| ...` closures are not used in RustScript
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/02_invoice_billing_stage1_nemotron.rsx:24:36
+     |
+  24 |         self.items.iter().filter(|i| i.qty > 0).map(|i| i.line_total()).sum()
+     |                                    ^
+  = help: write closures as `fn(x) { ... }` instead of `|x| ...`
+
+error[parser]: expected expression, found `)`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/02_invoice_billing_stage1_nemotron.rsx:24:47
+     |
+  24 |         self.items.iter().filter(|i| i.qty > 0).map(|i| i.line_total()).sum()
+     |                                               ^
+
+error[parser]: Rust-style `|x| ...` closures are not used in RustScript
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/02_invoice_billing_stage1_nemotron.rsx:24:53
+     |
+  24 |         self.items.iter().filter(|i| i.qty > 0).map(|i| i.line_total()).sum()
+     |                                                     ^
+  = help: write closures as `fn(x) { ... }` instead of `|x| ...`
+
+error[parser]: expected `)`, found identifier
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/02_invoice_billing_stage1_nemotron.rsx:24:54
+     |
+  24 |         self.items.iter().filter(|i| i.qty > 0).map(|i| i.line_total()).sum()
+     |                                                      ^
+  = expected ``)``, found `identifier`
+
+error[parser]: Rust-style `|x| ...` closures are not used in RustScript
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/02_invoice_billing_stage1_nemotron.rsx:24:55
+     |
+  24 |         self.items.iter().filter(|i| i.qty > 0).map(|i| i.line_total()).sum()
+     |                                                       ^
+  = help: write closures as `fn(x) { ... }` instead of `|x| ...`
+
+error[parser]: expected expression, found `)`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/02_invoice_billing_stage1_nemotron.rsx:24:71
+     |
+  24 |         self.items.iter().filter(|i| i.qty > 0).map(|i| i.line_total()).sum()
+     |                                                                       ^
+
+error[parser]: `let mut` is not used in RustScript
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/02_invoice_billing_stage1_nemotron.rsx:28:9
+     |
+  28 |         let mut result = self.subtotal()
+     |         ^^^^^^^
+  = help: use `var name = ...` for mutable local variables instead of `let mut`
+
+error[parser]: expected `=>`, found `.`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/02_invoice_billing_stage1_nemotron.rsx:46:16
+     |
+  46 |         Decimal.from_int(0) => PaymentOutcome::ZeroBalance { invoice_id: inv.id },
+     |                ^
+  = expected ``=>``, found ``.``
+
+error[parser]: expected expression, found `.`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/02_invoice_billing_stage1_nemotron.rsx:46:16
+     |
+  46 |         Decimal.from_int(0) => PaymentOutcome::ZeroBalance { invoice_id: inv.id },
+     |                ^
+
+error[parser]: expected `)`, found `=`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/02_invoice_billing_stage1_nemotron.rsx:80:26
+     |
+  80 |         info(msg, fields = {}) => (),
+     |                          ^
+  = expected ``)``, found ``=``
+
+error[parser]: expected `=>`, found `=`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/02_invoice_billing_stage1_nemotron.rsx:80:26
+     |
+  80 |         info(msg, fields = {}) => (),
+     |                          ^
+  = expected ``=>``, found ``=``
+
+error[parser]: expected expression, found `=`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/02_invoice_billing_stage1_nemotron.rsx:80:26
+     |
+  80 |         info(msg, fields = {}) => (),
+     |                          ^
+
+error[parser]: expected capability method name, found `{`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/02_invoice_billing_stage1_nemotron.rsx:80:28
+     |
+  80 |         info(msg, fields = {}) => (),
+     |                            ^
+
+error[parser]: expected `(`, found `{`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/02_invoice_billing_stage1_nemotron.rsx:80:28
+     |
+  80 |         info(msg, fields = {}) => (),
+     |                            ^
+  = expected ``(``, found ``{``
+
+error[parser]: expected mock parameter, found `{`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/02_invoice_billing_stage1_nemotron.rsx:80:28
+     |
+  80 |         info(msg, fields = {}) => (),
+     |                            ^
+
+error[parser]: expected `)`, found `{`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/02_invoice_billing_stage1_nemotron.rsx:80:28
+     |
+  80 |         info(msg, fields = {}) => (),
+     |                            ^
+  = expected ``)``, found ``{``
+
+error[parser]: expected `=>`, found `{`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/02_invoice_billing_stage1_nemotron.rsx:80:28
+     |
+  80 |         info(msg, fields = {}) => (),
+     |                            ^
+  = expected ``=>``, found ``{``
+
+error[parser]: expected capability method name, found `)`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/02_invoice_billing_stage1_nemotron.rsx:80:30
+     |
+  80 |         info(msg, fields = {}) => (),
+     |                              ^
+
+error[parser]: expected `(`, found `)`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/02_invoice_billing_stage1_nemotron.rsx:80:30
+     |
+  80 |         info(msg, fields = {}) => (),
+     |                              ^
+  = expected ``(``, found ``)``
+
+error[parser]: expected `(`, found `=>`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/02_invoice_billing_stage1_nemotron.rsx:81:11
+     |
+  81 |         _ => ()
+     |           ^^
+  = expected ``(``, found ``=>``
+
+error[parser]: expected mock parameter, found `=>`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/02_invoice_billing_stage1_nemotron.rsx:81:11
+     |
+  81 |         _ => ()
+     |           ^^
+
+error[parser]: expected `)`, found `=>`
+  --> /home/alexandru/work/llm-lang-bench/benchmarks/hybrid_bench/02_invoice_billing_stage1_nemotron.rsx:81:11
+     |
+  81 |         _ => ()
+     |           ^^
+  = expected ``)``, found ``=>``

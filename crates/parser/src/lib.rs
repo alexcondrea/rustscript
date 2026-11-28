@@ -659,6 +659,16 @@ impl<'a> Parser<'a> {
 
     fn parse_let_stmt(&mut self) -> Stmt {
         let start = self.expect(&TokenKind::Let);
+        if self.eat(&TokenKind::Mut) {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "parser",
+                    "`let mut` is not used in RustScript",
+                    start.merge(self.prev_span()),
+                )
+                .with_help("use `var name = ...` for mutable local variables instead of `let mut`"),
+            );
+        }
         let pattern = self.parse_pattern();
         let ty = if self.eat(&TokenKind::Colon) {
             Some(self.parse_type())
@@ -770,6 +780,32 @@ impl<'a> Parser<'a> {
                     continue;
                 }
                 TokenKind::LParen if !self.cur().had_newline => {
+                    let args = self.parse_call_args();
+                    let span = lhs.span().merge(self.prev_span());
+                    lhs = Expr::Call {
+                        callee: Box::new(lhs),
+                        type_args: Vec::new(),
+                        args,
+                        span,
+                    };
+                    continue;
+                }
+                TokenKind::Bang
+                    if !self.cur().had_newline
+                        && matches!(lhs, Expr::Ident(_, _))
+                        && self.peek_kind(1) == &TokenKind::LParen =>
+                {
+                    let bang_span = self.advance().span;
+                    if let Expr::Ident(ref name, _) = lhs {
+                        self.diagnostics.push(
+                            Diagnostic::error(
+                                "parser",
+                                format!("`{name}!(...)` macro syntax is not used in RustScript"),
+                                bang_span,
+                            )
+                            .with_help(format!("call `{name}(...)` directly as a normal function without `!`")),
+                        );
+                    }
                     let args = self.parse_call_args();
                     let span = lhs.span().merge(self.prev_span());
                     lhs = Expr::Call {
@@ -1022,6 +1058,18 @@ impl<'a> Parser<'a> {
             }
             TokenKind::Break => Expr::Break(self.advance().span),
             TokenKind::Continue => Expr::Continue(self.advance().span),
+            TokenKind::Pipe | TokenKind::PipePipe => {
+                let sp = self.advance().span;
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "parser",
+                        "Rust-style `|x| ...` closures are not used in RustScript",
+                        sp,
+                    )
+                    .with_help("write closures as `fn(x) { ... }` instead of `|x| ...`"),
+                );
+                Expr::Unit(sp)
+            }
             TokenKind::Ident(_) => self.parse_ident_or_path_or_struct_lit(),
             _ => {
                 let cur = self.cur().clone();
@@ -1350,6 +1398,8 @@ impl<'a> Parser<'a> {
             while self.kind() != &TokenKind::RBrace && self.kind() != &TokenKind::Eof {
                 let a_start = self.cur().span;
                 let (method, _) = self.expect_ident("capability method name");
+                // Allow optional `<T>` type annotation on mock arms (`query<MetricRow>(sql, params) => ...`)
+                let _ = self.parse_type_params();
                 self.expect(&TokenKind::LParen);
                 let mut params = Vec::new();
                 while self.kind() != &TokenKind::RParen && self.kind() != &TokenKind::Eof {

@@ -1,0 +1,98 @@
+error[parser]: `let mut` is not used in RustScript
+  --> benchmarks/hybrid_bench/01_courses_stage2_hydrogen.rsx:21:5
+     |
+  21 |     let mut courses: List<Course> = [];
+     |     ^^^^^^^
+  = help: use `var name = ...` for mutable local variables instead of `let mut`
+
+error[parser]: expected expression, found `let`
+  --> benchmarks/hybrid_bench/01_courses_stage2_hydrogen.rsx:39:26
+     |
+  39 |             let min = if let Some(min_str) = req.query["min"] {
+     |                          ^^^
+
+error[parser]: expected `{`, found identifier
+  --> benchmarks/hybrid_bench/01_courses_stage2_hydrogen.rsx:39:30
+     |
+  39 |             let min = if let Some(min_str) = req.query["min"] {
+     |                              ^^^^
+  = expected ``{``, found `identifier`
+
+error[parser]: expected expression, found `else`
+  --> benchmarks/hybrid_bench/01_courses_stage2_hydrogen.rsx:41:15
+     |
+  41 |             } else {
+     |               ^^^^
+
+error[parser]: expected expression, found `=>`
+  --> benchmarks/hybrid_bench/01_courses_stage2_hydrogen.rsx:51:41
+     |
+  51 |         (Method::Get, ["courses", raw]) => {
+     |                                         ^^
+
+error[parser]: expected expression, found `=>`
+  --> benchmarks/hybrid_bench/01_courses_stage2_hydrogen.rsx:67:11
+     |
+  67 |         _ => Ok(Http.not_found()),
+     |           ^^
+
+error[parser]: expected expression, found `,`
+  --> benchmarks/hybrid_bench/01_courses_stage2_hydrogen.rsx:67:34
+     |
+  67 |         _ => Ok(Http.not_found()),
+     |                                  ^
+
+error[parser]: expected expression, found `test`
+  --> benchmarks/hybrid_bench/01_courses_stage2_hydrogen.rsx:71:1
+     |
+  71 | test "GET /courses returns HTML or JSON and filters by min credits" {
+     | ^^^^
+
+error[parser]: `assert!(...)` macro syntax is not used in RustScript
+  --> benchmarks/hybrid_bench/01_courses_stage2_hydrogen.rsx:90:15
+     |
+  90 |         assert!(res.body.contains("CS101"));
+     |               ^
+  = help: call `assert(...)` directly as a normal function without `!`
+
+error[parser]: `assert!(...)` macro syntax is not used in RustScript
+  --> benchmarks/hybrid_bench/01_courses_stage2_hydrogen.rsx:91:15
+     |
+  91 |         assert!(res.body.contains("CS401"));
+     |               ^
+  = help: call `assert(...)` directly as a normal function without `!`
+
+error[parser]: `assert!(...)` macro syntax is not used in RustScript
+  --> benchmarks/hybrid_bench/01_courses_stage2_hydrogen.rsx:96:15
+     |
+  96 |         assert!(!res_min.body.contains("CS101"));
+     |               ^
+  = help: call `assert(...)` directly as a normal function without `!`
+
+error[parser]: `assert!(...)` macro syntax is not used in RustScript
+  --> benchmarks/hybrid_bench/01_courses_stage2_hydrogen.rsx:97:15
+     |
+  97 |         assert!(res_min.body.contains("CS401"));
+     |               ^
+  = help: call `assert(...)` directly as a normal function without `!`
+
+error[parser]: expected expression, found `test`
+  --> benchmarks/hybrid_bench/01_courses_stage2_hydrogen.rsx:101:1
+      |
+  101 | test "GET /courses/:id returns 200, 400, and 404" {
+      | ^^^^
+
+error[parser]: `assert!(...)` macro syntax is not used in RustScript
+  --> benchmarks/hybrid_bench/01_courses_stage2_hydrogen.rsx:120:15
+      |
+  120 |         assert!(res_ok.body.contains("CS101"));
+      |               ^
+  = help: call `assert(...)` directly as a normal function without `!`
+
+error[parser]: expected `}`, found end of file
+  --> benchmarks/hybrid_bench/01_courses_stage2_hydrogen.rsx:130:1
+      |
+  130 | 
+      | ^
+  = expected ``}``, found `end of file`
+

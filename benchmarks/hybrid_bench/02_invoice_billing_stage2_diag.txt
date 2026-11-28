@@ -1,0 +1,6 @@
+error[typeck]: type `PaymentOutcome` has no field `at`
+  --> benchmarks/hybrid_bench/02_invoice_billing_stage2_hydrogen.rsx:82:23
+     |
+  82 |             assert_eq(outcome.at.unix_ms(), 1746820800000)
+     |                       ^^^^^^^^^^
+

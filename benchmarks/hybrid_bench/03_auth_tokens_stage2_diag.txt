@@ -1,0 +1,68 @@
+error[capability]: function `test "MissingSecret"` uses capability `Clock`, which requires `!Clock` in its signature
+  --> benchmarks/hybrid_bench/03_auth_tokens_stage2_hydrogen.rsx:37:19
+     |
+  37 |         assert_eq(verify_session(1, 1000), Ok(AuthResult::MissingSecret))
+     |                   ^^^^^^^^^^^^^^^^^^^^^^^
+  = help: add `!Clock` to `test "MissingSecret"`'s signature or wrap the call in `mock Clock { ... } in { ... }`
+
+error[capability]: function `test "MissingSecret"` uses capability `Sql`, which requires `!Sql` in its signature
+  --> benchmarks/hybrid_bench/03_auth_tokens_stage2_hydrogen.rsx:37:19
+     |
+  37 |         assert_eq(verify_session(1, 1000), Ok(AuthResult::MissingSecret))
+     |                   ^^^^^^^^^^^^^^^^^^^^^^^
+  = help: add `!Sql` to `test "MissingSecret"`'s signature or wrap the call in `mock Sql { ... } in { ... }`
+
+error[typeck]: type `DateTime?` has no method `unwrap`
+  --> benchmarks/hybrid_bench/03_auth_tokens_stage2_hydrogen.rsx:43:18
+     |
+  43 |         now() => DateTime.parse("2026-11-28T12:00:00Z").unwrap(),
+     |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[capability]: function `test "Expired"` uses capability `Env`, which requires `!Env` in its signature
+  --> benchmarks/hybrid_bench/03_auth_tokens_stage2_hydrogen.rsx:46:19
+     |
+  46 |         assert_eq(verify_session(1, 1000), Ok(AuthResult::Expired))
+     |                   ^^^^^^^^^^^^^^^^^^^^^^^
+  = help: add `!Env` to `test "Expired"`'s signature or wrap the call in `mock Env { ... } in { ... }`
+
+error[capability]: function `test "Expired"` uses capability `Sql`, which requires `!Sql` in its signature
+  --> benchmarks/hybrid_bench/03_auth_tokens_stage2_hydrogen.rsx:46:19
+     |
+  46 |         assert_eq(verify_session(1, 1000), Ok(AuthResult::Expired))
+     |                   ^^^^^^^^^^^^^^^^^^^^^^^
+  = help: add `!Sql` to `test "Expired"`'s signature or wrap the call in `mock Sql { ... } in { ... }`
+
+error[typeck]: type mismatch: expected `Result<any?, Error>`, found `UserRow?`
+  --> benchmarks/hybrid_bench/03_auth_tokens_stage2_hydrogen.rsx:52:9
+     |
+  52 |         query_optional(_sql, _params) => Some(UserRow { id: 1, email: "a@b.com", active: false })
+     |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = expected `Result<any?, Error>`, found `UserRow?`
+
+error[capability]: function `test "Unauthorized"` uses capability `Clock`, which requires `!Clock` in its signature
+  --> benchmarks/hybrid_bench/03_auth_tokens_stage2_hydrogen.rsx:54:19
+     |
+  54 |         assert_eq(verify_session(1, 2000), Ok(AuthResult::Unauthorized))
+     |                   ^^^^^^^^^^^^^^^^^^^^^^^
+  = help: add `!Clock` to `test "Unauthorized"`'s signature or wrap the call in `mock Clock { ... } in { ... }`
+
+error[capability]: function `test "Unauthorized"` uses capability `Env`, which requires `!Env` in its signature
+  --> benchmarks/hybrid_bench/03_auth_tokens_stage2_hydrogen.rsx:54:19
+     |
+  54 |         assert_eq(verify_session(1, 2000), Ok(AuthResult::Unauthorized))
+     |                   ^^^^^^^^^^^^^^^^^^^^^^^
+  = help: add `!Env` to `test "Unauthorized"`'s signature or wrap the call in `mock Env { ... } in { ... }`
+
+error[typeck]: type `DateTime?` has no method `unwrap`
+  --> benchmarks/hybrid_bench/03_auth_tokens_stage2_hydrogen.rsx:63:22
+     |
+  63 |             now() => DateTime.parse("2020-01-01T00:00:00Z").unwrap(),
+     |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[typeck]: type mismatch: expected `Result<any?, Error>`, found `UserRow?`
+  --> benchmarks/hybrid_bench/03_auth_tokens_stage2_hydrogen.rsx:67:17
+     |
+  67 |                 query_optional(_sql, _params) => Some(UserRow { id: 1, email: "a@b.com", active: true })
+     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = expected `Result<any?, Error>`, found `UserRow?`
+
