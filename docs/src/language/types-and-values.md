@@ -1,0 +1,78 @@
+# Types, Values & Copy-on-Write
+
+RustScript is **statically typed** with local type inference, **no implicit coercions**, and **no `null` or `undefined`**. Semicolons are optional (newline-delimited statements).
+
+## Built-in Primitives
+
+| Type | Literals & Constructors | Notes |
+| :--- | :--- | :--- |
+| `Int` | `42`, `-7`, `Int.parse("42") -> Int?` | 64-bit signed integer |
+| `Float` | `3.14`, `0.0` | 64-bit IEEE-754 float |
+| `Decimal` | `19.99d`, `0d`, `Decimal.from_int(n)`, `Decimal.parse(s) -> Decimal?` | Exact base-10 arithmetic (never drifts on money/billing) |
+| `Bool` | `true`, `false` | Logical `&&`, `||`, `!` |
+| `String` | `"hello ${name}"`, `"""..."""` | UTF-8 strings; `"""` strips common leading indentation automatically |
+| `Bytes` | `Bytes.from_utf8(s)`, `bytes.to_utf8()` | Raw binary buffers (files, multipart uploads, crypto) |
+| `DateTime` | `DateTime.parse("2026-11-28T12:00:00Z") -> DateTime?`, `DateTime.from_unix(sec)` | UTC timestamps |
+| `Html` | `<div>"Hello"</div>` | XSS-safe HTML value (auto-escapes interpolated strings) |
+| `Json` | `Json.parse(raw)` | Dynamic JSON escape hatch |
+| `Unit` | `()` | Empty return type |
+
+---
+
+## Collections (Safe Indexing!)
+
+Indexing a `List<T>` or `Map<K, V>` **never panics**—it always returns `Option<T>` (`T?`).
+
+### `List<T>`
+
+```rust
+let nums = [1, 2, 3]
+let first: Int? = nums[0]          // Some(1)
+let missing: Int = nums[99] ?? 0   // 0
+
+var mutable_list: List<String> = []
+mutable_list.push("a")
+mutable_list.push("b")
+```
+
+Common methods:
+- `.len()`, `.is_empty()`, `.contains(x)`, `.join(sep)` (on `List<String>`), `.sum()`
+- `.push(x)`, `.pop()` (on `var` bindings)
+- Higher-order: `.map(fn(x) { ... })`, `.filter(fn(x) { ... })`, `.find(fn(x) { ... })`, `.any(fn(x) { ... })`, `.all(fn(x) { ... })`, `.fold(init, fn(acc, x) { ... })`, `.sort_by(fn(a, b) { ... })`, `.sort_by_key(fn(x) { ... })`, `.group_by(fn(x) { ... })`
+
+### `Map<K, V>`
+
+```rust
+let headers = { "content-type": "application/json" }
+let ct: String? = headers["content-type"]
+
+var counts: Map<String, Int> = {}
+counts["apples"] = 3
+counts.insert("pears", 5)
+```
+
+Common methods: `.len()`, `.get(k)`, `.contains_key(k)`, `.keys()`, `.values()`.
+
+---
+
+## `let` vs `var` and Copy-on-Write (CoW) Value Semantics
+
+RustScript has **no `&` references, no borrow checker, and no aliased mutable state**:
+
+- `let` creates an **immutable** binding.
+- `var` creates a **mutable** binding.
+- Assigning or passing a `struct`, `List`, or `Map` behaves as an independent **value** (backed by reference-counted Copy-on-Write buffers in the VM so copies are O(1) until mutated).
+
+```rust
+let a = [1, 2, 3]
+var b = a        // O(1) CoW share
+b.push(4)        // Copies only on mutation; `a` is still [1, 2, 3]
+assert_eq(a.len(), 3)
+assert_eq(b.len(), 4)
+```
+
+> **Coming from Rust?** Remember:
+> - Use `var x = ...`, **not** `let mut x = ...`.
+> - No `&` or `&mut` in signatures—just pass values (or `mut self` on methods).
+> - Use `[]` and `{}`, **not** `Vec::new()` or `HashMap::new()`.
+> - Use `assert_eq(a, b)` (regular function), **not** `assert_eq!(a, b)`.

@@ -85,6 +85,7 @@ rsc doc std/sql          # Print compact, LLM-ready type & capability signatures
 
 ## Documentation Map
 
+- **[The RustScript Book](https://alexcondrea.github.io/rustscript/)** — Full human & LLM documentation site ([`llms.txt`](https://alexcondrea.github.io/rustscript/llms.txt) | [`llms-full.txt`](https://alexcondrea.github.io/rustscript/llms-full.txt)).
 - **[NORTH_STAR.md](./NORTH_STAR.md)** — Philosophy, language lineage, Pure Packages vs. Capability Leafs, and VM-to-Wasm architecture.
 - **[SPEC.md](./SPEC.md)** — Concrete RustScript v0.1 language tour, syntax reference, and full `degrees` end-to-end example.
 - **[ROADMAP.md](./ROADMAP.md)** — Pragmatic 3-milestone v0.1 build plan (`rsc` compiler, Tokio Leafs, LLM Rosetta Stone benchmark).

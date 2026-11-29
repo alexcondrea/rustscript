@@ -1,0 +1,65 @@
+# Control Flow, Errors & Concurrency
+
+## `Option<T>` (`T?`) and `Result<T, E>`
+
+- `T?` is shorthand for `Option<T>` (`Some(v)` / `None`).
+- Optional chaining: `user?.profile?.avatar_url`
+- Null-coalescing: `user?.name ?? "Anonymous"`
+- Early-return error propagation: `?` unwraps `Ok(v)` or returns `Err(e)` from the enclosing function (or fails the test inside `test "..."`).
+
+## `let ... else`
+
+Keep the happy path flat by unwrapping patterns early. The `else` block must diverge (`return`, `break`, or `continue`):
+
+```rust
+let Some(id) = Int.parse(raw_id) else {
+    return Ok(Http.bad_request("invalid id"))
+}
+```
+
+## Exhaustive `match`
+
+`match` is an expression and is verified for exhaustiveness at compile time. Supports literals, enums, tuples, list patterns, and guards (`if ...`):
+
+```rust
+match (req.method, req.segments) {
+    (Method::Get, ["items"]) => list_items(),
+    (Method::Get, ["items", raw_id]) => get_item(raw_id),
+    (Method::Post, ["items"]) => create_item(req.body),
+    _ => Ok(Http.not_found()),
+}
+```
+
+## `for` Expressions (Comprehensions)
+
+`for` is an expression: when its body ends with a value, it evaluates directly to `List<U>`, and `continue` skips an element cleanly:
+
+```rust
+let labels: List<String> = for item in cart {
+    if item.qty <= 0 { continue }
+    "${item.sku} x${item.qty}"
+}
+```
+
+## Closures
+
+Closures use `fn(args) { ... }` syntax (never `|args|`), and their `!Capability` requirements are inferred automatically:
+
+```rust
+let doubled = [1, 2, 3].map(fn(x: Int) { x * 2 })
+let evens = doubled.filter(fn(x) { x % 2 == 0 })
+```
+
+## Structured Concurrency (`concurrent`)
+
+The VM runs on a Tokio-backed cooperative fiber scheduler—there is **no `async`/`await` function coloring**. Use `concurrent(...)` to fan out independent I/O calls in parallel and collect their results as a tuple:
+
+```rust
+pub fn load_dashboard(user_id: Int) -> Result<Dashboard, Error> !Sql, Http {
+    let (profile, notifications) = concurrent(
+        fn() { Sql.query_optional<User>("SELECT * FROM users WHERE id = ?", [user_id]) },
+        fn() { Http.get("https://api.internal/notifications/${user_id}") },
+    )
+    Ok(Dashboard { profile: profile?, notifications: notifications?.body_text() })
+}
+```

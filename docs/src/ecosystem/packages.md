@@ -1,0 +1,41 @@
+# Packages & Standalone Builds
+
+RustScript uses a minimal `rsc.toml` manifest with three package kinds:
+
+- `kind = "app"` — Executable application or web service (`src/main.rsx`).
+- `kind = "pure"` — **Pure `.rsx` library** guaranteed at compile time to perform **zero ambient I/O** (any `!Capability` declaration in a pure package is a compile error).
+- `kind = "leaf"` — **Native Rust-crate Capability Leaf** compiled to a cached `.so`/`.dylib` and loaded in `<0.3ms`.
+
+## Example `rsc.toml`
+
+```toml
+[package]
+name = "my_app"
+version = "0.1.0"
+kind = "app"
+entry = "src/main.rsx"
+
+[dependencies]
+badge_pkg = { path = "../badge_pkg" }
+slug_leaf = { path = "../slug_leaf" }
+# Git dependencies (with optional subpath & rev/branch):
+# utils = { git = "https://github.com/org/repo.git", subpath = "packages/utils" }
+```
+
+Add dependencies from the CLI:
+
+```bash
+rsc add badge_pkg --path ../badge_pkg
+rsc add https://github.com/org/repo.git
+```
+
+## Single-Binary Production Builds (`rsc build`)
+
+Bundle your `.rsx` app, all transitive pure packages, and prebuilt native Leafs into a single self-contained native binary:
+
+```bash
+rsc build -o ./my-server
+./my-server
+```
+
+This makes deploying to Docker, Fly.io, Railway, or a bare Linux VM a single-file copy with no runtime installation required.

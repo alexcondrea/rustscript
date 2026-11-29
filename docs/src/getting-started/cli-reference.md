@@ -1,0 +1,30 @@
+# CLI Reference (`rsc`)
+
+All commands accept either a single `.rsx` file or a project directory containing `rsc.toml` (defaulting to `.`).
+
+| Command | Description |
+| :--- | :--- |
+| `rsc init [dir]` | Initialize a new `rsc.toml` project with `src/main.rsx`. |
+| `rsc add <spec> [--path <dir>]` | Add a pure `.rsx` or native Rust Leaf dependency (local path or git URL) to `rsc.toml`. |
+| `rsc run [file.rsx\|dir]` | Lex, parse, typecheck, and execute `main()` in memory (`<10ms`). |
+| `rsc test [file.rsx\|dir]` | Discover and run all inline `test "..."` blocks with deterministic Leaf mocks. |
+| `rsc check [--json] [file.rsx\|dir]` | Typecheck `.rsx` sources and packages without executing. Pass `--json` for machine-readable diagnostics (ideal for IDEs and LLMs). |
+| `rsc fix [file.rsx\|dir]` | Automatically apply unambiguous compiler fixes (such as adding missing `!Capabilities` to function signatures). |
+| `rsc fmt [--check\|--stdin] [file\|dir]` | Format `.rsx` sources in canonical zero-config style. Use `--check` in CI or `--stdin` from editors. |
+| `rsc symbols [--json] [file.rsx\|dir]` | Index project symbols, types, and spans for IDE hover and go-to-definition. |
+| `rsc dev [file.rsx\|dir] [options]` | Start live-reload HTTP server and keep `.rsc/types.d.ts` synced on every save. |
+| `rsc build [file.rsx\|dir] [-o out_bin]` | Bundle `.rsx` sources, pure packages, and native Leafs into a single standalone native binary. |
+| `rsc doc [std/sql\|std/http\|...]` | Print compact, LLM-ready type and capability signatures for any standard Leaf. |
+| `rsc types [file.rsx\|dir] [-o out.d.ts]` | Emit TypeScript `.d.ts` definitions for all `pub struct` and `pub enum` declarations. |
+
+---
+
+## `dev` and `build` Options
+
+| Flag | Default | Description |
+| :--- | :--- | :--- |
+| `-o, --out <PATH>` | `./<app>` or stdout | Output executable path (`rsc build`) or `.d.ts` path (`rsc types`). |
+| `--port <PORT>` | `3000` | Port for the `rsc dev` HTTP server. |
+| `--static <DIR>` | *(none)* | Static frontend asset directory to serve (e.g. `./web/dist`). |
+| `--db <PATH>` | `RSC_DATABASE_URL` or `./app.db` | SQLite database file path, or `:memory:` for ephemeral runs. |
+| `--dts <PATH>` | `./.rsc/types.d.ts` | Output path for automatically synced TypeScript definitions during `rsc dev`. |

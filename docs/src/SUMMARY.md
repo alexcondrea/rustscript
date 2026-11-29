@@ -1,0 +1,35 @@
+# Summary
+
+[Introduction](./introduction.md)
+
+# Getting Started
+
+- [Installation](./getting-started/installation.md)
+- [Quickstart](./getting-started/quickstart.md)
+- [CLI Reference (`rsc`)](./getting-started/cli-reference.md)
+
+# Language Guide
+
+- [Types, Values & Copy-on-Write](./language/types-and-values.md)
+- [Structs, Enums & Interfaces](./language/structs-enums-interfaces.md)
+- [Control Flow, Errors & Concurrency](./language/control-flow-errors.md)
+- [XSS-Safe `<Html>` Views](./language/html-views.md)
+- [Capabilities & Deterministic Testing](./language/capabilities-testing.md)
+
+# Standard Capability Leafs
+
+- [Overview](./standard-leafs/overview.md)
+- [SQL (`std/sql`)](./standard-leafs/sql.md)
+- [HTTP & JSON (`std/http`, `std/json`)](./standard-leafs/http-and-json.md)
+- [System Leafs (`crypto`, `fs`, `env`, `clock`, `proc`, `log`)](./standard-leafs/system-leafs.md)
+
+# Ecosystem & Production
+
+- [Packages & Standalone Builds](./ecosystem/packages.md)
+- [Authoring Native Rust Leafs](./ecosystem/custom-leafs.md)
+- [Frontend Interop & TypeScript Definitions](./ecosystem/frontend-interop.md)
+
+# For LLMs & Coding Agents
+
+- [100-Line Rosetta Stone](./llm-guide/rosetta-stone.md)
+- [Agent Workflow & `llms.txt`](./llm-guide/agent-workflow.md)

@@ -1,0 +1,85 @@
+# 100-Line Rosetta Stone (LLM System Prompt)
+
+Copy-paste this compact reference into any LLM system prompt or `AGENTS.md` to get high first-try (`pass@1`) RustScript code generation.
+
+---
+
+```markdown
+# RustScript (`.rsx`) — 100-Line Rosetta Stone
+
+## 1. Imports, Types & Literals (No Semicolons Needed)
+use std/sql::{Sql}
+use std/http::{Http, Method, Request, Response, SseEvent, MultipartPart, Error}
+use std/json::{Json}
+use std/crypto::{Crypto}
+use std/fs::{Fs}
+use std/env::{Env}
+use std/clock::{Clock}
+use std/proc::{Proc, ProcOutput}
+use std/log::{Log}
+
+- Primitives: `Int` (`42`), `Float` (`3.14`), `Decimal` (`19.99d`, `0d`, `Decimal.from_int(n)`, `Decimal.parse(s) -> Decimal?`), `Bool`, `String` (`"hi ${x}"`, auto-dedented `"""..."""`), `Bytes` (`Bytes.from_utf8(s)`, `bytes.to_utf8()`), `DateTime` (`DateTime.parse(...) -> DateTime?`, `DateTime.from_unix(sec)`), `Html`, `Json`, `Unit` (`()`).
+- Optionals & Results: `T?` (`Some(v)` / `None`), `x?.field`, `x?.method()`, `a ?? b ?? fallback`. `Result<T, E>` (`Ok(v)` / `Err(e)`), `?` early-return unwrap. Automatic closure `!Capability` inference & `concurrent(fn() { ... }, fn() { ... })`.
+- Collections (Safe Indexing — returns `T?` / `V?`):
+  - `List<T>` (`[1, 2]`): `items[i] -> T?`. Methods: `.len()`, `.is_empty()`, `.contains(x)`, `.join(sep)`, `.sum()`, `.push(x)`/`.pop()` (on `var`), `.map(fn(x) { ... })`, `.filter(fn(x) { ... })`, `.sort_by(fn(a, b) { ... })`, `.sort_by_key(fn(x) { ... })`, `.any(...)`, `.all(...)`, `.find(...)`, `.fold(init, fn(acc, x) { ... })`, `.group_by(fn(x) { ... })`.
+  - `Map<K, V>` (`{"k": v}`, empty `{}`): `m[k] -> V?`. Mutate `var m: Map<String, Int> = {}` via `m[k] = v` or `m.insert(k, v)`. Methods: `.len()`, `.get(k)`, `.contains_key(k)`, `.keys()`, `.values()`.
+
+## 2. Structs, Enums, `interface`, `impl` & CoW (`let` vs `var`)
+pub struct Item { pub sku: String, pub price: Decimal, pub qty: Int = 1, pub note: String? = None }
+pub enum Status { Pending, Paid { receipt_id: String }, Failed(String) } // JSON: {"type":"Paid","receipt_id":"..."}
+pub interface Notifier { fn notify(self, msg: String) -> Result<(), Error> !Http }
+impl Item {
+    pub fn subtotal(self) -> Decimal { self.price * Decimal.from_int(self.qty) }
+    pub fn add_qty(mut self, extra: Int) { self.qty += extra }
+}
+- NOT Rust: NO `&` references/borrows, NO `let mut` (always use `var`), NO `|x|` closures (always use `fn(x) { ... }`), NO `assert_eq!` macros (call `assert_eq(a, b)`), NO `::new()` on `List`/`Map` (use `[]` and `{}`).
+let base = Item { sku: "A1", price: 9.50d }
+var draft = Item { ...base, qty: 2 }
+draft.add_qty(1)
+
+## 3. Control Flow & `<Html>` Views (Quote Static Text in `<Html>`!)
+let lines: List<String> = for it in cart {
+    if it.qty <= 0 { continue }
+    "${it.sku}: ${it.subtotal()}"
+}
+let Some(id) = Int.parse(raw_id) else { return Ok(Http.bad_request("invalid id")) }
+
+pub fn CartView(items: List<Item>) -> Html {
+    <section class="cart">
+        <h1>"Your Cart"</h1>
+        <ul>${for it in items { <li data-sku=${it.sku}><strong>${it.sku}</strong>"${it.qty}x"</li> }}</ul>
+    </section>
+}
+
+## 4. Standard Capability Leafs (`!Cap` Required on Callers Unless Discharged by `mock`)
+- `Error`: `pub struct Error { pub message: String }` (shared across `Sql`, `Http`, `Crypto`, `Fs`, `Env`, `Proc`).
+- `Sql` (`!Sql`): `query<T>(sql, params = [])`, `query_optional<T>(sql, params = [])`, `execute(sql, params = [])`.
+- `Http`: pure builders `json`, `html`, `text`, `bytes`, `sse`, `sse_stream`, `parse_multipart`, `bad_request`, `not_found`, `redirect`, `static_file`; `!Http`: `get`, `post_json<T, R>`.
+- `Json` (pure): `encode(val)`, `decode<T>(raw)`, `parse(raw)`.
+- `Crypto`: pure `sha256`, `hmac_sha256`, `verify_password`; `!Crypto`: `hash_password`, `random_token(bytes = 32)`.
+- `Fs` (`!Fs`): `read_text`, `read_bytes`, `write_text`, `write_bytes`, `exists`, `list_dir`, `create_dir_all`, `remove`, `temp_dir`.
+- `Env` (`!Env`): `get`, `require`, `args`, `cwd`. `Clock` (`!Clock`): `now`, `unix_ms`, `sleep_ms`.
+- `Proc` (`!Proc`): `run(prog, args = [])`. `Log` (`!Log`): `info`, `warn`, `error`, `debug`.
+
+## 5. Routing & Deterministic `test` + `mock` (`?` Allowed Inside `test`!)
+pub fn routes(req: Request) -> Result<Response, Error> !Sql {
+    match (req.method, req.segments) {
+        (Method::Get, ["items", raw]) => {
+            let Some(id) = Int.parse(raw) else { return Ok(Http.bad_request("bad id")) }
+            let Some(row) = Sql.query_optional<Item>("SELECT sku, price, qty FROM item WHERE id = ?", [id])? else {
+                return Ok(Http.not_found())
+            }
+            Ok(Http.json(row))
+        }
+        _ => Ok(Http.not_found()),
+    }
+}
+test "GET /items/:id" {
+    mock Sql {
+        query_optional(_sql, params) => if params == [1] { Ok(Some(Item { sku: "A1", price: 10.00d })) } else { Ok(None) }
+    } in {
+        assert_eq(routes(Request.get("/items/1"))?.status, 200)
+        assert_eq(routes(Request.get("/items/9"))?.status, 404)
+    }
+}
+```

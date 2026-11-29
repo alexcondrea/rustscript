@@ -1,0 +1,28 @@
+[book]
+title = "The RustScript Book"
+authors = ["Alexandru Condrea"]
+description = "Official documentation and LLM reference for RustScript (.rsx) and the rsc toolchain."
+language = "en"
+src = "src"
+
+[build]
+build-dir = "book"
+create-missing = false
+
+[output.html]
+default-theme = "navy"
+preferred-dark-theme = "ayu"
+git-repository-url = "https://github.com/alexcondrea/rustscript"
+edit-url-template = "https://github.com/alexcondrea/rustscript/edit/main/docs/{path}"
+site-url = "/rustscript/"
+
+[output.html.search]
+enable = true
+limit-results = 30
+teaser-word-count = 30
+use-boolean-and = true
+boost-title = 2
+boost-hierarchy = 1
+boost-paragraph = 1
+expand = true
+heading-split-level = 3

@@ -1,0 +1,55 @@
+# Capabilities & Deterministic Testing
+
+## Explicit `!Capabilities`
+
+In RustScript, **every side effect is declared in the function signature** after the return type:
+
+```rust
+pub fn sync_user(id: Int) -> Result<User, Error> !Sql, Http, Log {
+    Log.info("syncing user", { "id": "${id}" })
+    let remote = Http.get("https://api.example.com/users/${id}")?
+    Sql.execute("UPDATE users SET raw = ? WHERE id = ?", [remote.body_text(), id])?
+    ...
+}
+```
+
+### Compiler Enforcement & `rsc fix`
+
+- A function with **no `!` clause** is guaranteed **100% pure** (no DB, no network, no filesystem, no clock, no env, no randomness).
+- If `fn a()` calls `fn b() !Sql`, then `a` must either declare `!Sql` or discharge `Sql` with a `mock Sql { ... } in { ... }` block.
+- Missing capabilities produce actionable diagnostics with exact spans—and `rsc fix` automatically adds missing `!Capabilities` for you.
+
+---
+
+## Inline `test "..."` Blocks & `mock`
+
+Tests live right alongside your code and run in milliseconds via `rsc test`. Inside a `test` block, you can use `?` directly and discharge any `!Capability` with `mock`:
+
+```rust
+use std/clock::{Clock}
+use std/env::{Env}
+
+pub fn build_banner() -> String !Clock, Env {
+    let env = Env.get("APP_ENV") ?? "dev"
+    let ts = Clock.unix_ms()
+    "[${env}] started at ${ts}"
+}
+
+test "banner is deterministic with mocked Clock and Env" {
+    mock Env {
+        get(key) => if key == "APP_ENV" { Some("prod") } else { None }
+    } in {
+        mock Clock {
+            unix_ms() => 1700000000000
+        } in {
+            assert_eq(build_banner(), "[prod] started at 1700000000000")
+        }
+    }
+}
+```
+
+### Why This Matters
+
+- Zero global monkey-patching (safe for parallel test execution).
+- No flaky wall-clock or network calls in unit tests.
+- Real in-memory SQLite (`:memory:`) can still be used for integration tests whenever you want full SQL fidelity.
