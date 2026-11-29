@@ -1,13 +1,17 @@
 [package]
 name = "rsc-vm"
+description = "Register-based bytecode compiler and Copy-on-Write virtual machine for RustScript"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
-rsc-diagnostics = { path = "../diagnostics" }
-rsc-ir = { path = "../ir" }
+rsc-diagnostics.workspace = true
+rsc-ir.workspace = true
 
 [dev-dependencies]
-rsc-parser = { path = "../parser" }
-rsc-typeck = { path = "../typeck" }
+rsc-parser.workspace = true
+rsc-typeck.workspace = true

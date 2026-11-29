@@ -1,18 +1,23 @@
 [package]
 name = "rsc-leafs"
+description = "Standard Tokio-backed Capability Leafs (std/sql, std/http, std/json, std/crypto, std/fs, std/env, std/clock, std/proc, std/log) for RustScript"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
-rsc-diagnostics = { path = "../diagnostics" }
-rsc-parser = { path = "../parser" }
-rsc-typeck = { path = "../typeck" }
-rsc-ir = { path = "../ir" }
-rsc-vm = { path = "../vm" }
+rsc-diagnostics.workspace = true
+rsc-parser.workspace = true
+rsc-typeck.workspace = true
+rsc-ir.workspace = true
+rsc-vm.workspace = true
 
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs", "sync", "time"] }
 axum = { version = "0.8" }
+futures-core = "0.3"
 rusqlite = { version = "0.34", features = ["bundled"] }
 serde_json = "1"
 sha2 = "0.10"

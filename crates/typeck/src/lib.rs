@@ -166,6 +166,8 @@ pub struct TypeEnv {
     pub list_for_spans: BTreeSet<Span>,
     /// Spans of `expr?.field` or `expr?.method()` where `expr` is `Result<T, E>` (meaning `(expr?).field`).
     pub try_chain_spans: BTreeSet<Span>,
+    /// Spans of direct value arguments to `concurrent(e1, e2)` that should be auto-wrapped into 0-arg thunks.
+    pub concurrent_thunk_spans: BTreeSet<Span>,
 }
 
 pub fn check_module(module: &Module) -> (TypeEnv, Vec<Diagnostic>) {
@@ -191,6 +193,7 @@ struct TypeChecker {
     current_fn_had_caps: bool,
     current_ret: Ty,
     allowed_caps: BTreeSet<String>,
+    closure_cap_collector: Option<(Option<BTreeSet<String>>, BTreeSet<String>)>,
     mocked_caps: Vec<String>,
     in_test: bool,
     loop_depth: usize,
@@ -226,6 +229,7 @@ impl TypeChecker {
                 methods: HashMap::new(),
                 list_for_spans: BTreeSet::new(),
                 try_chain_spans: BTreeSet::new(),
+                concurrent_thunk_spans: BTreeSet::new(),
             },
             subst: HashMap::new(),
             next_var: 0,
@@ -235,6 +239,7 @@ impl TypeChecker {
             current_fn_had_caps: false,
             current_ret: Ty::Unit,
             allowed_caps: BTreeSet::new(),
+            closure_cap_collector: None,
             mocked_caps: Vec::new(),
             in_test: false,
             loop_depth: 0,
@@ -430,12 +435,12 @@ impl TypeChecker {
                 Ty::Fn {
                     params: p1,
                     ret: r1,
-                    ..
+                    caps: c1,
                 },
                 Ty::Fn {
                     params: p2,
                     ret: r2,
-                    ..
+                    caps: c2,
                 },
             ) if p1.len() == p2.len() => {
                 let mut ok = true;
@@ -443,6 +448,11 @@ impl TypeChecker {
                     ok &= self.unify(x, y, span);
                 }
                 ok &= self.unify(r1, r2, span);
+                for c in c2 {
+                    if !c1.contains(c) {
+                        self.require_capability(c, span);
+                    }
+                }
                 return ok;
             }
             _ => {}
@@ -1055,7 +1065,28 @@ impl TypeChecker {
     }
 
     fn require_capability(&mut self, cap: &str, span: Span) {
-        if self.mocked_caps.iter().any(|m| m == cap) || self.allowed_caps.contains(cap) {
+        if self.mocked_caps.iter().any(|m| m == cap) {
+            return;
+        }
+        if let Some((explicit_opt, used)) = &mut self.closure_cap_collector {
+            used.insert(cap.to_string());
+            if let Some(explicit) = explicit_opt {
+                if !explicit.contains(cap) {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "capability",
+                            format!(
+                                "closure uses capability `{cap}`, which is not listed in its `!` annotation"
+                            ),
+                            span,
+                        )
+                        .with_help(format!("add `{cap}` to the closure's `!` capability list or omit `!` to infer capabilities automatically")),
+                    );
+                }
+            }
+            return;
+        }
+        if self.allowed_caps.contains(cap) {
             return;
         }
         let fn_name = &self.current_fn_name;
@@ -1707,10 +1738,11 @@ impl TypeChecker {
                     .map(|r| self.lower_type_expr(r, &[]))
                     .or(exp_ret);
 
-                let prev_caps = self.allowed_caps.clone();
-                for c in capabilities {
-                    self.allowed_caps.insert(c.clone());
-                }
+                let explicit_opt = (!capabilities.is_empty())
+                    .then(|| capabilities.iter().cloned().collect::<BTreeSet<String>>());
+                let prev_collector = self
+                    .closure_cap_collector
+                    .replace((explicit_opt, BTreeSet::new()));
                 let prev_ret = self.current_ret.clone();
                 if let Some(r) = &ret_ann {
                     self.current_ret = r.clone();
@@ -1722,13 +1754,14 @@ impl TypeChecker {
                 }
 
                 self.current_ret = prev_ret;
-                self.allowed_caps = prev_caps;
+                let (explicit_back, used_caps) = self
+                    .closure_cap_collector
+                    .take()
+                    .unwrap_or((None, BTreeSet::new()));
+                self.closure_cap_collector = prev_collector;
                 self.pop_scope();
 
-                let mut caps: BTreeSet<String> = capabilities.iter().cloned().collect();
-                if caps.is_empty() {
-                    caps = self.allowed_caps.clone();
-                }
+                let caps = explicit_back.unwrap_or(used_caps);
 
                 Ty::Fn {
                     params: param_tys,
@@ -2316,7 +2349,10 @@ impl TypeChecker {
                                 }
                                 out_tys.push(*ret);
                             }
-                            _ => out_tys.push(Ty::Error),
+                            other => {
+                                self.env.concurrent_thunk_spans.insert(a.span);
+                                out_tys.push(other);
+                            }
                         }
                     }
                     return Ty::Tuple(out_tys);
@@ -2724,6 +2760,10 @@ impl TypeChecker {
                 self.expect_arg_types("len", args, &[], span);
                 Ty::Int
             }
+            (Ty::Bytes, "to_utf8") => {
+                self.expect_arg_types("to_utf8", args, &[], span);
+                Ty::String
+            }
             (Ty::DateTime, "to_iso") => {
                 self.expect_arg_types("to_iso", args, &[], span);
                 Ty::String
@@ -2818,6 +2858,56 @@ impl TypeChecker {
                 };
                 self.expect_arg_types("group_by", args, &[fn_ty], span);
                 Ty::Map(Box::new(self.resolve(&key_ty)), Box::new(Ty::List(elem.clone())))
+            }
+            (Ty::List(elem), "sort_by") => {
+                let fn_ty = Ty::Fn {
+                    params: vec![*elem.clone(), *elem.clone()],
+                    ret: Box::new(Ty::Int),
+                    caps: BTreeSet::new(),
+                };
+                self.expect_arg_types("sort_by", args, &[fn_ty], span);
+                Ty::List(elem.clone())
+            }
+            (Ty::List(elem), "sort_by_key") => {
+                let key_ty = self.fresh_var();
+                let fn_ty = Ty::Fn {
+                    params: vec![*elem.clone()],
+                    ret: Box::new(key_ty),
+                    caps: BTreeSet::new(),
+                };
+                self.expect_arg_types("sort_by_key", args, &[fn_ty], span);
+                Ty::List(elem.clone())
+            }
+            (Ty::List(elem), "any" | "all") => {
+                let fn_ty = Ty::Fn {
+                    params: vec![*elem.clone()],
+                    ret: Box::new(Ty::Bool),
+                    caps: BTreeSet::new(),
+                };
+                self.expect_arg_types(method, args, &[fn_ty], span);
+                Ty::Bool
+            }
+            (Ty::List(elem), "find") => {
+                let fn_ty = Ty::Fn {
+                    params: vec![*elem.clone()],
+                    ret: Box::new(Ty::Bool),
+                    caps: BTreeSet::new(),
+                };
+                self.expect_arg_types("find", args, &[fn_ty], span);
+                Ty::Option(elem.clone())
+            }
+            (Ty::List(elem), "fold") => {
+                let acc_ty = type_args
+                    .first()
+                    .map(|te| self.lower_type_expr(te, &[]))
+                    .unwrap_or_else(|| self.fresh_var());
+                let fn_ty = Ty::Fn {
+                    params: vec![acc_ty.clone(), *elem.clone()],
+                    ret: Box::new(acc_ty.clone()),
+                    caps: BTreeSet::new(),
+                };
+                self.expect_arg_types("fold", args, &[acc_ty.clone(), fn_ty], span);
+                self.resolve(&acc_ty)
             }
 
             // Map<K, V> methods

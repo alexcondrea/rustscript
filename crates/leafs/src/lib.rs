@@ -499,6 +499,7 @@ test "Http helpers, Request/Response builders, and static_file traversal protect
             &"/degrees/1?lang=ro".parse().unwrap(),
             &axum::http::HeaderMap::new(),
             "{\"ok\":true}".to_string(),
+            b"{\"ok\":true}".to_vec(),
         );
         let Value::Struct(s) = req else {
             panic!("expected Request struct");
@@ -672,5 +673,277 @@ test "mock Clock, Env, and Fs provide deterministic execution" {
         let outcomes = vm.run_tests();
         assert_eq!(outcomes.len(), 1);
         assert!(outcomes[0].passed, "failed: {:?}", outcomes[0].error);
+    }
+
+    #[test]
+    fn http_sse_formatting_multiline_and_custom_fields() {
+        let src = r#"
+use std/http::{Http, SseEvent}
+
+test "Http.sse formats events with multi-line data, event, and id" {
+    let resp = Http.sse([
+        SseEvent { data: "hello" },
+        SseEvent { event: "tick", data: "line1\nline2", id: "42" },
+    ])
+    assert_eq(resp.status, 200)
+    assert_eq(resp.headers["content-type"] ?? "", "text/event-stream")
+    assert_eq(resp.headers["cache-control"] ?? "", "no-cache")
+    assert_eq(resp.headers["connection"] ?? "", "keep-alive")
+    let expected = "event: message\ndata: hello\n\nevent: tick\nid: 42\ndata: line1\ndata: line2\n\n"
+    assert_eq(resp.body_text(), expected)
+}
+"#;
+        let sql_state = SqlState::in_memory().expect("in-memory sqlite");
+        let mut vm = compile_with_preamble(src, sql_state);
+        let outcomes = vm.run_tests();
+        assert_eq!(outcomes.len(), 1);
+        assert!(outcomes[0].passed, "failed: {:?}", outcomes[0].error);
+    }
+
+    #[test]
+    fn http_parse_multipart_and_binary_bytes_response_roundtrip() {
+        let src = r#"
+use std/http::{Http, Method, Request, Response, MultipartPart, Error}
+
+pub fn handle_upload(req: Request) -> Result<Response, Error> {
+    let parts = Http.parse_multipart(req)?
+    assert_eq(parts.len(), 2)
+
+    let field_part = parts[0] ?? MultipartPart { name: "", data: Bytes.from_utf8("") }
+    assert_eq(field_part.name, "title")
+    assert(field_part.filename.is_none())
+    assert_eq(field_part.text, "demo-upload")
+
+    let file_part = parts[1] ?? MultipartPart { name: "", data: Bytes.from_utf8("") }
+    assert_eq(file_part.name, "file")
+    assert_eq(file_part.filename ?? "", "pic.png")
+    assert_eq(file_part.content_type, "image/png")
+    assert_eq(file_part.data.len(), 8)
+
+    Ok(Http.bytes(file_part.data, "image/png", 201))
+}
+
+test "Http.parse_multipart rejects missing or invalid content-type" {
+    let bad_req = Request.post("/upload", "plain")
+    let res = Http.parse_multipart(bad_req)
+    assert(res.is_err())
+}
+"#;
+        let sql_state = SqlState::in_memory().expect("in-memory sqlite");
+        let mut vm = compile_with_preamble(src, sql_state);
+        let outcomes = vm.run_tests();
+        assert_eq!(outcomes.len(), 1);
+        assert!(outcomes[0].passed, "failed: {:?}", outcomes[0].error);
+
+        // Build multipart request with non-UTF-8 PNG magic bytes
+        let png_bytes: Vec<u8> = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0xFF, 0x00];
+        let boundary = "----RscTestBoundary7MA4YWxkTrZu0gW";
+        let mut payload = Vec::new();
+        payload.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\ndemo-upload\r\n"
+            )
+            .as_bytes(),
+        );
+        payload.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"pic.png\"\r\nContent-Type: image/png\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        payload.extend_from_slice(&png_bytes);
+        payload.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+
+        let mut hdrs = axum::http::HeaderMap::new();
+        hdrs.insert(
+            "content-type",
+            format!("multipart/form-data; boundary=\"{boundary}\"")
+                .parse()
+                .unwrap(),
+        );
+        let body_str = String::from_utf8_lossy(&payload).into_owned();
+        let req = server::build_rsc_request(
+            &axum::http::Method::POST,
+            &"/upload".parse().unwrap(),
+            &hdrs,
+            body_str,
+            payload,
+        );
+
+        let res = vm
+            .call_named("handle_upload", &[req])
+            .expect("handle_upload runs");
+        let axum_resp = server::rsc_result_to_axum(res);
+        assert_eq!(axum_resp.status(), axum::http::StatusCode::CREATED);
+        assert_eq!(
+            axum_resp.headers().get("content-type").unwrap(),
+            "image/png"
+        );
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let out_bytes = rt
+            .block_on(axum::body::to_bytes(axum_resp.into_body(), 1024 * 1024))
+            .unwrap();
+        assert_eq!(out_bytes.as_ref(), png_bytes.as_slice());
+
+        // Also verify static_file preserves binary bytes via raw_body without UTF-8 lossy corruption
+        let temp_dir = std::env::temp_dir().join(format!(
+            "rsc_leafs_binary_static_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        std::fs::write(temp_dir.join("logo.png"), &png_bytes).unwrap();
+        let dir_str = temp_dir.to_string_lossy().replace('\\', "\\\\");
+        let static_src = format!(
+            r#"
+use std/http::{{Http, Request, Response}}
+
+pub fn load_logo() -> Response {{
+    Http.static_file("{dir_str}", Request.get("/logo.png")) ?? Http.not_found()
+}}
+"#
+        );
+        let mut static_vm = compile_with_preamble(&static_src, SqlState::in_memory().unwrap());
+        let static_val = static_vm.call_named("load_logo", &[]).unwrap();
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        let static_axum = server::rsc_result_to_axum(static_val);
+        let static_body = rt
+            .block_on(axum::body::to_bytes(static_axum.into_body(), 1024 * 1024))
+            .unwrap();
+        assert_eq!(static_body.as_ref(), png_bytes.as_slice());
+    }
+
+    #[tokio::test]
+    async fn live_serve_http_async_streams_sse_and_handles_multipart_binary() {
+        let src = r#"
+use std/http::{Http, Method, Request, Response, SseEvent, MultipartPart, Error}
+use std/clock::{Clock}
+
+pub fn routes(req: Request) -> Result<Response, Error> !Clock {
+    match (req.method, req.segments) {
+        (Method::Get, ["events"]) => {
+            let prefix = req.query["prefix"] ?? "n"
+            Ok(Http.sse_stream(fn(tick) {
+                if tick >= 3 {
+                    None
+                } else {
+                    Some(SseEvent {
+                        event: "tick",
+                        data: "${prefix}:${tick}",
+                        id: "${tick}",
+                    })
+                }
+            }))
+        }
+        (Method::Post, ["echo-bin"]) => {
+            let parts = Http.parse_multipart(req)?
+            let file_part = parts[0] ?? MultipartPart { name: "", data: Bytes.from_utf8("") }
+            Ok(Http.bytes(file_part.data, file_part.content_type, 200))
+        }
+        _ => Ok(Http.not_found("Not found")),
+    }
+}
+"#;
+
+        let (user_mod, p_diags) = parse_source(0, src);
+        assert!(p_diags.is_empty(), "parse errors: {p_diags:#?}");
+        let preamble = preamble_for_imports(&user_mod);
+        let full_src = format!("{preamble}\n{src}");
+        let (module, p_diags2) = parse_source(0, &full_src);
+        assert!(p_diags2.is_empty(), "preamble parse errors: {p_diags2:#?}");
+        let (env, t_diags) = check_module(&module);
+        assert!(t_diags.is_empty(), "type errors: {t_diags:#?}");
+        let ir = lower_module(&module, &env);
+        let compiled = Arc::new(compile_program(&ir));
+
+        let make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync> = {
+            let compiled = Arc::clone(&compiled);
+            Arc::new(move || {
+                let sql_state = SqlState::in_memory().map_err(|e| e.to_string())?;
+                let mut vm = Vm::new((*compiled).clone());
+                attach_std_leafs(&mut vm, sql_state);
+                Ok(vm)
+            })
+        };
+
+        // Allocate an ephemeral local TCP port
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+        let addr = format!("127.0.0.1:{port}");
+
+        let server_task = tokio::spawn({
+            let addr = addr.clone();
+            let make_vm = Arc::clone(&make_vm);
+            async move { serve_http_async(&addr, None, make_vm).await }
+        });
+
+        // Wait for the listener to come up
+        let mut connected = false;
+        for _ in 0..40 {
+            if tokio::net::TcpStream::connect(&addr).await.is_ok() {
+                connected = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+        }
+        assert!(connected, "server did not start listening on {addr}");
+
+        // 1. Stream live SSE events over TCP
+        let url_sse = format!("http://{addr}/events?prefix=item");
+        let sse_body = tokio::task::spawn_blocking(move || -> String {
+            let resp = ureq::get(&url_sse).call().expect("SSE GET succeeds");
+            assert_eq!(resp.status(), 200);
+            assert_eq!(
+                resp.header("content-type").unwrap_or(""),
+                "text/event-stream"
+            );
+            resp.into_string().expect("read SSE stream")
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(
+            sse_body,
+            "event: tick\nid: 0\ndata: item:0\n\nevent: tick\nid: 1\ndata: item:1\n\nevent: tick\nid: 2\ndata: item:2\n\n"
+        );
+
+        // 2. Multipart binary upload -> binary response roundtrip over live HTTP
+        let binary_payload: Vec<u8> = vec![0x89, 0x50, 0x4E, 0x47, 0x00, 0xFF, 0xFE, 0x42];
+        let boundary = "----LiveTestBoundary123";
+        let mut body_bytes = Vec::new();
+        body_bytes.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"blob\"; filename=\"data.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body_bytes.extend_from_slice(&binary_payload);
+        body_bytes.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+
+        let url_bin = format!("http://{addr}/echo-bin");
+        let (status, ctype, returned_bytes) = tokio::task::spawn_blocking(move || {
+            let resp = ureq::post(&url_bin)
+                .set(
+                    "Content-Type",
+                    &format!("multipart/form-data; boundary={boundary}"),
+                )
+                .send_bytes(&body_bytes)
+                .expect("multipart POST succeeds");
+            let status = resp.status();
+            let ctype = resp.header("content-type").unwrap_or("").to_string();
+            let mut out = Vec::new();
+            std::io::Read::read_to_end(&mut resp.into_reader(), &mut out).unwrap();
+            (status, ctype, out)
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(status, 200);
+        assert_eq!(ctype, "application/octet-stream");
+        assert_eq!(returned_bytes, binary_payload);
+
+        server_task.abort();
     }
 }

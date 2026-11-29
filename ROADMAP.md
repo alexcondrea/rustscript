@@ -1,6 +1,6 @@
-# Roadmap: RustScript v0.1 & v0.2
+# Roadmap: RustScript v0.1, v0.2 & v0.3
 
-RustScript is built pragmatically—proving fast bytecode execution first, wiring real Tokio-backed Capability Leafs second, validating LLM first-try generation accuracy third, and opening the ecosystem with interfaces and dynamic Rust-crate leaf plugins in v0.2.
+RustScript is built pragmatically—proving fast bytecode execution first, wiring real Tokio-backed Capability Leafs second, validating LLM first-try generation accuracy third, and providing production developer ergonomics, formatting, and IDE support in v0.3.
 
 ---
 
@@ -58,7 +58,7 @@ RustScript is built pragmatically—proving fast bytecode execution first, wirin
 
 ---
 
-## v0.2 — Open Ecosystem (`interface`, `rsc.toml` & Dynamic Rust-Crate Leafs, `rsc fix`)
+## v0.2 — Open Ecosystem (`interface`, `rsc.toml` & Dynamic Rust-Crate Leafs, `rsc fix`) — **[COMPLETED]**
 
 **Goal:** Enable modular application architecture, pure test fakes without capability boilerplate, and zero-friction package dependency management.
 
@@ -74,7 +74,21 @@ RustScript is built pragmatically—proving fast bytecode execution first, wirin
 
 ---
 
-## Future Horizon (Post-v0.1)
+## v0.3 — Production & Daily-Driver DX — **[COMPLETED]**
+
+**Goal:** Deliver top-tier daily-driver developer ergonomics, automatic formatting on save, IDE hover/definition/completions via `rsc symbols --json`, closure capability inference, `concurrent` async execution, streaming SSE & multipart HTTP, and standalone single-binary `rsc build`.
+
+- **IDE & Formatting Integration:**
+  - `rsc fmt --stdin` document formatter supporting format-on-save.
+  - `rsc symbols --json` background symbol indexing powering VS Code Hover tooltips, Go-to-Definition, and method/symbol Autocompletion.
+- **Async Concurrency & Closures:**
+  - Automatic closure `!Capability` inference.
+  - `concurrent(...)` structured concurrency fan-out for parallel I/O tasks.
+- **Advanced HTTP Streaming & Multipart:**
+  - `Http.sse` & `Http.sse_stream` for Server-Sent Events.
+  - `Http.bytes` & `Http.parse_multipart` for file uploads and binary payloads.
+- **Standalone Artifacts:**
+  - `rsc build` compiling self-contained standalone application binaries.
 
 1. **Pure Package Registry (`rsc add`):**
    - Content-addressed `.rsx` package manager guaranteeing zero ambient I/O for community packages at the compiler level.

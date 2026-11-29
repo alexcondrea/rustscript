@@ -1,7 +1,7 @@
 "use strict";
 
 const vscode = require("vscode");
-const { execFile } = require("child_process");
+const { execFile, spawn } = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -19,6 +19,8 @@ let outputChannel;
 const pendingTimers = new Map();
 /** @type {Map<string, number>} */
 const checkGenerations = new Map();
+/** @type {Map<string, any[]>} */
+const documentSymbols = new Map();
 
 /**
  * Checks whether a document is a RustScript (.rsx) document.
@@ -286,7 +288,162 @@ async function checkDocument(doc) {
   const vscodeDiags = result.diagnostics.map(toVscodeDiagnostic);
   diagnosticCollection.set(doc.uri, vscodeDiags);
   updateStatusBar(doc, result);
+  if (doc.uri.scheme === "file") {
+    refreshSymbols(doc).catch(() => {});
+  }
   return result;
+}
+
+/**
+ * Queries `rsc symbols --json <file>` and caches project symbols for Hover / Go-to-Def / Completions.
+ * @param {vscode.TextDocument} doc
+ */
+function refreshSymbols(doc) {
+  return new Promise((resolve) => {
+    const rscBin = resolveRscPath(doc.uri);
+    const cwd = getWorkspaceRoot(doc.uri) || path.dirname(doc.uri.fsPath);
+    execFile(rscBin, ["symbols", "--json", doc.uri.fsPath], { cwd, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
+      if (!err && stdout) {
+        try {
+          const parsed = JSON.parse(stdout.trim());
+          if (parsed && Array.isArray(parsed.symbols)) {
+            documentSymbols.set(doc.uri.toString(), parsed.symbols);
+          }
+        } catch (_) {}
+      }
+      resolve();
+    });
+  });
+}
+
+/**
+ * Formats a document's text via `rsc fmt --stdin`.
+ * @param {vscode.TextDocument} doc
+ * @returns {Promise<string | null>}
+ */
+function formatWithRsc(doc) {
+  return new Promise((resolve) => {
+    const rscBin = resolveRscPath(doc.uri);
+    const cwd = getWorkspaceRoot(doc.uri) || (doc.uri.scheme === "file" ? path.dirname(doc.uri.fsPath) : undefined);
+    const child = spawn(rscBin, ["fmt", "--stdin"], { cwd });
+    let stdout = "";
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk.toString("utf8");
+    });
+    child.on("error", () => resolve(null));
+    child.on("close", (code) => {
+      if (code === 0 && stdout) {
+        resolve(stdout);
+      } else {
+        resolve(null);
+      }
+    });
+    child.stdin.write(doc.getText(), "utf8");
+    child.stdin.end();
+  });
+}
+
+function findSymbolOrMethod(doc, position) {
+  const range = doc.getWordRangeAtPosition(position);
+  if (!range) return null;
+  const word = doc.getText(range);
+  const linePrefix = doc.lineAt(position.line).text.slice(0, range.start.character).trimEnd();
+  const isMember = linePrefix.endsWith(".") || linePrefix.endsWith("?.");
+  const syms = documentSymbols.get(doc.uri.toString()) || [];
+
+  if (isMember) {
+    for (const s of syms) {
+      for (const m of s.methods || []) {
+        if (m.name === word) return m;
+      }
+    }
+  }
+
+  for (const s of syms) {
+    if (s.name === word) return s;
+  }
+  for (const s of syms) {
+    for (const m of s.methods || []) {
+      if (m.name === word) return m;
+    }
+  }
+  return null;
+}
+
+class RustScriptFormattingProvider {
+  async provideDocumentFormattingEdits(document) {
+    const formatted = await formatWithRsc(document);
+    if (!formatted || formatted === document.getText()) return [];
+    const lastLine = document.lineCount - 1;
+    const fullRange = new vscode.Range(0, 0, lastLine, document.lineAt(lastLine).text.length);
+    return [vscode.TextEdit.replace(fullRange, formatted)];
+  }
+}
+
+class RustScriptHoverProvider {
+  provideHover(document, position) {
+    const match = findSymbolOrMethod(document, position);
+    if (!match || !match.signature) return null;
+    const md = new vscode.MarkdownString();
+    md.appendCodeblock(match.signature, "rustscript");
+    return new vscode.Hover(md);
+  }
+}
+
+class RustScriptDefinitionProvider {
+  provideDefinition(document, position) {
+    const match = findSymbolOrMethod(document, position);
+    if (!match || !match.file) return null;
+    const pos = new vscode.Position(Math.max(0, (match.line || 1) - 1), Math.max(0, (match.col || 1) - 1));
+    return new vscode.Location(vscode.Uri.file(match.file), pos);
+  }
+}
+
+const BUILTIN_METHODS = [
+  "len", "is_empty", "map", "filter", "sort_by", "sort_by_key",
+  "any", "all", "find", "fold", "group_by", "join", "sum", "to_string", "to_utf8", "render"
+];
+
+class RustScriptCompletionProvider {
+  provideCompletionItems(document, position) {
+    const linePrefix = document.lineAt(position.line).text.slice(0, position.character).trimEnd();
+    const isMember = linePrefix.endsWith(".") || linePrefix.endsWith("?.");
+    const syms = documentSymbols.get(document.uri.toString()) || [];
+    const items = [];
+    const seen = new Set();
+
+    if (isMember) {
+      for (const s of syms) {
+        for (const m of s.methods || []) {
+          if (seen.has(m.name)) continue;
+          seen.add(m.name);
+          const item = new vscode.CompletionItem(m.name, vscode.CompletionItemKind.Method);
+          item.detail = m.signature;
+          items.push(item);
+        }
+      }
+      for (const bm of BUILTIN_METHODS) {
+        if (seen.has(bm)) continue;
+        seen.add(bm);
+        items.push(new vscode.CompletionItem(bm, vscode.CompletionItemKind.Method));
+      }
+      return items;
+    }
+
+    for (const s of syms) {
+      const kindMap = {
+        struct: vscode.CompletionItemKind.Struct,
+        enum: vscode.CompletionItemKind.Enum,
+        interface: vscode.CompletionItemKind.Interface,
+        capability: vscode.CompletionItemKind.Module,
+        fn: vscode.CompletionItemKind.Function
+      };
+      const item = new vscode.CompletionItem(s.name, kindMap[s.kind] || vscode.CompletionItemKind.Variable);
+      item.detail = s.detail || s.signature;
+      items.push(item);
+    }
+    return items;
+  }
 }
 
 /**
@@ -474,6 +631,28 @@ function activate(context) {
         providedCodeActionKinds: [vscode.CodeActionKind.QuickFix]
       }
     ),
+    vscode.languages.registerDocumentFormattingEditProvider(
+      { language: "rustscript" },
+      new RustScriptFormattingProvider()
+    ),
+    vscode.languages.registerHoverProvider(
+      { language: "rustscript" },
+      new RustScriptHoverProvider()
+    ),
+    vscode.languages.registerDefinitionProvider(
+      { language: "rustscript" },
+      new RustScriptDefinitionProvider()
+    ),
+    vscode.languages.registerCompletionItemProvider(
+      { language: "rustscript" },
+      new RustScriptCompletionProvider(),
+      "."
+    ),
+    vscode.commands.registerCommand("rustscript.formatDocument", async () => {
+      const editor = vscode.window.activeTextEditor;
+      if (!editor || !isRustScriptDocument(editor.document)) return;
+      await vscode.commands.executeCommand("editor.action.formatDocument");
+    }),
     vscode.commands.registerCommand("rustscript.checkFile", async () => {
       const editor = vscode.window.activeTextEditor;
       if (!editor || !isRustScriptDocument(editor.document)) {
@@ -503,6 +682,7 @@ function activate(context) {
         pendingTimers.delete(key);
       }
       checkGenerations.delete(key);
+      documentSymbols.delete(key);
       diagnosticCollection.delete(doc.uri);
     }),
     vscode.window.onDidChangeActiveTextEditor((editor) => {

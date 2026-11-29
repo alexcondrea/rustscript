@@ -1,14 +1,19 @@
-//! `rsc` — Single-binary CLI for RustScript v0.2
-//! (`init`, `add`, `run`, `test`, `check`, `fix`, `dev`, `doc`, `types`).
+//! `rsc` — Single-binary CLI for RustScript v0.3
+//! (`init`, `add`, `build`, `run`, `test`, `check`, `fix`, `fmt`, `symbols`, `dev`, `doc`, `types`).
+
+mod bundle;
+mod symbols;
 
 use std::env;
 use std::fs;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime};
 
 use rsc_diagnostics::{Diagnostic, SourceMap, Span};
+use rsc_fmt::format_source;
 use rsc_ir::lower_module;
 use rsc_leafs::{
     SqlState, attach_std_leafs, emit_typescript_dts, leaf_contract, list_std_leafs,
@@ -23,6 +28,10 @@ use rsc_typeck::{TypeEnv, check_module};
 use rsc_vm::{CompiledProgram, Value, Vm, compile_program};
 
 fn main() -> ExitCode {
+    if let Some(code) = bundle::maybe_run_standalone() {
+        return code;
+    }
+
     let args: Vec<String> = env::args().skip(1).collect();
     let Some(cmd) = args.first().map(|s| s.as_str()) else {
         print_usage();
@@ -32,8 +41,11 @@ fn main() -> ExitCode {
     match cmd {
         "init" => cmd_init(&args[1..]),
         "add" => cmd_add(&args[1..]),
+        "build" => cmd_build_cli(&args[1..]),
         "check" => cmd_check(&args[1..]),
         "fix" => cmd_fix(&args[1..]),
+        "fmt" => cmd_fmt(&args[1..]),
+        "symbols" => cmd_symbols(&args[1..]),
         "run" => {
             let target = args.get(1).map(|s| s.as_str()).unwrap_or(".");
             cmd_run(Path::new(target))
@@ -67,20 +79,162 @@ fn print_usage() {
          USAGE:\n  \
            rsc init [dir]                          Initialize a new `rsc.toml` project\n  \
            rsc add <spec> [--path <dir>]           Add a pure `.rsx` or native Rust Leaf package\n  \
+           rsc build [file.rsx|dir] [-o out_bin]   Bundle app + Leafs into a standalone native binary\n  \
            rsc run [file.rsx|dir]                  Parse, typecheck, and execute `main()` in memory\n  \
            rsc test [file.rsx|dir]                 Run inline `test \"...\"` blocks with deterministic mocks\n  \
            rsc check [--json] [file.rsx|dir]       Typecheck `.rsx` sources & packages without executing\n  \
            rsc fix [file.rsx|dir]                  Automatically apply compiler fixes (e.g. missing `!Capabilities`)\n  \
+           rsc fmt [--check|--stdin] [file|dir]    Format `.rsx` sources in canonical zero-config style\n  \
+           rsc symbols [--json] [file.rsx|dir]     Index project symbols & signatures for IDE hover/go-to-def\n  \
            rsc dev [file.rsx|dir] [options]        Start live-reload HTTP server + emit `.rsc/types.d.ts`\n  \
            rsc doc [std/sql|std/http|...]          Print compact LLM-ready signatures for a Capability Leaf\n  \
            rsc types [file.rsx|dir] [-o out.d.ts]  Emit TypeScript definitions for `pub struct` / `pub enum`\n\n\
-         DEV OPTIONS:\n  \
+         BUILD / DEV OPTIONS:\n  \
+           -o, --out <PATH>    Output executable / `.d.ts` path\n  \
            --port <PORT>       Port to listen on (default: 3000)\n  \
            --static <DIR>      Optional static frontend asset directory (e.g. ./web/dist)\n  \
            --db <PATH>         SQLite database path or `:memory:` (default: RSC_DATABASE_URL or ./app.db)\n  \
            --dts <PATH>        Output path for synced TypeScript definitions (default: ./.rsc/types.d.ts)",
         env!("CARGO_PKG_VERSION")
     );
+}
+
+fn cmd_build_cli(args: &[String]) -> ExitCode {
+    let mut target = PathBuf::from(".");
+    let mut out_opt: Option<PathBuf> = None;
+    let mut static_dir: Option<PathBuf> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-o" | "--out" => {
+                if let Some(p) = args.get(i + 1) {
+                    out_opt = Some(PathBuf::from(p));
+                    i += 2;
+                    continue;
+                }
+            }
+            "--static" => {
+                if let Some(d) = args.get(i + 1) {
+                    static_dir = Some(PathBuf::from(d));
+                    i += 2;
+                    continue;
+                }
+            }
+            other if !other.starts_with('-') => {
+                target = PathBuf::from(other);
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+
+    bundle::cmd_build(
+        &target,
+        out_opt.as_deref(),
+        static_dir.as_deref(),
+        |p| load_and_check(p).map(|_| ()),
+    )
+}
+
+fn cmd_fmt(args: &[String]) -> ExitCode {
+    let mut check_only = false;
+    let mut stdin_mode = false;
+    let mut target_str = ".";
+    for a in args {
+        match a.as_str() {
+            "--check" => check_only = true,
+            "--stdin" => stdin_mode = true,
+            other if !other.starts_with('-') => target_str = other,
+            _ => {}
+        }
+    }
+
+    if stdin_mode {
+        let mut src = String::new();
+        if let Err(e) = std::io::stdin().read_to_string(&mut src) {
+            eprintln!("error: failed reading stdin: {e}");
+            return ExitCode::FAILURE;
+        }
+        return match format_source(&src) {
+            Ok(formatted) => {
+                print!("{formatted}");
+                ExitCode::SUCCESS
+            }
+            Err(diags) => {
+                let mut sm = SourceMap::new();
+                sm.add_file("<stdin>", &src);
+                for d in &diags {
+                    eprint!("{}", sm.render(d));
+                }
+                ExitCode::FAILURE
+            }
+        };
+    }
+
+    let target = Path::new(target_str);
+    let mut files = Vec::new();
+    if let Err(e) = collect_rsx_files(target, &mut files) {
+        eprintln!("error: {e}");
+        return ExitCode::FAILURE;
+    }
+    if files.is_empty() {
+        eprintln!("error: no `.rsx` files found in `{}`", target.display());
+        return ExitCode::FAILURE;
+    }
+
+    let mut changed = 0usize;
+    for f in &files {
+        let src = match fs::read_to_string(f) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("error: failed reading `{}`: {e}", f.display());
+                return ExitCode::FAILURE;
+            }
+        };
+        let formatted = match format_source(&src) {
+            Ok(out) => out,
+            Err(diags) => {
+                let mut sm = SourceMap::new();
+                sm.add_file(f.to_string_lossy().to_string(), &src);
+                for d in &diags {
+                    eprint!("{}", sm.render(d));
+                }
+                return ExitCode::FAILURE;
+            }
+        };
+        if formatted != src {
+            changed += 1;
+            if check_only {
+                eprintln!("would reformat `{}`", f.display());
+            } else if let Err(e) = fs::write(f, formatted) {
+                eprintln!("error: failed writing `{}`: {e}", f.display());
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+
+    if check_only && changed > 0 {
+        eprintln!("error: {changed} file(s) need formatting (run `rsc fmt`)");
+        return ExitCode::FAILURE;
+    }
+
+    println!(
+        "ok: formatted {} file(s) ({changed} updated) in `{}`",
+        files.len(),
+        target.display()
+    );
+    ExitCode::SUCCESS
+}
+
+fn cmd_symbols(args: &[String]) -> ExitCode {
+    let mut target_str = ".";
+    for a in args {
+        if a != "--json" && !a.starts_with('-') {
+            target_str = a.as_str();
+        }
+    }
+    println!("{}", symbols::extract_symbols_json(Path::new(target_str)));
+    ExitCode::SUCCESS
 }
 
 fn cmd_init(args: &[String]) -> ExitCode {

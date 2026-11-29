@@ -1,9 +1,9 @@
-# RustScript v0.1 Language Specification & Tour
+# RustScript v0.3 Language Specification & Tour
 
-This document defines the concrete v0.1 syntax, type system, capability model, and standard workflows for **RustScript** (`.rsx`).
+This document defines the concrete v0.3 syntax, type system, capability model, and standard workflows for **RustScript** (`.rsx`).
 
 > [!IMPORTANT]
-> **Design Rule:** Every feature in v0.1 earns its place by eliminating boilerplate or whole bug classes in real web/application code while keeping grammar rules small enough to fit in a single LLM prompt.
+> **Design Rule:** Every feature earns its place by eliminating boilerplate or whole bug classes in real web/application code while keeping grammar rules small enough to fit in a single LLM prompt. v0.3 introduces closure capability inference, `concurrent` async execution, streaming SSE & multipart HTTP helpers, standalone `rsc build`, `rsc fmt` formatting, and IDE symbol/hover/definition support.
 
 ---
 

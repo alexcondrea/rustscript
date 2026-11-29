@@ -1,8 +1,12 @@
 [package]
 name = "rsc-lexer"
+description = "Lexer for RustScript (.rsx) supporting string interpolation, multiline strings, and <Html> modes"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
-rsc-diagnostics = { path = "../diagnostics" }
+rsc-diagnostics.workspace = true

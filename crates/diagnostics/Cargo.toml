@@ -1,5 +1,9 @@
 [package]
 name = "rsc-diagnostics"
+description = "Span-annotated diagnostics and error reporting for the RustScript (rsc) compiler"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true

@@ -3,7 +3,7 @@
   "displayName": "RustScript (.rsx)",
   "description": "Syntax highlighting, live sub-millisecond typechecking, snippets, and test CodeLenses for RustScript (.rsx).",
   "publisher": "rustscript",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -61,6 +61,10 @@
       {
         "command": "rustscript.runFile",
         "title": "RustScript: Run main() in Current File"
+      },
+      {
+        "command": "rustscript.formatDocument",
+        "title": "RustScript: Format Document"
       }
     ],
     "configuration": {

@@ -183,6 +183,7 @@ mod tests {
             methods: Default::default(),
             list_for_spans: Default::default(),
             try_chain_spans: Default::default(),
+            concurrent_thunk_spans: Default::default(),
         };
         let dts = emit_typescript_dts(&module, &env);
         assert!(dts.contains("export interface User<T>"));

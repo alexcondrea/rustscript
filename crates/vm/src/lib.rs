@@ -1381,6 +1381,10 @@ impl Vm {
         self.call_func(fid, args, &[])
     }
 
+    pub fn call_closure(&mut self, cl: &ClosureVal, args: &[Value]) -> Result<Value, String> {
+        self.call_func(cl.func_id, args, &cl.captures)
+    }
+
     pub fn run_main(&mut self) -> Result<Value, String> {
         let Some(entry) = self.program.entry_fn else {
             return Ok(Value::Unit);
@@ -2106,6 +2110,10 @@ impl Vm {
 
             // Bytes, DateTime, Html
             (Value::Bytes(b), "len") => Ok((false, Value::Int(b.len() as i64))),
+            (Value::Bytes(b), "to_utf8") => Ok((
+                false,
+                Value::String(Arc::new(String::from_utf8_lossy(b).into_owned())),
+            )),
             (Value::DateTime(ts), "unix") => Ok((false, Value::Int(*ts))),
             (Value::DateTime(ts), "to_iso") => {
                 Ok((false, Value::String(Arc::new(format_unix_iso(*ts)))))
@@ -2219,6 +2227,99 @@ impl Vm {
                     .collect();
                 Ok((false, Value::Map(Arc::new(entries))))
             }
+            (Value::List(items), "sort_by") => {
+                let Value::Closure(cl) = &args[0] else {
+                    return Err("List.sort_by expects a closure".into());
+                };
+                let mut sorted: Vec<Value> = (**items).clone();
+                // Insertion/merge sort propagating VM errors cleanly
+                for i in 1..sorted.len() {
+                    let mut j = i;
+                    while j > 0 {
+                        let cmp_val = self.call_func(
+                            cl.func_id,
+                            &[sorted[j - 1].clone(), sorted[j].clone()],
+                            &cl.captures,
+                        )?;
+                        let Value::Int(ord) = cmp_val else {
+                            return Err("List.sort_by comparator must return Int".into());
+                        };
+                        if ord > 0 {
+                            sorted.swap(j - 1, j);
+                            j -= 1;
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                Ok((false, Value::List(Arc::new(sorted))))
+            }
+            (Value::List(items), "sort_by_key") => {
+                let Value::Closure(cl) = &args[0] else {
+                    return Err("List.sort_by_key expects a closure".into());
+                };
+                let mut keyed: Vec<(Value, Value)> = Vec::with_capacity(items.len());
+                for item in items.iter() {
+                    let k = self.call_func(cl.func_id, std::slice::from_ref(item), &cl.captures)?;
+                    keyed.push((k, item.clone()));
+                }
+                keyed.sort_by(|(a, _), (b, _)| compare_values_ord(a, b));
+                let out = keyed.into_iter().map(|(_, v)| v).collect();
+                Ok((false, Value::List(Arc::new(out))))
+            }
+            (Value::List(items), "any") => {
+                let Value::Closure(cl) = &args[0] else {
+                    return Err("List.any expects a closure".into());
+                };
+                let snapshot = items.clone();
+                for item in snapshot.iter() {
+                    if self.call_func(cl.func_id, std::slice::from_ref(item), &cl.captures)?
+                        == Value::Bool(true)
+                    {
+                        return Ok((false, Value::Bool(true)));
+                    }
+                }
+                Ok((false, Value::Bool(false)))
+            }
+            (Value::List(items), "all") => {
+                let Value::Closure(cl) = &args[0] else {
+                    return Err("List.all expects a closure".into());
+                };
+                let snapshot = items.clone();
+                for item in snapshot.iter() {
+                    if self.call_func(cl.func_id, std::slice::from_ref(item), &cl.captures)?
+                        != Value::Bool(true)
+                    {
+                        return Ok((false, Value::Bool(false)));
+                    }
+                }
+                Ok((false, Value::Bool(true)))
+            }
+            (Value::List(items), "find") => {
+                let Value::Closure(cl) = &args[0] else {
+                    return Err("List.find expects a closure".into());
+                };
+                let snapshot = items.clone();
+                for item in snapshot.iter() {
+                    if self.call_func(cl.func_id, std::slice::from_ref(item), &cl.captures)?
+                        == Value::Bool(true)
+                    {
+                        return Ok((false, Value::Option(Some(Box::new(item.clone())))));
+                    }
+                }
+                Ok((false, Value::Option(None)))
+            }
+            (Value::List(items), "fold") => {
+                let mut acc = args[0].clone();
+                let Value::Closure(cl) = &args[1] else {
+                    return Err("List.fold expects a closure as second argument".into());
+                };
+                let snapshot = items.clone();
+                for item in snapshot.iter() {
+                    acc = self.call_func(cl.func_id, &[acc, item.clone()], &cl.captures)?;
+                }
+                Ok((false, acc))
+            }
 
             // Map<K, V>
             (Value::Map(entries), "len") => Ok((false, Value::Int(entries.len() as i64))),
@@ -2306,6 +2407,18 @@ impl Vm {
 enum ResolvedStep {
     Field(String),
     Index(Value),
+}
+
+fn compare_values_ord(a: &Value, b: &Value) -> std::cmp::Ordering {
+    match (a, b) {
+        (Value::Int(x), Value::Int(y)) => x.cmp(y),
+        (Value::Float(x), Value::Float(y)) => x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal),
+        (Value::Decimal(x), Value::Decimal(y)) => x.cmp(y),
+        (Value::String(x), Value::String(y)) => x.cmp(y),
+        (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
+        (Value::DateTime(x), Value::DateTime(y)) => x.cmp(y),
+        _ => a.to_string().cmp(&b.to_string()),
+    }
 }
 
 fn mutate_cow_path(
@@ -2809,6 +2922,66 @@ test "polymorphic interface dispatch works for both !Http impl and pure FakeMail
         }
         assert_eq(results[0], Some("postmark:noreply->alex@example.com:200"))
         assert_eq(results[1], Some("fake(mem)->alex@example.com:<h1>Welcome!</h1>"))
+    }
+}
+"#;
+        let outcomes = run_rsx_tests(src);
+        assert_eq!(outcomes.len(), 1);
+        assert!(outcomes[0].passed, "{:?}", outcomes[0].error);
+    }
+
+    #[test]
+    fn executes_closures_higher_order_list_ops_and_parallel_concurrent() {
+        let src = r#"
+pub capability Http {
+    fn fetch_tag(key: String) -> String !Http
+}
+
+pub struct Player {
+    pub name: String,
+    pub score: Int,
+}
+
+pub fn load_both(k1: String, k2: String) -> (String, String) !Http {
+    // Both 0-arg closure form AND direct auto-thunked expression form work!
+    let (a, b) = concurrent(
+        fn() { Http.fetch_tag(k1) },
+        Http.fetch_tag(k2),
+    )
+    (a, b)
+}
+
+test "closures capture CoW values, higher-order List ops sort/fold/find, and concurrent fans out" {
+    var factor = 10
+    let scale = fn(x: Int) { x * factor }
+    factor = 99 // CoW value snapshot: `scale` captured `10`, not a shared mutable reference!
+    assert_eq(scale(4), 40)
+
+    let players = [
+        Player { name: "Cara", score: 30 },
+        Player { name: "Ada", score: 95 },
+        Player { name: "Bob", score: 60 },
+    ]
+    let by_score_desc = players.sort_by(fn(a, b) { b.score - a.score })
+    assert_eq(by_score_desc[0]?.name, Some("Ada"))
+    assert_eq(by_score_desc[2]?.name, Some("Cara"))
+
+    let by_name = players.sort_by_key(fn(p) { p.name })
+    assert_eq(by_name[0]?.name, Some("Ada"))
+    assert_eq(by_name[1]?.name, Some("Bob"))
+
+    assert(players.any(fn(p) { p.score > 90 }))
+    assert(players.all(fn(p) { p.score >= 30 }))
+    assert_eq(players.find(fn(p) { p.score == 60 })?.name, Some("Bob"))
+    let total = players.fold(0, fn(acc, p) { acc + p.score })
+    assert_eq(total, 185)
+
+    mock Http {
+        fetch_tag(k) => "val:${k}"
+    } in {
+        let (left, right) = load_both("alpha", "beta")
+        assert_eq(left, "val:alpha")
+        assert_eq(right, "val:beta")
     }
 }
 "#;

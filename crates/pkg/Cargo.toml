@@ -1,17 +1,21 @@
 [package]
 name = "rsc-pkg"
-version = "0.2.0"
+description = "Package resolver, rsc.toml manifest loader, and dynamic Capability Leaf loader for RustScript"
+version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
-rsc-diagnostics = { path = "../diagnostics" }
-rsc-parser = { path = "../parser" }
-rsc-typeck = { path = "../typeck" }
-rsc-ir = { path = "../ir" }
-rsc-vm = { path = "../vm" }
-rsc-leafs = { path = "../leafs" }
-rsc-leaf-sdk = { path = "../leaf-sdk" }
+rsc-diagnostics.workspace = true
+rsc-parser.workspace = true
+rsc-typeck.workspace = true
+rsc-ir.workspace = true
+rsc-vm.workspace = true
+rsc-leafs.workspace = true
+rsc-leaf-sdk.workspace = true
 
 libloading = "0.8"
 serde = { version = "1", features = ["derive"] }

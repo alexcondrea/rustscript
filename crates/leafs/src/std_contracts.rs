@@ -35,6 +35,7 @@ pub struct Request {
     pub query: Map<String, String>,
     pub headers: Map<String, String>,
     pub body: String = "",
+    pub raw_body: Bytes = Bytes.from_utf8(""),
 }
 
 impl Request {
@@ -71,7 +72,7 @@ impl Request {
 
     pub fn post(url: String, body: String = "") -> Request {
         let base = Request.get(url)
-        Request { ...base, method: Method::Post, body: body }
+        Request { ...base, method: Method::Post, body: body, raw_body: Bytes.from_utf8(body) }
     }
 
     pub fn with_header(self, name: String, value: String) -> Request {
@@ -90,6 +91,7 @@ pub struct Response {
     pub status: Int = 200,
     pub headers: Map<String, String> = {},
     pub body: String = "",
+    pub raw_body: Bytes? = None,
 }
 
 impl Response {
@@ -104,10 +106,28 @@ impl Response {
     }
 }
 
+pub struct SseEvent {
+    pub event: String = "message",
+    pub data: String,
+    pub id: String = "",
+}
+
+pub struct MultipartPart {
+    pub name: String,
+    pub filename: String? = None,
+    pub content_type: String = "text/plain",
+    pub text: String = "",
+    pub data: Bytes,
+}
+
 pub capability Http {
     fn json<T>(data: T, status: Int = 200) -> Response
     fn html(markup: Html, status: Int = 200) -> Response
     fn text(body: String, status: Int = 200) -> Response
+    fn bytes(data: Bytes, content_type: String = "application/octet-stream", status: Int = 200) -> Response
+    fn sse(events: List<SseEvent>) -> Response
+    fn sse_stream(producer: fn(Int) -> SseEvent?) -> Response
+    fn parse_multipart(req: Request) -> Result<List<MultipartPart>, Error>
     fn bad_request(message: String) -> Response
     fn not_found(message: String = "Not found") -> Response
     fn redirect(location: String, status: Int = 302) -> Response
@@ -198,6 +218,7 @@ pub struct Request {
     pub query: Map<String, String>,
     pub headers: Map<String, String>,
     pub body: String = "",
+    pub raw_body: Bytes = Bytes.from_utf8(""),
 }
 
 impl Request {
@@ -234,7 +255,7 @@ impl Request {
 
     pub fn post(url: String, body: String = "") -> Request {
         let base = Request.get(url)
-        Request { ...base, method: Method::Post, body: body }
+        Request { ...base, method: Method::Post, body: body, raw_body: Bytes.from_utf8(body) }
     }
 
     pub fn with_header(self, name: String, value: String) -> Request {
@@ -253,6 +274,7 @@ pub struct Response {
     pub status: Int = 200,
     pub headers: Map<String, String> = {},
     pub body: String = "",
+    pub raw_body: Bytes? = None,
 }
 
 impl Response {
@@ -267,10 +289,28 @@ impl Response {
     }
 }
 
+pub struct SseEvent {
+    pub event: String = "message",
+    pub data: String,
+    pub id: String = "",
+}
+
+pub struct MultipartPart {
+    pub name: String,
+    pub filename: String? = None,
+    pub content_type: String = "text/plain",
+    pub text: String = "",
+    pub data: Bytes,
+}
+
 pub capability Http {
     fn json<T>(data: T, status: Int = 200) -> Response
     fn html(markup: Html, status: Int = 200) -> Response
     fn text(body: String, status: Int = 200) -> Response
+    fn bytes(data: Bytes, content_type: String = "application/octet-stream", status: Int = 200) -> Response
+    fn sse(events: List<SseEvent>) -> Response
+    fn sse_stream(producer: fn(Int) -> SseEvent?) -> Response
+    fn parse_multipart(req: Request) -> Result<List<MultipartPart>, Error>
     fn bad_request(message: String) -> Response
     fn not_found(message: String = "Not found") -> Response
     fn redirect(location: String, status: Int = 302) -> Response

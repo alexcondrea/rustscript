@@ -12,10 +12,10 @@ use std/clock::{Clock}
 use std/proc::{Proc, ProcOutput}
 use std/log::{Log}
 ```
-- **Primitives:** `Int` (`42`), `Float` (`3.14`), `Decimal` (`19.99d`, `0d`, `"${19.99d}" == "19.99"`, `Decimal.from_int(n)`, `Decimal.parse(s) -> Decimal?`), `Bool`, `String` (`"hi ${x}"`, auto-dedented `"""..."""`), `Bytes` (`Bytes.from_utf8(s)`), `DateTime` (`DateTime.parse("2026-11-28T12:00:00Z") -> DateTime?`, `DateTime.from_unix(sec)`), `Html`, `Json`, `Unit` (`()`).
-- **Optionals & Results:** `T?` (`Some(v)` / `None`), `x?.field`, `x?.method()`, `a ?? b ?? fallback`. `Result<T, E>` (`Ok(v)` / `Err(e)`), `?` early-return unwrap.
+- **Primitives:** `Int` (`42`), `Float` (`3.14`), `Decimal` (`19.99d`, `0d`, `"${19.99d}" == "19.99"`, `Decimal.from_int(n)`, `Decimal.parse(s) -> Decimal?`), `Bool`, `String` (`"hi ${x}"`, auto-dedented `"""..."""`), `Bytes` (`Bytes.from_utf8(s)`, `Bytes.to_utf8()`), `DateTime` (`DateTime.parse("2026-11-28T12:00:00Z") -> DateTime?`, `DateTime.from_unix(sec)`), `Html`, `Json`, `Unit` (`()`).
+- **Optionals & Results:** `T?` (`Some(v)` / `None`), `x?.field`, `x?.method()`, `a ?? b ?? fallback`. `Result<T, E>` (`Ok(v)` / `Err(e)`), `?` early-return unwrap. Automatic closure `!Capability` inference & `concurrent(a(), b())` / `concurrent(fn() { ... }, fn() { ... })`.
 - **Collections (Safe Indexing!):**
-  - `List<T>` (`[1, 2]`): `items[i]` returns **`T?`** (unwrap via `??` or `let Some(x) = items[0] else`). Methods: `.len()`, `.is_empty()`, `.contains(x)`, `.join(sep)` (on `List<String>`), `.sum()`, `.push(x)`/`pop()` (on `var`), `.map(fn(x) { ... })`, `.filter(fn(x) { ... })`, `.group_by(fn(x) { ... })`.
+  - `List<T>` (`[1, 2]`): `items[i]` returns **`T?`** (unwrap via `??` or `let Some(x) = items[0] else`). Methods: `.len()`, `.is_empty()`, `.contains(x)`, `.join(sep)` (on `List<String>`), `.sum()`, `.push(x)`/`pop()` (on `var`), `.map(fn(x) { ... })`, `.filter(fn(x) { ... })`, `.sort_by(fn(a, b) { ... })`, `.sort_by_key(fn(x) { ... })`, `.any(fn(x) { ... })`, `.all(fn(x) { ... })`, `.find(fn(x) { ... })`, `.fold(init, fn(acc, x) { ... })`, `.group_by(fn(x) { ... })`.
   - `Map<K, V>` (`{"k": v}`, empty `{}`): `m[k]` returns **`V?`**. Mutate `var m: Map<String, Int> = {}` via `m[k] = v` or `m.insert(k, v)`. Methods: `.len()`, `.get(k)`, `.contains_key(k)`, `.keys()`, `.values()`.
 
 ## 2. Structs, Enums, `interface`, `impl` & Copy-on-Write (`let` vs `var`)
@@ -24,7 +24,7 @@ pub struct Item { pub sku: String, pub price: Decimal, pub qty: Int = 1, pub not
 pub enum Status { Pending, Paid { receipt_id: String }, Failed(String) } // JSON: {"type":"Paid","receipt_id":"..."}
 
 pub interface Notifier {
-    pub fn notify(self, msg: String) -> Result<Unit, Error> !Http;
+    fn notify(self, msg: String) -> Result<(), Error> !Http
 }
 
 impl Item {
@@ -60,8 +60,9 @@ pub fn CartView(items: List<Item>) -> Html {
 - `Error`: `pub struct Error { pub message: String }` (shared across `Sql`, `Http`, `Crypto`, `Fs`, `Env`, `Proc`).
 - `Sql` (`!Sql`): `Sql.query<T>(sql, params = []) -> Result<List<T>, Error>`, `Sql.query_optional<T>(sql, params = []) -> Result<T?, Error>`, `Sql.execute(sql, params = []) -> Result<Int, Error>`. (`params` accepts mixed scalars `[1, "abc", 9.99d, None]`; rows decode into any `struct` by column name).
 - `Http`:
-  - Pure builders (NO `!Http` needed): `Http.json(val, status: 200)`, `Http.html(h, status: 200)`, `Http.text(s, status: 200)`, `Http.bad_request(msg)`, `Http.not_found(msg = "Not found")`, `Http.redirect(loc, status: 302)`, `Http.static_file(dir, req) -> Response?`.
-  - Network (`!Http`): `Http.get(url, headers = {}) -> Result<Response, Error>`, `Http.post_json<T, R>(url, body) -> Result<R, Error>`.
+  - Pure builders (NO `!Http` needed): `Http.json(val, status: 200)`, `Http.html(h, status: 200)`, `Http.text(s, status: 200)`, `Http.bad_request(msg)`, `Http.not_found(msg = "Not found")`, `Http.redirect(loc, status: 302)`, `Http.static_file(dir, req) -> Response?`, `Http.bytes(...)`, `Http.parse_multipart(...)`.
+  - Network (`!Http`): `Http.get(url, headers = {}) -> Result<Response, Error>`, `Http.post_json<T, R>(url, body) -> Result<R, Error>`, `Http.sse(...)`, `Http.sse_stream(...)`.
+  - Types: `SseEvent`, `MultipartPart`.
   - `Request`: fields `method` (`Method::Get|Post|Put|Patch|Delete`), `path: String`, `segments: List<String>`, `query: Map<String, String>`, `headers: Map<String, String>`, `body: String`; helpers `Request.get("/a?k=v")`, `Request.post("/a", body)`, `req.with_header(k, v)`, `req.accepts_html()`. `Response`: `status`, `headers`, `body`, `res.body_text()`.
 - `Json` (pure): `Json.encode(val) -> String`, `Json.decode<T>(raw) -> Result<T, String>`.
 - `Crypto`: pure `Crypto.sha256(s)`, `Crypto.hmac_sha256(k, m)`, `Crypto.verify_password(pw, hash)`; `!Crypto`: `Crypto.hash_password(pw) -> Result<String, Error>`, `Crypto.random_token(bytes = 32) -> String`.

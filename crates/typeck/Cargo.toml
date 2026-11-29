@@ -1,9 +1,13 @@
 [package]
 name = "rsc-typeck"
+description = "Bidirectional typechecker, exhaustiveness checker, and !Capability verifier for RustScript"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
-rsc-diagnostics = { path = "../diagnostics" }
-rsc-parser = { path = "../parser" }
+rsc-diagnostics.workspace = true
+rsc-parser.workspace = true

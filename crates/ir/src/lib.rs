@@ -1337,7 +1337,39 @@ impl<'a> Lowerer<'a> {
                             val: Box::new(inner),
                         };
                     }
-                    "print" | "println" | "assert" | "assert_eq" | "concurrent" => {
+                    "concurrent" => {
+                        let mut ir_args = Vec::with_capacity(args.len());
+                        for a in args {
+                            if self.env.concurrent_thunk_spans.contains(&a.span) {
+                                let outer_locals = self.all_visible_locals();
+                                let fid = self.reserve_func("<concurrent_thunk>".into());
+                                let body_ir = self.lower_expr(&a.value);
+                                let mut referenced = BTreeSet::new();
+                                collect_free_vars(&body_ir, &mut referenced);
+                                let captures: Vec<String> = outer_locals
+                                    .into_iter()
+                                    .filter(|v| referenced.contains(v))
+                                    .collect();
+                                self.functions[fid].params = Vec::new();
+                                self.functions[fid].captures = captures.clone();
+                                self.functions[fid].body = body_ir;
+                                ir_args.push(IrExpr::MakeClosure {
+                                    func_id: fid,
+                                    captures,
+                                });
+                            } else {
+                                ir_args.push(self.lower_expr(&a.value));
+                            }
+                        }
+                        return IrExpr::CallBuiltin {
+                            group: "Core".into(),
+                            method: name.clone(),
+                            type_arg: None,
+                            args: ir_args,
+                            writeback: None,
+                        };
+                    }
+                    "print" | "println" | "assert" | "assert_eq" => {
                         let ir_args = args.iter().map(|a| self.lower_expr(&a.value)).collect();
                         return IrExpr::CallBuiltin {
                             group: "Core".into(),

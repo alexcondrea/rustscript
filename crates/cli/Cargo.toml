@@ -1,18 +1,28 @@
 [package]
-name = "rsc"
+name = "rustscript-cli"
+description = "The RustScript (rsc) compiler, bytecode VM, test runner, formatter, and dev server"
+readme = "../../README.md"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories = ["compilers", "command-line-utilities", "development-tools"]
 
 [[bin]]
 name = "rsc"
 path = "src/main.rs"
 
 [dependencies]
-rsc-diagnostics = { path = "../diagnostics" }
-rsc-parser = { path = "../parser" }
-rsc-typeck = { path = "../typeck" }
-rsc-ir = { path = "../ir" }
-rsc-vm = { path = "../vm" }
-rsc-leafs = { path = "../leafs" }
-rsc-pkg = { path = "../pkg" }
+rsc-diagnostics.workspace = true
+rsc-parser.workspace = true
+rsc-typeck.workspace = true
+rsc-ir.workspace = true
+rsc-vm.workspace = true
+rsc-leafs.workspace = true
+rsc-pkg.workspace = true
+rsc-fmt.workspace = true
+
+sha2 = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

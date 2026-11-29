@@ -61,6 +61,81 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
                 (**body).clone(),
             ))
         }
+        "bytes" => {
+            let Some(Value::Bytes(data)) = args.first() else {
+                return Err("`Http.bytes` expects `data: Bytes`".into());
+            };
+            let content_type = match args.get(1) {
+                Some(Value::String(ct)) => ct.as_str(),
+                _ => "application/octet-stream",
+            };
+            let status = match args.get(2) {
+                Some(Value::Int(s)) => *s,
+                _ => 200,
+            };
+            Ok(make_response_with_raw(
+                status,
+                vec![("content-type", content_type)],
+                String::new(),
+                Some((**data).clone()),
+            ))
+        }
+        "sse" => {
+            let Some(Value::List(events)) = args.first() else {
+                return Err("`Http.sse` expects `events: List<SseEvent>`".into());
+            };
+            let mut body = String::new();
+            for ev in events.iter() {
+                body.push_str(&format_sse_event(ev)?);
+            }
+            Ok(make_response(
+                200,
+                vec![
+                    ("content-type", "text/event-stream"),
+                    ("cache-control", "no-cache"),
+                    ("connection", "keep-alive"),
+                ],
+                body,
+            ))
+        }
+        "sse_stream" => {
+            let Some(Value::Closure(cl)) = args.first() else {
+                return Err("`Http.sse_stream` expects `producer: fn(Int) -> SseEvent?`".into());
+            };
+            let hdr_entries = vec![
+                (
+                    Value::String(Arc::new("content-type".to_string())),
+                    Value::String(Arc::new("text/event-stream".to_string())),
+                ),
+                (
+                    Value::String(Arc::new("cache-control".to_string())),
+                    Value::String(Arc::new("no-cache".to_string())),
+                ),
+                (
+                    Value::String(Arc::new("connection".to_string())),
+                    Value::String(Arc::new("keep-alive".to_string())),
+                ),
+            ];
+            Ok(Value::Struct(Arc::new(StructVal {
+                name: "Response".to_string(),
+                fields: vec![
+                    ("status".to_string(), Value::Int(200)),
+                    ("headers".to_string(), Value::Map(Arc::new(hdr_entries))),
+                    ("body".to_string(), Value::String(Arc::new(String::new()))),
+                    ("raw_body".to_string(), Value::Option(None)),
+                    ("__sse_stream".to_string(), Value::Closure(Arc::clone(cl))),
+                ],
+            })))
+        }
+        "parse_multipart" => {
+            let Some(Value::Struct(req)) = args.first() else {
+                return Err("`Http.parse_multipart` expects `req: Request`".into());
+            };
+            match parse_multipart_request(req) {
+                Ok(parts) => Ok(make_http_ok(Value::List(Arc::new(parts)))),
+                Err(msg) => Ok(make_http_err(ctx, msg)),
+            }
+        }
         "bad_request" => {
             let Some(Value::String(msg)) = args.first() else {
                 return Err("`Http.bad_request` expects String message".into());
@@ -203,11 +278,21 @@ fn ureq_resp_to_value(resp: ureq::Response) -> Value {
             ("status".to_string(), Value::Int(status)),
             ("headers".to_string(), Value::Map(Arc::new(headers))),
             ("body".to_string(), Value::String(Arc::new(body))),
+            ("raw_body".to_string(), Value::Option(None)),
         ],
     }))
 }
 
 pub(crate) fn make_response(status: i64, headers: Vec<(&str, &str)>, body: String) -> Value {
+    make_response_with_raw(status, headers, body, None)
+}
+
+pub(crate) fn make_response_with_raw(
+    status: i64,
+    headers: Vec<(&str, &str)>,
+    body: String,
+    raw_body: Option<Vec<u8>>,
+) -> Value {
     let hdr_entries: Vec<(Value, Value)> = headers
         .into_iter()
         .map(|(k, v)| {
@@ -217,14 +302,320 @@ pub(crate) fn make_response(status: i64, headers: Vec<(&str, &str)>, body: Strin
             )
         })
         .collect();
+    let raw_val = Value::Option(raw_body.map(|bytes| Box::new(Value::Bytes(Arc::new(bytes)))));
     Value::Struct(Arc::new(StructVal {
         name: "Response".to_string(),
         fields: vec![
             ("status".to_string(), Value::Int(status)),
             ("headers".to_string(), Value::Map(Arc::new(hdr_entries))),
             ("body".to_string(), Value::String(Arc::new(body))),
+            ("raw_body".to_string(), raw_val),
         ],
     }))
+}
+
+pub(crate) fn format_sse_event(val: &Value) -> Result<String, String> {
+    let Value::Struct(s) = val else {
+        return Err(format!("expected SseEvent struct, got {val}"));
+    };
+    let get_str = |field: &str| -> &str {
+        s.fields
+            .iter()
+            .find(|(k, _)| k == field)
+            .and_then(|(_, v)| match v {
+                Value::String(str_val) => Some(str_val.as_str()),
+                _ => None,
+            })
+            .unwrap_or("")
+    };
+    let event = get_str("event");
+    let data = get_str("data");
+    let id = get_str("id");
+
+    let mut out = String::new();
+    if !event.is_empty() {
+        out.push_str("event: ");
+        out.push_str(event);
+        out.push('\n');
+    }
+    if !id.is_empty() {
+        out.push_str("id: ");
+        out.push_str(id);
+        out.push('\n');
+    }
+    for line in data.split('\n') {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        out.push_str("data: ");
+        out.push_str(line);
+        out.push('\n');
+    }
+    out.push('\n');
+    Ok(out)
+}
+
+fn parse_multipart_request(req: &StructVal) -> Result<Vec<Value>, String> {
+    let content_type_hdr = req
+        .fields
+        .iter()
+        .find(|(k, _)| k == "headers")
+        .and_then(|(_, v)| match v {
+            Value::Map(m) => m.iter().find_map(|(hk, hv)| match (hk, hv) {
+                (Value::String(ks), Value::String(vs))
+                    if ks.eq_ignore_ascii_case("content-type") =>
+                {
+                    Some(vs.as_str())
+                }
+                _ => None,
+            }),
+            _ => None,
+        })
+        .ok_or_else(|| "missing Content-Type header".to_string())?;
+
+    let boundary = extract_multipart_boundary(content_type_hdr)?;
+
+    let raw_bytes: Vec<u8> = match req
+        .fields
+        .iter()
+        .find(|(k, _)| k == "raw_body")
+        .map(|(_, v)| v)
+    {
+        Some(Value::Bytes(b)) if !b.is_empty() => (**b).clone(),
+        _ => req
+            .fields
+            .iter()
+            .find(|(k, _)| k == "body")
+            .and_then(|(_, v)| match v {
+                Value::String(s) => Some(s.as_bytes().to_vec()),
+                _ => None,
+            })
+            .unwrap_or_default(),
+    };
+
+    parse_multipart_bytes(&raw_bytes, &boundary)
+}
+
+fn extract_multipart_boundary(content_type: &str) -> Result<String, String> {
+    let segments = split_semicolon_params(content_type);
+    let media_type = segments
+        .first()
+        .map(|s| s.trim())
+        .unwrap_or_default();
+    if !media_type.eq_ignore_ascii_case("multipart/form-data") {
+        return Err(format!(
+            "expected multipart/form-data Content-Type, got `{content_type}`"
+        ));
+    }
+
+    for param in segments.iter().skip(1) {
+        if let Some((k, v)) = param.split_once('=') {
+            if k.trim().eq_ignore_ascii_case("boundary") {
+                let boundary = unquote_param(v.trim());
+                if !boundary.is_empty() {
+                    return Ok(boundary.to_string());
+                }
+            }
+        }
+    }
+
+    Err("missing multipart boundary in Content-Type".to_string())
+}
+
+fn split_semicolon_params(input: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut in_quotes = false;
+    let mut escaped = false;
+    for (idx, ch) in input.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if in_quotes => escaped = true,
+            '"' => in_quotes = !in_quotes,
+            ';' if !in_quotes => {
+                out.push(&input[start..idx]);
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&input[start..]);
+    out
+}
+
+fn unquote_param(val: &str) -> &str {
+    if val.len() >= 2 && val.starts_with('"') && val.ends_with('"') {
+        &val[1..val.len() - 1]
+    } else {
+        val
+    }
+}
+
+fn is_boundary_line_end(after: &[u8]) -> bool {
+    if after.starts_with(b"--") {
+        return true;
+    }
+    let trimmed = after
+        .iter()
+        .position(|&b| b != b' ' && b != b'\t')
+        .map(|i| &after[i..])
+        .unwrap_or(&[]);
+    trimmed.starts_with(b"\r\n") || trimmed.starts_with(b"\n")
+}
+
+fn find_first_boundary(raw: &[u8], dash_boundary: &[u8]) -> Option<usize> {
+    if raw.starts_with(dash_boundary) && is_boundary_line_end(&raw[dash_boundary.len()..]) {
+        return Some(0);
+    }
+    let mut offset = 0;
+    while offset + dash_boundary.len() <= raw.len() {
+        let rel = raw[offset..]
+            .windows(dash_boundary.len())
+            .position(|w| w == dash_boundary)?;
+        let pos = offset + rel;
+        if pos > 0
+            && raw[pos - 1] == b'\n'
+            && is_boundary_line_end(&raw[pos + dash_boundary.len()..])
+        {
+            return Some(pos);
+        }
+        offset = pos + 1;
+    }
+    None
+}
+
+fn find_next_part_boundary(
+    raw: &[u8],
+    body_start: usize,
+    dash_boundary: &[u8],
+) -> Option<(usize, usize)> {
+    let mut offset = body_start;
+    while offset + dash_boundary.len() <= raw.len() {
+        let rel = raw[offset..]
+            .windows(dash_boundary.len())
+            .position(|w| w == dash_boundary)?;
+        let pos = offset + rel;
+        if is_boundary_line_end(&raw[pos + dash_boundary.len()..]) {
+            if pos >= body_start + 2 && &raw[pos - 2..pos] == b"\r\n" {
+                return Some((pos - 2, pos));
+            }
+            if pos >= body_start + 1 && raw[pos - 1] == b'\n' {
+                return Some((pos - 1, pos));
+            }
+        }
+        offset = pos + 1;
+    }
+    None
+}
+
+fn parse_content_disposition(cd: &str) -> Result<(String, Option<String>), String> {
+    let mut name: Option<String> = None;
+    let mut filename: Option<String> = None;
+    for param in split_semicolon_params(cd).into_iter().skip(1) {
+        if let Some((k, v)) = param.split_once('=') {
+            let key = k.trim();
+            let val = unquote_param(v.trim()).to_string();
+            if key.eq_ignore_ascii_case("name") {
+                name = Some(val);
+            } else if key.eq_ignore_ascii_case("filename") {
+                filename = Some(val);
+            }
+        }
+    }
+    let name = name.ok_or_else(|| "multipart part missing Content-Disposition `name`".to_string())?;
+    Ok((name, filename))
+}
+
+fn parse_multipart_bytes(raw: &[u8], boundary: &str) -> Result<Vec<Value>, String> {
+    let dash_boundary = format!("--{boundary}").into_bytes();
+    let mut pos = find_first_boundary(raw, &dash_boundary)
+        .ok_or_else(|| "multipart boundary not found in request body".to_string())?;
+    let mut parts = Vec::new();
+
+    while pos + dash_boundary.len() <= raw.len() {
+        let after = pos + dash_boundary.len();
+        if raw[after..].starts_with(b"--") {
+            break;
+        }
+        let mut hdr_start = after;
+        while hdr_start < raw.len() && (raw[hdr_start] == b' ' || raw[hdr_start] == b'\t') {
+            hdr_start += 1;
+        }
+        if raw[hdr_start..].starts_with(b"\r\n") {
+            hdr_start += 2;
+        } else if raw[hdr_start..].starts_with(b"\n") {
+            hdr_start += 1;
+        } else {
+            return Err("malformed multipart boundary line ending".to_string());
+        }
+
+        let mut cursor = hdr_start;
+        let mut content_disposition: Option<String> = None;
+        let mut part_content_type: Option<String> = None;
+        loop {
+            let Some(nl_rel) = raw[cursor..].iter().position(|&b| b == b'\n') else {
+                return Err("malformed multipart headers: unexpected EOF".to_string());
+            };
+            let line_end = cursor + nl_rel;
+            let mut line = &raw[cursor..line_end];
+            if line.ends_with(b"\r") {
+                line = &line[..line.len() - 1];
+            }
+            cursor = line_end + 1;
+            if line.is_empty() {
+                break;
+            }
+            let line_str = String::from_utf8_lossy(line);
+            if let Some((hname, hval)) = line_str.split_once(':') {
+                let hname = hname.trim();
+                let hval = hval.trim();
+                if hname.eq_ignore_ascii_case("content-disposition") {
+                    content_disposition = Some(hval.to_string());
+                } else if hname.eq_ignore_ascii_case("content-type") {
+                    part_content_type = Some(hval.to_string());
+                }
+            }
+        }
+
+        let body_start = cursor;
+        let Some((body_end, next_pos)) =
+            find_next_part_boundary(raw, body_start, &dash_boundary)
+        else {
+            return Err("unterminated multipart part: missing closing boundary".to_string());
+        };
+
+        let cd = content_disposition
+            .ok_or_else(|| "multipart part missing Content-Disposition header".to_string())?;
+        let (name, filename) = parse_content_disposition(&cd)?;
+        let content_type = part_content_type.unwrap_or_else(|| "text/plain".to_string());
+        let part_bytes = &raw[body_start..body_end];
+        let text = String::from_utf8_lossy(part_bytes).into_owned();
+
+        parts.push(Value::Struct(Arc::new(StructVal {
+            name: "MultipartPart".to_string(),
+            fields: vec![
+                ("name".to_string(), Value::String(Arc::new(name))),
+                (
+                    "filename".to_string(),
+                    Value::Option(filename.map(|f| Box::new(Value::String(Arc::new(f))))),
+                ),
+                (
+                    "content_type".to_string(),
+                    Value::String(Arc::new(content_type)),
+                ),
+                ("text".to_string(), Value::String(Arc::new(text))),
+                (
+                    "data".to_string(),
+                    Value::Bytes(Arc::new(part_bytes.to_vec())),
+                ),
+            ],
+        })));
+
+        pos = next_pos;
+    }
+
+    Ok(parts)
 }
 
 fn make_http_ok(val: Value) -> Value {
@@ -288,7 +679,12 @@ pub(crate) fn read_static_file(
 fn serve_static_file_response(dir: &Path, req_path: &str, spa_fallback: bool) -> Option<Value> {
     let (ctype, bytes) = read_static_file(dir, req_path, spa_fallback)?;
     let body = String::from_utf8_lossy(&bytes).into_owned();
-    Some(make_response(200, vec![("content-type", ctype)], body))
+    Some(make_response_with_raw(
+        200,
+        vec![("content-type", ctype)],
+        body,
+        Some(bytes),
+    ))
 }
 
 fn sanitize_rel_path(req_path: &str) -> Option<PathBuf> {

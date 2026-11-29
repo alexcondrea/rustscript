@@ -1,8 +1,12 @@
 [package]
 name = "rsc-leaf-sdk"
-version = "0.2.0"
+description = "SDK for authoring native Rust-crate Capability Leaf plugins for RustScript (rsc)"
+version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

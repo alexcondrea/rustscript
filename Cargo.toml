@@ -10,10 +10,30 @@ members = [
     "crates/leafs",
     "crates/leaf-sdk",
     "crates/pkg",
+    "crates/fmt",
     "crates/cli",
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "MIT"
+repository = "https://github.com/alexcondrea/rustscript"
+keywords = ["rustscript", "language", "compiler", "vm", "scripting"]
+categories = ["compilers", "development-tools"]
+
+[workspace.dependencies]
+rsc-diagnostics = { path = "crates/diagnostics", version = "0.3.0" }
+rsc-lexer = { path = "crates/lexer", version = "0.3.0" }
+rsc-parser = { path = "crates/parser", version = "0.3.0" }
+rsc-typeck = { path = "crates/typeck", version = "0.3.0" }
+rsc-ir = { path = "crates/ir", version = "0.3.0" }
+rsc-vm = { path = "crates/vm", version = "0.3.0" }
+rsc-leafs = { path = "crates/leafs", version = "0.3.0" }
+rsc-leaf-sdk = { path = "crates/leaf-sdk", version = "0.3.0" }
+rsc-pkg = { path = "crates/pkg", version = "0.3.0" }
+rsc-fmt = { path = "crates/fmt", version = "0.3.0" }
+
+[profile.release]
+lto = "thin"
+strip = true

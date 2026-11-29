@@ -80,8 +80,15 @@ async fn handle_request(State(state): State<Arc<ServerState>>, req: AxumRequest)
             );
         }
     };
-    let body_str = String::from_utf8_lossy(&body_bytes).into_owned();
-    let rsc_req = build_rsc_request(&parts.method, &parts.uri, &parts.headers, body_str);
+    let raw_body = body_bytes.to_vec();
+    let body_str = String::from_utf8_lossy(&raw_body).into_owned();
+    let rsc_req = build_rsc_request(
+        &parts.method,
+        &parts.uri,
+        &parts.headers,
+        body_str,
+        raw_body,
+    );
 
     let make_vm = state.make_vm.clone();
     let call_res = tokio::task::spawn_blocking(move || -> Result<Value, String> {
@@ -91,7 +98,7 @@ async fn handle_request(State(state): State<Arc<ServerState>>, req: AxumRequest)
     .await;
 
     match call_res {
-        Ok(Ok(val)) => rsc_result_to_axum(val),
+        Ok(Ok(val)) => rsc_result_to_axum_with_vm(val, Some(state.make_vm.clone())),
         Ok(Err(vm_err)) => json_error_response(StatusCode::INTERNAL_SERVER_ERROR, vm_err),
         Err(join_err) => json_error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -105,6 +112,7 @@ pub(crate) fn build_rsc_request(
     uri: &axum::http::Uri,
     headers: &axum::http::HeaderMap,
     body: String,
+    raw_body: Vec<u8>,
 ) -> Value {
     let method_variant = match *method {
         HttpMethod::GET => "Get",
@@ -165,18 +173,40 @@ pub(crate) fn build_rsc_request(
             ("query".to_string(), Value::Map(Arc::new(query_entries))),
             ("headers".to_string(), Value::Map(Arc::new(hdr_entries))),
             ("body".to_string(), Value::String(Arc::new(body))),
+            ("raw_body".to_string(), Value::Bytes(Arc::new(raw_body))),
         ],
     }))
 }
 
+struct ReceiverStream(tokio::sync::mpsc::Receiver<Result<Vec<u8>, std::io::Error>>);
+
+impl futures_core::Stream for ReceiverStream {
+    type Item = Result<Vec<u8>, std::io::Error>;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        self.0.poll_recv(cx)
+    }
+}
+
+#[allow(dead_code)]
 pub(crate) fn rsc_result_to_axum(val: Value) -> AxumResponse {
+    rsc_result_to_axum_with_vm(val, None)
+}
+
+fn rsc_result_to_axum_with_vm(
+    val: Value,
+    make_vm: Option<Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>>,
+) -> AxumResponse {
     match val {
-        Value::Result { is_ok: true, val } => rsc_response_to_axum(&val),
+        Value::Result { is_ok: true, val } => rsc_response_to_axum(&val, make_vm),
         Value::Result { is_ok: false, val } => {
             let msg = extract_error_message(&val);
             json_error_response(StatusCode::INTERNAL_SERVER_ERROR, msg)
         }
-        other @ Value::Struct(_) => rsc_response_to_axum(&other),
+        other @ Value::Struct(_) => rsc_response_to_axum(&other, make_vm),
         other => json_error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("unexpected return value from `routes`: {other}"),
@@ -184,7 +214,10 @@ pub(crate) fn rsc_result_to_axum(val: Value) -> AxumResponse {
     }
 }
 
-fn rsc_response_to_axum(val: &Value) -> AxumResponse {
+fn rsc_response_to_axum(
+    val: &Value,
+    make_vm: Option<Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>>,
+) -> AxumResponse {
     let Value::Struct(s) = val else {
         return json_error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -203,16 +236,6 @@ fn rsc_response_to_axum(val: &Value) -> AxumResponse {
         .and_then(|code| StatusCode::from_u16(code).ok())
         .unwrap_or(StatusCode::OK);
 
-    let body = s
-        .fields
-        .iter()
-        .find(|(k, _)| k == "body")
-        .and_then(|(_, v)| match v {
-            Value::String(b) => Some((**b).clone()),
-            _ => None,
-        })
-        .unwrap_or_default();
-
     let mut builder = AxumResponse::builder().status(status_code);
     if let Some((_, Value::Map(hdrs))) = s.fields.iter().find(|(k, _)| k == "headers") {
         for (k, v) in hdrs.iter() {
@@ -226,6 +249,86 @@ fn rsc_response_to_axum(val: &Value) -> AxumResponse {
             }
         }
     }
+
+    if let Some((_, Value::Closure(cl))) = s.fields.iter().find(|(k, _)| k == "__sse_stream") {
+        let Some(make_vm) = make_vm else {
+            return json_error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "SSE stream requires an active server runtime".to_string(),
+            );
+        };
+        let cl = Arc::clone(cl);
+        let (tx, rx) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(16);
+        tokio::task::spawn_blocking(move || {
+            let mut vm = match make_vm() {
+                Ok(v) => v,
+                Err(e) => {
+                    let frame = format!("event: error\ndata: {}\n\n", e.replace('\n', " "));
+                    let _ = tx.blocking_send(Ok(frame.into_bytes()));
+                    return;
+                }
+            };
+            for tick in 0i64.. {
+                if tx.is_closed() {
+                    break;
+                }
+                match vm.call_closure(&cl, &[Value::Int(tick)]) {
+                    Ok(Value::Option(Some(ev))) => match crate::http::format_sse_event(&ev) {
+                        Ok(frame) => {
+                            if tx.blocking_send(Ok(frame.into_bytes())).is_err() {
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            let frame =
+                                format!("event: error\ndata: {}\n\n", e.replace('\n', " "));
+                            let _ = tx.blocking_send(Ok(frame.into_bytes()));
+                            break;
+                        }
+                    },
+                    Ok(Value::Option(None)) => break,
+                    Ok(other) => {
+                        let frame = format!(
+                            "event: error\ndata: expected SseEvent?, got {other}\n\n"
+                        );
+                        let _ = tx.blocking_send(Ok(frame.into_bytes()));
+                        break;
+                    }
+                    Err(e) => {
+                        let frame = format!("event: error\ndata: {}\n\n", e.replace('\n', " "));
+                        let _ = tx.blocking_send(Ok(frame.into_bytes()));
+                        break;
+                    }
+                }
+            }
+        });
+
+        return builder
+            .body(Body::from_stream(ReceiverStream(rx)))
+            .unwrap_or_else(|e| {
+                json_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+            });
+    }
+
+    if let Some((_, Value::Option(Some(inner)))) = s.fields.iter().find(|(k, _)| k == "raw_body") {
+        if let Value::Bytes(b) = inner.as_ref() {
+            return builder
+                .body(Body::from((**b).clone()))
+                .unwrap_or_else(|e| {
+                    json_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+                });
+        }
+    }
+
+    let body = s
+        .fields
+        .iter()
+        .find(|(k, _)| k == "body")
+        .and_then(|(_, v)| match v {
+            Value::String(b) => Some((**b).clone()),
+            _ => None,
+        })
+        .unwrap_or_default();
 
     builder
         .body(Body::from(body))

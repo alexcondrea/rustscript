@@ -707,25 +707,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "rsc"
-version = "0.2.0"
+name = "rsc-diagnostics"
+version = "0.3.0"
+
+[[package]]
+name = "rsc-fmt"
+version = "0.3.0"
 dependencies = [
  "rsc-diagnostics",
- "rsc-ir",
- "rsc-leafs",
+ "rsc-lexer",
  "rsc-parser",
- "rsc-pkg",
- "rsc-typeck",
- "rsc-vm",
 ]
 
 [[package]]
-name = "rsc-diagnostics"
-version = "0.2.0"
-
-[[package]]
 name = "rsc-ir"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rsc-diagnostics",
  "rsc-parser",
@@ -734,7 +730,7 @@ dependencies = [
 
 [[package]]
 name = "rsc-leaf-sdk"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -742,10 +738,11 @@ dependencies = [
 
 [[package]]
 name = "rsc-leafs"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "argon2",
  "axum",
+ "futures-core",
  "hmac",
  "rand",
  "rsc-diagnostics",
@@ -762,14 +759,14 @@ dependencies = [
 
 [[package]]
 name = "rsc-lexer"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rsc-diagnostics",
 ]
 
 [[package]]
 name = "rsc-parser"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rsc-diagnostics",
  "rsc-lexer",
@@ -777,7 +774,7 @@ dependencies = [
 
 [[package]]
 name = "rsc-pkg"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "libloading",
  "rsc-diagnostics",
@@ -795,7 +792,7 @@ dependencies = [
 
 [[package]]
 name = "rsc-typeck"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rsc-diagnostics",
  "rsc-parser",
@@ -803,7 +800,7 @@ dependencies = [
 
 [[package]]
 name = "rsc-vm"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rsc-diagnostics",
  "rsc-ir",
@@ -858,6 +855,23 @@ dependencies = [
  "ring",
  "rustls-pki-types",
  "untrusted",
+]
+
+[[package]]
+name = "rustscript-cli"
+version = "0.3.0"
+dependencies = [
+ "rsc-diagnostics",
+ "rsc-fmt",
+ "rsc-ir",
+ "rsc-leafs",
+ "rsc-parser",
+ "rsc-pkg",
+ "rsc-typeck",
+ "rsc-vm",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

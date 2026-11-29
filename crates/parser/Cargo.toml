@@ -1,9 +1,13 @@
 [package]
 name = "rsc-parser"
+description = "Recursive-descent and Pratt parser with AST definitions for RustScript (.rsx)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
-rsc-diagnostics = { path = "../diagnostics" }
-rsc-lexer = { path = "../lexer" }
+rsc-diagnostics.workspace = true
+rsc-lexer.workspace = true
