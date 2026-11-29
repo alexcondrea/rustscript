@@ -180,7 +180,7 @@
         },
         {
           "name": "storage.type.rustscript",
-          "match": "\\b(fn|struct|enum|impl|capability|let|var|test)\\b"
+          "match": "\\b(fn|struct|enum|interface|impl|capability|let|var|test)\\b"
         },
         {
           "name": "keyword.other.rustscript",

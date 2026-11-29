@@ -1,0 +1,8 @@
+[package]
+name = "v02_demo_app"
+version = "0.2.0"
+kind = "app"
+
+[dependencies]
+badge_pkg = { path = "../badge_pkg" }
+slug_leaf = { path = "../slug_leaf" }

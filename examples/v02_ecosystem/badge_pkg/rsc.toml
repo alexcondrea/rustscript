@@ -1,0 +1,4 @@
+[package]
+name = "badge_pkg"
+version = "0.2.0"
+kind = "pure"

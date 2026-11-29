@@ -94,6 +94,39 @@ d.extend(1)
 let label = d.badge() // "BSC-CS (4y)"
 ```
 
+### Interfaces & Explicit Implementations (`interface` & `impl Interface for Type`)
+
+RustScript v0.2 introduces structural interfaces and explicit implementations. Interfaces define a contract of methods that implementing types must satisfy. Unlike Rust trait objects requiring dynamic dispatch and `Box<dyn Trait>` indirection, RustScript interfaces are usable directly as first-class value types (`mailer: Mailer`) and enable pure test fakes with fewer or zero ambient `!Capabilities`:
+
+```rust
+pub interface Mailer {
+    pub fn send(self, to: String, body: String) -> Result<Unit, Error> !Http;
+}
+
+pub struct SmtpMailer {
+    pub endpoint: String,
+}
+
+impl Mailer for SmtpMailer {
+    pub fn send(self, to: String, body: String) -> Result<Unit, Error> !Http {
+        // Sends email via HTTP POST to smtp service
+        let res = Http.post_json("${self.endpoint}/send", {"to": to, "body": body})?
+        Ok(())
+    }
+}
+
+// Test fake needing zero ambient !Http capability:
+pub struct FakeMailer {
+    pub sent_count: Int,
+}
+
+impl Mailer for FakeMailer {
+    pub fn send(self, to: String, body: String) -> Result<Unit, Error> {
+        Ok(())
+    }
+}
+```
+
 ### Enums & Flat Discriminated Union Serialization
 
 Sum types carry named fields and serialize automatically to TypeScript-friendly flat `{ "type": "..." }` objects (never awkward nested `{"Paid": {...}}` wrappers):
@@ -479,3 +512,17 @@ test "GET /degrees joins multilingual labels and GET /degrees/:id handles 200/40
     }
 }
 ```
+
+---
+
+## 7. Ecosystem & Packages (`rsc.toml` & Dynamic Rust-Crate Leaf Plugins)
+
+RustScript v0.2 introduces `rsc.toml` package management and dynamic Rust-crate leaf plugins:
+
+- **`rsc.toml` Packages:**
+  - `kind = "pure"` guarantees zero ambient capabilities for business logic and packages.
+  - `kind = "leaf"` wraps native Rust crates (via `rsc-leaf-sdk`) into compiled `.so` / `.dylib` plugins loaded in `<0.3ms`.
+- **CLI Commands:**
+  - `rsc init` — Initialize a new `rsc.toml` project.
+  - `rsc add <dependency>` — Add packages or leaf plugins.
+  - `rsc fix` — Automatically apply typecheck / capability Quick Fixes.

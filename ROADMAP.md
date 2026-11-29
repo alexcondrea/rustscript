@@ -1,10 +1,10 @@
-# Roadmap: Building RustScript v0.1
+# Roadmap: RustScript v0.1 & v0.2
 
-RustScript is built pragmatically in three focused milestones—proving fast bytecode execution first, wiring real Tokio-backed Capability Leafs second, and validating LLM first-try generation accuracy third.
+RustScript is built pragmatically—proving fast bytecode execution first, wiring real Tokio-backed Capability Leafs second, validating LLM first-try generation accuracy third, and opening the ecosystem with interfaces and dynamic Rust-crate leaf plugins in v0.2.
 
 ---
 
-## Milestone 1 — Core Compiler & Register Bytecode VM (`rsc run`, `rsc test`)
+## Milestone 1 — Core Compiler & Register Bytecode VM (`rsc run`, `rsc test`) — **[COMPLETED]**
 
 **Goal:** Parse, typecheck, and execute pure `.rsx` programs and inline tests in `<10ms` from a single Rust binary.
 
@@ -23,7 +23,7 @@ RustScript is built pragmatically in three focused milestones—proving fast byt
 
 ---
 
-## Milestone 2 — Native Core Leafs & Web Ergonomics
+## Milestone 2 — Native Core Leafs & Web Ergonomics — **[COMPLETED]**
 
 **Goal:** Ship everything needed to build and serve real data-driven web apps and APIs without leaving `rsc`.
 
@@ -46,7 +46,7 @@ RustScript is built pragmatically in three focused milestones—proving fast byt
 
 ---
 
-## Milestone 3 — The `degrees` Benchmark & LLM Rosetta Stone
+## Milestone 3 — The `degrees` Benchmark & LLM Rosetta Stone — **[COMPLETED]**
 
 **Goal:** Prove end-to-end developer ergonomics and measure first-try LLM code generation reliability empirically.
 
@@ -55,6 +55,22 @@ RustScript is built pragmatically in three focused milestones—proving fast byt
 - **The 100-Line RustScript Rosetta Stone & Benchmark Suite:**
   - Author a compact ~100-line system prompt capturing the entire RustScript grammar and Core Leaf signatures.
   - Benchmark zero-shot / first-try pass rates (`rsc check` + `rsc test`) across frontier and open-weight LLMs on realistic CRUD, billing (`Decimal`), HTML rendering, and multi-step capability workflows—comparing token efficiency and pass@1 against TypeScript, Go, Gleam, and Rust.
+
+---
+
+## v0.2 — Open Ecosystem (`interface`, `rsc.toml` & Dynamic Rust-Crate Leafs, `rsc fix`)
+
+**Goal:** Enable modular application architecture, pure test fakes without capability boilerplate, and zero-friction package dependency management.
+
+- **`interface` & `impl Interface for Type`:**
+  - Structural interfaces and explicit implementations usable directly as first-class value types (`mailer: Mailer`) without trait-bound soup or `Box<dyn ...>` indirection.
+  - Pure test fakes satisfying effectful interfaces with fewer or zero ambient `!Capabilities`.
+- **`rsc.toml` Packages & Dynamic Rust-Crate Leaf Plugins:**
+  - `kind = "pure"` packages guaranteeing zero ambient I/O at the compiler level.
+  - `kind = "leaf"` dynamic plugins wrapping Rust crates via `rsc-leaf-sdk` into cached `.so`/`.dylib` modules loaded in `<0.3ms`.
+- **Developer Tooling & Quick Fixes (`rsc fix` & VS Code):**
+  - `rsc init` and `rsc add` package management CLI commands.
+  - `rsc fix` and 1-click VS Code `Ctrl+.` Quick Fix actions for missing `!Capabilities` and diagnostic corrections.
 
 ---
 

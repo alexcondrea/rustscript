@@ -1557,6 +1557,10 @@ impl<'a> Lowerer<'a> {
                         name: other.to_string(),
                         args: lowered,
                     },
+                    other if self.env.interfaces.contains_key(other) => Ty::Interface {
+                        name: other.to_string(),
+                        args: lowered,
+                    },
                     other => Ty::Enum {
                         name: other.to_string(),
                         args: lowered,

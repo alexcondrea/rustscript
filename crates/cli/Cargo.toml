@@ -15,3 +15,4 @@ rsc-typeck = { path = "../typeck" }
 rsc-ir = { path = "../ir" }
 rsc-vm = { path = "../vm" }
 rsc-leafs = { path = "../leafs" }
+rsc-pkg = { path = "../pkg" }

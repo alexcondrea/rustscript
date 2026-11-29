@@ -31,6 +31,10 @@ pub enum Ty {
         name: String,
         args: Vec<Ty>,
     },
+    Interface {
+        name: String,
+        args: Vec<Ty>,
+    },
     Fn {
         params: Vec<Ty>,
         ret: Box<Ty>,
@@ -65,7 +69,9 @@ impl Ty {
                 let inner: Vec<_> = ts.iter().map(|t| t.display()).collect();
                 format!("({})", inner.join(", "))
             }
-            Ty::Struct { name, args } | Ty::Enum { name, args } => {
+            Ty::Struct { name, args }
+            | Ty::Enum { name, args }
+            | Ty::Interface { name, args } => {
                 if args.is_empty() {
                     name.clone()
                 } else {
@@ -141,9 +147,18 @@ pub struct FnInfo {
 }
 
 #[derive(Debug, Clone)]
+pub struct InterfaceInfo {
+    pub name: String,
+    pub type_params: Vec<String>,
+    pub methods: BTreeMap<String, FnInfo>,
+}
+
+#[derive(Debug, Clone)]
 pub struct TypeEnv {
     pub structs: HashMap<String, StructInfo>,
     pub enums: HashMap<String, EnumInfo>,
+    pub interfaces: HashMap<String, InterfaceInfo>,
+    pub interface_impls: BTreeSet<(String, String)>,
     pub capabilities: HashMap<String, HashMap<String, FnInfo>>,
     pub functions: HashMap<String, FnInfo>,
     pub methods: HashMap<(String, String), FnInfo>,
@@ -172,6 +187,8 @@ struct TypeChecker {
     next_var: u32,
     scopes: Vec<HashMap<String, LocalBinding>>,
     current_fn_name: String,
+    current_fn_sig_span: Option<Span>,
+    current_fn_had_caps: bool,
     current_ret: Ty,
     allowed_caps: BTreeSet<String>,
     mocked_caps: Vec<String>,
@@ -202,6 +219,8 @@ impl TypeChecker {
             env: TypeEnv {
                 structs: HashMap::new(),
                 enums: HashMap::new(),
+                interfaces: HashMap::new(),
+                interface_impls: BTreeSet::new(),
                 capabilities: HashMap::new(),
                 functions: HashMap::new(),
                 methods: HashMap::new(),
@@ -212,6 +231,8 @@ impl TypeChecker {
             next_var: 0,
             scopes: vec![HashMap::new()],
             current_fn_name: String::new(),
+            current_fn_sig_span: None,
+            current_fn_had_caps: false,
             current_ret: Ty::Unit,
             allowed_caps: BTreeSet::new(),
             mocked_caps: Vec::new(),
@@ -251,6 +272,10 @@ impl TypeChecker {
                 name: name.clone(),
                 args: args.iter().map(|t| self.resolve(t)).collect(),
             },
+            Ty::Interface { name, args } => Ty::Interface {
+                name: name.clone(),
+                args: args.iter().map(|t| self.resolve(t)).collect(),
+            },
             Ty::Fn { params, ret, caps } => Ty::Fn {
                 params: params.iter().map(|t| self.resolve(t)).collect(),
                 ret: Box::new(self.resolve(ret)),
@@ -266,7 +291,9 @@ impl TypeChecker {
             Ty::List(t) | Ty::Option(t) => self.occurs(var_id, &t),
             Ty::Map(k, v) | Ty::Result(k, v) => self.occurs(var_id, &k) || self.occurs(var_id, &v),
             Ty::Tuple(ts) => ts.iter().any(|t| self.occurs(var_id, t)),
-            Ty::Struct { args, .. } | Ty::Enum { args, .. } => {
+            Ty::Struct { args, .. }
+            | Ty::Enum { args, .. }
+            | Ty::Interface { args, .. } => {
                 args.iter().any(|t| self.occurs(var_id, t))
             }
             Ty::Fn { params, ret, .. } => {
@@ -346,12 +373,58 @@ impl TypeChecker {
                     name: n2,
                     args: a2,
                 },
+            )
+            | (
+                Ty::Interface {
+                    name: n1,
+                    args: a1,
+                },
+                Ty::Interface {
+                    name: n2,
+                    args: a2,
+                },
             ) if n1 == n2 && a1.len() == a2.len() => {
                 let mut ok = true;
                 for (x, y) in a1.iter().zip(a2.iter()) {
                     ok &= self.unify(x, y, span);
                 }
                 return ok;
+            }
+            (
+                Ty::Interface {
+                    name: iface_name, ..
+                },
+                Ty::Struct {
+                    name: target_name, ..
+                },
+            )
+            | (
+                Ty::Interface {
+                    name: iface_name, ..
+                },
+                Ty::Enum {
+                    name: target_name, ..
+                },
+            ) => {
+                if self
+                    .env
+                    .interface_impls
+                    .contains(&(iface_name.clone(), target_name.clone()))
+                {
+                    return true;
+                }
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        format!("type `{target_name}` does not implement interface `{iface_name}`"),
+                        span,
+                    )
+                    .with_expected_found(iface_name.clone(), target_name.clone())
+                    .with_help(format!(
+                        "add `impl {iface_name} for {target_name} {{ ... }}`"
+                    )),
+                );
+                return false;
             }
             (
                 Ty::Fn {
@@ -413,6 +486,10 @@ impl TypeChecker {
                 args: args.iter().map(|t| self.instantiate(t, mapping)).collect(),
             },
             Ty::Enum { name, args } => Ty::Enum {
+                name: name.clone(),
+                args: args.iter().map(|t| self.instantiate(t, mapping)).collect(),
+            },
+            Ty::Interface { name, args } => Ty::Interface {
                 name: name.clone(),
                 args: args.iter().map(|t| self.instantiate(t, mapping)).collect(),
             },
@@ -559,6 +636,11 @@ impl TypeChecker {
                                 name: other.to_string(),
                                 args: lowered_args,
                             }
+                        } else if self.env.interfaces.contains_key(other) {
+                            Ty::Interface {
+                                name: other.to_string(),
+                                args: lowered_args,
+                            }
                         } else {
                             self.diagnostics.push(
                                 Diagnostic::error(
@@ -600,6 +682,16 @@ impl TypeChecker {
                             type_params: e.type_params.clone(),
                             variants: BTreeMap::new(),
                             variant_order: Vec::new(),
+                        },
+                    );
+                }
+                Item::Interface(iface) => {
+                    self.env.interfaces.insert(
+                        iface.name.clone(),
+                        InterfaceInfo {
+                            name: iface.name.clone(),
+                            type_params: iface.type_params.clone(),
+                            methods: BTreeMap::new(),
                         },
                     );
                 }
@@ -674,11 +766,26 @@ impl TypeChecker {
                     }
                     self.env.capabilities.insert(cap.name.clone(), methods);
                 }
+                Item::Interface(iface) => {
+                    let mut methods = BTreeMap::new();
+                    for m in &iface.methods {
+                        let fn_info = self.lower_fn_sig(m, &iface.type_params);
+                        methods.insert(m.name.clone(), fn_info);
+                    }
+                    if let Some(info) = self.env.interfaces.get_mut(&iface.name) {
+                        info.methods = methods;
+                    }
+                }
                 Item::Fn(f) => {
                     let info = self.lower_fn_sig(&f.sig, &[]);
                     self.env.functions.insert(f.sig.name.clone(), info);
                 }
                 Item::Impl(imp) => {
+                    if let Some(iface_name) = &imp.interface {
+                        self.env
+                            .interface_impls
+                            .insert((iface_name.clone(), imp.target.clone()));
+                    }
                     for m in &imp.methods {
                         let info = self.lower_fn_sig(&m.sig, &imp.type_params);
                         self.env
@@ -783,6 +890,10 @@ impl TypeChecker {
                         Ty::Error
                     };
 
+                    if let Some(iface_name) = &imp.interface {
+                        self.verify_interface_impl(imp, iface_name);
+                    }
+
                     for m in &imp.methods {
                         if let Some(info) = self
                             .env
@@ -796,6 +907,8 @@ impl TypeChecker {
                 }
                 Item::Test(t) => {
                     self.current_fn_name = format!("test \"{}\"", t.name);
+                    self.current_fn_sig_span = None;
+                    self.current_fn_had_caps = false;
                     self.current_ret = Ty::Unit;
                     self.allowed_caps.clear();
                     self.in_test = true;
@@ -809,6 +922,103 @@ impl TypeChecker {
         }
     }
 
+    fn verify_interface_impl(&mut self, imp: &ImplDecl, iface_name: &str) {
+        let Some(iface_info) = self.env.interfaces.get(iface_name).cloned() else {
+            self.diagnostics.push(Diagnostic::error(
+                "typeck",
+                format!("unknown interface `{iface_name}` in `impl`"),
+                imp.span,
+            ));
+            return;
+        };
+
+        let mut mapping = HashMap::new();
+        for (i, tp) in iface_info.type_params.iter().enumerate() {
+            let arg_ty = imp
+                .interface_type_args
+                .get(i)
+                .map(|te| self.lower_type_expr(te, &imp.type_params))
+                .unwrap_or(Ty::Error);
+            mapping.insert(tp.clone(), arg_ty);
+        }
+
+        for (m_name, req_m) in &iface_info.methods {
+            let Some(impl_decl_m) = imp.methods.iter().find(|m| &m.sig.name == m_name) else {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        format!(
+                            "`impl {iface_name} for {}` is missing required method `{m_name}`",
+                            imp.target
+                        ),
+                        imp.span,
+                    )
+                    .with_help(format!("implement `fn {m_name}(...)` inside `impl {iface_name} for {}`", imp.target)),
+                );
+                continue;
+            };
+
+            let Some(act_m) = self
+                .env
+                .methods
+                .get(&(imp.target.clone(), m_name.clone()))
+                .cloned()
+            else {
+                continue;
+            };
+
+            if act_m.receiver != req_m.receiver {
+                self.diagnostics.push(Diagnostic::error(
+                    "typeck",
+                    format!(
+                        "method `{m_name}` receiver in `impl {iface_name} for {}` does not match interface",
+                        imp.target
+                    ),
+                    impl_decl_m.sig.span,
+                ));
+            }
+
+            if act_m.params.len() != req_m.params.len() {
+                self.diagnostics.push(Diagnostic::error(
+                    "typeck",
+                    format!(
+                        "method `{m_name}` expects {} parameter(s) from `{iface_name}`, found {}",
+                        req_m.params.len(),
+                        act_m.params.len()
+                    ),
+                    impl_decl_m.sig.span,
+                ));
+            } else {
+                for (ap, rp) in act_m.params.iter().zip(req_m.params.iter()) {
+                    let exp_p = self.instantiate(&rp.ty, &mapping);
+                    self.unify(&exp_p, &ap.ty, impl_decl_m.sig.span);
+                }
+            }
+
+            let exp_ret = self.instantiate(&req_m.ret, &mapping);
+            self.unify(&exp_ret, &act_m.ret, impl_decl_m.sig.span);
+
+            // Implementations may be MORE pure (subset of capabilities), never LESS pure!
+            for c in &act_m.caps {
+                if !req_m.caps.contains(c) {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "capability",
+                            format!(
+                                "`impl {iface_name} for {}` method `{m_name}` uses `!{c}`, which is not allowed by interface `{iface_name}`",
+                                imp.target
+                            ),
+                            impl_decl_m.sig.span,
+                        )
+                        .with_help(format!(
+                            "add `!{c}` to `fn {m_name}` in `interface {iface_name}` or remove the `!{c}` call"
+                        )),
+                    );
+                }
+            }
+        }
+    }
+
     fn check_fn_decl(
         &mut self,
         decl: &FnDecl,
@@ -816,6 +1026,8 @@ impl TypeChecker {
         receiver: Option<(Ty, Receiver)>,
     ) {
         self.current_fn_name = info.name.clone();
+        self.current_fn_sig_span = Some(decl.sig.span);
+        self.current_fn_had_caps = !decl.sig.capabilities.is_empty();
         self.current_ret = info.ret.clone();
         self.allowed_caps = info.caps.clone();
         self.in_test = false;
@@ -847,18 +1059,32 @@ impl TypeChecker {
             return;
         }
         let fn_name = &self.current_fn_name;
-        self.diagnostics.push(
-            Diagnostic::error(
-                "capability",
-                format!(
-                    "function `{fn_name}` uses capability `{cap}`, which requires `!{cap}` in its signature"
-                ),
-                span,
-            )
-            .with_help(format!(
-                "add `!{cap}` to `{fn_name}`'s signature or wrap the call in `mock {cap} {{ ... }} in {{ ... }}`"
-            )),
-        );
+        let mut diag = Diagnostic::error(
+            "capability",
+            format!(
+                "function `{fn_name}` uses capability `{cap}`, which requires `!{cap}` in its signature"
+            ),
+            span,
+        )
+        .with_help(format!(
+            "add `!{cap}` to `{fn_name}`'s signature or wrap the call in `mock {cap} {{ ... }} in {{ ... }}`"
+        ));
+
+        if !self.in_test {
+            if let Some(sig_span) = self.current_fn_sig_span {
+                let insert_at = Span::new(sig_span.file_id, sig_span.end, sig_span.end);
+                let text = if self.current_fn_had_caps {
+                    format!(", {cap}")
+                } else {
+                    format!(" !{cap}")
+                };
+                diag = diag.with_fix(insert_at, text);
+                // Record capability so repeated calls to the same capability in one fn emit one fix
+                self.allowed_caps.insert(cap.to_string());
+            }
+        }
+
+        self.diagnostics.push(diag);
     }
 
     fn check_block(&mut self, block: &Block, expected: Option<&Ty>) -> Ty {
@@ -2654,6 +2880,64 @@ impl TypeChecker {
             (Ty::Result(ok, _), "unwrap_or") => {
                 self.expect_arg_types("unwrap_or", args, &[*ok.clone()], span);
                 *ok.clone()
+            }
+
+            // Interface dynamic dispatch (`mailer.send(...)`)
+            (Ty::Interface { name, args: t_args }, _) => {
+                if let Some(iface_info) = self.env.interfaces.get(name).cloned() {
+                    if let Some(m_info) = iface_info.methods.get(method).cloned() {
+                        if m_info.receiver == Receiver::MutSelf {
+                            self.check_mutable_lvalue(receiver_expr);
+                        }
+                        let mut mapping = HashMap::new();
+                        for (i, tp) in iface_info.type_params.iter().enumerate() {
+                            let t = t_args
+                                .get(i)
+                                .cloned()
+                                .unwrap_or_else(|| self.fresh_var());
+                            mapping.insert(tp.clone(), t);
+                        }
+                        for c in &m_info.caps {
+                            self.require_capability(c, span);
+                        }
+                        let min_args = m_info.params.iter().filter(|p| !p.has_default).count();
+                        let max_args = m_info.params.len();
+                        if args.len() < min_args || args.len() > max_args {
+                            self.diagnostics.push(Diagnostic::error(
+                                "typeck",
+                                format!(
+                                    "interface method `{name}.{method}` expects {}..={} argument(s), found {}",
+                                    min_args,
+                                    max_args,
+                                    args.len()
+                                ),
+                                span,
+                            ));
+                        }
+                        for (i, a) in args.iter().enumerate() {
+                            let p = if let Some(lbl) = &a.label {
+                                m_info.params.iter().find(|p| &p.name == lbl)
+                            } else {
+                                m_info.params.get(i)
+                            };
+                            if let Some(p) = p {
+                                let exp_t = self.instantiate(&p.ty, &mapping);
+                                let act_t = self.check_expr(&a.value, Some(&exp_t));
+                                self.unify(&exp_t, &act_t, a.span);
+                            }
+                        }
+                        self.instantiate(&m_info.ret, &mapping)
+                    } else {
+                        self.diagnostics.push(Diagnostic::error(
+                            "typeck",
+                            format!("interface `{name}` has no method `{method}`"),
+                            span,
+                        ));
+                        Ty::Error
+                    }
+                } else {
+                    Ty::Error
+                }
             }
 
             // User-defined `impl` methods on `struct` and `enum`

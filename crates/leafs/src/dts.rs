@@ -176,6 +176,8 @@ mod tests {
         let env = rsc_typeck::TypeEnv {
             structs: Default::default(),
             enums: Default::default(),
+            interfaces: Default::default(),
+            interface_impls: Default::default(),
             capabilities: Default::default(),
             functions: Default::default(),
             methods: Default::default(),

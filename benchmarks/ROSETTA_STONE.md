@@ -18,10 +18,14 @@ use std/log::{Log}
   - `List<T>` (`[1, 2]`): `items[i]` returns **`T?`** (unwrap via `??` or `let Some(x) = items[0] else`). Methods: `.len()`, `.is_empty()`, `.contains(x)`, `.join(sep)` (on `List<String>`), `.sum()`, `.push(x)`/`pop()` (on `var`), `.map(fn(x) { ... })`, `.filter(fn(x) { ... })`, `.group_by(fn(x) { ... })`.
   - `Map<K, V>` (`{"k": v}`, empty `{}`): `m[k]` returns **`V?`**. Mutate `var m: Map<String, Int> = {}` via `m[k] = v` or `m.insert(k, v)`. Methods: `.len()`, `.get(k)`, `.contains_key(k)`, `.keys()`, `.values()`.
 
-## 2. Structs, Enums, `impl` & Copy-on-Write (`let` vs `var`)
+## 2. Structs, Enums, `interface`, `impl` & Copy-on-Write (`let` vs `var`)
 ```rust
 pub struct Item { pub sku: String, pub price: Decimal, pub qty: Int = 1, pub note: String? = None }
 pub enum Status { Pending, Paid { receipt_id: String }, Failed(String) } // JSON: {"type":"Paid","receipt_id":"..."}
+
+pub interface Notifier {
+    pub fn notify(self, msg: String) -> Result<Unit, Error> !Http;
+}
 
 impl Item {
     pub fn subtotal(self) -> Decimal { self.price * Decimal.from_int(self.qty) }

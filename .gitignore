@@ -1,13 +1,13 @@
 # Rust / Cargo
-/target/
+target/
 **/*.rs.bk
 
 # RustScript build & generated artifacts
-/.rsc/
-/dist/
+.rsc/
+dist/
 
 # Frontend interop (optional web assets)
-/node_modules/
+node_modules/
 
 # Environment & local databases
 .env

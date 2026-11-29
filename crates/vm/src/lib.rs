@@ -2758,4 +2758,62 @@ test "in-code SQL join, mut self, and XSS-safe <Html> rendering" {
             assert!(o.passed, "test `{}` failed: {:?}", o.name, o.error);
         }
     }
+
+    #[test]
+    fn executes_interfaces_and_pure_test_fakes_polymorphically() {
+        let src = r#"
+pub capability Http {
+    fn post(url: String, body: String) -> Result<Int, String> !Http
+}
+
+pub interface Mailer {
+    fn send(self, to: String, body: Html) -> Result<String, String> !Http
+}
+
+pub struct Postmark {
+    pub sender: String,
+}
+
+impl Mailer for Postmark {
+    pub fn send(self, to: String, body: Html) -> Result<String, String> !Http {
+        let code = Http.post("https://api.postmarkapp.com/email", body.render())?
+        Ok("postmark:${self.sender}->${to}:${code}")
+    }
+}
+
+pub struct FakeMailer {
+    pub tag: String,
+}
+
+// Pure fake (0 capabilities!) satisfies effectful `Mailer` (`!Http`) cleanly!
+impl Mailer for FakeMailer {
+    pub fn send(self, to: String, body: Html) -> Result<String, String> {
+        Ok("fake(${self.tag})->${to}:${body.render()}")
+    }
+}
+
+pub fn welcome_user(mailer: Mailer, email: String) -> Result<String, String> !Http {
+    mailer.send(email, <h1>"Welcome!"</h1>)
+}
+
+test "polymorphic interface dispatch works for both !Http impl and pure FakeMailer" {
+    mock Http {
+        post(_url, _body) => Ok(200)
+    } in {
+        let providers: List<Mailer> = [
+            Postmark { sender: "noreply" },
+            FakeMailer { tag: "mem" },
+        ]
+        let results = for p in providers {
+            welcome_user(p, "alex@example.com")?
+        }
+        assert_eq(results[0], Some("postmark:noreply->alex@example.com:200"))
+        assert_eq(results[1], Some("fake(mem)->alex@example.com:<h1>Welcome!</h1>"))
+    }
+}
+"#;
+        let outcomes = run_rsx_tests(src);
+        assert_eq!(outcomes.len(), 1);
+        assert!(outcomes[0].passed, "{:?}", outcomes[0].error);
+    }
 }

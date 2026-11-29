@@ -13,6 +13,7 @@ pub enum Item {
     Use(UseDecl),
     Struct(StructDecl),
     Enum(EnumDecl),
+    Interface(InterfaceDecl),
     Impl(ImplDecl),
     Capability(CapabilityDecl),
     Fn(FnDecl),
@@ -68,8 +69,19 @@ pub enum VariantKind {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct InterfaceDecl {
+    pub is_pub: bool,
+    pub name: String,
+    pub type_params: Vec<String>,
+    pub methods: Vec<FnSig>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct ImplDecl {
     pub type_params: Vec<String>,
+    pub interface: Option<String>,
+    pub interface_type_args: Vec<TypeExpr>,
     pub target: String,
     pub methods: Vec<FnDecl>,
     pub span: Span,

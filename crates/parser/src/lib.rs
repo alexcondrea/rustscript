@@ -117,6 +117,7 @@ impl<'a> Parser<'a> {
                 | TokenKind::Fn
                 | TokenKind::Struct
                 | TokenKind::Enum
+                | TokenKind::Interface
                 | TokenKind::Impl
                 | TokenKind::Capability
                 | TokenKind::Use
@@ -164,6 +165,7 @@ impl<'a> Parser<'a> {
             }
             TokenKind::Struct => Some(Item::Struct(self.parse_struct(is_pub, start))),
             TokenKind::Enum => Some(Item::Enum(self.parse_enum(is_pub, start))),
+            TokenKind::Interface => Some(Item::Interface(self.parse_interface(is_pub, start))),
             TokenKind::Impl => {
                 if is_pub {
                     self.diagnostics.push(
@@ -340,12 +342,51 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn parse_interface(&mut self, is_pub: bool, start: Span) -> InterfaceDecl {
+        self.expect(&TokenKind::Interface);
+        let (name, _) = self.expect_ident("interface name");
+        let type_params = self.parse_type_params();
+        self.expect(&TokenKind::LBrace);
+        let mut methods = Vec::new();
+        while self.kind() != &TokenKind::RBrace && self.kind() != &TokenKind::Eof {
+            let m_start = self.cur().span;
+            let m_pub = self.eat(&TokenKind::Pub);
+            methods.push(self.parse_fn_sig(m_pub, m_start, true));
+            self.eat(&TokenKind::Semi);
+        }
+        let end = self.expect(&TokenKind::RBrace);
+        InterfaceDecl {
+            is_pub,
+            name,
+            type_params,
+            methods,
+            span: start.merge(end),
+        }
+    }
+
     fn parse_impl(&mut self, start: Span) -> ImplDecl {
         self.expect(&TokenKind::Impl);
         let type_params = self.parse_type_params();
-        let (target, _) = self.expect_ident("target type name");
-        // Optional `<T>` on `impl<T> Box<T>`
-        let _ = self.parse_type_params();
+        let (first_name, _) = self.expect_ident("target or interface name");
+        let mut first_type_args = Vec::new();
+        if self.eat(&TokenKind::Lt) {
+            while self.kind() != &TokenKind::Gt && self.kind() != &TokenKind::Eof {
+                first_type_args.push(self.parse_type());
+                if !self.eat(&TokenKind::Comma) {
+                    break;
+                }
+            }
+            self.expect(&TokenKind::Gt);
+        }
+
+        let (interface, interface_type_args, target) = if self.eat(&TokenKind::For) {
+            let (target_name, _) = self.expect_ident("target type name");
+            let _ = self.parse_type_params();
+            (Some(first_name), first_type_args, target_name)
+        } else {
+            (None, Vec::new(), first_name)
+        };
+
         self.expect(&TokenKind::LBrace);
         let mut methods = Vec::new();
         while self.kind() != &TokenKind::RBrace && self.kind() != &TokenKind::Eof {
@@ -366,6 +407,8 @@ impl<'a> Parser<'a> {
         let end = self.expect(&TokenKind::RBrace);
         ImplDecl {
             type_params,
+            interface,
+            interface_type_args,
             target,
             methods,
             span: start.merge(end),

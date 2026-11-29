@@ -1,0 +1,12 @@
+[workspace]
+
+[package]
+name = "slug_leaf"
+version = "0.2.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+rsc-leaf-sdk = { path = "../../../crates/leaf-sdk" }

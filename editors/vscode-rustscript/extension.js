@@ -80,6 +80,9 @@ function resolveRscPath(uri) {
   return "rsc";
 }
 
+/** @type {WeakMap<vscode.Diagnostic, any>} */
+const diagnosticFixes = new WeakMap();
+
 /**
  * Converts an `rsc check --json` diagnostic entry into a `vscode.Diagnostic`.
  * @param {any} d
@@ -120,6 +123,9 @@ function toVscodeDiagnostic(d) {
 
   const diag = new vscode.Diagnostic(range, message, severity);
   diag.source = `rsc (${d.phase || "check"})`;
+  if (d.fix && typeof d.fix === "object") {
+    diagnosticFixes.set(diag, d.fix);
+  }
   return diag;
 }
 
@@ -401,6 +407,49 @@ class RustScriptTestCodeLensProvider {
 }
 
 /**
+ * CodeAction provider offering Quick Fixes for `rsc` diagnostics with fix metadata.
+ */
+class RustScriptCodeActionProvider {
+  /**
+   * @param {vscode.TextDocument} document
+   * @param {vscode.Range} range
+   * @param {vscode.CodeActionContext} context
+   * @returns {vscode.CodeAction[]}
+   */
+  provideCodeActions(document, range, context) {
+    if (!isRustScriptDocument(document)) return [];
+
+    const actions = [];
+    for (const diag of context.diagnostics) {
+      const fix = diagnosticFixes.get(diag);
+      if (!fix) continue;
+
+      const startLine = Math.max(0, (Number(fix.start_line) || 1) - 1);
+      const startCol = Math.max(0, (Number(fix.start_col) || 1) - 1);
+      const endLine = Math.max(startLine, (Number(fix.end_line || fix.start_line) || 1) - 1);
+      const endCol = Math.max(0, (Number(fix.end_col || fix.start_col) || 1) - 1);
+
+      const fixRange = new vscode.Range(startLine, startCol, endLine, endCol);
+      const replacement = typeof fix.replacement === "string" ? fix.replacement : "";
+      const trimmedReplacement = replacement.trim();
+
+      const action = new vscode.CodeAction(
+        `Apply rsc fix: insert \`${trimmedReplacement}\``,
+        vscode.CodeActionKind.QuickFix
+      );
+      action.diagnostics = [diag];
+      action.isPreferred = true;
+      action.edit = new vscode.WorkspaceEdit();
+      action.edit.replace(document.uri, fixRange, replacement);
+
+      actions.push(action);
+    }
+
+    return actions;
+  }
+}
+
+/**
  * Extension activation entry point.
  * @param {vscode.ExtensionContext} context
  */
@@ -417,6 +466,13 @@ function activate(context) {
     vscode.languages.registerCodeLensProvider(
       { language: "rustscript", scheme: "file" },
       new RustScriptTestCodeLensProvider()
+    ),
+    vscode.languages.registerCodeActionsProvider(
+      { language: "rustscript", scheme: "file" },
+      new RustScriptCodeActionProvider(),
+      {
+        providedCodeActionKinds: [vscode.CodeActionKind.QuickFix]
+      }
     ),
     vscode.commands.registerCommand("rustscript.checkFile", async () => {
       const editor = vscode.window.activeTextEditor;

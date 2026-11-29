@@ -32,6 +32,12 @@ pub enum Severity {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextEdit {
+    pub span: Span,
+    pub replacement: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
     pub severity: Severity,
     pub phase: &'static str,
@@ -40,6 +46,7 @@ pub struct Diagnostic {
     pub expected: Option<String>,
     pub found: Option<String>,
     pub help: Option<String>,
+    pub fix: Option<TextEdit>,
 }
 
 impl Diagnostic {
@@ -52,7 +59,16 @@ impl Diagnostic {
             expected: None,
             found: None,
             help: None,
+            fix: None,
         }
+    }
+
+    pub fn with_fix(mut self, span: Span, replacement: impl Into<String>) -> Self {
+        self.fix = Some(TextEdit {
+            span,
+            replacement: replacement.into(),
+        });
+        self
     }
 
     pub fn with_expected_found(
