@@ -53,9 +53,28 @@ pub fn checkout(cart: List<OrderItem>, user_id: Int) -> Result<OrderStatus, Erro
 
 ---
 
-## CLI Workflow (`rsc`)
+## Quickstart
+
+### Install `rsc`
+
+**Prebuilt binary (Linux & macOS):**
 
 ```bash
+curl -fsSL https://raw.githubusercontent.com/alexcondrea/rustscript/main/install.sh | sh
+```
+
+**From source via Cargo (requires Rust 1.85+):**
+
+```bash
+cargo install --git https://github.com/alexcondrea/rustscript rustscript-cli
+```
+
+*(Windows & platform archives are also available on the [GitHub Releases](https://github.com/alexcondrea/rustscript/releases) page.)*
+
+### Start a project
+
+```bash
+rsc init my-app && cd my-app
 rsc run src/main.rsx     # Parse + typecheck + execute in memory (<10ms)
 rsc test                 # Run inline `test "..."` blocks with deterministic Leaf mocks
 rsc dev                  # Live-reload server + automatic `types.d.ts` emission for frontends
