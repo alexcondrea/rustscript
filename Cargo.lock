@@ -711,10 +711,12 @@ name = "rsc-conformance"
 version = "0.3.0"
 dependencies = [
  "rsc-diagnostics",
+ "rsc-ir",
  "rsc-leafs",
  "rsc-lexer",
  "rsc-parser",
  "rsc-typeck",
+ "rsc-vm",
 ]
 
 [[package]]
