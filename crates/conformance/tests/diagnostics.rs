@@ -931,7 +931,7 @@ fn to_decimal_on_an_int_shows_the_conversion() {
 }
 
 #[test]
-fn decimal_where_an_int_is_needed_says_there_is_no_way_back() {
+fn decimal_where_an_int_is_needed_shows_the_conversion_that_cuts_the_fraction() {
     let source = format!(
         "{LINE}
 pub fn count(line: Line) -> Int {{
@@ -945,7 +945,7 @@ pub fn count(line: Line) -> Int {{
         (messages(&source), only_help(&source)),
         (
             vec!["type mismatch: expected `Int`, found `Decimal`".to_string()],
-            "a `Decimal` does not become an `Int`: make the target a `Decimal` (an `Int` becomes one with `Decimal.from_int(...)`)".to_string()
+            "a `Decimal` becomes an `Int` only on purpose: `Int.from_decimal(...)` cuts off the fraction (round first with `.round(0)` for the nearest `Int`), or make the target a `Decimal`".to_string()
         )
     );
 }
@@ -1628,6 +1628,185 @@ fn split_with_a_separator_is_fine() {
     let source = r#"
 pub fn main() -> List<String> {
     "a,b".split(",")
+}
+"#;
+
+    assert_eq!(messages(source), Vec::<String>::new());
+}
+
+fn conversion(result_type: &str, expression: &str) -> (Vec<String>, String) {
+    let source = format!(
+        "pub fn convert(price: Decimal, count: Int, ratio: Float) -> {result_type} {{\n    {expression}\n}}\n"
+    );
+    (messages(&source), only_help(&source))
+}
+
+#[test]
+fn to_int_on_a_decimal_points_to_int_from_decimal() {
+    assert_eq!(
+        conversion("Int", "price.to_int()"),
+        (
+            vec!["type `Decimal` has no method `to_int`".to_string()],
+            "`Int.from_decimal(price)` cuts off the fraction; for the nearest `Int` round first: `Int.from_decimal(price.round(0))`".to_string()
+        )
+    );
+}
+
+#[test]
+fn to_float_on_an_int_points_to_float_from_int() {
+    assert_eq!(
+        conversion("Float", "count.to_float()"),
+        (
+            vec!["type `Int` has no method `to_float`".to_string()],
+            "`count` is an `Int`, convert it with `Float.from_int(count)`".to_string()
+        )
+    );
+}
+
+#[test]
+fn to_float_on_a_decimal_points_to_float_from_decimal() {
+    assert_eq!(
+        conversion("Float", "price.to_float()"),
+        (
+            vec!["type `Decimal` has no method `to_float`".to_string()],
+            "`price` is a `Decimal`, convert it with `Float.from_decimal(price)`".to_string()
+        )
+    );
+}
+
+#[test]
+fn to_int_on_a_float_points_to_int_from_float_and_round() {
+    assert_eq!(
+        conversion("Int", "ratio.to_int()"),
+        (
+            vec!["type `Float` has no method `to_int`".to_string()],
+            "`Int.from_float(ratio)` cuts off the fraction; `ratio.round()` is the nearest `Int`"
+                .to_string()
+        )
+    );
+}
+
+#[test]
+fn to_decimal_on_a_float_points_to_decimal_parse_of_its_text() {
+    assert_eq!(
+        conversion("Decimal", "ratio.to_decimal()"),
+        (
+            vec!["type `Float` has no method `to_decimal`".to_string()],
+            "not every `Float` is a decimal number (`NaN`, infinity), so the way goes through its text: `Decimal.parse(\"${ratio}\")` returns a `Decimal?`".to_string()
+        )
+    );
+}
+
+#[test]
+fn decimal_from_float_points_to_decimal_parse_of_its_text() {
+    assert_eq!(
+        conversion("Decimal", "Decimal.from_float(ratio)"),
+        (
+            vec!["type `Decimal` has no static method `from_float`".to_string()],
+            "not every `Float` is a decimal number (`NaN`, infinity), so the way goes through its text: `Decimal.parse(\"${value}\")` returns a `Decimal?`".to_string()
+        )
+    );
+}
+
+#[test]
+fn to_fixed_on_a_decimal_points_to_round() {
+    assert_eq!(
+        conversion("String", "price.to_fixed(2)"),
+        (
+            vec!["type `Decimal` has no method `to_fixed`".to_string()],
+            "`price.round(2)` rounds to 2 fractional digits and keeps them (`19.9d.round(2)` is `19.90`); put it into text with `\"${price.round(2)}\"`".to_string()
+        )
+    );
+}
+
+#[test]
+fn round_on_a_decimal_without_an_argument_asks_for_the_digits() {
+    assert_eq!(
+        conversion("Decimal", "price.round()"),
+        (
+            vec!["`round` expects 1 argument, found 0".to_string()],
+            "say how many fractional digits to keep: `price.round(2)`, or `price.round(0)` for none (`Int.from_decimal(price.round(0))` is the nearest `Int`)".to_string()
+        )
+    );
+}
+
+#[test]
+fn round_on_a_decimal_to_a_negative_number_of_digits_is_an_error() {
+    assert_eq!(
+        conversion("Decimal", "price.round(-1)"),
+        (
+            vec![
+                "`round` needs a number of fractional digits from 0 to 18, found `-1`".to_string()
+            ],
+            "`price.round(2)` keeps two fractional digits, `price.round(0)` none".to_string()
+        )
+    );
+}
+
+#[test]
+fn rust_cast_to_float_is_one_error_pointing_to_float_from_int() {
+    assert_eq!(
+        conversion("Float", "count as Float"),
+        (
+            vec!["`as` casts are not used in RustScript".to_string()],
+            "convert with a function of the target type: `Float.from_int(count)` for an `Int`, `Float.from_decimal(count)` for a `Decimal`".to_string()
+        )
+    );
+}
+
+#[test]
+fn rust_cast_to_a_rust_integer_type_points_to_the_int_conversions() {
+    assert_eq!(
+        conversion("Int", "price as i64"),
+        (
+            vec!["`as` casts are not used in RustScript".to_string()],
+            "convert with a function of the target type: `Int.from_decimal(price)` for a `Decimal`, `Int.from_float(price)` for a `Float` (both cut off the fraction)".to_string()
+        )
+    );
+}
+
+#[test]
+fn rust_cast_to_decimal_points_to_decimal_from_int() {
+    assert_eq!(
+        conversion("Decimal", "(count + 1) as Decimal"),
+        (
+            vec!["`as` casts are not used in RustScript".to_string()],
+            "convert with a function of the target type: `Decimal.from_int(value)` for an `Int`"
+                .to_string()
+        )
+    );
+}
+
+#[test]
+fn each_rust_cast_in_an_expression_is_reported_once() {
+    let source = r#"
+pub fn share(part: Int, whole: Int) -> Float {
+    part as f64 / whole as f64
+}
+"#;
+
+    assert_eq!(
+        messages(source),
+        vec!["`as` casts are not used in RustScript"; 2]
+    );
+}
+
+#[test]
+fn conversions_between_the_number_types_compile() {
+    let source = r#"
+pub fn main() -> String {
+    let price = 19.99d
+    let count = 3
+    let ratio = 2.5
+    let whole: Int = Int.from_decimal(price)
+    let nearest: Int = Int.from_decimal(price.round(0))
+    let cut: Int = Int.from_float(ratio)
+    let wide: Float = Float.from_int(count)
+    let loose: Float = Float.from_decimal(price)
+    let exact: Decimal = Decimal.from_int(count)
+    let back: Decimal? = Decimal.parse("${ratio}")
+    let money: Decimal = (price / 3d).round(2)
+    "${whole} ${nearest} ${cut} ${wide} ${loose} ${exact} ${back} ${money} ${price.round(2)}"
 }
 "#;
 

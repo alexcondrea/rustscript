@@ -174,7 +174,7 @@ pub struct TypeEnv {
 /// compiler says a type has cannot drift from what it accepts.
 const INT_METHODS: &[&str] = &["abs", "to_string"];
 const FLOAT_METHODS: &[&str] = &["round", "to_string"];
-const DECIMAL_METHODS: &[&str] = &["to_string"];
+const DECIMAL_METHODS: &[&str] = &["round", "to_string"];
 const BOOL_METHODS: &[&str] = &["to_string"];
 const STRING_METHODS: &[&str] = &[
     "chars",
@@ -233,9 +233,9 @@ const BUILTIN_STATIC_METHODS: &[(&str, &[&str])] = &[
     ("Bytes", &["from_utf8"]),
     ("DateTime", &["from_unix", "parse"]),
     ("Decimal", &["from_int", "parse"]),
-    ("Float", &["parse"]),
+    ("Float", &["from_decimal", "from_int", "parse"]),
     ("Html", &[]),
-    ("Int", &["parse"]),
+    ("Int", &["from_decimal", "from_float", "parse"]),
     ("Json", &["decode", "encode", "parse"]),
     ("List", &[]),
     ("Map", &[]),
@@ -361,6 +361,22 @@ fn available_methods_help(type_name: &str, wanted: &str, available: &[String]) -
     }
 }
 
+/// The value of an `Int` literal, with its sign.
+fn int_literal(value: &Expr) -> Option<i64> {
+    match value {
+        Expr::Int(number, _) => Some(*number),
+        Expr::Unary {
+            op: UnaryOp::Neg,
+            expr,
+            ..
+        } => match expr.as_ref() {
+            Expr::Int(number, _) => number.checked_neg(),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// How to turn the `Int` expression `value` into a `Decimal`.
 fn int_to_decimal_help(value: &Expr) -> String {
     let literal = match value {
@@ -382,6 +398,13 @@ fn int_to_decimal_help(value: &Expr) -> String {
         }
         (None, None) => "convert the `Int` with `Decimal.from_int(...)`".to_string(),
     }
+}
+
+/// Why there is no `Decimal.from_float`, and what does the job.
+fn float_to_decimal_help(number: &str) -> String {
+    format!(
+        "not every `Float` is a decimal number (`NaN`, infinity), so the way goes through its text: `Decimal.parse(\"${{{number}}}\")` returns a `Decimal?`"
+    )
 }
 
 /// The source text of a simple expression, for a help that shows the fix with
@@ -735,7 +758,17 @@ impl TypeChecker {
             );
         } else if exp == Ty::Int && act == Ty::Decimal {
             diag = diag.with_help(
-                "a `Decimal` does not become an `Int`: make the target a `Decimal` (an `Int` becomes one with `Decimal.from_int(...)`)",
+                "a `Decimal` becomes an `Int` only on purpose: `Int.from_decimal(...)` cuts off the fraction (round first with `.round(0)` for the nearest `Int`), or make the target a `Decimal`",
+            );
+        } else if exp == Ty::Float && act == Ty::Int {
+            diag = diag.with_help(
+                "convert the `Int` with `Float.from_int(...)`, or write a number as a `Float` literal (`2.0`)",
+            );
+        } else if exp == Ty::Float && act == Ty::Decimal {
+            diag = diag.with_help("convert the `Decimal` with `Float.from_decimal(...)`");
+        } else if exp == Ty::Int && act == Ty::Float {
+            diag = diag.with_help(
+                "a `Float` becomes an `Int` only on purpose: `Int.from_float(...)` cuts off the fraction, `.round()` gives the nearest `Int`",
             );
         } else if matches!(exp, Ty::Option(_)) {
             diag = diag.with_help("wrap the value in `Some(...)` or use `None`");
@@ -3118,6 +3151,22 @@ impl TypeChecker {
                 self.expect_arg_types("Decimal.from_int", args, &[Ty::Int], span);
                 Some(Ty::Decimal)
             }
+            ("Int", "from_decimal") => {
+                self.expect_arg_types("Int.from_decimal", args, &[Ty::Decimal], span);
+                Some(Ty::Int)
+            }
+            ("Int", "from_float") => {
+                self.expect_arg_types("Int.from_float", args, &[Ty::Float], span);
+                Some(Ty::Int)
+            }
+            ("Float", "from_int") => {
+                self.expect_arg_types("Float.from_int", args, &[Ty::Int], span);
+                Some(Ty::Float)
+            }
+            ("Float", "from_decimal") => {
+                self.expect_arg_types("Float.from_decimal", args, &[Ty::Decimal], span);
+                Some(Ty::Float)
+            }
             ("Bytes", "from_utf8") => {
                 self.expect_arg_types("Bytes.from_utf8", args, &[Ty::String], span);
                 Some(Ty::Bytes)
@@ -3190,6 +3239,37 @@ impl TypeChecker {
             (Ty::Float, "round") => {
                 self.expect_arg_types("round", args, &[], span);
                 Ty::Int
+            }
+            (Ty::Decimal, "round") => {
+                let amount = expr_text(receiver_expr).unwrap_or_else(|| "amount".to_string());
+                if args.is_empty() {
+                    self.diagnostics.push(
+                        Diagnostic::error("typeck", "`round` expects 1 argument, found 0", span)
+                            .with_help(format!(
+                                "say how many fractional digits to keep: `{amount}.round(2)`, or `{amount}.round(0)` for none (`Int.from_decimal({amount}.round(0))` is the nearest `Int`)"
+                            )),
+                    );
+                } else {
+                    self.expect_arg_types("round", args, &[Ty::Int], span);
+                }
+                if let [places] = args
+                    && let Some(digits) = int_literal(&places.value)
+                    && !(0..=18).contains(&digits)
+                {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "typeck",
+                            format!(
+                                "`round` needs a number of fractional digits from 0 to 18, found `{digits}`"
+                            ),
+                            places.span,
+                        )
+                        .with_help(format!(
+                            "`{amount}.round(2)` keeps two fractional digits, `{amount}.round(0)` none"
+                        )),
+                    );
+                }
+                Ty::Decimal
             }
 
             // String methods
@@ -3698,6 +3778,50 @@ impl TypeChecker {
             Ty::Int if matches!(method, "to_decimal" | "as_decimal" | "into_decimal") => {
                 Some(int_to_decimal_help(receiver_expr))
             }
+            Ty::Int if matches!(method, "to_float" | "as_float" | "into_float" | "to_f64") => {
+                let count = receiver.unwrap_or_else(|| "count".to_string());
+                Some(format!(
+                    "`{count}` is an `Int`, convert it with `Float.from_int({count})`"
+                ))
+            }
+            Ty::Decimal => {
+                let amount = receiver.unwrap_or_else(|| "amount".to_string());
+                match method {
+                    "to_int" | "as_int" | "into_int" | "to_i64" | "trunc" | "truncate" => {
+                        Some(format!(
+                            "`Int.from_decimal({amount})` cuts off the fraction; for the nearest `Int` round first: `Int.from_decimal({amount}.round(0))`"
+                        ))
+                    }
+                    "to_float" | "as_float" | "into_float" | "to_f64" => Some(format!(
+                        "`{amount}` is a `Decimal`, convert it with `Float.from_decimal({amount})`"
+                    )),
+                    "to_fixed" | "round_dp" | "round_to" | "quantize" | "with_scale"
+                    | "set_scale" => {
+                        let places = first_argument.unwrap_or_else(|| "2".to_string());
+                        Some(format!(
+                            "`{amount}.round({places})` rounds to {places} fractional digits and keeps them (`19.9d.round(2)` is `19.90`); put it into text with `\"${{{amount}.round({places})}}\"`"
+                        ))
+                    }
+                    _ => None,
+                }
+            }
+            Ty::Float => {
+                let number = receiver.unwrap_or_else(|| "number".to_string());
+                match method {
+                    "to_int" | "as_int" | "into_int" | "to_i64" | "trunc" | "truncate" => {
+                        Some(format!(
+                            "`Int.from_float({number})` cuts off the fraction; `{number}.round()` is the nearest `Int`"
+                        ))
+                    }
+                    "to_decimal" | "as_decimal" | "into_decimal" => {
+                        Some(float_to_decimal_help(&number))
+                    }
+                    "to_fixed" | "round_to" => Some(format!(
+                        "only a `Decimal` keeps a fixed number of fractional digits (`amount.round(2)`); a `Float` becomes one through its text: `Decimal.parse(\"${{{number}}}\")` returns a `Decimal?`"
+                    )),
+                    _ => None,
+                }
+            }
             Ty::Struct { name, .. } => {
                 let is_field = self
                     .env
@@ -3735,6 +3859,8 @@ impl TypeChecker {
             .is_some_and(|info| info.variants.contains_key(method));
         let help = if is_variant {
             format!("an enum variant is written with `::`: `{type_name}::{method}`")
+        } else if (type_name, method) == ("Decimal", "from_float") {
+            float_to_decimal_help("value")
         } else {
             let listed: Vec<String> = statics
                 .iter()

@@ -23,12 +23,13 @@ pub fn describe(price: Price, tags: List<String>) -> String {
         with ${price.label}
     """
     let ratio = 1.5 * 2.0
+    let rounded = price.amount.round(2)
     let count = tags.len() + price.label.chars().len()
     let indexes = 0..count - 1
     for i in 0..3 {
         print("${i} of ${indexes.len()}")
     }
-    "${price.label}: ${price.amount} (${count}) ${note} ${ratio}"
+    "${price.label}: ${rounded} (${count}) ${note} ${ratio}"
 }
 
 pub fn Card(price: Price) -> Html {
@@ -61,6 +62,7 @@ pub fn count(items: List<Int>, n: Int) -> Int {
     for step in ..n { i += step }
     for step in 0..n..2 { i += step }
     println!("{}", format!("{}", i))
+    let ratio = i as f64
     i
 }
 "#;

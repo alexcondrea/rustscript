@@ -1,6 +1,7 @@
 //! Recursive-descent + Pratt expression parser for RustScript (`.rsx`).
 
 pub mod ast;
+pub mod rust_names;
 
 pub use ast::*;
 use rsc_diagnostics::{Diagnostic, Span};
@@ -33,6 +34,28 @@ const BUILT_IN_TYPE_NAMES: [&str; 10] = [
 ];
 
 const ONLY_LOOP_HELP: &str = "the only loop is `for`: `for item in items { ... }` goes through a list, `for i in 0..n { ... }` repeats n times, and `break` leaves it early (`for attempt in 0..limit { if done { break } ... }`)";
+
+/// What to write instead of the Rust cast `value as target`.
+fn cast_help(value: &Expr, target: &str) -> String {
+    let value = match value {
+        Expr::Ident(name, _) => name.clone(),
+        _ => "value".to_string(),
+    };
+    match rust_names::rustscript_type_for(target).unwrap_or(target) {
+        "Float" => format!(
+            "convert with a function of the target type: `Float.from_int({value})` for an `Int`, `Float.from_decimal({value})` for a `Decimal`"
+        ),
+        "Int" => format!(
+            "convert with a function of the target type: `Int.from_decimal({value})` for a `Decimal`, `Int.from_float({value})` for a `Float` (both cut off the fraction)"
+        ),
+        "Decimal" => format!(
+            "convert with a function of the target type: `Decimal.from_int({value})` for an `Int`"
+        ),
+        "String" => format!("put the value into text with string interpolation: `\"${{{value}}}\"`"),
+        _ => "only numbers are converted, with a function of the target type: `Float.from_int(n)`, `Int.from_decimal(d)`, `Decimal.from_int(n)`"
+            .to_string(),
+    }
+}
 
 /// What to write instead of the Rust macro `name!(...)`. The formatting
 /// macros have no function of the same shape: their `{}` placeholders are
@@ -973,6 +996,23 @@ impl<'a> Parser<'a> {
                         args,
                         span,
                     };
+                    continue;
+                }
+                TokenKind::Ident(word)
+                    if word == "as"
+                        && !self.cur().had_newline
+                        && matches!(self.peek_kind(1), TokenKind::Ident(_)) =>
+                {
+                    let as_span = self.advance().span;
+                    let (target, target_span) = self.expect_ident("type name");
+                    self.report(
+                        Diagnostic::error(
+                            "parser",
+                            "`as` casts are not used in RustScript",
+                            as_span.merge(target_span),
+                        )
+                        .with_help(cast_help(&lhs, &target)),
+                    );
                     continue;
                 }
                 TokenKind::Bang

@@ -64,6 +64,57 @@ impl Decimal {
         Some(Self { mantissa, scale })
     }
 
+    /// The most fractional digits `round` produces.
+    pub const MAX_ROUND_PLACES: u8 = 18;
+
+    /// Rounded half away from zero to exactly `places` fractional digits:
+    /// the result has that scale even when the digits are zeros. `None`
+    /// when it does not fit.
+    pub fn round(self, places: u8) -> Option<Self> {
+        if places >= self.scale {
+            let factor = 10i128.checked_pow(u32::from(places - self.scale))?;
+            return Some(Self {
+                mantissa: self.mantissa.checked_mul(factor)?,
+                scale: places,
+            });
+        }
+        // A divisor beyond i128 is larger than twice any mantissa: zero.
+        let Some(divisor) = 10i128.checked_pow(u32::from(self.scale - places)) else {
+            return Some(Self {
+                mantissa: 0,
+                scale: places,
+            });
+        };
+        let quotient = self.mantissa / divisor;
+        let remainder = self.mantissa % divisor;
+        let away_from_zero = if remainder.unsigned_abs() * 2 >= divisor.unsigned_abs() {
+            self.mantissa.signum()
+        } else {
+            0
+        };
+        Some(Self {
+            mantissa: quotient + away_from_zero,
+            scale: places,
+        })
+    }
+
+    /// The whole part, the fraction cut off (toward zero). `None` when it
+    /// does not fit into an `i64`.
+    pub fn trunc_to_int(self) -> Option<i64> {
+        let whole = match 10i128.checked_pow(u32::from(self.scale)) {
+            Some(divisor) => self.mantissa / divisor,
+            None => 0,
+        };
+        i64::try_from(whole).ok()
+    }
+
+    /// The `f64` nearest to the decimal value.
+    pub fn to_float(self) -> f64 {
+        format!("{}e-{}", self.mantissa, self.scale)
+            .parse()
+            .unwrap_or(f64::NAN)
+    }
+
     fn pow10(exp: u8) -> i128 {
         10i128.pow(exp as u32)
     }

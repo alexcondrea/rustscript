@@ -32,6 +32,24 @@ RustScript makes application primitives first-class citizens from day one:
 
 `Decimal` addition, subtraction and multiplication are exact. Division keeps six fractional digits and truncates the rest toward zero, it does not round: `10d / 3d` is `3.333333`, `2d / 3d` is `0.666666`, `-2d / 3d` is `-0.666666`, `1d / 3000000d` is `0`. Trailing zeros are dropped, but never below the larger scale of the two operands (`1.10d / 1d` is `1.10`). Division by zero is a runtime error.
 
+### Converting Between Number Types, and Rounding
+
+Numbers never convert silently, and there is one way per direction: a function of the target type, `Target.from_source(value)`. Text is read with `Target.parse(text)`.
+
+| From → To | Write | Behaviour |
+| :--- | :--- | :--- |
+| `Int` → `Decimal` | `Decimal.from_int(n)` | Exact. |
+| `Int` → `Float` | `Float.from_int(n)` | The nearest `Float` (exact up to 2^53). |
+| `Decimal` → `Int` | `Int.from_decimal(d)` | Cuts off the fraction, toward zero: `19.99d` is `19`, `-19.99d` is `-19`. A value outside the `Int` range is a runtime error. |
+| `Float` → `Int` | `Int.from_float(f)` | Cuts off the fraction, toward zero. `NaN`, an infinity or a value outside the `Int` range is a runtime error. (`f.round()` is the nearest `Int` instead, halves away from zero.) |
+| `Decimal` → `Float` | `Float.from_decimal(d)` | The nearest `Float`. |
+| `Float` → `Decimal` | none | Not every `Float` is a decimal number. Go through its text: `Decimal.parse("${f}")` returns a `Decimal?`. |
+| `String` → number | `Int.parse(s)`, `Float.parse(s)`, `Decimal.parse(s)` | Return `Int?`, `Float?`, `Decimal?`: `None` when the text is not a number. |
+
+`d.round(places)` rounds a `Decimal` half away from zero to `places` fractional digits, and the result **has exactly that many**: `19.9d.round(2)` is `19.90`, `2.345d.round(2)` is `2.35`, `-2.345d.round(2)` is `-2.35`, `7d.round(2)` is `7.00`. This is the one way to get a money amount with two decimals, in text (`"${total.round(2)}"`) and in JSON alike. `places` is an `Int` from 0 to 18; anything else is an error (at compile time for a literal, at run time otherwise). The nearest `Int` is `Int.from_decimal(d.round(0))`.
+
+There is no `as` cast and no `.to_int()`, `.to_float()`, `.to_decimal()` or `.to_fixed(n)`: each is a compile error whose help names the form above.
+
 ### Collections & Optionals
 
 - **`List<T>`** — Dynamic, value-semantic array: `[1, 2, 3]`.

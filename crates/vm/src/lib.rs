@@ -2088,6 +2088,38 @@ impl Vm {
                     Decimal::parse(s).map(|d| Box::new(Value::Decimal(d))),
                 ))
             }
+            ("Int", "from_decimal") => {
+                let Value::Decimal(d) = args[0] else {
+                    return Err("Int.from_decimal expects Decimal".into());
+                };
+                d.trunc_to_int()
+                    .map(Value::Int)
+                    .ok_or_else(|| format!("`Int.from_decimal`: {d} does not fit into an `Int`"))
+            }
+            ("Int", "from_float") => {
+                let Value::Float(f) = args[0] else {
+                    return Err("Int.from_float expects Float".into());
+                };
+                let cut = f.trunc();
+                // -2^63 and 2^63 are exact as `f64`; `i64::MAX as f64` is 2^63.
+                if (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&cut) {
+                    Ok(Value::Int(cut as i64))
+                } else {
+                    Err(format!("`Int.from_float`: {f} does not fit into an `Int`"))
+                }
+            }
+            ("Float", "from_int") => {
+                let Value::Int(n) = args[0] else {
+                    return Err("Float.from_int expects Int".into());
+                };
+                Ok(Value::Float(n as f64))
+            }
+            ("Float", "from_decimal") => {
+                let Value::Decimal(d) = args[0] else {
+                    return Err("Float.from_decimal expects Decimal".into());
+                };
+                Ok(Value::Float(d.to_float()))
+            }
             ("Decimal", "from_int") => {
                 let Value::Int(n) = args[0] else {
                     return Err("Decimal.from_int expects Int".into());
@@ -2172,6 +2204,22 @@ impl Vm {
             ) => Ok((false, Value::String(Arc::new(v.to_string())))),
             (Value::Int(n), "abs") => Ok((false, Value::Int(n.abs()))),
             (Value::Float(v), "round") => Ok((false, Value::Int(v.round() as i64))),
+            (Value::Decimal(d), "round") => {
+                let Value::Int(places) = args[0] else {
+                    return Err("round expects Int".into());
+                };
+                let digits = u8::try_from(places)
+                    .ok()
+                    .filter(|digits| *digits <= Decimal::MAX_ROUND_PLACES)
+                    .ok_or_else(|| {
+                        format!(
+                            "`round` needs a number of fractional digits from 0 to {}, found {places}",
+                            Decimal::MAX_ROUND_PLACES
+                        )
+                    })?;
+                let rounded = d.round(digits).ok_or("Decimal overflow in `round`")?;
+                Ok((false, Value::Decimal(rounded)))
+            }
 
             // String
             (Value::String(s), "to_string") => Ok((false, Value::String(s.clone()))),
