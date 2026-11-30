@@ -8,7 +8,8 @@ RustScript includes native `<Html>` expressions as a first-class typed value (`H
 2. **Typed splicing:** Interpolated `Html` and `List<Html>` values are spliced directly as markup.
 3. **Static text must be quoted:** Inside tags, static text is written as `"..."` (or `${expr}`), keeping the grammar unambiguous for both parsers and LLMs.
 4. **Attributes:** Static attributes use `class="btn"`, dynamic attributes use `href=${url}`, and boolean attributes work natively (`<input disabled />`).
-5. **Rendering:** `page.render()` returns the markup as a `String`, e.g. to check a view in a test: `assert(page.render().contains("6 credits"))`. `Html` has no other methods.
+5. **Tag start:** `<` begins an element only when the tag name follows directly (`<p>`, not `< p>`).
+6. **Rendering:** `page.render()` returns the markup as a `String`, e.g. to check a view in a test: `assert(page.render().contains("6 credits"))`. `Html` has no other methods.
 
 ## Example Component
 

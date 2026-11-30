@@ -277,3 +277,28 @@ pub fn name() -> String { "Tom & Jerry" }
 
     assert_eq!(messages(source), Vec::<String>::new());
 }
+
+#[test]
+fn less_than_without_a_tag_name_is_an_expected_expression_error() {
+    let source = r#"
+pub fn main() -> Int {
+    let total = < {
+        1
+    }
+    total
+}
+"#;
+
+    assert_eq!(messages(source), vec!["expected expression, found `<`"]);
+}
+
+#[test]
+fn less_than_followed_by_a_tag_name_is_html() {
+    let source = r#"
+pub fn Badge() -> Html {
+    <span class="badge">"new"</span>
+}
+"#;
+
+    assert_eq!(messages(source), Vec::<String>::new());
+}

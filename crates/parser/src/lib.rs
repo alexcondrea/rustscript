@@ -1151,9 +1151,11 @@ impl<'a> Parser<'a> {
             TokenKind::Match => self.parse_match_expr(),
             TokenKind::Fn => self.parse_closure_expr(),
             TokenKind::Mock => self.parse_mock_expr(),
-            TokenKind::Lt => self.parse_html_element().map(Expr::Html).unwrap_or_else(|| {
-                Expr::Unit(self.prev_span())
-            }),
+            TokenKind::Lt if self.tag_name_follows() => {
+                self.parse_html_element().map(Expr::Html).unwrap_or_else(|| {
+                    Expr::Unit(self.prev_span())
+                })
+            }
             TokenKind::Return => {
                 let start = self.advance().span;
                 let val = if self.cur().had_newline
@@ -1615,6 +1617,15 @@ impl<'a> Parser<'a> {
     }
 
     // --- `<Html>` Elements ---
+
+    /// `<` starts an `<Html>` element only when a tag name follows directly.
+    fn tag_name_follows(&self) -> bool {
+        let lt_end = self.cur().span.end;
+        matches!(
+            self.tokens.get(self.pos + 1),
+            Some(next) if matches!(next.kind, TokenKind::Ident(_)) && next.span.start == lt_end
+        )
+    }
 
     fn parse_html_element(&mut self) -> Option<HtmlElement> {
         let start = self.expect(&TokenKind::Lt);
