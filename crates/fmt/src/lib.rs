@@ -965,8 +965,7 @@ impl<'a> Formatter<'a> {
     }
 
     fn format_block(&mut self, block: &Block, allow_single_line_ctrl: bool) {
-        if block.stmts.is_empty() && block.tail.is_none() && !self.has_comments_inside(block.span)
-        {
+        if block.stmts.is_empty() && block.tail.is_none() && !self.has_comments_inside(block.span) {
             self.push_str("{}");
             return;
         }
@@ -1074,7 +1073,9 @@ impl<'a> Formatter<'a> {
                     self.format_block(eb, false);
                 }
             }
-            Stmt::Var { name, ty, value, .. } => {
+            Stmt::Var {
+                name, ty, value, ..
+            } => {
                 self.push_str("var ");
                 self.push_str(name);
                 if let Some(t) = ty {
@@ -1335,7 +1336,9 @@ impl<'a> Formatter<'a> {
                     self.push_char(')');
                 }
             }
-            Expr::Unary { op, expr: inner, .. } => {
+            Expr::Unary {
+                op, expr: inner, ..
+            } => {
                 match op {
                     UnaryOp::Neg => self.push_char('-'),
                     UnaryOp::Not => self.push_char('!'),
@@ -2093,10 +2096,7 @@ fn expr_starts_with_neg(expr: &Expr) -> bool {
 
 fn is_huggable_arg(expr: &Expr) -> bool {
     match expr {
-        Expr::List(_, _)
-        | Expr::Map(_, _)
-        | Expr::StructLit { .. }
-        | Expr::Closure { .. } => true,
+        Expr::List(_, _) | Expr::Map(_, _) | Expr::StructLit { .. } | Expr::Closure { .. } => true,
         Expr::Call { args, .. } if args.len() == 1 && args[0].label.is_none() => {
             is_huggable_arg(&args[0].value)
         }
@@ -2365,7 +2365,9 @@ assert_eq(f, 3.0)
         assert!(out.contains("let f = 3.0"));
         assert!(out.contains("let d = 19.99d"));
         assert!(out.contains("let t = (1,)"));
-        assert!(out.contains("let q = \"\"\"\n            SELECT id\n            FROM degree\n            \"\"\""));
+        assert!(out.contains(
+            "let q = \"\"\"\n            SELECT id\n            FROM degree\n            \"\"\""
+        ));
     }
 
     #[test]
@@ -2461,7 +2463,9 @@ use std/sql::{Sql}
 use std/http::{Response, Http}
 "#;
         let out = assert_idempotent(src);
-        assert!(out.starts_with("use std/sql::Sql\nuse std/http::{Http, Response}\n\npub fn a() -> Int {"));
+        assert!(out.starts_with(
+            "use std/sql::Sql\nuse std/http::{Http, Response}\n\npub fn a() -> Int {"
+        ));
     }
 
     #[test]
@@ -2479,7 +2483,9 @@ use std/http::{Response, Http}
         let src = std::fs::read_to_string("../../examples/degrees/app.rsx")
             .expect("examples/degrees/app.rsx should exist");
         let out = assert_idempotent(&src);
-        assert!(out.starts_with("use std/sql::Sql\nuse std/http::{Error, Http, Method, Request, Response}\n"));
+        assert!(out.starts_with(
+            "use std/sql::Sql\nuse std/http::{Error, Http, Method, Request, Response}\n"
+        ));
     }
 
     #[test]

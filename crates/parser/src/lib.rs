@@ -88,7 +88,11 @@ impl<'a> Parser<'a> {
             self.report(
                 Diagnostic::error(
                     "parser",
-                    format!("expected {}, found {}", expected.describe(), cur.kind.describe()),
+                    format!(
+                        "expected {}, found {}",
+                        expected.describe(),
+                        cur.kind.describe()
+                    ),
                     cur.span,
                 )
                 .with_expected_found(expected.describe(), cur.kind.describe()),
@@ -204,8 +208,11 @@ impl<'a> Parser<'a> {
             TokenKind::Fn => Some(Item::Fn(self.parse_fn(is_pub, start, false))),
             TokenKind::Test => {
                 if is_pub {
-                    self.diagnostics
-                        .push(Diagnostic::error("parser", "`test` blocks are not `pub`", start));
+                    self.diagnostics.push(Diagnostic::error(
+                        "parser",
+                        "`test` blocks are not `pub`",
+                        start,
+                    ));
                 }
                 Some(Item::Test(self.parse_test()))
             }
@@ -438,7 +445,10 @@ impl<'a> Parser<'a> {
                 let cur = self.cur().clone();
                 self.report(Diagnostic::error(
                     "parser",
-                    format!("expected method `fn` in `impl`, found {}", cur.kind.describe()),
+                    format!(
+                        "expected method `fn` in `impl`, found {}",
+                        cur.kind.describe()
+                    ),
                     cur.span,
                 ));
                 self.advance();
@@ -913,7 +923,9 @@ impl<'a> Parser<'a> {
                                 format!("`{name}!(...)` macro syntax is not used in RustScript"),
                                 bang_span,
                             )
-                            .with_help(format!("call `{name}(...)` directly as a normal function without `!`")),
+                            .with_help(format!(
+                                "call `{name}(...)` directly as a normal function without `!`"
+                            )),
                         );
                     }
                     let args = self.parse_call_args();
@@ -1151,11 +1163,10 @@ impl<'a> Parser<'a> {
             TokenKind::Match => self.parse_match_expr(),
             TokenKind::Fn => self.parse_closure_expr(),
             TokenKind::Mock => self.parse_mock_expr(),
-            TokenKind::Lt if self.tag_name_follows() => {
-                self.parse_html_element().map(Expr::Html).unwrap_or_else(|| {
-                    Expr::Unit(self.prev_span())
-                })
-            }
+            TokenKind::Lt if self.tag_name_follows() => self
+                .parse_html_element()
+                .map(Expr::Html)
+                .unwrap_or_else(|| Expr::Unit(self.prev_span())),
             TokenKind::Return => {
                 let start = self.advance().span;
                 let val = if self.cur().had_newline
@@ -1167,8 +1178,7 @@ impl<'a> Parser<'a> {
                             | TokenKind::Comma
                             | TokenKind::RParen
                             | TokenKind::Eof
-                    )
-                {
+                    ) {
                     None
                 } else {
                     Some(Box::new(self.parse_expr()))
@@ -1230,7 +1240,10 @@ impl<'a> Parser<'a> {
                     let cur = self.cur().clone();
                     self.report(Diagnostic::error(
                         "parser",
-                        format!("unexpected token {} inside interpolated string", cur.kind.describe()),
+                        format!(
+                            "unexpected token {} inside interpolated string",
+                            cur.kind.describe()
+                        ),
                         cur.span,
                     ));
                     self.advance();
@@ -1657,7 +1670,9 @@ impl<'a> Parser<'a> {
                         self.report(
                             Diagnostic::error(
                                 "parser",
-                                format!("expected string or `${{...}}` for HTML attribute `{attr_name}`"),
+                                format!(
+                                    "expected string or `${{...}}` for HTML attribute `{attr_name}`"
+                                ),
                                 cur.span,
                             )
                             .with_help("wrap attribute values in `\"...\"` or `${expr}`"),
@@ -1964,7 +1979,9 @@ pub fn checkout(cart: List<OrderItem>, user_id: Int) -> Result<OrderStatus, Erro
     fn parses_full_spec_degrees_example_with_html_and_mock() {
         let spec = std::fs::read_to_string("../../SPEC.md").expect("SPEC.md exists");
         let marker = "// 1. Database Row Shapes";
-        let start = spec.find(marker).expect("degrees snippet exists in SPEC.md");
+        let start = spec
+            .find(marker)
+            .expect("degrees snippet exists in SPEC.md");
         let rest = &spec[start..];
         let end = rest.find("\n```").expect("closing fence");
         let degrees_src = format!(
@@ -1973,7 +1990,10 @@ pub fn checkout(cart: List<OrderItem>, user_id: Int) -> Result<OrderStatus, Erro
         );
 
         let (module, diags) = parse_source(0, &degrees_src);
-        assert!(diags.is_empty(), "SPEC degrees.rsx failed to parse: {diags:#?}");
+        assert!(
+            diags.is_empty(),
+            "SPEC degrees.rsx failed to parse: {diags:#?}"
+        );
         assert!(module.items.len() >= 8);
     }
 }

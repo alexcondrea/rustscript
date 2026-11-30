@@ -128,12 +128,9 @@ fn cmd_build_cli(args: &[String]) -> ExitCode {
         i += 1;
     }
 
-    bundle::cmd_build(
-        &target,
-        out_opt.as_deref(),
-        static_dir.as_deref(),
-        |p| load_and_check(p).map(|_| ()),
-    )
+    bundle::cmd_build(&target, out_opt.as_deref(), static_dir.as_deref(), |p| {
+        load_and_check(p).map(|_| ())
+    })
 }
 
 fn cmd_fmt(args: &[String]) -> ExitCode {
@@ -256,7 +253,10 @@ fn cmd_init(args: &[String]) -> ExitCode {
 
     match init_project(&dir, &name) {
         Ok(()) => {
-            println!("ok: initialized RustScript package `{name}` in `{}`", dir.display());
+            println!(
+                "ok: initialized RustScript package `{name}` in `{}`",
+                dir.display()
+            );
             ExitCode::SUCCESS
         }
         Err(e) => {
@@ -399,7 +399,10 @@ fn load_and_check_structured(target: &Path) -> Result<CheckedBundle, Result<Chec
         return Err(Err(e));
     }
     if files.is_empty() {
-        return Err(Err(format!("no `.rsx` files found in `{}`", target.display())));
+        return Err(Err(format!(
+            "no `.rsx` files found in `{}`",
+            target.display()
+        )));
     }
 
     let mut sm = SourceMap::new();
@@ -410,7 +413,12 @@ fn load_and_check_structured(target: &Path) -> Result<CheckedBundle, Result<Chec
     for file_path in &files {
         let src = match fs::read_to_string(file_path) {
             Ok(s) => s,
-            Err(e) => return Err(Err(format!("failed to read `{}`: {e}", file_path.display()))),
+            Err(e) => {
+                return Err(Err(format!(
+                    "failed to read `{}`: {e}",
+                    file_path.display()
+                )));
+            }
         };
         let display = file_path.to_string_lossy().to_string();
         let fid = sm.add_file(display, &src);
@@ -595,9 +603,7 @@ fn cmd_check(args: &[String]) -> ExitCode {
     match load_and_check_structured(target) {
         Ok(_) => {
             let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
-            println!(
-                "{{\"ok\":true,\"elapsed_ms\":{elapsed_ms:.3},\"diagnostics\":[]}}"
-            );
+            println!("{{\"ok\":true,\"elapsed_ms\":{elapsed_ms:.3},\"diagnostics\":[]}}");
             ExitCode::SUCCESS
         }
         Err(Ok(fail)) => {
@@ -746,7 +752,10 @@ fn cmd_fix(args: &[String]) -> ExitCode {
             std::collections::BTreeMap::new();
         for d in &fail.diagnostics {
             if let Some(fx) = &d.fix {
-                edits_by_file.entry(fx.span.file_id).or_default().push(fx.clone());
+                edits_by_file
+                    .entry(fx.span.file_id)
+                    .or_default()
+                    .push(fx.clone());
             }
         }
 
@@ -960,9 +969,10 @@ fn cmd_types(args: &[String]) -> ExitCode {
     let dts = emit_typescript_dts(&bundle.user_module, &bundle.env);
     if let Some(path) = out_path {
         if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty() {
-                let _ = fs::create_dir_all(parent);
-            }
+            && !parent.as_os_str().is_empty()
+        {
+            let _ = fs::create_dir_all(parent);
+        }
         if let Err(e) = fs::write(&path, &dts) {
             eprintln!("error: failed to write `{}`: {e}", path.display());
             return ExitCode::FAILURE;
@@ -1035,9 +1045,10 @@ fn cmd_dev(args: &[String]) -> ExitCode {
     // Emit initial `.rsc/types.d.ts` automatically!
     let dts = emit_typescript_dts(&exec.user_module, &exec.env);
     if let Some(parent) = dts_path.parent()
-        && !parent.as_os_str().is_empty() {
-            let _ = fs::create_dir_all(parent);
-        }
+        && !parent.as_os_str().is_empty()
+    {
+        let _ = fs::create_dir_all(parent);
+    }
     let _ = fs::write(&dts_path, dts);
 
     if !exec.program.fn_by_name.contains_key("routes") {

@@ -19,9 +19,7 @@ use rsc_parser::parse_source;
 use rsc_typeck::{TypeEnv, check_module};
 use rsc_vm::{CompiledProgram, HostCapabilityHandler, StructVal, Value, Vm, compile_program};
 
-use crate::manifest::{
-    Manifest, PackageKind, clone_git_repo, parse_git_spec, resolve_subpath,
-};
+use crate::manifest::{Manifest, PackageKind, clone_git_repo, parse_git_spec, resolve_subpath};
 
 static CARGO_BUILD_LOCK: Mutex<()> = Mutex::new(());
 
@@ -273,8 +271,8 @@ pub fn check_project_structured(
         user_items.extend(module.items);
     }
 
-    let user_declares_error = user_items.iter().any(is_error_type_item)
-        || pure_items.iter().any(is_error_type_item);
+    let user_declares_error =
+        user_items.iter().any(is_error_type_item) || pure_items.iter().any(is_error_type_item);
 
     // Deduplicate `Error` across leaf contracts if user/pure code already declared it.
     if user_declares_error {
@@ -587,8 +585,8 @@ fn resolve_leaf_crate_name(
     if cargo_toml.is_file() {
         let raw = fs::read_to_string(&cargo_toml)
             .map_err(|e| format!("failed to read `{}`: {e}", cargo_toml.display()))?;
-        let parsed: toml::Value = toml::from_str(&raw)
-            .map_err(|e| format!("invalid `{}`: {e}", cargo_toml.display()))?;
+        let parsed: toml::Value =
+            toml::from_str(&raw).map_err(|e| format!("invalid `{}`: {e}", cargo_toml.display()))?;
         if let Some(lib_name) = parsed
             .get("lib")
             .and_then(|v| v.get("name"))
@@ -862,7 +860,11 @@ fn render_diagnostics(sm: &SourceMap, diags: &[Diagnostic]) -> String {
 
 fn collect_package_rsx_files(pkg_dir: &Path) -> Result<Vec<PathBuf>, String> {
     let src_dir = pkg_dir.join("src");
-    let root = if src_dir.is_dir() { src_dir } else { pkg_dir.to_path_buf() };
+    let root = if src_dir.is_dir() {
+        src_dir
+    } else {
+        pkg_dir.to_path_buf()
+    };
     let mut out = Vec::new();
     collect_rsx_recursive(&root, &mut out)?;
     out.sort();
@@ -871,7 +873,11 @@ fn collect_package_rsx_files(pkg_dir: &Path) -> Result<Vec<PathBuf>, String> {
 
 fn collect_root_rsx_files(root_dir: &Path) -> Result<Vec<PathBuf>, String> {
     let src_dir = root_dir.join("src");
-    let search_dir = if src_dir.is_dir() { src_dir } else { root_dir.to_path_buf() };
+    let search_dir = if src_dir.is_dir() {
+        src_dir
+    } else {
+        root_dir.to_path_buf()
+    };
     let mut out = Vec::new();
     collect_rsx_recursive(&search_dir, &mut out)?;
     out.sort();

@@ -100,7 +100,17 @@ impl HtmlNode {
 fn is_void_tag(tag: &str) -> bool {
     matches!(
         tag,
-        "area" | "base" | "br" | "col" | "embed" | "hr" | "img" | "input" | "link" | "meta" | "source"
+        "area"
+            | "base"
+            | "br"
+            | "col"
+            | "embed"
+            | "hr"
+            | "img"
+            | "input"
+            | "link"
+            | "meta"
+            | "source"
     )
 }
 
@@ -1078,7 +1088,10 @@ impl FnCompiler {
                 self.compile_expr(body, dst);
                 self.emit(Instr::PopMock);
             }
-            IrExpr::Try { expr: inner, in_test } => {
+            IrExpr::Try {
+                expr: inner,
+                in_test,
+            } => {
                 let sr = self.alloc_reg();
                 self.compile_expr(inner, sr);
                 self.emit(Instr::TryUnwrap {
@@ -1286,9 +1299,9 @@ fn pattern_bind_order(pat: &IrPattern) -> Vec<String> {
                     rec(sub, out);
                 }
             }
-            IrPattern::OptionSome(sub)
-            | IrPattern::ResultOk(sub)
-            | IrPattern::ResultErr(sub) => rec(sub, out),
+            IrPattern::OptionSome(sub) | IrPattern::ResultOk(sub) | IrPattern::ResultErr(sub) => {
+                rec(sub, out)
+            }
             IrPattern::Struct { fields } => {
                 for (_, sub) in fields {
                     rec(sub, out);
@@ -1384,7 +1397,11 @@ impl Vm {
         &self.program
     }
 
-    pub fn register_capability(&mut self, cap_name: impl Into<String>, handler: HostCapabilityHandler) {
+    pub fn register_capability(
+        &mut self,
+        cap_name: impl Into<String>,
+        handler: HostCapabilityHandler,
+    ) {
         self.host_caps.insert(cap_name.into(), handler);
     }
 
@@ -1602,9 +1619,8 @@ impl Vm {
                     }));
                 }
                 Instr::MakeOption { dst, inner } => {
-                    regs[*dst as usize] = Value::Option(
-                        inner.map(|r| Box::new(regs[r as usize].clone())),
-                    );
+                    regs[*dst as usize] =
+                        Value::Option(inner.map(|r| Box::new(regs[r as usize].clone())));
                 }
                 Instr::MakeResult { dst, is_ok, val } => {
                     regs[*dst as usize] = Value::Result {
@@ -1623,7 +1639,9 @@ impl Vm {
                         match &regs[*r as usize] {
                             Value::Bool(false) | Value::Option(None) => {}
                             Value::Bool(true) => r_attrs.push((k.clone(), String::new())),
-                            Value::Option(Some(inner)) => r_attrs.push((k.clone(), inner.to_string())),
+                            Value::Option(Some(inner)) => {
+                                r_attrs.push((k.clone(), inner.to_string()))
+                            }
                             other => r_attrs.push((k.clone(), other.to_string())),
                         }
                     }
@@ -1649,10 +1667,7 @@ impl Vm {
                     func_id,
                     captures,
                 } => {
-                    let caps = captures
-                        .iter()
-                        .map(|&r| regs[r as usize].clone())
-                        .collect();
+                    let caps = captures.iter().map(|&r| regs[r as usize].clone()).collect();
                     regs[*dst as usize] = Value::Closure(Arc::new(ClosureVal {
                         func_id: *func_id,
                         captures: caps,
@@ -1675,7 +1690,9 @@ impl Vm {
                         .iter()
                         .map(|s| match s {
                             LValueStep::Field(f) => ResolvedStep::Field(f.clone()),
-                            LValueStep::Index(ir) => ResolvedStep::Index(regs[*ir as usize].clone()),
+                            LValueStep::Index(ir) => {
+                                ResolvedStep::Index(regs[*ir as usize].clone())
+                            }
                         })
                         .collect();
                     mutate_cow_path(&mut regs[*obj_reg as usize], &resolved_steps, new_val)?;
@@ -1734,13 +1751,7 @@ impl Vm {
                         }
                         self.mock_stack.truncate(mock_depth_on_entry);
                         let self_out = chunk.mutates_self.then(|| regs[0].clone());
-                        return Ok((
-                            self_out,
-                            Value::Result {
-                                is_ok: false,
-                                val,
-                            },
-                        ));
+                        return Ok((self_out, Value::Result { is_ok: false, val }));
                     }
                     Value::Option(None) => {
                         if *in_test {
@@ -1792,27 +1803,26 @@ impl Vm {
                     let (mutated_recv, ret) =
                         self.exec_method_by_name(&mut recv_val, method, &call_args)?;
                     regs[*dst as usize] = ret;
-                    if mutated_recv
-                        && let Some((root_reg, steps)) = writeback_reg {
-                            if steps.is_empty() {
-                                regs[*root_reg as usize] = recv_val;
-                            } else {
-                                let resolved_steps: Vec<ResolvedStep> = steps
-                                    .iter()
-                                    .map(|s| match s {
-                                        LValueStep::Field(f) => ResolvedStep::Field(f.clone()),
-                                        LValueStep::Index(ir) => {
-                                            ResolvedStep::Index(regs[*ir as usize].clone())
-                                        }
-                                    })
-                                    .collect();
-                                mutate_cow_path(
-                                    &mut regs[*root_reg as usize],
-                                    &resolved_steps,
-                                    recv_val,
-                                )?;
-                            }
+                    if mutated_recv && let Some((root_reg, steps)) = writeback_reg {
+                        if steps.is_empty() {
+                            regs[*root_reg as usize] = recv_val;
+                        } else {
+                            let resolved_steps: Vec<ResolvedStep> = steps
+                                .iter()
+                                .map(|s| match s {
+                                    LValueStep::Field(f) => ResolvedStep::Field(f.clone()),
+                                    LValueStep::Index(ir) => {
+                                        ResolvedStep::Index(regs[*ir as usize].clone())
+                                    }
+                                })
+                                .collect();
+                            mutate_cow_path(
+                                &mut regs[*root_reg as usize],
+                                &resolved_steps,
+                                recv_val,
+                            )?;
                         }
+                    }
                 }
                 Instr::CallCapability {
                     dst,
@@ -1954,21 +1964,25 @@ impl Vm {
                             std::thread::Builder::new()
                                 .stack_size(VM_STACK_SIZE)
                                 .spawn_scoped(s, move || {
-                                let mut sub_vm = Vm {
-                                    program: prog,
-                                    mock_stack: mocks,
-                                    host_caps: caps,
-                                    builtin_ext: ext,
-                                    call_depth: 0,
-                                    stdout: Vec::new(),
-                                };
-                                sub_vm.call_func(cl.func_id, &[], &cl.captures)
-                            }).expect("failed to spawn a concurrent VM thread")
+                                    let mut sub_vm = Vm {
+                                        program: prog,
+                                        mock_stack: mocks,
+                                        host_caps: caps,
+                                        builtin_ext: ext,
+                                        call_depth: 0,
+                                        stdout: Vec::new(),
+                                    };
+                                    sub_vm.call_func(cl.func_id, &[], &cl.captures)
+                                })
+                                .expect("failed to spawn a concurrent VM thread")
                         })
                         .collect();
                     handles
                         .into_iter()
-                        .map(|h| h.join().unwrap_or_else(|_| Err("concurrent task panicked".into())))
+                        .map(|h| {
+                            h.join()
+                                .unwrap_or_else(|_| Err("concurrent task panicked".into()))
+                        })
                         .collect()
                 });
 
@@ -1994,7 +2008,10 @@ impl Vm {
                     return Ok(Value::Option(None));
                 };
                 Ok(Value::Option(
-                    s.trim().parse::<i64>().ok().map(|n| Box::new(Value::Int(n))),
+                    s.trim()
+                        .parse::<i64>()
+                        .ok()
+                        .map(|n| Box::new(Value::Int(n))),
                 ))
             }
             ("Float", "parse") => {
@@ -2075,28 +2092,29 @@ impl Vm {
                 .program
                 .method_lookup
                 .get(&(ty_name.clone(), method.to_string()))
-            {
-                let mut full_args = Vec::with_capacity(1 + args.len());
-                full_args.push(recv.clone());
-                full_args.extend_from_slice(args);
-                let (new_self, ret) = self.call_func_with_self(fid, &full_args, &[])?;
-                if mutates {
-                    if let Some(updated) = new_self {
-                        *recv = updated;
-                    }
-                    return Ok((true, ret));
+        {
+            let mut full_args = Vec::with_capacity(1 + args.len());
+            full_args.push(recv.clone());
+            full_args.extend_from_slice(args);
+            let (new_self, ret) = self.call_func_with_self(fid, &full_args, &[])?;
+            if mutates {
+                if let Some(updated) = new_self {
+                    *recv = updated;
                 }
-                return Ok((false, ret));
+                return Ok((true, ret));
             }
+            return Ok((false, ret));
+        }
 
         if method == "clone" {
             return Ok((false, recv.clone()));
         }
         // Built-in value methods
         match (recv, method) {
-            (v @ (Value::Int(_) | Value::Float(_) | Value::Decimal(_) | Value::Bool(_)), "to_string") => {
-                Ok((false, Value::String(Arc::new(v.to_string()))))
-            }
+            (
+                v @ (Value::Int(_) | Value::Float(_) | Value::Decimal(_) | Value::Bool(_)),
+                "to_string",
+            ) => Ok((false, Value::String(Arc::new(v.to_string())))),
             (Value::Int(n), "abs") => Ok((false, Value::Int(n.abs()))),
             (Value::Float(v), "round") => Ok((false, Value::Int(v.round() as i64))),
 
@@ -2104,7 +2122,9 @@ impl Vm {
             (Value::String(s), "to_string") => Ok((false, Value::String(s.clone()))),
             (Value::String(s), "len") => Ok((false, Value::Int(s.chars().count() as i64))),
             (Value::String(s), "is_empty") => Ok((false, Value::Bool(s.is_empty()))),
-            (Value::String(s), "trim") => Ok((false, Value::String(Arc::new(s.trim().to_string())))),
+            (Value::String(s), "trim") => {
+                Ok((false, Value::String(Arc::new(s.trim().to_string()))))
+            }
             (Value::String(s), "to_upper") => {
                 Ok((false, Value::String(Arc::new(s.to_uppercase()))))
             }
@@ -2228,7 +2248,11 @@ impl Vm {
                 let snapshot = items.clone();
                 let mut out = Vec::with_capacity(snapshot.len());
                 for item in snapshot.iter() {
-                    out.push(self.call_func(cl.func_id, std::slice::from_ref(item), &cl.captures)?);
+                    out.push(self.call_func(
+                        cl.func_id,
+                        std::slice::from_ref(item),
+                        &cl.captures,
+                    )?);
                 }
                 Ok((false, Value::List(Arc::new(out))))
             }
@@ -2372,9 +2396,10 @@ impl Vm {
                     .map(|(_, v)| Box::new(v.clone()));
                 Ok((false, Value::Option(found)))
             }
-            (Value::Map(entries), "contains_key") => {
-                Ok((false, Value::Bool(entries.iter().any(|(k, _)| k == &args[0]))))
-            }
+            (Value::Map(entries), "contains_key") => Ok((
+                false,
+                Value::Bool(entries.iter().any(|(k, _)| k == &args[0])),
+            )),
             (Value::Map(entries), "keys") => {
                 let ks = entries.iter().map(|(k, _)| k.clone()).collect();
                 Ok((false, Value::List(Arc::new(ks))))
@@ -2502,7 +2527,10 @@ fn mutate_cow_path(
             let l_mut = Arc::make_mut(arc_l);
             let i = *idx as usize;
             if i >= l_mut.len() {
-                return Err(format!("list index {idx} out of bounds (len {})", l_mut.len()));
+                return Err(format!(
+                    "list index {idx} out of bounds (len {})",
+                    l_mut.len()
+                ));
             }
             mutate_cow_path(&mut l_mut[i], rest, new_val)
         }
@@ -2571,14 +2599,22 @@ fn match_pattern(val: &Value, pat: &IrPattern, out: &mut Vec<Value>) -> bool {
             }
         }
         IrPattern::ResultOk(sub) => {
-            if let Value::Result { is_ok: true, val: inner } = val {
+            if let Value::Result {
+                is_ok: true,
+                val: inner,
+            } = val
+            {
                 match_pattern(inner, sub, out)
             } else {
                 false
             }
         }
         IrPattern::ResultErr(sub) => {
-            if let Value::Result { is_ok: false, val: inner } = val {
+            if let Value::Result {
+                is_ok: false,
+                val: inner,
+            } = val
+            {
                 match_pattern(inner, sub, out)
             } else {
                 false
@@ -2602,8 +2638,7 @@ fn match_pattern(val: &Value, pat: &IrPattern, out: &mut Vec<Value>) -> bool {
             payload,
         } => {
             if let Value::Enum(e) = val {
-                if enum_name.as_ref().is_some_and(|en| en != &e.enum_name)
-                    || &e.variant != variant
+                if enum_name.as_ref().is_some_and(|en| en != &e.enum_name) || &e.variant != variant
                 {
                     false
                 } else {
@@ -2643,16 +2678,14 @@ fn eval_binary(op: IrBinOp, lhs: &Value, rhs: &Value) -> Result<Value, String> {
         IrBinOp::Eq => Ok(Value::Bool(lhs == rhs)),
         IrBinOp::NotEq => Ok(Value::Bool(lhs != rhs)),
         IrBinOp::Add => match (lhs, rhs) {
-            (Value::Int(a), Value::Int(b)) => Ok(Value::Int(
-                a.checked_add(*b).ok_or("Int overflow in `+`")?,
-            )),
+            (Value::Int(a), Value::Int(b)) => {
+                Ok(Value::Int(a.checked_add(*b).ok_or("Int overflow in `+`")?))
+            }
             (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a + b)),
             (Value::Decimal(a), Value::Decimal(b)) => Ok(Value::Decimal(
                 a.checked_add(*b).ok_or("Decimal overflow in `+`")?,
             )),
-            (Value::String(a), Value::String(b)) => {
-                Ok(Value::String(Arc::new(format!("{a}{b}"))))
-            }
+            (Value::String(a), Value::String(b)) => Ok(Value::String(Arc::new(format!("{a}{b}")))),
             (Value::List(a), Value::List(b)) => {
                 let mut combined = (**a).clone();
                 combined.extend(b.iter().cloned());
@@ -2661,9 +2694,9 @@ fn eval_binary(op: IrBinOp, lhs: &Value, rhs: &Value) -> Result<Value, String> {
             _ => Err(format!("invalid `+` between `{lhs}` and `{rhs}`")),
         },
         IrBinOp::Sub => match (lhs, rhs) {
-            (Value::Int(a), Value::Int(b)) => Ok(Value::Int(
-                a.checked_sub(*b).ok_or("Int overflow in `-`")?,
-            )),
+            (Value::Int(a), Value::Int(b)) => {
+                Ok(Value::Int(a.checked_sub(*b).ok_or("Int overflow in `-`")?))
+            }
             (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a - b)),
             (Value::Decimal(a), Value::Decimal(b)) => Ok(Value::Decimal(
                 a.checked_sub(*b).ok_or("Decimal overflow in `-`")?,
@@ -2671,9 +2704,9 @@ fn eval_binary(op: IrBinOp, lhs: &Value, rhs: &Value) -> Result<Value, String> {
             _ => Err(format!("invalid `-` between `{lhs}` and `{rhs}`")),
         },
         IrBinOp::Mul => match (lhs, rhs) {
-            (Value::Int(a), Value::Int(b)) => Ok(Value::Int(
-                a.checked_mul(*b).ok_or("Int overflow in `*`")?,
-            )),
+            (Value::Int(a), Value::Int(b)) => {
+                Ok(Value::Int(a.checked_mul(*b).ok_or("Int overflow in `*`")?))
+            }
             (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a * b)),
             (Value::Decimal(a), Value::Decimal(b)) => Ok(Value::Decimal(
                 a.checked_mul(*b).ok_or("Decimal overflow in `*`")?,
@@ -2682,12 +2715,13 @@ fn eval_binary(op: IrBinOp, lhs: &Value, rhs: &Value) -> Result<Value, String> {
         },
         IrBinOp::Div => match (lhs, rhs) {
             (Value::Int(_), Value::Int(0)) => Err("division by zero".into()),
-            (Value::Int(a), Value::Int(b)) => Ok(Value::Int(
-                a.checked_div(*b).ok_or("Int overflow in `/`")?,
-            )),
+            (Value::Int(a), Value::Int(b)) => {
+                Ok(Value::Int(a.checked_div(*b).ok_or("Int overflow in `/`")?))
+            }
             (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a / b)),
             (Value::Decimal(a), Value::Decimal(b)) => Ok(Value::Decimal(
-                a.checked_div(*b).ok_or("Decimal division by zero or overflow")?,
+                a.checked_div(*b)
+                    .ok_or("Decimal division by zero or overflow")?,
             )),
             _ => Err(format!("invalid `/` between `{lhs}` and `{rhs}`")),
         },
@@ -2798,7 +2832,10 @@ mod tests {
             "fn depth(n: Int) -> Int { if n == 0 { 0 } else { 1 + depth(n - 1) } }\ntest \"t\" { assert_eq(depth(1000000), 1000000) }",
         );
 
-        assert!(first_error(&outcomes).contains("call depth exceeded"), "{outcomes:?}");
+        assert!(
+            first_error(&outcomes).contains("call depth exceeded"),
+            "{outcomes:?}"
+        );
     }
 
     #[test]
@@ -2807,7 +2844,10 @@ mod tests {
             "pub struct S { pub k: Int }\nimpl S { pub fn d(self, n: Int) -> Int { if n == 0 { 0 } else { 1 + self.d(n - 1) } } }\ntest \"t\" { assert_eq(S { k: 1 }.d(1000000), 0) }",
         );
 
-        assert!(first_error(&outcomes).contains("call depth exceeded"), "{outcomes:?}");
+        assert!(
+            first_error(&outcomes).contains("call depth exceeded"),
+            "{outcomes:?}"
+        );
     }
 
     #[test]
@@ -2816,7 +2856,10 @@ mod tests {
             "fn depth(n: Int) -> Int { if n == 0 { 0 } else { [n].map(fn(x) { 1 + depth(x - 1) }).sum() } }\ntest \"t\" { assert_eq(depth(1000000), 0) }",
         );
 
-        assert!(first_error(&outcomes).contains("call depth exceeded"), "{outcomes:?}");
+        assert!(
+            first_error(&outcomes).contains("call depth exceeded"),
+            "{outcomes:?}"
+        );
     }
 
     #[test]

@@ -447,9 +447,8 @@ impl<'a> Lexer<'a> {
                         self.span(start, self.pos),
                     );
                     if ch == '\'' {
-                        diag = diag.with_help(
-                            "RustScript uses double quotes `\"...\"` for all strings",
-                        );
+                        diag = diag
+                            .with_help("RustScript uses double quotes `\"...\"` for all strings");
                     }
                     self.diagnostics.push(diag);
                 }
@@ -577,9 +576,7 @@ impl<'a> Lexer<'a> {
         }
 
         let mut is_float = false;
-        if self.peek() == Some(b'.')
-            && self.peek_at(1).is_some_and(|n| n.is_ascii_digit())
-        {
+        if self.peek() == Some(b'.') && self.peek_at(1).is_some_and(|n| n.is_ascii_digit()) {
             is_float = true;
             self.pos += 1;
             while let Some(b) = self.peek() {
@@ -809,14 +806,13 @@ fn dedent_triple_quoted(raw: &str) -> String {
 
     // Swift-style: if the final line before `"""` is whitespace-only, its length defines the base indent
     // and that trailing newline before `"""` is stripped.
-    let (content_lines, closing_indent) = if lines.len() >= 2
-        && lines.last().is_some_and(|l| l.trim().is_empty())
-    {
-        let indent = lines.last().unwrap().len();
-        (&lines[..lines.len() - 1], Some(indent))
-    } else {
-        (&lines[..], None)
-    };
+    let (content_lines, closing_indent) =
+        if lines.len() >= 2 && lines.last().is_some_and(|l| l.trim().is_empty()) {
+            let indent = lines.last().unwrap().len();
+            (&lines[..lines.len() - 1], Some(indent))
+        } else {
+            (&lines[..], None)
+        };
 
     let min_indent = closing_indent.unwrap_or_else(|| {
         content_lines

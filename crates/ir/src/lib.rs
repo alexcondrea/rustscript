@@ -73,10 +73,18 @@ impl Decimal {
             (self.mantissa, other.mantissa, self.scale)
         } else if self.scale < other.scale {
             let diff = other.scale - self.scale;
-            (self.mantissa * Self::pow10(diff), other.mantissa, other.scale)
+            (
+                self.mantissa * Self::pow10(diff),
+                other.mantissa,
+                other.scale,
+            )
         } else {
             let diff = self.scale - other.scale;
-            (self.mantissa, other.mantissa * Self::pow10(diff), self.scale)
+            (
+                self.mantissa,
+                other.mantissa * Self::pow10(diff),
+                self.scale,
+            )
         }
     }
 
@@ -128,7 +136,6 @@ impl Decimal {
             scale: s,
         })
     }
-
 
     pub fn normalized_parts(self) -> (i128, u8) {
         if self.mantissa == 0 {
@@ -283,14 +290,8 @@ pub enum IrLValue {
 
 #[derive(Debug, Clone)]
 pub enum IrStmt {
-    Let {
-        name: String,
-        value: IrExpr,
-    },
-    Assign {
-        target: IrLValue,
-        value: IrExpr,
-    },
+    Let { name: String, value: IrExpr },
+    Assign { target: IrLValue, value: IrExpr },
     Expr(IrExpr),
 }
 
@@ -668,14 +669,15 @@ impl<'a> Lowerer<'a> {
                 } => {
                     let val_ir = self.lower_expr(value);
                     if let ast::Pattern::Ident(name, _) = pattern
-                        && else_block.is_none() {
-                            self.declare_local(name);
-                            ir_stmts.push(IrStmt::Let {
-                                name: name.clone(),
-                                value: val_ir,
-                            });
-                            continue;
-                        }
+                        && else_block.is_none()
+                    {
+                        self.declare_local(name);
+                        ir_stmts.push(IrStmt::Let {
+                            name: name.clone(),
+                            value: val_ir,
+                        });
+                        continue;
+                    }
 
                     // Destructuring or `let ... else`: match into extracted bindings!
                     let pat_ir = self.lower_pattern(pattern);
@@ -755,7 +757,10 @@ impl<'a> Lowerer<'a> {
                                     group: "Tuple".into(),
                                     method: "get".into(),
                                     type_arg: None,
-                                    args: vec![IrExpr::Var(tup_tmp.clone()), IrExpr::Int(idx as i64)],
+                                    args: vec![
+                                        IrExpr::Var(tup_tmp.clone()),
+                                        IrExpr::Int(idx as i64),
+                                    ],
                                     writeback: None,
                                 },
                             });
@@ -908,7 +913,9 @@ impl<'a> Lowerer<'a> {
                 fields,
                 ..
             } => self.lower_struct_or_enum_lit(path, spread.as_deref(), fields),
-            ast::Expr::Unary { op, expr: inner, .. } => IrExpr::Unary {
+            ast::Expr::Unary {
+                op, expr: inner, ..
+            } => IrExpr::Unary {
                 op: *op,
                 expr: Box::new(self.lower_expr(inner)),
             },
@@ -1256,15 +1263,15 @@ impl<'a> Lowerer<'a> {
             let mut lowered_fields = Vec::new();
             if let Some(e_info) = self.env.enums.get(e_name)
                 && let Some(rsc_typeck::VariantInfo::Struct(v_fields)) = e_info.variants.get(v_name)
-                {
-                    for df in v_fields {
-                        if let Some(given) = fields.iter().find(|f| f.name == df.name) {
-                            lowered_fields.push((df.name.clone(), self.lower_expr(&given.value)));
-                        } else if let Some(def_e) = &df.default_expr {
-                            lowered_fields.push((df.name.clone(), self.lower_expr(def_e)));
-                        }
+            {
+                for df in v_fields {
+                    if let Some(given) = fields.iter().find(|f| f.name == df.name) {
+                        lowered_fields.push((df.name.clone(), self.lower_expr(&given.value)));
+                    } else if let Some(def_e) = &df.default_expr {
+                        lowered_fields.push((df.name.clone(), self.lower_expr(def_e)));
                     }
                 }
+            }
             IrExpr::MakeEnum {
                 enum_name: e_name.clone(),
                 variant: v_name.clone(),
@@ -1286,9 +1293,10 @@ impl<'a> Lowerer<'a> {
                 Some(i)
             };
             if let Some(idx) = target_idx
-                && idx < slots.len() {
-                    slots[idx] = Some(self.lower_expr(&arg.value));
-                }
+                && idx < slots.len()
+            {
+                slots[idx] = Some(self.lower_expr(&arg.value));
+            }
         }
         for (i, p) in params.iter().enumerate() {
             if slots[i].is_none() {
@@ -1300,7 +1308,10 @@ impl<'a> Lowerer<'a> {
                 );
             }
         }
-        slots.into_iter().map(|s| s.unwrap_or(IrExpr::Unit)).collect()
+        slots
+            .into_iter()
+            .map(|s| s.unwrap_or(IrExpr::Unit))
+            .collect()
     }
 
     fn lower_call(
@@ -1310,127 +1321,127 @@ impl<'a> Lowerer<'a> {
         args: &[ast::CallArg],
     ) -> IrExpr {
         if let ast::Expr::Ident(name, _) = callee
-            && !self.is_local(name) {
-                match name.as_str() {
-                    "Some" => {
-                        let inner = args
-                            .first()
-                            .map(|a| self.lower_expr(&a.value))
-                            .unwrap_or(IrExpr::Unit);
-                        return IrExpr::MakeOption(Some(Box::new(inner)));
-                    }
-                    "Ok" => {
-                        let inner = args
-                            .first()
-                            .map(|a| self.lower_expr(&a.value))
-                            .unwrap_or(IrExpr::Unit);
-                        return IrExpr::MakeResult {
-                            is_ok: true,
-                            val: Box::new(inner),
-                        };
-                    }
-                    "Err" => {
-                        let inner = args
-                            .first()
-                            .map(|a| self.lower_expr(&a.value))
-                            .unwrap_or(IrExpr::Unit);
-                        return IrExpr::MakeResult {
-                            is_ok: false,
-                            val: Box::new(inner),
-                        };
-                    }
-                    "concurrent" => {
-                        let mut ir_args = Vec::with_capacity(args.len());
-                        for a in args {
-                            if self.env.concurrent_thunk_spans.contains(&a.span) {
-                                let outer_locals = self.all_visible_locals();
-                                let fid = self.reserve_func("<concurrent_thunk>".into());
-                                let body_ir = self.lower_expr(&a.value);
-                                let mut referenced = BTreeSet::new();
-                                collect_free_vars(&body_ir, &mut referenced);
-                                let captures: Vec<String> = outer_locals
-                                    .into_iter()
-                                    .filter(|v| referenced.contains(v))
-                                    .collect();
-                                self.functions[fid].params = Vec::new();
-                                self.functions[fid].captures = captures.clone();
-                                self.functions[fid].body = body_ir;
-                                ir_args.push(IrExpr::MakeClosure {
-                                    func_id: fid,
-                                    captures,
-                                });
-                            } else {
-                                ir_args.push(self.lower_expr(&a.value));
-                            }
-                        }
-                        return IrExpr::CallBuiltin {
-                            group: "Core".into(),
-                            method: name.clone(),
-                            type_arg: None,
-                            args: ir_args,
-                            writeback: None,
-                        };
-                    }
-                    "print" | "println" | "assert" | "assert_eq" => {
-                        let ir_args = args.iter().map(|a| self.lower_expr(&a.value)).collect();
-                        return IrExpr::CallBuiltin {
-                            group: "Core".into(),
-                            method: name.clone(),
-                            type_arg: None,
-                            args: ir_args,
-                            writeback: None,
-                        };
-                    }
-                    _ => {}
+            && !self.is_local(name)
+        {
+            match name.as_str() {
+                "Some" => {
+                    let inner = args
+                        .first()
+                        .map(|a| self.lower_expr(&a.value))
+                        .unwrap_or(IrExpr::Unit);
+                    return IrExpr::MakeOption(Some(Box::new(inner)));
                 }
-
-                if let Some(&fid) = self.fn_by_name.get(name) {
-                    let ordered = if let Some(fn_info) = self.env.functions.get(name) {
-                        self.order_and_fill_args(&fn_info.params, args)
-                    } else {
-                        args.iter().map(|a| self.lower_expr(&a.value)).collect()
-                    };
-                    return IrExpr::CallFn {
-                        func_id: fid,
-                        args: ordered,
+                "Ok" => {
+                    let inner = args
+                        .first()
+                        .map(|a| self.lower_expr(&a.value))
+                        .unwrap_or(IrExpr::Unit);
+                    return IrExpr::MakeResult {
+                        is_ok: true,
+                        val: Box::new(inner),
                     };
                 }
-
-                // Struct positional/named constructor `Degree(...)`
-                if let Some(s_info) = self.env.structs.get(name).cloned() {
-                    let mut fields = Vec::with_capacity(s_info.fields.len());
-                    for (i, df) in s_info.fields.iter().enumerate() {
-                        let given = args
-                            .iter()
-                            .find(|a| a.label.as_deref() == Some(df.name.as_str()))
-                            .or_else(|| {
-                                args.get(i).filter(|a| a.label.is_none())
+                "Err" => {
+                    let inner = args
+                        .first()
+                        .map(|a| self.lower_expr(&a.value))
+                        .unwrap_or(IrExpr::Unit);
+                    return IrExpr::MakeResult {
+                        is_ok: false,
+                        val: Box::new(inner),
+                    };
+                }
+                "concurrent" => {
+                    let mut ir_args = Vec::with_capacity(args.len());
+                    for a in args {
+                        if self.env.concurrent_thunk_spans.contains(&a.span) {
+                            let outer_locals = self.all_visible_locals();
+                            let fid = self.reserve_func("<concurrent_thunk>".into());
+                            let body_ir = self.lower_expr(&a.value);
+                            let mut referenced = BTreeSet::new();
+                            collect_free_vars(&body_ir, &mut referenced);
+                            let captures: Vec<String> = outer_locals
+                                .into_iter()
+                                .filter(|v| referenced.contains(v))
+                                .collect();
+                            self.functions[fid].params = Vec::new();
+                            self.functions[fid].captures = captures.clone();
+                            self.functions[fid].body = body_ir;
+                            ir_args.push(IrExpr::MakeClosure {
+                                func_id: fid,
+                                captures,
                             });
-                        let val = if let Some(g) = given {
-                            self.lower_expr(&g.value)
-                        } else if let Some(def) = &df.default_expr {
-                            self.lower_expr(def)
                         } else {
-                            IrExpr::Unit
-                        };
-                        fields.push((df.name.clone(), val));
+                            ir_args.push(self.lower_expr(&a.value));
+                        }
                     }
-                    return IrExpr::MakeStruct {
-                        name: name.clone(),
-                        fields,
+                    return IrExpr::CallBuiltin {
+                        group: "Core".into(),
+                        method: name.clone(),
+                        type_arg: None,
+                        args: ir_args,
+                        writeback: None,
                     };
                 }
+                "print" | "println" | "assert" | "assert_eq" => {
+                    let ir_args = args.iter().map(|a| self.lower_expr(&a.value)).collect();
+                    return IrExpr::CallBuiltin {
+                        group: "Core".into(),
+                        method: name.clone(),
+                        type_arg: None,
+                        args: ir_args,
+                        writeback: None,
+                    };
+                }
+                _ => {}
             }
 
-        if let ast::Expr::Path(segs, _) = callee
-            && segs.len() == 2 {
-                let ir_args = args.iter().map(|a| self.lower_expr(&a.value)).collect();
-                return IrExpr::MakeEnum {
-                    enum_name: segs[0].clone(),
-                    variant: segs[1].clone(),
-                    payload: IrEnumPayload::Tuple(ir_args),
+            if let Some(&fid) = self.fn_by_name.get(name) {
+                let ordered = if let Some(fn_info) = self.env.functions.get(name) {
+                    self.order_and_fill_args(&fn_info.params, args)
+                } else {
+                    args.iter().map(|a| self.lower_expr(&a.value)).collect()
+                };
+                return IrExpr::CallFn {
+                    func_id: fid,
+                    args: ordered,
                 };
             }
+
+            // Struct positional/named constructor `Degree(...)`
+            if let Some(s_info) = self.env.structs.get(name).cloned() {
+                let mut fields = Vec::with_capacity(s_info.fields.len());
+                for (i, df) in s_info.fields.iter().enumerate() {
+                    let given = args
+                        .iter()
+                        .find(|a| a.label.as_deref() == Some(df.name.as_str()))
+                        .or_else(|| args.get(i).filter(|a| a.label.is_none()));
+                    let val = if let Some(g) = given {
+                        self.lower_expr(&g.value)
+                    } else if let Some(def) = &df.default_expr {
+                        self.lower_expr(def)
+                    } else {
+                        IrExpr::Unit
+                    };
+                    fields.push((df.name.clone(), val));
+                }
+                return IrExpr::MakeStruct {
+                    name: name.clone(),
+                    fields,
+                };
+            }
+        }
+
+        if let ast::Expr::Path(segs, _) = callee
+            && segs.len() == 2
+        {
+            let ir_args = args.iter().map(|a| self.lower_expr(&a.value)).collect();
+            return IrExpr::MakeEnum {
+                enum_name: segs[0].clone(),
+                variant: segs[1].clone(),
+                payload: IrEnumPayload::Tuple(ir_args),
+            };
+        }
 
         let callee_ir = self.lower_expr(callee);
         let ir_args = args.iter().map(|a| self.lower_expr(&a.value)).collect();
@@ -1454,49 +1465,48 @@ impl<'a> Lowerer<'a> {
         // 1. Static / Capability calls: `Int.parse`, `Decimal.from_int`, `Json.encode`, `Sql.query`
         if !optional
             && let ast::Expr::Ident(target, _) = receiver
-                && !self.is_local(target) {
-                    if matches!(
-                        target.as_str(),
-                        "Int" | "Float" | "Decimal" | "Bytes" | "DateTime" | "Json"
-                    ) {
-                        let ir_args = args.iter().map(|a| self.lower_expr(&a.value)).collect();
-                        return IrExpr::CallBuiltin {
-                            group: target.clone(),
-                            method: method.to_string(),
-                            type_arg: first_type_arg,
-                            args: ir_args,
-                            writeback: None,
-                        };
-                    }
-                    if let Some(cap_methods) = self.env.capabilities.get(target) {
-                        let ordered = if let Some(m_info) = cap_methods.get(method) {
-                            self.order_and_fill_args(&m_info.params, args)
-                        } else {
-                            args.iter().map(|a| self.lower_expr(&a.value)).collect()
-                        };
-                        return IrExpr::CallCapability {
-                            cap: target.clone(),
-                            method: method.to_string(),
-                            type_arg: first_type_arg,
-                            args: ordered,
-                        };
-                    }
-                    if let Some(&(fid, _)) =
-                        self.method_ids.get(&(target.clone(), method.to_string()))
-                    {
-                        let ordered = if let Some(m_info) =
-                            self.env.methods.get(&(target.clone(), method.to_string()))
-                        {
-                            self.order_and_fill_args(&m_info.params, args)
-                        } else {
-                            args.iter().map(|a| self.lower_expr(&a.value)).collect()
-                        };
-                        return IrExpr::CallFn {
-                            func_id: fid,
-                            args: ordered,
-                        };
-                    }
-                }
+            && !self.is_local(target)
+        {
+            if matches!(
+                target.as_str(),
+                "Int" | "Float" | "Decimal" | "Bytes" | "DateTime" | "Json"
+            ) {
+                let ir_args = args.iter().map(|a| self.lower_expr(&a.value)).collect();
+                return IrExpr::CallBuiltin {
+                    group: target.clone(),
+                    method: method.to_string(),
+                    type_arg: first_type_arg,
+                    args: ir_args,
+                    writeback: None,
+                };
+            }
+            if let Some(cap_methods) = self.env.capabilities.get(target) {
+                let ordered = if let Some(m_info) = cap_methods.get(method) {
+                    self.order_and_fill_args(&m_info.params, args)
+                } else {
+                    args.iter().map(|a| self.lower_expr(&a.value)).collect()
+                };
+                return IrExpr::CallCapability {
+                    cap: target.clone(),
+                    method: method.to_string(),
+                    type_arg: first_type_arg,
+                    args: ordered,
+                };
+            }
+            if let Some(&(fid, _)) = self.method_ids.get(&(target.clone(), method.to_string())) {
+                let ordered = if let Some(m_info) =
+                    self.env.methods.get(&(target.clone(), method.to_string()))
+                {
+                    self.order_and_fill_args(&m_info.params, args)
+                } else {
+                    args.iter().map(|a| self.lower_expr(&a.value)).collect()
+                };
+                return IrExpr::CallFn {
+                    func_id: fid,
+                    args: ordered,
+                };
+            }
+        }
 
         // 2. Desugar `recv?.method(...)`
         if optional {
@@ -1562,7 +1572,9 @@ impl<'a> Lowerer<'a> {
     fn lower_simple_type(&self, te: &ast::TypeExpr) -> Ty {
         match te {
             ast::TypeExpr::Unit(_) => Ty::Unit,
-            ast::TypeExpr::Optional(inner, _) => Ty::Option(Box::new(self.lower_simple_type(inner))),
+            ast::TypeExpr::Optional(inner, _) => {
+                Ty::Option(Box::new(self.lower_simple_type(inner)))
+            }
             ast::TypeExpr::Tuple(ts, _) => {
                 Ty::Tuple(ts.iter().map(|t| self.lower_simple_type(t)).collect())
             }
@@ -1637,20 +1649,21 @@ impl<'a> Lowerer<'a> {
                     }
 
                     if self.env.structs.contains_key(&path[0])
-                        && let ast::VariantPatternKind::Struct { fields, .. } = kind {
-                            let fs = fields
-                                .iter()
-                                .map(|fp| {
-                                    let sub = fp
-                                        .pattern
-                                        .as_ref()
-                                        .map(|p| self.lower_pattern(p))
-                                        .unwrap_or_else(|| IrPattern::Bind(fp.name.clone()));
-                                    (fp.name.clone(), sub)
-                                })
-                                .collect();
-                            return IrPattern::Struct { fields: fs };
-                        }
+                        && let ast::VariantPatternKind::Struct { fields, .. } = kind
+                    {
+                        let fs = fields
+                            .iter()
+                            .map(|fp| {
+                                let sub = fp
+                                    .pattern
+                                    .as_ref()
+                                    .map(|p| self.lower_pattern(p))
+                                    .unwrap_or_else(|| IrPattern::Bind(fp.name.clone()));
+                                (fp.name.clone(), sub)
+                            })
+                            .collect();
+                        return IrPattern::Struct { fields: fs };
+                    }
                 }
 
                 let (enum_name, variant) = if path.len() == 2 {
@@ -1663,21 +1676,19 @@ impl<'a> Lowerer<'a> {
                     ast::VariantPatternKind::Tuple(ps) => IrEnumPatternPayload::Tuple(
                         ps.iter().map(|p| self.lower_pattern(p)).collect(),
                     ),
-                    ast::VariantPatternKind::Struct { fields, .. } => {
-                        IrEnumPatternPayload::Struct(
-                            fields
-                                .iter()
-                                .map(|fp| {
-                                    let sub = fp
-                                        .pattern
-                                        .as_ref()
-                                        .map(|p| self.lower_pattern(p))
-                                        .unwrap_or_else(|| IrPattern::Bind(fp.name.clone()));
-                                    (fp.name.clone(), sub)
-                                })
-                                .collect(),
-                        )
-                    }
+                    ast::VariantPatternKind::Struct { fields, .. } => IrEnumPatternPayload::Struct(
+                        fields
+                            .iter()
+                            .map(|fp| {
+                                let sub = fp
+                                    .pattern
+                                    .as_ref()
+                                    .map(|p| self.lower_pattern(p))
+                                    .unwrap_or_else(|| IrPattern::Bind(fp.name.clone()));
+                                (fp.name.clone(), sub)
+                            })
+                            .collect(),
+                    ),
                 };
                 IrPattern::Enum {
                     enum_name,
@@ -1699,9 +1710,9 @@ fn collect_pattern_bindings(pat: &IrPattern) -> Vec<String> {
                     rec(sub, out);
                 }
             }
-            IrPattern::OptionSome(sub)
-            | IrPattern::ResultOk(sub)
-            | IrPattern::ResultErr(sub) => rec(sub, out),
+            IrPattern::OptionSome(sub) | IrPattern::ResultOk(sub) | IrPattern::ResultErr(sub) => {
+                rec(sub, out)
+            }
             IrPattern::Struct { fields } => {
                 for (_, sub) in fields {
                     rec(sub, out);
@@ -1764,7 +1775,9 @@ fn collect_free_vars(expr: &IrExpr, out: &mut BTreeSet<String>) {
         IrExpr::MakeOption(Some(e)) | IrExpr::MakeResult { val: e, .. } | IrExpr::Return(e) => {
             collect_free_vars(e, out);
         }
-        IrExpr::MakeHtml { attrs, children, .. } => {
+        IrExpr::MakeHtml {
+            attrs, children, ..
+        } => {
             for (_, v) in attrs {
                 collect_free_vars(v, out);
             }
@@ -1780,7 +1793,11 @@ fn collect_free_vars(expr: &IrExpr, out: &mut BTreeSet<String>) {
         IrExpr::Unary { expr: e, .. }
         | IrExpr::GetField { base: e, .. }
         | IrExpr::Try { expr: e, .. } => collect_free_vars(e, out),
-        IrExpr::Binary { lhs, rhs, .. } | IrExpr::Index { base: lhs, index: rhs } => {
+        IrExpr::Binary { lhs, rhs, .. }
+        | IrExpr::Index {
+            base: lhs,
+            index: rhs,
+        } => {
             collect_free_vars(lhs, out);
             collect_free_vars(rhs, out);
         }

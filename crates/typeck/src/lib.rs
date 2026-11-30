@@ -69,9 +69,7 @@ impl Ty {
                 let inner: Vec<_> = ts.iter().map(|t| t.display()).collect();
                 format!("({})", inner.join(", "))
             }
-            Ty::Struct { name, args }
-            | Ty::Enum { name, args }
-            | Ty::Interface { name, args } => {
+            Ty::Struct { name, args } | Ty::Enum { name, args } | Ty::Interface { name, args } => {
                 if args.is_empty() {
                     name.clone()
                 } else {
@@ -309,9 +307,7 @@ impl TypeChecker {
             Ty::List(t) | Ty::Option(t) => self.occurs(var_id, &t),
             Ty::Map(k, v) | Ty::Result(k, v) => self.occurs(var_id, &k) || self.occurs(var_id, &v),
             Ty::Tuple(ts) => ts.iter().any(|t| self.occurs(var_id, t)),
-            Ty::Struct { args, .. }
-            | Ty::Enum { args, .. }
-            | Ty::Interface { args, .. } => {
+            Ty::Struct { args, .. } | Ty::Enum { args, .. } | Ty::Interface { args, .. } => {
                 args.iter().any(|t| self.occurs(var_id, t))
             }
             Ty::Fn { params, ret, .. } => {
@@ -372,36 +368,11 @@ impl TypeChecker {
                 }
                 return ok;
             }
-            (
-                Ty::Struct {
-                    name: n1,
-                    args: a1,
-                },
-                Ty::Struct {
-                    name: n2,
-                    args: a2,
-                },
-            )
-            | (
-                Ty::Enum {
-                    name: n1,
-                    args: a1,
-                },
-                Ty::Enum {
-                    name: n2,
-                    args: a2,
-                },
-            )
-            | (
-                Ty::Interface {
-                    name: n1,
-                    args: a1,
-                },
-                Ty::Interface {
-                    name: n2,
-                    args: a2,
-                },
-            ) if n1 == n2 && a1.len() == a2.len() => {
+            (Ty::Struct { name: n1, args: a1 }, Ty::Struct { name: n2, args: a2 })
+            | (Ty::Enum { name: n1, args: a1 }, Ty::Enum { name: n2, args: a2 })
+            | (Ty::Interface { name: n1, args: a1 }, Ty::Interface { name: n2, args: a2 })
+                if n1 == n2 && a1.len() == a2.len() =>
+            {
                 let mut ok = true;
                 for (x, y) in a1.iter().zip(a2.iter()) {
                     ok &= self.unify(x, y, span);
@@ -473,7 +444,11 @@ impl TypeChecker {
 
         let mut diag = Diagnostic::error(
             "typeck",
-            format!("type mismatch: expected `{}`, found `{}`", exp.display(), act.display()),
+            format!(
+                "type mismatch: expected `{}`, found `{}`",
+                exp.display(),
+                act.display()
+            ),
             span,
         )
         .with_expected_found(exp.display(), act.display());
@@ -481,7 +456,8 @@ impl TypeChecker {
         if exp == Ty::Decimal && act == Ty::Float {
             diag = diag.with_help("append `d` for an exact `Decimal` literal (e.g. `19.99d`)");
         } else if exp == Ty::Decimal && act == Ty::Int {
-            diag = diag.with_help("use `Decimal.from_int(...)` or write a `Decimal` literal (`0d`)");
+            diag =
+                diag.with_help("use `Decimal.from_int(...)` or write a `Decimal` literal (`0d`)");
         } else if matches!(exp, Ty::Option(_)) {
             diag = diag.with_help("wrap the value in `Some(...)` or use `None`");
         }
@@ -492,7 +468,10 @@ impl TypeChecker {
 
     fn instantiate(&mut self, ty: &Ty, mapping: &HashMap<String, Ty>) -> Ty {
         match ty {
-            Ty::Param(name) => mapping.get(name).cloned().unwrap_or_else(|| Ty::Param(name.clone())),
+            Ty::Param(name) => mapping
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| Ty::Param(name.clone())),
             Ty::List(t) => Ty::List(Box::new(self.instantiate(t, mapping))),
             Ty::Option(t) => Ty::Option(Box::new(self.instantiate(t, mapping))),
             Ty::Map(k, v) => Ty::Map(
@@ -517,7 +496,10 @@ impl TypeChecker {
                 args: args.iter().map(|t| self.instantiate(t, mapping)).collect(),
             },
             Ty::Fn { params, ret, caps } => Ty::Fn {
-                params: params.iter().map(|t| self.instantiate(t, mapping)).collect(),
+                params: params
+                    .iter()
+                    .map(|t| self.instantiate(t, mapping))
+                    .collect(),
                 ret: Box::new(self.instantiate(ret, mapping)),
                 caps: caps.clone(),
             },
@@ -696,7 +678,9 @@ impl TypeChecker {
                                     format!("unknown type `{other}`"),
                                     *span,
                                 )
-                                .with_help("check spelling or declare `struct` / `enum` before using it"),
+                                .with_help(
+                                    "check spelling or declare `struct` / `enum` before using it",
+                                ),
                             );
                             Ty::Error
                         }
@@ -1001,7 +985,10 @@ impl TypeChecker {
                         ),
                         imp.span,
                     )
-                    .with_help(format!("implement `fn {m_name}(...)` inside `impl {iface_name} for {}`", imp.target)),
+                    .with_help(format!(
+                        "implement `fn {m_name}(...)` inside `impl {iface_name} for {}`",
+                        imp.target
+                    )),
                 );
                 continue;
             };
@@ -1067,12 +1054,7 @@ impl TypeChecker {
         }
     }
 
-    fn check_fn_decl(
-        &mut self,
-        decl: &FnDecl,
-        info: &FnInfo,
-        receiver: Option<(Ty, Receiver)>,
-    ) {
+    fn check_fn_decl(&mut self, decl: &FnDecl, info: &FnInfo, receiver: Option<(Ty, Receiver)>) {
         self.current_fn_name = info.name.clone();
         self.current_fn_sig_span = Some(decl.sig.span);
         self.current_fn_had_caps = !decl.sig.capabilities.is_empty();
@@ -1109,8 +1091,9 @@ impl TypeChecker {
         if let Some((explicit_opt, used)) = &mut self.closure_cap_collector {
             used.insert(cap.to_string());
             if let Some(explicit) = explicit_opt
-                && !explicit.contains(cap) {
-                    self.diagnostics.push(
+                && !explicit.contains(cap)
+            {
+                self.diagnostics.push(
                         Diagnostic::error(
                             "capability",
                             format!(
@@ -1120,7 +1103,7 @@ impl TypeChecker {
                         )
                         .with_help(format!("add `{cap}` to the closure's `!` capability list or omit `!` to infer capabilities automatically")),
                     );
-                }
+            }
             return;
         }
         if self.allowed_caps.contains(cap) {
@@ -1139,30 +1122,33 @@ impl TypeChecker {
         ));
 
         if !self.in_test
-            && let Some(sig_span) = self.current_fn_sig_span {
-                let insert_at = Span::new(sig_span.file_id, sig_span.end, sig_span.end);
-                let text = if self.current_fn_had_caps {
-                    format!(", {cap}")
-                } else {
-                    format!(" !{cap}")
-                };
-                diag = diag.with_fix(insert_at, text);
-                // Record capability so repeated calls to the same capability in one fn emit one fix
-                self.allowed_caps.insert(cap.to_string());
-            }
+            && let Some(sig_span) = self.current_fn_sig_span
+        {
+            let insert_at = Span::new(sig_span.file_id, sig_span.end, sig_span.end);
+            let text = if self.current_fn_had_caps {
+                format!(", {cap}")
+            } else {
+                format!(" !{cap}")
+            };
+            diag = diag.with_fix(insert_at, text);
+            // Record capability so repeated calls to the same capability in one fn emit one fix
+            self.allowed_caps.insert(cap.to_string());
+        }
 
         self.diagnostics.push(diag);
     }
 
     fn check_block(&mut self, block: &Block, expected: Option<&Ty>) -> Ty {
         // Special-case empty `{}` when expected is `Map<K, V>`!
-        if block.stmts.is_empty() && block.tail.is_none()
-            && let Some(exp) = expected {
-                let resolved = self.resolve(exp);
-                if matches!(resolved, Ty::Map(_, _)) {
-                    return resolved;
-                }
+        if block.stmts.is_empty()
+            && block.tail.is_none()
+            && let Some(exp) = expected
+        {
+            let resolved = self.resolve(exp);
+            if matches!(resolved, Ty::Map(_, _)) {
+                return resolved;
             }
+        }
 
         self.push_scope();
         let mut diverged = false;
@@ -1304,7 +1290,10 @@ impl TypeChecker {
                         {
                             self.diagnostics.push(Diagnostic::error(
                                 "typeck",
-                                format!("compound assignment cannot be applied to `{}`", resolved.display()),
+                                format!(
+                                    "compound assignment cannot be applied to `{}`",
+                                    resolved.display()
+                                ),
                                 *span,
                             ));
                         }
@@ -1330,7 +1319,9 @@ impl TypeChecker {
                                 format!("cannot mutate immutable binding `{name}`"),
                                 *span,
                             )
-                            .with_help(format!("declare `{name}` as mutable with `var {name} = ...`")),
+                            .with_help(format!(
+                                "declare `{name}` as mutable with `var {name} = ...`"
+                            )),
                         );
                     }
                 }
@@ -1351,7 +1342,12 @@ impl TypeChecker {
                     }
                 }
             }
-            Expr::Field { base, optional, span, .. } => {
+            Expr::Field {
+                base,
+                optional,
+                span,
+                ..
+            } => {
                 if *optional {
                     self.diagnostics.push(Diagnostic::error(
                         "typeck",
@@ -1445,21 +1441,22 @@ impl TypeChecker {
                     let enum_name = &segs[0];
                     let var_name = &segs[1];
                     if let Some(e_info) = self.env.enums.get(enum_name).cloned()
-                        && let Some(v_info) = e_info.variants.get(var_name) {
-                            let mut mapping = HashMap::new();
-                            let mut args = Vec::new();
-                            for tp in &e_info.type_params {
-                                let v = self.fresh_var();
-                                mapping.insert(tp.clone(), v.clone());
-                                args.push(v);
-                            }
-                            if matches!(v_info, VariantInfo::Unit) {
-                                return Ty::Enum {
-                                    name: enum_name.clone(),
-                                    args,
-                                };
-                            }
+                        && let Some(v_info) = e_info.variants.get(var_name)
+                    {
+                        let mut mapping = HashMap::new();
+                        let mut args = Vec::new();
+                        for tp in &e_info.type_params {
+                            let v = self.fresh_var();
+                            mapping.insert(tp.clone(), v.clone());
+                            args.push(v);
                         }
+                        if matches!(v_info, VariantInfo::Unit) {
+                            return Ty::Enum {
+                                name: enum_name.clone(),
+                                args,
+                            };
+                        }
+                    }
                 }
                 let mut diag = Diagnostic::error(
                     "typeck",
@@ -1470,7 +1467,9 @@ impl TypeChecker {
                     let hint = match (segs[0].as_str(), segs[1].as_str()) {
                         ("List", "new") => "write `[]` instead of `List::new()`".to_string(),
                         ("Map", "new") => "write `{}` instead of `Map::new()`".to_string(),
-                        (t, m) => format!("use `.` for static methods (`{t}.{m}(...)` instead of `{t}::{m}(...)`)"),
+                        (t, m) => format!(
+                            "use `.` for static methods (`{t}.{m}(...)` instead of `{t}::{m}(...)`)"
+                        ),
                     };
                     diag = diag.with_help(hint);
                 }
@@ -1520,7 +1519,11 @@ impl TypeChecker {
                 fields,
                 span,
             } => self.check_struct_or_enum_lit(path, type_args, spread.as_deref(), fields, *span),
-            Expr::Unary { op, expr: inner, span } => {
+            Expr::Unary {
+                op,
+                expr: inner,
+                span,
+            } => {
                 let t = self.check_expr(inner, expected);
                 let resolved = self.resolve(&t);
                 match op {
@@ -1586,7 +1589,9 @@ impl TypeChecker {
                 type_args,
                 args,
                 span,
-            } => self.check_method_call(receiver, method, *optional, type_args, args, expected, *span),
+            } => self.check_method_call(
+                receiver, method, *optional, type_args, args, expected, *span,
+            ),
             Expr::Try(inner, span) => {
                 let inner_ty = self.check_expr(inner, None);
                 match self.resolve(&inner_ty) {
@@ -1633,7 +1638,9 @@ impl TypeChecker {
                                     ),
                                     *span,
                                 )
-                                .with_help("use `let Some(x) = ... else { return ... }` or `?? default`"),
+                                .with_help(
+                                    "use `let Some(x) = ... else { return ... }` or `?? default`",
+                                ),
                             );
                         }
                         *some_ty
@@ -1723,8 +1730,9 @@ impl TypeChecker {
                         span: if_span,
                         ..
                     }) = body.tail.as_deref()
-                        && matches!(expected.map(|e| self.resolve(e)), Some(Ty::List(_))) {
-                            self.diagnostics.push(
+                        && matches!(expected.map(|e| self.resolve(e)), Some(Ty::List(_)))
+                    {
+                        self.diagnostics.push(
                                 Diagnostic::error(
                                     "typeck",
                                     "`if` without `else` at the end of a `for` loop evaluates to `()`, not a list element",
@@ -1734,7 +1742,7 @@ impl TypeChecker {
                                     "filter in `for` expressions with `if !cond { continue }` followed by the yielded value",
                                 ),
                             );
-                        }
+                    }
                     Ty::Unit
                 }
             }
@@ -1770,7 +1778,9 @@ impl TypeChecker {
             } => {
                 let exp_fn = expected.map(|e| self.resolve(e));
                 let (exp_params, exp_ret) = match exp_fn {
-                    Some(Ty::Fn { params: ps, ret, .. }) => (Some(ps), Some(*ret)),
+                    Some(Ty::Fn {
+                        params: ps, ret, ..
+                    }) => (Some(ps), Some(*ret)),
                     _ => (None, None),
                 };
 
@@ -1941,14 +1951,11 @@ impl TypeChecker {
                     let t = self.check_expr(e, None);
                     let resolved = self.resolve(&t);
                     match resolved {
-                        Ty::Html
-                        | Ty::String
-                        | Ty::Int
-                        | Ty::Decimal
-                        | Ty::Unit
-                        | Ty::Error => {}
-                        Ty::List(inner) if matches!(self.resolve(&inner), Ty::Html | Ty::String) => {}
-                        Ty::Option(inner) if matches!(self.resolve(&inner), Ty::Html | Ty::String) => {}
+                        Ty::Html | Ty::String | Ty::Int | Ty::Decimal | Ty::Unit | Ty::Error => {}
+                        Ty::List(inner)
+                            if matches!(self.resolve(&inner), Ty::Html | Ty::String) => {}
+                        Ty::Option(inner)
+                            if matches!(self.resolve(&inner), Ty::Html | Ty::String) => {}
                         other => {
                             self.diagnostics.push(
                                 Diagnostic::error(
@@ -2045,7 +2052,10 @@ impl TypeChecker {
                             ),
                             span,
                         )
-                        .with_help(format!("initialize `{}: ...` inside `{s_name} {{ ... }}`", missing[0])),
+                        .with_help(format!(
+                            "initialize `{}: ...` inside `{s_name} {{ ... }}`",
+                            missing[0]
+                        )),
                     );
                 }
             }
@@ -2144,7 +2154,10 @@ impl TypeChecker {
                     other => {
                         self.diagnostics.push(Diagnostic::error(
                             "typeck",
-                            format!("`??` requires an optional type `T?` on the left, found `{}`", other.display()),
+                            format!(
+                                "`??` requires an optional type `T?` on the left, found `{}`",
+                                other.display()
+                            ),
                             lhs.span(),
                         ));
                         self.check_expr(rhs, None)
@@ -2192,7 +2205,10 @@ impl TypeChecker {
                 if !matches!(resolved, Ty::Int | Ty::Float | Ty::Decimal | Ty::Error) {
                     self.diagnostics.push(Diagnostic::error(
                         "typeck",
-                        format!("arithmetic operator cannot be applied to `{}`", resolved.display()),
+                        format!(
+                            "arithmetic operator cannot be applied to `{}`",
+                            resolved.display()
+                        ),
                         span,
                     ));
                     return Ty::Error;
@@ -2202,13 +2218,7 @@ impl TypeChecker {
         }
     }
 
-    fn check_field_access(
-        &mut self,
-        base: &Expr,
-        field: &str,
-        optional: bool,
-        span: Span,
-    ) -> Ty {
+    fn check_field_access(&mut self, base: &Expr, field: &str, optional: bool, span: Span) -> Ty {
         let raw_base = self.check_expr(base, None);
         let resolved_base = self.resolve(&raw_base);
 
@@ -2243,7 +2253,10 @@ impl TypeChecker {
                 other => {
                     self.diagnostics.push(Diagnostic::error(
                         "typeck",
-                        format!("`?.` requires an optional `T?` or `Result<T, E>` receiver, found `{}`", other.display()),
+                        format!(
+                            "`?.` requires an optional `T?` or `Result<T, E>` receiver, found `{}`",
+                            other.display()
+                        ),
                         base.span(),
                     ));
                     (other, true)
@@ -2455,58 +2468,66 @@ impl TypeChecker {
 
         // Enum tuple variant call: `Enum::Variant(a, b)`
         if let Expr::Path(segs, _) = callee
-            && segs.len() == 2 {
-                let e_name = &segs[0];
-                let v_name = &segs[1];
-                if let Some(e_info) = self.env.enums.get(e_name).cloned()
-                    && let Some(VariantInfo::Tuple(v_tys)) = e_info.variants.get(v_name).cloned() {
-                        let mut mapping = HashMap::new();
-                        let mut resolved_args = Vec::new();
-                        for (i, tp) in e_info.type_params.iter().enumerate() {
-                            let t = type_args
-                                .get(i)
-                                .map(|te| self.lower_type_expr(te, &[]))
-                                .unwrap_or_else(|| self.fresh_var());
-                            mapping.insert(tp.clone(), t.clone());
-                            resolved_args.push(t);
-                        }
-                        if args.len() != v_tys.len() {
-                            self.diagnostics.push(Diagnostic::error(
-                                "typeck",
-                                format!(
-                                    "`{e_name}::{v_name}` expects {}, found {}",
-                                    expected_arguments(v_tys.len(), v_tys.len()),
-                                    args.len()
-                                ),
-                                span,
-                            ));
-                        }
-                        for (a, vt) in args.iter().zip(v_tys.iter()) {
-                            let exp_t = self.instantiate(vt, &mapping);
-                            let act_t = self.check_expr(&a.value, Some(&exp_t));
-                            self.unify(&exp_t, &act_t, a.span);
-                        }
-                        return Ty::Enum {
-                            name: e_name.clone(),
-                            args: resolved_args,
-                        };
-                    }
-                let hint = match (e_name.as_str(), v_name.as_str()) {
-                    ("List", "new") => "use `[]` (e.g. `var items: List<T> = []`) instead of `List::new()`".to_string(),
-                    ("List", "from") => "use `[...]` directly instead of `List::from([...])`".to_string(),
-                    ("Map", "new") => "use `{}` (e.g. `var m: Map<K, V> = {}`) instead of `Map::new()`".to_string(),
-                    (t, m) => format!("use `.` instead of `::` for static calls (`{t}.{m}(...)`)"),
-                };
-                self.diagnostics.push(
-                    Diagnostic::error(
+            && segs.len() == 2
+        {
+            let e_name = &segs[0];
+            let v_name = &segs[1];
+            if let Some(e_info) = self.env.enums.get(e_name).cloned()
+                && let Some(VariantInfo::Tuple(v_tys)) = e_info.variants.get(v_name).cloned()
+            {
+                let mut mapping = HashMap::new();
+                let mut resolved_args = Vec::new();
+                for (i, tp) in e_info.type_params.iter().enumerate() {
+                    let t = type_args
+                        .get(i)
+                        .map(|te| self.lower_type_expr(te, &[]))
+                        .unwrap_or_else(|| self.fresh_var());
+                    mapping.insert(tp.clone(), t.clone());
+                    resolved_args.push(t);
+                }
+                if args.len() != v_tys.len() {
+                    self.diagnostics.push(Diagnostic::error(
                         "typeck",
-                        format!("`{e_name}::{v_name}` is not an enum variant"),
+                        format!(
+                            "`{e_name}::{v_name}` expects {}, found {}",
+                            expected_arguments(v_tys.len(), v_tys.len()),
+                            args.len()
+                        ),
                         span,
-                    )
-                    .with_help(hint),
-                );
-                return Ty::Error;
+                    ));
+                }
+                for (a, vt) in args.iter().zip(v_tys.iter()) {
+                    let exp_t = self.instantiate(vt, &mapping);
+                    let act_t = self.check_expr(&a.value, Some(&exp_t));
+                    self.unify(&exp_t, &act_t, a.span);
+                }
+                return Ty::Enum {
+                    name: e_name.clone(),
+                    args: resolved_args,
+                };
             }
+            let hint = match (e_name.as_str(), v_name.as_str()) {
+                ("List", "new") => {
+                    "use `[]` (e.g. `var items: List<T> = []`) instead of `List::new()`".to_string()
+                }
+                ("List", "from") => {
+                    "use `[...]` directly instead of `List::from([...])`".to_string()
+                }
+                ("Map", "new") => {
+                    "use `{}` (e.g. `var m: Map<K, V> = {}`) instead of `Map::new()`".to_string()
+                }
+                (t, m) => format!("use `.` instead of `::` for static calls (`{t}.{m}(...)`)"),
+            };
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "typeck",
+                    format!("`{e_name}::{v_name}` is not an enum variant"),
+                    span,
+                )
+                .with_help(hint),
+            );
+            return Ty::Error;
+        }
 
         // First-class closure / function value call
         let callee_ty = self.check_expr(callee, None);
@@ -2615,33 +2636,35 @@ impl TypeChecker {
         // 1. Static / Associated Type & Capability Calls: `Int.parse(s)`, `Decimal.from_int(n)`, `Sql.query<T>(...)`
         if !optional
             && let Expr::Ident(type_or_cap, _) = receiver
-                && self.lookup_local(type_or_cap).is_none() {
-                    if let Some(static_ty) =
-                        self.try_check_builtin_static(type_or_cap, method, type_args, args, span)
-                    {
-                        return static_ty;
-                    }
-                    if let Some(cap_methods) = self.env.capabilities.get(type_or_cap).cloned() {
-                        if let Some(m_info) = cap_methods.get(method) {
-                            return self.check_fn_info_call(m_info, type_args, args, span);
-                        } else {
-                            self.diagnostics.push(Diagnostic::error(
-                                "typeck",
-                                format!("capability `{type_or_cap}` has no method `{method}`"),
-                                span,
-                            ));
-                            return Ty::Error;
-                        }
-                    }
-                    if let Some(m_info) = self
-                        .env
-                        .methods
-                        .get(&(type_or_cap.clone(), method.to_string()))
-                        .cloned()
-                        && m_info.receiver == Receiver::None {
-                            return self.check_fn_info_call(&m_info, type_args, args, span);
-                        }
+            && self.lookup_local(type_or_cap).is_none()
+        {
+            if let Some(static_ty) =
+                self.try_check_builtin_static(type_or_cap, method, type_args, args, span)
+            {
+                return static_ty;
+            }
+            if let Some(cap_methods) = self.env.capabilities.get(type_or_cap).cloned() {
+                if let Some(m_info) = cap_methods.get(method) {
+                    return self.check_fn_info_call(m_info, type_args, args, span);
+                } else {
+                    self.diagnostics.push(Diagnostic::error(
+                        "typeck",
+                        format!("capability `{type_or_cap}` has no method `{method}`"),
+                        span,
+                    ));
+                    return Ty::Error;
                 }
+            }
+            if let Some(m_info) = self
+                .env
+                .methods
+                .get(&(type_or_cap.clone(), method.to_string()))
+                .cloned()
+                && m_info.receiver == Receiver::None
+            {
+                return self.check_fn_info_call(&m_info, type_args, args, span);
+            }
+        }
 
         // 2. Instance Methods (with `?.` optional chaining support!)
         let raw_recv = self.check_expr(receiver, None);
@@ -2663,7 +2686,10 @@ impl TypeChecker {
                 other => {
                     self.diagnostics.push(Diagnostic::error(
                         "typeck",
-                        format!("`?.` requires an optional `T?` or `Result<T, E>` receiver, found `{}`", other.display()),
+                        format!(
+                            "`?.` requires an optional `T?` or `Result<T, E>` receiver, found `{}`",
+                            other.display()
+                        ),
                         receiver.span(),
                     ));
                     (other, true)
@@ -2673,7 +2699,8 @@ impl TypeChecker {
             (resolved_recv, false)
         };
 
-        let ret_ty = self.check_instance_method(receiver, &unwrapped, method, type_args, args, span);
+        let ret_ty =
+            self.check_instance_method(receiver, &unwrapped, method, type_args, args, span);
         if wrap_opt {
             match ret_ty {
                 Ty::Option(_) | Ty::Error => ret_ty,
@@ -2856,7 +2883,10 @@ impl TypeChecker {
                 if !matches!(inner, Ty::String | Ty::Error) {
                     self.diagnostics.push(Diagnostic::error(
                         "typeck",
-                        format!("`.join(sep)` requires `List<String>`, found `List<{}>`", inner.display()),
+                        format!(
+                            "`.join(sep)` requires `List<String>`, found `List<{}>`",
+                            inner.display()
+                        ),
                         span,
                     ));
                 }
@@ -2908,7 +2938,10 @@ impl TypeChecker {
                     caps: BTreeSet::new(),
                 };
                 self.expect_arg_types("group_by", args, &[fn_ty], span);
-                Ty::Map(Box::new(self.resolve(&key_ty)), Box::new(Ty::List(elem.clone())))
+                Ty::Map(
+                    Box::new(self.resolve(&key_ty)),
+                    Box::new(Ty::List(elem.clone())),
+                )
             }
             (Ty::List(elem), "sort_by") => {
                 let fn_ty = Ty::Fn {
@@ -3032,10 +3065,7 @@ impl TypeChecker {
                         }
                         let mut mapping = HashMap::new();
                         for (i, tp) in iface_info.type_params.iter().enumerate() {
-                            let t = t_args
-                                .get(i)
-                                .cloned()
-                                .unwrap_or_else(|| self.fresh_var());
+                            let t = t_args.get(i).cloned().unwrap_or_else(|| self.fresh_var());
                             mapping.insert(tp.clone(), t);
                         }
                         for c in &m_info.caps {
@@ -3244,7 +3274,10 @@ impl TypeChecker {
                 other => {
                     self.diagnostics.push(Diagnostic::error(
                         "typeck",
-                        format!("cannot match list pattern `[...]` against `{}`", other.display()),
+                        format!(
+                            "cannot match list pattern `[...]` against `{}`",
+                            other.display()
+                        ),
                         *span,
                     ));
                 }
@@ -3308,7 +3341,10 @@ impl TypeChecker {
                                 } else {
                                     self.diagnostics.push(Diagnostic::error(
                                         "typeck",
-                                        format!("struct `{}` has no field `{}`", s_info.name, fp.name),
+                                        format!(
+                                            "struct `{}` has no field `{}`",
+                                            s_info.name, fp.name
+                                        ),
                                         fp.span,
                                     ));
                                 }
@@ -3350,8 +3386,11 @@ impl TypeChecker {
                 let t_args = match &resolved {
                     Ty::Enum { name, args } if name == &enum_name => args.clone(),
                     Ty::Var(_) => {
-                        let args: Vec<_> =
-                            e_info.type_params.iter().map(|_| self.fresh_var()).collect();
+                        let args: Vec<_> = e_info
+                            .type_params
+                            .iter()
+                            .map(|_| self.fresh_var())
+                            .collect();
                         let enum_ty = Ty::Enum {
                             name: enum_name.clone(),
                             args: args.clone(),
@@ -3432,9 +3471,9 @@ impl TypeChecker {
         }
 
         // Any unguarded wildcard `_` or variable binding `x` covers all remaining cases
-        let has_catch_all = arms.iter().any(|arm| {
-            arm.guard.is_none() && self.pattern_is_catch_all(&arm.pattern)
-        });
+        let has_catch_all = arms
+            .iter()
+            .any(|arm| arm.guard.is_none() && self.pattern_is_catch_all(&arm.pattern));
         if has_catch_all {
             return;
         }
@@ -3463,7 +3502,10 @@ impl TypeChecker {
                     self.diagnostics.push(
                         Diagnostic::error(
                             "exhaustiveness",
-                            format!("non-exhaustive `match` on `Bool`: missing `{}`", missing.join("`, `")),
+                            format!(
+                                "non-exhaustive `match` on `Bool`: missing `{}`",
+                                missing.join("`, `")
+                            ),
                             span,
                         )
                         .with_help(format!("add match arm `{} => ...`", missing[0])),
@@ -3475,13 +3517,14 @@ impl TypeChecker {
                 let mut saw_none = false;
                 for arm in arms.iter().filter(|a| a.guard.is_none()) {
                     if let Pattern::Variant { path, .. } = &arm.pattern
-                        && let Some(last) = path.last() {
-                            if last == "Some" {
-                                saw_some = true;
-                            } else if last == "None" {
-                                saw_none = true;
-                            }
+                        && let Some(last) = path.last()
+                    {
+                        if last == "Some" {
+                            saw_some = true;
+                        } else if last == "None" {
+                            saw_none = true;
                         }
+                    }
                 }
                 let mut missing = Vec::new();
                 if !saw_some {
@@ -3494,7 +3537,10 @@ impl TypeChecker {
                     self.diagnostics.push(
                         Diagnostic::error(
                             "exhaustiveness",
-                            format!("non-exhaustive `match` on optional value: missing `{}`", missing.join("`, `")),
+                            format!(
+                                "non-exhaustive `match` on optional value: missing `{}`",
+                                missing.join("`, `")
+                            ),
                             span,
                         )
                         .with_help(format!("add match arm `{} => ...`", missing[0])),
@@ -3506,13 +3552,14 @@ impl TypeChecker {
                 let mut saw_err = false;
                 for arm in arms.iter().filter(|a| a.guard.is_none()) {
                     if let Pattern::Variant { path, .. } = &arm.pattern
-                        && let Some(last) = path.last() {
-                            if last == "Ok" {
-                                saw_ok = true;
-                            } else if last == "Err" {
-                                saw_err = true;
-                            }
+                        && let Some(last) = path.last()
+                    {
+                        if last == "Ok" {
+                            saw_ok = true;
+                        } else if last == "Err" {
+                            saw_err = true;
                         }
+                    }
                 }
                 let mut missing = Vec::new();
                 if !saw_ok {
@@ -3525,7 +3572,10 @@ impl TypeChecker {
                     self.diagnostics.push(
                         Diagnostic::error(
                             "exhaustiveness",
-                            format!("non-exhaustive `match` on `Result`: missing `{}`", missing.join("`, `")),
+                            format!(
+                                "non-exhaustive `match` on `Result`: missing `{}`",
+                                missing.join("`, `")
+                            ),
                             span,
                         )
                         .with_help(format!("add match arm `{} => ...`", missing[0])),
@@ -3540,9 +3590,10 @@ impl TypeChecker {
                 for arm in arms.iter().filter(|a| a.guard.is_none()) {
                     if let Pattern::Variant { path, kind, .. } = &arm.pattern
                         && let Some(v_name) = path.last()
-                            && self.variant_subpatterns_irrefutable(kind) {
-                                covered.insert(v_name.clone());
-                            }
+                        && self.variant_subpatterns_irrefutable(kind)
+                    {
+                        covered.insert(v_name.clone());
+                    }
                 }
                 let missing: Vec<String> = e_info
                     .variant_order
@@ -3697,8 +3748,16 @@ pub fn broken(s: Status) -> Result<Int, String> {
 "#;
         let (_, diags) = typecheck(src);
         assert_eq!(diags.len(), 3, "expected 3 diagnostics, got: {diags:#?}");
-        assert!(diags[0].message.contains("cannot mutate immutable binding `count`"));
+        assert!(
+            diags[0]
+                .message
+                .contains("cannot mutate immutable binding `count`")
+        );
         assert!(diags[1].message.contains("missing variant(s) `Refunded`"));
-        assert!(diags[2].message.contains("requires `!Sql` in its signature"));
+        assert!(
+            diags[2]
+                .message
+                .contains("requires `!Sql` in its signature")
+        );
     }
 }

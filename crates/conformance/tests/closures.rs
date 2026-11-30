@@ -51,9 +51,8 @@ fn closure_setting_a_field_of_an_outer_struct_is_an_error() {
 
 #[test]
 fn closure_inserting_into_an_outer_map_is_an_error() {
-    let source = in_main(
-        "var m: Map<String, Int> = {}\nlet set = fn() { m[\"a\"] = 1 }\nset()\nm.len()",
-    );
+    let source =
+        in_main("var m: Map<String, Int> = {}\nlet set = fn() { m[\"a\"] = 1 }\nset()\nm.len()");
 
     assert_eq!(messages(&source).len(), 1);
 }
@@ -98,7 +97,9 @@ fn closure_changing_its_own_var_is_fine() {
 
 #[test]
 fn closure_changing_a_var_shadowing_an_outer_one_is_fine() {
-    let source = in_main("var count = 0\nlet make = fn() -> Int {\nvar count = 5\ncount += 1\ncount\n}\nmake() + count");
+    let source = in_main(
+        "var count = 0\nlet make = fn() -> Int {\nvar count = 5\ncount += 1\ncount\n}\nmake() + count",
+    );
 
     assert_eq!(messages(&source), Vec::<String>::new());
 }

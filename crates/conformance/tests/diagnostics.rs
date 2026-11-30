@@ -136,7 +136,10 @@ fn ignored_result_is_an_error() {
 
 #[test]
 fn ignored_result_error_names_the_ways_out() {
-    let help = check_source(IGNORED_RESULT).remove(0).help.unwrap_or_default();
+    let help = check_source(IGNORED_RESULT)
+        .remove(0)
+        .help
+        .unwrap_or_default();
 
     assert!(
         help.contains("?") && help.contains("match") && help.contains("let _ = "),
@@ -199,7 +202,10 @@ test "page shows credits" {
 
 #[test]
 fn string_method_on_html_points_to_render() {
-    let help = check_source(HTML_CONTAINS).remove(0).help.unwrap_or_default();
+    let help = check_source(HTML_CONTAINS)
+        .remove(0)
+        .help
+        .unwrap_or_default();
 
     assert!(help.contains("page.render().contains("), "{help}");
 }
@@ -228,7 +234,10 @@ pub fn main() -> Int {
 }
 "#;
 
-    assert_eq!(messages(source), vec!["`&` borrows are not used in RustScript"]);
+    assert_eq!(
+        messages(source),
+        vec!["`&` borrows are not used in RustScript"]
+    );
 }
 
 #[test]
@@ -240,7 +249,10 @@ fn borrow_error_says_to_remove_the_ampersand() {
 
 #[test]
 fn borrows_in_a_type_and_an_argument_are_two_errors() {
-    assert_eq!(messages(BORROWS), vec!["`&` borrows are not used in RustScript"; 2]);
+    assert_eq!(
+        messages(BORROWS),
+        vec!["`&` borrows are not used in RustScript"; 2]
+    );
 }
 
 #[test]
@@ -253,7 +265,10 @@ pub fn main() -> Int {
 }
 "#;
 
-    assert_eq!(messages(source), vec!["`&` borrows are not used in RustScript"]);
+    assert_eq!(
+        messages(source),
+        vec!["`&` borrows are not used in RustScript"]
+    );
 }
 
 #[test]
@@ -320,5 +335,8 @@ fn add(a: Int, b: Int = 1) -> Int { a + b }
 pub fn main() -> Int { add() }
 "#;
 
-    assert_eq!(messages(source), vec!["`add` expects 1 to 2 arguments, found 0"]);
+    assert_eq!(
+        messages(source),
+        vec!["`add` expects 1 to 2 arguments, found 0"]
+    );
 }

@@ -82,7 +82,11 @@ fn format_type_expr(te: &TypeExpr) -> String {
 }
 
 fn format_fn_sig(sig: &FnSig, include_pub: bool) -> String {
-    let vis = if include_pub && sig.is_pub { "pub " } else { "" };
+    let vis = if include_pub && sig.is_pub {
+        "pub "
+    } else {
+        ""
+    };
     let tps = if sig.type_params.is_empty() {
         String::new()
     } else {
@@ -125,7 +129,9 @@ fn loc_for(sm: &SourceMap, span: Span) -> (Option<String>, usize, usize) {
 }
 
 fn collect_rsx_in(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else { return };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
     let mut sorted: Vec<_> = entries.filter_map(|e| e.ok()).collect();
     sorted.sort_by_key(|e| e.path());
     for entry in sorted {

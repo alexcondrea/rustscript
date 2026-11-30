@@ -80,7 +80,9 @@ fn handle_crypto(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, S
                 }
                 None => 32usize,
                 Some(other) => {
-                    return Err(format!("`Crypto.random_token` expects `bytes: Int`, got {other}"));
+                    return Err(format!(
+                        "`Crypto.random_token` expects `bytes: Int`, got {other}"
+                    ));
                 }
             };
             let mut buf = vec![0u8; byte_len];

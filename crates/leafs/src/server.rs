@@ -43,9 +43,7 @@ pub async fn serve_http_async(
         static_dir,
         make_vm,
     });
-    let app = Router::new()
-        .fallback(handle_request)
-        .with_state(state);
+    let app = Router::new().fallback(handle_request).with_state(state);
 
     let listener = tokio::net::TcpListener::bind(addr)
         .await
@@ -61,17 +59,16 @@ async fn handle_request(State(state): State<Arc<ServerState>>, req: AxumRequest)
     let req_path = parts.uri.path().to_string();
     let is_get_or_head = matches!(parts.method, HttpMethod::GET | HttpMethod::HEAD);
 
-    if is_get_or_head
-        && let Some(dir) = &state.static_dir {
-            // Only shadow `routes` when an actual static file matches (not SPA fallback for API paths).
-            if let Some((ctype, bytes)) = read_static_file(dir, &req_path, false) {
-                return AxumResponse::builder()
-                    .status(StatusCode::OK)
-                    .header("content-type", ctype)
-                    .body(Body::from(bytes))
-                    .unwrap_or_else(|_| AxumResponse::new(Body::empty()));
-            }
+    if is_get_or_head && let Some(dir) = &state.static_dir {
+        // Only shadow `routes` when an actual static file matches (not SPA fallback for API paths).
+        if let Some((ctype, bytes)) = read_static_file(dir, &req_path, false) {
+            return AxumResponse::builder()
+                .status(StatusCode::OK)
+                .header("content-type", ctype)
+                .body(Body::from(bytes))
+                .unwrap_or_else(|_| AxumResponse::new(Body::empty()));
         }
+    }
 
     let body_bytes = match axum::body::to_bytes(body, 10 * 1024 * 1024).await {
         Ok(b) => b,
@@ -231,9 +228,10 @@ fn rsc_response_to_axum(
                 && let (Ok(hk), Ok(hv)) = (
                     HeaderName::from_bytes(ks.as_bytes()),
                     HeaderValue::from_str(vs),
-                ) {
-                    builder = builder.header(hk, hv);
-                }
+                )
+            {
+                builder = builder.header(hk, hv);
+            }
         }
     }
 
@@ -267,17 +265,15 @@ fn rsc_response_to_axum(
                             }
                         }
                         Err(e) => {
-                            let frame =
-                                format!("event: error\ndata: {}\n\n", e.replace('\n', " "));
+                            let frame = format!("event: error\ndata: {}\n\n", e.replace('\n', " "));
                             let _ = tx.blocking_send(Ok(frame.into_bytes()));
                             break;
                         }
                     },
                     Ok(Value::Option(None)) => break,
                     Ok(other) => {
-                        let frame = format!(
-                            "event: error\ndata: expected SseEvent?, got {other}\n\n"
-                        );
+                        let frame =
+                            format!("event: error\ndata: expected SseEvent?, got {other}\n\n");
                         let _ = tx.blocking_send(Ok(frame.into_bytes()));
                         break;
                     }
@@ -298,13 +294,12 @@ fn rsc_response_to_axum(
     }
 
     if let Some((_, Value::Option(Some(inner)))) = s.fields.iter().find(|(k, _)| k == "raw_body")
-        && let Value::Bytes(b) = inner.as_ref() {
-            return builder
-                .body(Body::from((**b).clone()))
-                .unwrap_or_else(|e| {
-                    json_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
-                });
-        }
+        && let Value::Bytes(b) = inner.as_ref()
+    {
+        return builder.body(Body::from((**b).clone())).unwrap_or_else(|e| {
+            json_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+        });
+    }
 
     let body = s
         .fields

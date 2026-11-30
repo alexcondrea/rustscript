@@ -104,19 +104,18 @@ where
         }
     };
 
-    let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        handler(method, &args)
-    })) {
-        Ok(res) => res,
-        Err(payload) => {
-            let msg = payload
-                .downcast_ref::<&str>()
-                .copied()
-                .or_else(|| payload.downcast_ref::<String>().map(|s| s.as_str()))
-                .unwrap_or("unknown panic");
-            Err(format!("leaf panicked in `{method}`: {msg}"))
-        }
-    };
+    let result =
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler(method, &args))) {
+            Ok(res) => res,
+            Err(payload) => {
+                let msg = payload
+                    .downcast_ref::<&str>()
+                    .copied()
+                    .or_else(|| payload.downcast_ref::<String>().map(|s| s.as_str()))
+                    .unwrap_or("unknown panic");
+                Err(format!("leaf panicked in `{method}`: {msg}"))
+            }
+        };
 
     into_rsc_buf(result)
 }
@@ -143,13 +142,7 @@ macro_rules! export_leaf {
         ) -> $crate::RscBuf {
             let handler = $crate::__coerce_handler($handler);
             unsafe {
-                $crate::dispatch_raw_invocation(
-                    method_ptr,
-                    method_len,
-                    args_ptr,
-                    args_len,
-                    handler,
-                )
+                $crate::dispatch_raw_invocation(method_ptr, method_len, args_ptr, args_len, handler)
             }
         }
 
@@ -188,12 +181,7 @@ mod tests {
         assert_eq!(json, serde_json::json!({ "ok": "hello" }));
 
         let fail_method = b"fail";
-        let buf = rsc_leaf_invoke(
-            fail_method.as_ptr(),
-            fail_method.len(),
-            b"[]".as_ptr(),
-            2,
-        );
+        let buf = rsc_leaf_invoke(fail_method.as_ptr(), fail_method.len(), b"[]".as_ptr(), 2);
         let json: serde_json::Value = unsafe {
             let slice = std::slice::from_raw_parts(buf.ptr, buf.len);
             let parsed = serde_json::from_slice(slice).unwrap();

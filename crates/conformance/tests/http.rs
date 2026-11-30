@@ -17,7 +17,10 @@ pub fn main() -> String {{
 
 #[test]
 fn percent_encoded_query_value_is_decoded() {
-    assert_eq!(query_of("/x?filter[label]=Sci%20ence", "filter[label]"), Ok("Sci ence".into()));
+    assert_eq!(
+        query_of("/x?filter[label]=Sci%20ence", "filter[label]"),
+        Ok("Sci ence".into())
+    );
 }
 
 #[test]
@@ -27,7 +30,10 @@ fn plus_in_a_query_value_is_a_space() {
 
 #[test]
 fn percent_encoded_query_key_is_decoded() {
-    assert_eq!(query_of("/x?filter%5Blabel%5D=x", "filter[label]"), Ok("x".into()));
+    assert_eq!(
+        query_of("/x?filter%5Blabel%5D=x", "filter[label]"),
+        Ok("x".into())
+    );
 }
 
 #[test]

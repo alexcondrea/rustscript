@@ -14,7 +14,9 @@ fn expectation(source: &str) -> Result<String, String> {
     } else if let Some(output) = first_line.strip_prefix("// expect: ") {
         Ok(output.to_string())
     } else {
-        panic!("the first line must be `// expect: ...` or `// expect error: ...`, found {first_line:?}")
+        panic!(
+            "the first line must be `// expect: ...` or `// expect error: ...`, found {first_line:?}"
+        )
     }
 }
 

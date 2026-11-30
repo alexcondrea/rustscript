@@ -196,8 +196,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
                 })
                 .unwrap_or("/");
             Ok(Value::Option(
-                serve_static_file_response(Path::new(dir.as_str()), req_path, true)
-                    .map(Box::new),
+                serve_static_file_response(Path::new(dir.as_str()), req_path, true).map(Box::new),
             ))
         }
         "get" => {
@@ -234,10 +233,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
                 Ok(r) => r,
                 Err(ureq::Error::Status(code, r)) => {
                     let body_txt = r.into_string().unwrap_or_default();
-                    return Ok(make_http_err(
-                        ctx,
-                        format!("HTTP {code}: {body_txt}"),
-                    ));
+                    return Ok(make_http_err(ctx, format!("HTTP {code}: {body_txt}")));
                 }
                 Err(ureq::Error::Transport(t)) => {
                     return Ok(make_http_err(ctx, t.to_string()));
@@ -452,10 +448,7 @@ fn parse_multipart_request(req: &StructVal) -> Result<Vec<Value>, String> {
 
 fn extract_multipart_boundary(content_type: &str) -> Result<String, String> {
     let segments = split_semicolon_params(content_type);
-    let media_type = segments
-        .first()
-        .map(|s| s.trim())
-        .unwrap_or_default();
+    let media_type = segments.first().map(|s| s.trim()).unwrap_or_default();
     if !media_type.eq_ignore_ascii_case("multipart/form-data") {
         return Err(format!(
             "expected multipart/form-data Content-Type, got `{content_type}`"
@@ -464,12 +457,13 @@ fn extract_multipart_boundary(content_type: &str) -> Result<String, String> {
 
     for param in segments.iter().skip(1) {
         if let Some((k, v)) = param.split_once('=')
-            && k.trim().eq_ignore_ascii_case("boundary") {
-                let boundary = unquote_param(v.trim());
-                if !boundary.is_empty() {
-                    return Ok(boundary.to_string());
-                }
+            && k.trim().eq_ignore_ascii_case("boundary")
+        {
+            let boundary = unquote_param(v.trim());
+            if !boundary.is_empty() {
+                return Ok(boundary.to_string());
             }
+        }
     }
 
     Err("missing multipart boundary in Content-Type".to_string())
@@ -578,7 +572,8 @@ fn parse_content_disposition(cd: &str) -> Result<(String, Option<String>), Strin
             }
         }
     }
-    let name = name.ok_or_else(|| "multipart part missing Content-Disposition `name`".to_string())?;
+    let name =
+        name.ok_or_else(|| "multipart part missing Content-Disposition `name`".to_string())?;
     Ok((name, filename))
 }
 
@@ -634,8 +629,7 @@ fn parse_multipart_bytes(raw: &[u8], boundary: &str) -> Result<Vec<Value>, Strin
         }
 
         let body_start = cursor;
-        let Some((body_end, next_pos)) =
-            find_next_part_boundary(raw, body_start, &dash_boundary)
+        let Some((body_end, next_pos)) = find_next_part_boundary(raw, body_start, &dash_boundary)
         else {
             return Err("unterminated multipart part: missing closing boundary".to_string());
         };
@@ -712,18 +706,22 @@ pub(crate) fn read_static_file(
     };
 
     if let Ok(canon_target) = std::fs::canonicalize(&candidate)
-        && canon_target.starts_with(&canon_dir) && canon_target.is_file() {
-            let bytes = std::fs::read(&canon_target).ok()?;
-            return Some((guess_content_type(&canon_target), bytes));
-        }
+        && canon_target.starts_with(&canon_dir)
+        && canon_target.is_file()
+    {
+        let bytes = std::fs::read(&canon_target).ok()?;
+        return Some((guess_content_type(&canon_target), bytes));
+    }
 
     if spa_fallback && !clean_rel.to_string_lossy().contains('.') {
         let index = canon_dir.join("index.html");
         if let Ok(canon_index) = std::fs::canonicalize(&index)
-            && canon_index.starts_with(&canon_dir) && canon_index.is_file() {
-                let bytes = std::fs::read(&canon_index).ok()?;
-                return Some((guess_content_type(&canon_index), bytes));
-            }
+            && canon_index.starts_with(&canon_dir)
+            && canon_index.is_file()
+        {
+            let bytes = std::fs::read(&canon_index).ok()?;
+            return Some((guess_content_type(&canon_index), bytes));
+        }
     }
 
     None

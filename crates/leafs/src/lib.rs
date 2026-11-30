@@ -79,7 +79,10 @@ mod tests {
             format!("{preamble}\n{src}")
         };
         let (module, p_diags2) = parse_source(0, &full_src);
-        assert!(p_diags2.is_empty(), "parse errors with preamble: {p_diags2:#?}");
+        assert!(
+            p_diags2.is_empty(),
+            "parse errors with preamble: {p_diags2:#?}"
+        );
         let (env, t_diags) = check_module(&module);
         assert!(t_diags.is_empty(), "type errors: {t_diags:#?}");
         let ir = lower_module(&module, &env);
@@ -336,7 +339,9 @@ pub fn run_checks() -> Result<Bool, Error> !Sql {
 "#;
         let sql_state = SqlState::in_memory().expect("in-memory sqlite");
         let mut vm = compile_with_preamble(src, sql_state);
-        let res = vm.call_named("run_checks", &[]).expect("run_checks succeeds");
+        let res = vm
+            .call_named("run_checks", &[])
+            .expect("run_checks succeeds");
         assert_eq!(
             res,
             Value::Result {
@@ -396,7 +401,9 @@ test "Json.decode<OrderStatus> and Json.decode<Order>" {
         assert_eq!(outcomes.len(), 1);
         assert!(outcomes[0].passed, "failed: {:?}", outcomes[0].error);
 
-        let parsed = vm.call_named("parse_sample", &[]).expect("parse_sample succeeds");
+        let parsed = vm
+            .call_named("parse_sample", &[])
+            .expect("parse_sample succeeds");
         let Value::Result { is_ok: true, val } = parsed else {
             panic!("expected Ok(Json), got {parsed:?}");
         };
@@ -433,7 +440,9 @@ pub fn verify_crypto() -> Result<Bool, Error> !Crypto {
 "#;
         let sql_state = SqlState::in_memory().expect("in-memory sqlite");
         let mut vm = compile_with_preamble(src, sql_state);
-        let res = vm.call_named("verify_crypto", &[]).expect("verify_crypto succeeds");
+        let res = vm
+            .call_named("verify_crypto", &[])
+            .expect("verify_crypto succeeds");
         assert_eq!(
             res,
             Value::Result {
@@ -445,10 +454,8 @@ pub fn verify_crypto() -> Result<Bool, Error> !Crypto {
 
     #[test]
     fn http_pure_helpers_and_safe_static_files() {
-        let temp_dir = std::env::temp_dir().join(format!(
-            "rsc_leafs_static_test_{}",
-            std::process::id()
-        ));
+        let temp_dir =
+            std::env::temp_dir().join(format!("rsc_leafs_static_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&temp_dir);
         std::fs::create_dir_all(temp_dir.join("assets")).unwrap();
         std::fs::write(temp_dir.join("index.html"), "<h1>Home</h1>").unwrap();
@@ -505,7 +512,11 @@ test "Http helpers, Request/Response builders, and static_file traversal protect
             panic!("expected Request struct");
         };
         assert_eq!(s.name, "Request");
-        assert!(s.fields.iter().any(|(k, v)| k == "path" && v == &Value::String(Arc::new("/degrees/1".into()))));
+        assert!(
+            s.fields
+                .iter()
+                .any(|(k, v)| k == "path" && v == &Value::String(Arc::new("/degrees/1".into())))
+        );
         assert!(s.fields.iter().any(|(k, v)| k == "method"
             && v == &Value::Enum(Arc::new(EnumVal {
                 enum_name: "Method".into(),
@@ -536,7 +547,8 @@ test "Http helpers, Request/Response builders, and static_file traversal protect
 
     #[test]
     fn fs_env_clock_proc_and_log_execute_real_operations() {
-        let base_dir = std::env::temp_dir().join(format!("rsc_leafs_os_test_{}", std::process::id()));
+        let base_dir =
+            std::env::temp_dir().join(format!("rsc_leafs_os_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base_dir);
         let dir_str = base_dir.to_string_lossy().replace('\\', "\\\\");
 
@@ -787,10 +799,8 @@ test "Http.parse_multipart rejects missing or invalid content-type" {
         assert_eq!(out_bytes.as_ref(), png_bytes.as_slice());
 
         // Also verify static_file preserves binary bytes via raw_body without UTF-8 lossy corruption
-        let temp_dir = std::env::temp_dir().join(format!(
-            "rsc_leafs_binary_static_{}",
-            std::process::id()
-        ));
+        let temp_dir =
+            std::env::temp_dir().join(format!("rsc_leafs_binary_static_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&temp_dir);
         std::fs::create_dir_all(&temp_dir).unwrap();
         std::fs::write(temp_dir.join("logo.png"), &png_bytes).unwrap();
