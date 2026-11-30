@@ -2802,6 +2802,22 @@ impl TypeChecker {
             }
         }
 
+        if let Expr::Ident(name, name_span) = callee
+            && name == "format"
+            && self.lookup_local(name).is_none()
+        {
+            self.diagnostics.push(
+                Diagnostic::error("typeck", "RustScript has no `format` function", *name_span)
+                    .with_help(
+                        "build text with string interpolation instead: `\"total: ${total}\"` (any expression goes into `${...}`)",
+                    ),
+            );
+            for arg in args {
+                self.check_expr(&arg.value, None);
+            }
+            return Ty::String;
+        }
+
         // Enum tuple variant call: `Enum::Variant(a, b)`
         if let Expr::Path(segs, _) = callee
             && segs.len() == 2

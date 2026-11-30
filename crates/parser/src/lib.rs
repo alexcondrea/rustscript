@@ -28,6 +28,22 @@ pub fn parse_tokens(file_id: u32, tokens: &[Token]) -> (Module, Vec<Diagnostic>)
 
 const QUIET_TOKENS_AFTER_ERROR: usize = 3;
 
+/// What to write instead of the Rust macro `name!(...)`. The formatting
+/// macros have no function of the same shape: their `{}` placeholders are
+/// string interpolation in RustScript.
+fn macro_help(name: &str) -> String {
+    match name {
+        "format" => {
+            "build text with string interpolation instead: `\"total: ${total}\"` (any expression goes into `${...}`)"
+                .to_string()
+        }
+        "print" | "println" => format!(
+            "call `{name}(...)` without `!` and build its text with string interpolation instead of `{{}}` placeholders: `{name}(\"total: ${{total}}\")`"
+        ),
+        _ => format!("call `{name}(...)` directly as a normal function without `!`"),
+    }
+}
+
 /// `start..end` binds looser than arithmetic and tighter than comparison, so
 /// `0..n - 1` is `0..(n - 1)` and `0..n == other` is `(0..n) == other`.
 const RANGE_LEFT_BP: u8 = 11;
@@ -929,9 +945,7 @@ impl<'a> Parser<'a> {
                                 format!("`{name}!(...)` macro syntax is not used in RustScript"),
                                 bang_span,
                             )
-                            .with_help(format!(
-                                "call `{name}(...)` directly as a normal function without `!`"
-                            )),
+                            .with_help(macro_help(name)),
                         );
                     }
                     let args = self.parse_call_args();

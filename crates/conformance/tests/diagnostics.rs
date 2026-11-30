@@ -1093,3 +1093,96 @@ pub fn main() -> Int {
         only_help(source)
     );
 }
+
+#[test]
+fn format_call_points_to_string_interpolation() {
+    let source = r#"
+pub fn label(count: Int) -> String {
+    format("{} items", count)
+}
+"#;
+
+    assert_eq!(
+        (messages(source), only_help(source)),
+        (
+            vec!["RustScript has no `format` function".to_string()],
+            "build text with string interpolation instead: `\"total: ${total}\"` (any expression goes into `${...}`)".to_string()
+        )
+    );
+}
+
+#[test]
+fn format_macro_points_to_string_interpolation() {
+    let source = r#"
+pub fn label(count: Int) -> String {
+    format!("{} items", count)
+}
+"#;
+
+    assert_eq!(
+        (messages(source), only_help(source)),
+        (
+            vec!["`format!(...)` macro syntax is not used in RustScript".to_string()],
+            "build text with string interpolation instead: `\"total: ${total}\"` (any expression goes into `${...}`)".to_string()
+        )
+    );
+}
+
+#[test]
+fn println_macro_points_to_println_with_string_interpolation() {
+    let source = r#"
+pub fn show(total: Int) {
+    println!("total: {}", total)
+}
+"#;
+
+    assert_eq!(
+        (messages(source), only_help(source)),
+        (
+            vec!["`println!(...)` macro syntax is not used in RustScript".to_string()],
+            "call `println(...)` without `!` and build its text with string interpolation instead of `{}` placeholders: `println(\"total: ${total}\")`".to_string()
+        )
+    );
+}
+
+#[test]
+fn print_macro_points_to_print_with_string_interpolation() {
+    let source = r#"
+pub fn show(total: Int) {
+    print!("total: {}", total)
+}
+"#;
+
+    assert!(
+        only_help(source).ends_with("`print(\"total: ${total}\")`"),
+        "{}",
+        only_help(source)
+    );
+}
+
+#[test]
+fn other_macros_are_still_told_to_drop_the_bang() {
+    let source = r#"
+test "t" {
+    assert_eq!(1, 1)
+}
+"#;
+
+    assert_eq!(
+        only_help(source),
+        "call `assert_eq(...)` directly as a normal function without `!`"
+    );
+}
+
+#[test]
+fn function_named_format_declared_in_the_program_is_fine() {
+    let source = r#"
+fn format(count: Int) -> String { "${count} items" }
+
+pub fn label(count: Int) -> String {
+    format(count)
+}
+"#;
+
+    assert_eq!(messages(source), Vec::<String>::new());
+}
