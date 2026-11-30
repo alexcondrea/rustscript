@@ -11,6 +11,7 @@ use std::sync::Arc;
 use rsc_ir::{
     Decimal, FuncId, IrBinOp, IrEnumDef, IrEnumPatternPayload, IrEnumPayload, IrExpr, IrFunction,
     IrHtmlChild, IrLValue, IrMatchArm, IrPattern, IrProgram, IrStmt, IrStructDef, IrUnaryOp, Ty,
+    is_plain_number,
 };
 
 pub type Reg = u16;
@@ -2062,30 +2063,24 @@ impl Vm {
                 let Value::String(s) = &args[0] else {
                     return Ok(Value::Option(None));
                 };
-                Ok(Value::Option(
-                    s.trim()
-                        .parse::<i64>()
-                        .ok()
-                        .map(|n| Box::new(Value::Int(n))),
-                ))
+                let number = (is_plain_number(s) && !s.contains('.'))
+                    .then(|| s.parse::<i64>().ok())
+                    .flatten();
+                Ok(Value::Option(number.map(|n| Box::new(Value::Int(n)))))
             }
             ("Float", "parse") => {
                 let Value::String(s) = &args[0] else {
                     return Ok(Value::Option(None));
                 };
-                Ok(Value::Option(
-                    s.trim()
-                        .parse::<f64>()
-                        .ok()
-                        .map(|n| Box::new(Value::Float(n))),
-                ))
+                let number = is_plain_number(s).then(|| s.parse::<f64>().ok()).flatten();
+                Ok(Value::Option(number.map(|n| Box::new(Value::Float(n)))))
             }
             ("Decimal", "parse") => {
                 let Value::String(s) = &args[0] else {
                     return Ok(Value::Option(None));
                 };
                 Ok(Value::Option(
-                    Decimal::parse(s).map(|d| Box::new(Value::Decimal(d))),
+                    Decimal::parse_text(s).map(|d| Box::new(Value::Decimal(d))),
                 ))
             }
             ("Int", "from_decimal") => {

@@ -15,6 +15,20 @@ pub use rsc_typeck::{FieldInfo, Ty, TypeEnv, VariantInfo};
 
 pub type FuncId = usize;
 
+/// Whether `text` is an optional `-`, at least one ASCII digit and,
+/// optionally, a `.` with at least one ASCII digit after it: the one form
+/// `Int.parse`, `Float.parse` and `Decimal.parse` read (`Int.parse` without
+/// the fraction).
+pub fn is_plain_number(text: &str) -> bool {
+    let unsigned = text.strip_prefix('-').unwrap_or(text);
+    let (whole, fraction) = match unsigned.split_once('.') {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (unsigned, None),
+    };
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    digits(whole) && fraction.is_none_or(digits)
+}
+
 /// Exact base-10 fixed-point `Decimal` (`mantissa * 10^-scale`).
 #[derive(Debug, Clone, Copy)]
 pub struct Decimal {
@@ -30,6 +44,24 @@ impl Decimal {
         }
     }
 
+    /// What `Decimal.parse(text)` accepts: an optional `-`, digits, and
+    /// optionally a `.` followed by digits. No sign `+`, no `d` suffix, no
+    /// spaces, no missing side of the dot.
+    pub fn parse_text(text: &str) -> Option<Self> {
+        let fraction_digits = text
+            .split_once('.')
+            .map_or(0, |(_, fraction)| fraction.len());
+        if !is_plain_number(text) || fraction_digits > Self::MAX_PARSED_SCALE {
+            return None;
+        }
+        Self::parse(text)
+    }
+
+    /// The most fractional digits `parse_text` reads: more do not fit the
+    /// 128-bit mantissa.
+    const MAX_PARSED_SCALE: usize = 38;
+
+    /// Reads a literal or a stored value; more lenient than `parse_text`.
     pub fn parse(raw: &str) -> Option<Self> {
         let s = raw.trim().strip_suffix('d').unwrap_or(raw.trim());
         if s.is_empty() {

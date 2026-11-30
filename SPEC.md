@@ -46,6 +46,8 @@ Numbers never convert silently, and there is one way per direction: a function o
 | `Float` → `Decimal` | none | Not every `Float` is a decimal number. Go through its text: `Decimal.parse("${f}")` returns a `Decimal?`. |
 | `String` → number | `Int.parse(s)`, `Float.parse(s)`, `Decimal.parse(s)` | Return `Int?`, `Float?`, `Decimal?`: `None` when the text is not a number. |
 
+`Int.parse`, `Float.parse` and `Decimal.parse` read one form only: an optional leading `-`, one or more digits and, for `Float` and `Decimal`, optionally a `.` followed by one or more digits (`"7"`, `"-7"`, `"007"`, `"19.99"`, `"-0.5"`). Everything else is `None`: spaces around the number (`" 7"`; call `.trim()` first), a `+` sign, `_` separators, a `d` suffix, a missing side of the dot (`"1."`, `".5"`), an exponent (`"1e3"`), `"inf"` and `"NaN"`, a fraction for `Int.parse` (`"7.0"`), and a number that does not fit (an `Int` beyond 64 bits, a `Decimal` with more than 38 fractional digits or beyond 128 bits).
+
 `d.round(places)` rounds a `Decimal` half away from zero to `places` fractional digits, and the result **has exactly that many**: `19.9d.round(2)` is `19.90`, `2.345d.round(2)` is `2.35`, `-2.345d.round(2)` is `-2.35`, `7d.round(2)` is `7.00`. This is the one way to get a money amount with two decimals, in text (`"${total.round(2)}"`) and in JSON alike. `places` is an `Int` from 0 to 18; anything else is an error (at compile time for a literal, at run time otherwise). The nearest `Int` is `Int.from_decimal(d.round(0))`.
 
 There is no `as` cast and no `.to_int()`, `.to_float()`, `.to_decimal()` or `.to_fixed(n)`: each is a compile error whose help names the form above.
