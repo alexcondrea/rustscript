@@ -1390,7 +1390,11 @@ impl<'a> Parser<'a> {
 
     fn parse_if_expr(&mut self) -> Expr {
         let start = self.expect(&TokenKind::If);
-        let cond = self.parse_expr_no_struct();
+        let cond = if self.kind() == &TokenKind::Let {
+            self.reject_if_let()
+        } else {
+            self.parse_expr_no_struct()
+        };
         let then_branch = self.parse_block();
         let else_branch = if self.eat(&TokenKind::Else) {
             if self.kind() == &TokenKind::If {
@@ -1411,6 +1415,22 @@ impl<'a> Parser<'a> {
             else_branch,
             span: start.merge(end),
         }
+    }
+
+    /// Rust's `if let PATTERN = VALUE` is what models and Rust programmers
+    /// reach for first. It is reported once, with the RustScript way to write
+    /// it, and the whole condition is consumed so that the block behind it is
+    /// still parsed instead of setting off a chain of unrelated errors.
+    fn reject_if_let(&mut self) -> Expr {
+        let let_span = self.advance().span;
+        self.report(
+            Diagnostic::error("parser", "`if let` is not used in RustScript", let_span).with_help(
+                "unwrap with `let Some(x) = value else { return ... }` and carry on below it, or branch with `match value { Some(x) => ..., None => ... }`",
+            ),
+        );
+        self.parse_pattern();
+        self.expect(&TokenKind::Eq);
+        self.parse_expr_no_struct()
     }
 
     fn parse_for_expr(&mut self) -> Expr {

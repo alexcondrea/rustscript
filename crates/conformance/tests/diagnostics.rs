@@ -91,3 +91,28 @@ fn single_token_mistake_is_reported_with_few_errors() {
 
     assert!(average < 5.0, "average errors per mistake: {average:.1}");
 }
+
+const IF_LET: &str = r#"
+pub fn first_or_zero(items: List<Int>) -> Int {
+    if let Some(first) = items[0] {
+        return first
+    }
+    0
+}
+
+pub fn untouched() -> Int {
+    1
+}
+"#;
+
+#[test]
+fn rust_if_let_is_one_error() {
+    assert_eq!(messages(IF_LET), vec!["`if let` is not used in RustScript"]);
+}
+
+#[test]
+fn rust_if_let_error_shows_the_rustscript_way() {
+    let help = check_source(IF_LET).remove(0).help.unwrap_or_default();
+
+    assert!(help.contains("let Some(x) = value else"), "{help}");
+}
