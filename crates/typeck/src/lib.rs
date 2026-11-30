@@ -197,6 +197,7 @@ struct TypeChecker {
     mocked_caps: Vec<String>,
     in_test: bool,
     loop_depth: usize,
+    closure_scope_floors: Vec<usize>,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -243,6 +244,7 @@ impl TypeChecker {
             mocked_caps: Vec::new(),
             in_test: false,
             loop_depth: 0,
+            closure_scope_floors: Vec::new(),
             diagnostics: Vec::new(),
         }
     }
@@ -533,6 +535,31 @@ impl TypeChecker {
             }
         }
         None
+    }
+
+    fn belongs_outside_current_closure(&self, name: &str) -> bool {
+        let Some(&floor) = self.closure_scope_floors.last() else {
+            return false;
+        };
+        self.scopes
+            .iter()
+            .rposition(|scope| scope.contains_key(name))
+            .is_some_and(|depth| depth < floor)
+    }
+
+    fn report_closure_mutation(&mut self, name: &str, span: Span) {
+        self.diagnostics.push(
+            Diagnostic::error(
+                "typeck",
+                format!(
+                    "closure cannot change `{name}`, which belongs to the enclosing function; closures capture values"
+                ),
+                span,
+            )
+            .with_help(format!(
+                "return the new value from the closure and assign it outside: `let next = fn(value) {{ value + 1 }}` then `{name} = next({name})`"
+            )),
+        );
     }
 
     fn lower_type_expr(&mut self, te: &TypeExpr, type_params: &[String]) -> Ty {
@@ -1267,7 +1294,9 @@ impl TypeChecker {
         match expr {
             Expr::Ident(name, span) => {
                 if let Some(binding) = self.lookup_local(name) {
-                    if !binding.mutable {
+                    if self.belongs_outside_current_closure(name) {
+                        self.report_closure_mutation(name, *span);
+                    } else if !binding.mutable {
                         self.diagnostics.push(
                             Diagnostic::error(
                                 "typeck",
@@ -1281,7 +1310,9 @@ impl TypeChecker {
             }
             Expr::SelfVal(span) => {
                 if let Some(binding) = self.lookup_local("self") {
-                    if !binding.mutable {
+                    if self.belongs_outside_current_closure("self") {
+                        self.report_closure_mutation("self", *span);
+                    } else if !binding.mutable {
                         self.diagnostics.push(
                             Diagnostic::error(
                                 "typeck",
@@ -1720,6 +1751,7 @@ impl TypeChecker {
                 };
 
                 self.push_scope();
+                self.closure_scope_floors.push(self.scopes.len() - 1);
                 let mut param_tys = Vec::with_capacity(params.len());
                 for (i, p) in params.iter().enumerate() {
                     let p_ty = if let Some(ann) = &p.ty {
@@ -1759,6 +1791,7 @@ impl TypeChecker {
                     .take()
                     .unwrap_or((None, BTreeSet::new()));
                 self.closure_cap_collector = prev_collector;
+                self.closure_scope_floors.pop();
                 self.pop_scope();
 
                 let caps = explicit_back.unwrap_or(used_caps);

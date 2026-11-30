@@ -74,6 +74,8 @@ var draft = bsc
 draft.years = 4
 ```
 
+Closures capture values too. A closure may read variables of the enclosing function, but changing one (`count += 1`, `items.push(x)`, `row.n = 2`, `m[k] = v`) is a compile error, because the change would only reach the closure's copy. Return the new value instead and assign it outside (`count = next(count)`), or use `.fold(...)`.
+
 ### `impl` Dot-Methods (Without Trait-Bound Soup)
 
 Attach methods directly to `struct` and `enum` types for IDE autocomplete and left-to-right readability:

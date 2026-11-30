@@ -50,6 +50,14 @@ let doubled = [1, 2, 3].map(fn(x: Int) { x * 2 })
 let evens = doubled.filter(fn(x) { x % 2 == 0 })
 ```
 
+Closures capture values: they can read variables of the enclosing function, but cannot change them. `fn() { count += 1 }` on an outer `var count` is a compile error. Return the new value and assign it outside instead:
+
+```rust
+var count = 0
+let next = fn(value: Int) -> Int { value + 1 }
+count = next(count)
+```
+
 ## Structured Concurrency (`concurrent`)
 
 The VM runs on a Tokio-backed cooperative fiber scheduler—there is **no `async`/`await` function coloring**. Use `concurrent(...)` to fan out independent I/O calls in parallel and collect their results as a tuple:
