@@ -2484,42 +2484,6 @@ impl Vm {
                 }
             }
 
-            // Option & Result
-            (Value::Option(opt), "is_some") => Ok((false, Value::Bool(opt.is_some()))),
-            (Value::Option(opt), "is_none") => Ok((false, Value::Bool(opt.is_none()))),
-            (Value::Option(opt), "unwrap_or") => Ok((
-                false,
-                opt.as_ref()
-                    .map(|v| *v.clone())
-                    .unwrap_or_else(|| args[0].clone()),
-            )),
-            (Value::Option(opt), "ok_or") => match opt {
-                Some(v) => Ok((
-                    false,
-                    Value::Result {
-                        is_ok: true,
-                        val: v.clone(),
-                    },
-                )),
-                None => Ok((
-                    false,
-                    Value::Result {
-                        is_ok: false,
-                        val: Box::new(args[0].clone()),
-                    },
-                )),
-            },
-            (Value::Result { is_ok, .. }, "is_ok") => Ok((false, Value::Bool(*is_ok))),
-            (Value::Result { is_ok, .. }, "is_err") => Ok((false, Value::Bool(!*is_ok))),
-            (Value::Result { is_ok, val }, "unwrap_or") => Ok((
-                false,
-                if *is_ok {
-                    *val.clone()
-                } else {
-                    args[0].clone()
-                },
-            )),
-
             (other, _) => Err(format!("no method `{method}` on value `{other}`")),
         }
     }

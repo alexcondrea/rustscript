@@ -40,6 +40,7 @@ RustScript makes application primitives first-class citizens from day one:
   - Lookup returns `V?`: `labels["en"] ?? "Untitled"`.
 - **`T?` (`Option<T>`)** — The **only** empty concept in RustScript (`Some(v)` or `None`).
   - Supports optional chaining (`user?.profile?.avatar`) and nullish fallback (`lang ?? "en"`).
+  - **`T?` and `Result<T, E>` have no methods.** Each thing is written one way: a fallback is `value ?? fallback`, leaving early is `let Some(x) = value else { return ... }`, passing `None` or an `Err` on is `value?`, both cases are a `match`, and "is there a value" is `value != None` (`value == None` for the opposite). For a `Result`, a fallback is `match result { Ok(x) => x, Err(_) => fallback }` and "did it succeed" is `match result { Ok(_) => true, Err(_) => false }`. Rust's `unwrap_or`, `ok_or`, `is_some`, `is_none`, `is_ok`, `is_err`, `map` and the like are compile errors whose help shows the form above.
 
 ### Zero `#[derive(...)]` Clutter
 

@@ -1414,3 +1414,160 @@ pub fn main() -> Int {
         )
     );
 }
+
+fn method_on_an_optional(call: &str) -> (Vec<String>, String) {
+    let source = format!(
+        r#"
+pub fn main() -> String {{
+    let head: Int? = Some(1)
+    let outcome = {call}
+    "${{outcome}}"
+}}
+"#
+    );
+    (messages(&source), only_help(&source))
+}
+
+fn method_on_a_result(call: &str) -> (Vec<String>, String) {
+    let source = format!(
+        r#"
+fn risky() -> Result<Int, String> {{ Err("boom") }}
+
+pub fn main() -> String {{
+    let outcome = risky()
+    let seen = {call}
+    "${{seen}}"
+}}
+"#
+    );
+    (messages(&source), only_help(&source))
+}
+
+#[test]
+fn unwrap_or_on_an_optional_points_to_the_fallback_operator() {
+    assert_eq!(
+        method_on_an_optional("head.unwrap_or(0)"),
+        (
+            vec!["type `Int?` has no method `unwrap_or`".to_string()],
+            "an optional has no methods: write the fallback as `head ?? 0`".to_string()
+        )
+    );
+}
+
+#[test]
+fn is_some_on_an_optional_points_to_the_comparison_with_none() {
+    assert_eq!(
+        method_on_an_optional("head.is_some()"),
+        (
+            vec!["type `Int?` has no method `is_some`".to_string()],
+            "an optional has no methods: test for a value with `head != None`".to_string()
+        )
+    );
+}
+
+#[test]
+fn is_none_on_an_optional_points_to_the_comparison_with_none() {
+    assert_eq!(
+        method_on_an_optional("head.is_none()"),
+        (
+            vec!["type `Int?` has no method `is_none`".to_string()],
+            "an optional has no methods: test for no value with `head == None`".to_string()
+        )
+    );
+}
+
+#[test]
+fn ok_or_on_an_optional_points_to_let_else_and_match() {
+    assert_eq!(
+        method_on_an_optional(r#"head.ok_or("empty")"#),
+        (
+            vec!["type `Int?` has no method `ok_or`".to_string()],
+            "an optional has no methods: turn `None` into an error with `let Some(x) = head else { return Err(...) }`, or with `match head { Some(x) => Ok(x), None => Err(...) }`".to_string()
+        )
+    );
+}
+
+#[test]
+fn map_on_an_optional_points_to_the_forms_that_exist() {
+    assert_eq!(
+        method_on_an_optional("head.map(fn(n) { n + 1 })"),
+        (
+            vec!["type `Int?` has no method `map`".to_string()],
+            "an optional has no methods: give a fallback with `head ?? fallback`, leave early with `let Some(x) = head else { return ... }`, pass `None` on with `head?` in a function that returns an optional, reach into the value with `head?.field`, or handle both cases with `match head { Some(x) => ..., None => ... }`".to_string()
+        )
+    );
+}
+
+#[test]
+fn unwrap_or_on_a_result_points_to_match() {
+    assert_eq!(
+        method_on_a_result("outcome.unwrap_or(0)"),
+        (
+            vec!["type `Result<Int, String>` has no method `unwrap_or`".to_string()],
+            "a `Result` has no methods: write the fallback as `match outcome { Ok(x) => x, Err(_) => 0 }`".to_string()
+        )
+    );
+}
+
+#[test]
+fn is_ok_on_a_result_points_to_match() {
+    assert_eq!(
+        method_on_a_result("outcome.is_ok()"),
+        (
+            vec!["type `Result<Int, String>` has no method `is_ok`".to_string()],
+            "a `Result` has no methods: test for success with `match outcome { Ok(_) => true, Err(_) => false }`".to_string()
+        )
+    );
+}
+
+#[test]
+fn is_err_on_a_result_points_to_match() {
+    assert_eq!(
+        method_on_a_result("outcome.is_err()"),
+        (
+            vec!["type `Result<Int, String>` has no method `is_err`".to_string()],
+            "a `Result` has no methods: test for failure with `match outcome { Ok(_) => false, Err(_) => true }`".to_string()
+        )
+    );
+}
+
+#[test]
+fn map_err_on_a_result_points_to_the_forms_that_exist() {
+    assert_eq!(
+        method_on_a_result("outcome.map_err(fn(error) { 1 })"),
+        (
+            vec!["type `Result<Int, String>` has no method `map_err`".to_string()],
+            "a `Result` has no methods: pass the error on with `outcome?` (in a function that returns a `Result`, or in a `test`), or handle both cases with `match outcome { Ok(x) => ..., Err(error) => ... }` or `let Ok(x) = outcome else { return ... }`".to_string()
+        )
+    );
+}
+
+#[test]
+fn forms_named_in_the_optional_and_result_helps_compile() {
+    let source = r#"
+fn risky() -> Result<Int, String> { Err("boom") }
+
+fn first(head: Int?) -> Result<Int, String> {
+    let Some(x) = head else { return Err("empty") }
+    Ok(x)
+}
+
+fn second(head: Int?) -> Result<Int, String> {
+    match head { Some(x) => Ok(x), None => Err("empty") }
+}
+
+pub fn main() -> String {
+    let head: Int? = Some(1)
+    let outcome = risky()
+    let fallback = head ?? 0
+    let present = head != None
+    let absent = head == None
+    let result_fallback = match outcome { Ok(x) => x, Err(_) => 0 }
+    let succeeded = match outcome { Ok(_) => true, Err(_) => false }
+    let failed = match outcome { Ok(_) => false, Err(_) => true }
+    "${fallback} ${present} ${absent} ${result_fallback} ${succeeded} ${failed} ${first(head)} ${second(head)}"
+}
+"#;
+
+    assert_eq!(messages(source), Vec::<String>::new());
+}

@@ -330,10 +330,10 @@ pub fn run_checks() -> Result<Bool, Error> !Sql {
     assert_eq(rows.len(), 1)
     let first = rows[0] ?? ItemRow { id: 0, title: "", note: None }
     assert_eq(first.weight, 7)
-    assert(first.note.is_none())
+    assert(first.note == None)
 
     let bad = Sql.query<ItemRow>("SELECT * FROM nonexistent_table")
-    assert(bad.is_err())
+    assert(match bad { Ok(_) => false, Err(_) => true })
     Ok(true)
 }
 "#;
@@ -389,10 +389,10 @@ test "Json.decode<OrderStatus> and Json.decode<Order>" {
     assert_eq(order.id, 42)
     assert_eq(order.total, 19.95d)
     assert_eq(order.currency, "USD")
-    assert(order.note.is_none())
+    assert(order.note == None)
 
     let bad = Json.decode<OrderStatus>("{\"type\":\"Unknown\"}")
-    assert(bad.is_err())
+    assert(match bad { Ok(_) => false, Err(_) => true })
 }
 "#;
         let sql_state = SqlState::in_memory().expect("in-memory sqlite");
@@ -481,12 +481,12 @@ test "Http helpers, Request/Response builders, and static_file traversal protect
     assert_eq(post_req.body, "payload")
 
     let js = Http.static_file("{dir_str}", Request.get("/assets/app.js"))
-    assert(js.is_some())
+    assert(js != None)
     let js_res = js ?? Http.not_found()
     assert_eq(js_res.body_text(), "console.log(1);")
 
     let traversal = Http.static_file("{dir_str}", Request.get("/../../etc/passwd"))
-    assert(traversal.is_none())
+    assert(traversal == None)
 }}
 "#
         );
@@ -587,11 +587,11 @@ pub fn verify_os_leafs() -> Result<Bool, Error> !Fs, !Env, !Clock, !Proc, !Log {
     assert(!Fs.exists(root))
 
     let missing = Fs.read_text("{dir_str}/does_not_exist.txt")
-    assert(missing.is_err())
+    assert(match missing {{ Ok(_) => false, Err(_) => true }})
 
-    assert(Env.get("{missing_var}").is_none())
+    assert(Env.get("{missing_var}") == None)
     let req_err = Env.require("{missing_var}")
-    assert(req_err.is_err())
+    assert(match req_err {{ Ok(_) => false, Err(_) => true }})
     assert(!Env.args().is_empty())
     let cwd = Env.cwd()?
     assert(!cwd.is_empty())
@@ -609,7 +609,7 @@ pub fn verify_os_leafs() -> Result<Bool, Error> !Fs, !Env, !Clock, !Proc, !Log {
     let echo_default = Proc.run("echo")?
     assert_eq(echo_default.status, 0)
     let bad_proc = Proc.run("rsc_definitely_nonexistent_binary_xyz")
-    assert(bad_proc.is_err())
+    assert(match bad_proc {{ Ok(_) => false, Err(_) => true }})
 
     Log.info("leafs test")
     Log.warn("warn msg", {{ "component": "leafs" }})
@@ -723,7 +723,7 @@ pub fn handle_upload(req: Request) -> Result<Response, Error> {
 
     let field_part = parts[0] ?? MultipartPart { name: "", data: Bytes.from_utf8("") }
     assert_eq(field_part.name, "title")
-    assert(field_part.filename.is_none())
+    assert(field_part.filename == None)
     assert_eq(field_part.text, "demo-upload")
 
     let file_part = parts[1] ?? MultipartPart { name: "", data: Bytes.from_utf8("") }
@@ -738,7 +738,7 @@ pub fn handle_upload(req: Request) -> Result<Response, Error> {
 test "Http.parse_multipart rejects missing or invalid content-type" {
     let bad_req = Request.post("/upload", "plain")
     let res = Http.parse_multipart(bad_req)
-    assert(res.is_err())
+    assert(match res { Ok(_) => false, Err(_) => true })
 }
 "#;
         let sql_state = SqlState::in_memory().expect("in-memory sqlite");

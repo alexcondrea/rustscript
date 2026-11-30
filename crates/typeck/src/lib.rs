@@ -220,8 +220,10 @@ const MAP_METHODS: &[&str] = &[
     "remove",
     "values",
 ];
-const OPTION_METHODS: &[&str] = &["is_none", "is_some", "ok_or", "unwrap_or"];
-const RESULT_METHODS: &[&str] = &["is_err", "is_ok", "unwrap_or"];
+/// `T?` and `Result` have no methods on purpose: `??`, `let ... else`,
+/// `match` and `?` are the one way to handle them (see `method_hint`).
+const OPTION_METHODS: &[&str] = &[];
+const RESULT_METHODS: &[&str] = &[];
 
 /// The static methods of the built-in types (`Int.parse(text)`), sorted by
 /// name. `try_check_builtin_static` resolves only what is listed here.
@@ -3163,7 +3165,7 @@ impl TypeChecker {
             return resolved;
         }
         if builtin_methods(&resolved).is_some_and(|methods| !methods.contains(&method)) {
-            return self.report_no_method(receiver_expr, &resolved, method, span);
+            return self.report_no_method(receiver_expr, &resolved, method, args, span);
         }
         match (&resolved, method) {
             (Ty::Error, _) => Ty::Error,
@@ -3405,32 +3407,6 @@ impl TypeChecker {
                 Ty::Option(v.clone())
             }
 
-            // Option<T> & Result<T, E> methods
-            (Ty::Option(_), "is_some" | "is_none") => {
-                self.expect_arg_types(method, args, &[], span);
-                Ty::Bool
-            }
-            (Ty::Option(inner), "unwrap_or") => {
-                self.expect_arg_types("unwrap_or", args, &[*inner.clone()], span);
-                *inner.clone()
-            }
-            (Ty::Option(inner), "ok_or") => {
-                let err_ty = type_args
-                    .first()
-                    .map(|te| self.lower_type_expr(te, &[]))
-                    .unwrap_or_else(|| self.fresh_var());
-                self.expect_arg_types("ok_or", args, std::slice::from_ref(&err_ty), span);
-                Ty::Result(inner.clone(), Box::new(self.resolve(&err_ty)))
-            }
-            (Ty::Result(_, _), "is_ok" | "is_err") => {
-                self.expect_arg_types(method, args, &[], span);
-                Ty::Bool
-            }
-            (Ty::Result(ok, _), "unwrap_or") => {
-                self.expect_arg_types("unwrap_or", args, &[*ok.clone()], span);
-                *ok.clone()
-            }
-
             // Interface dynamic dispatch (`mailer.send(...)`)
             (Ty::Interface { name, args: t_args }, _) => {
                 if let Some(iface_info) = self.env.interfaces.get(name).cloned() {
@@ -3473,7 +3449,7 @@ impl TypeChecker {
                         }
                         self.instantiate(&m_info.ret, &mapping)
                     } else {
-                        self.report_no_method(receiver_expr, &resolved, method, span)
+                        self.report_no_method(receiver_expr, &resolved, method, args, span)
                     }
                 } else {
                     Ty::Error
@@ -3530,12 +3506,12 @@ impl TypeChecker {
                     }
                     self.instantiate(&m_info.ret, &mapping)
                 } else {
-                    self.report_no_method(receiver_expr, &resolved, method, span)
+                    self.report_no_method(receiver_expr, &resolved, method, args, span)
                 }
             }
 
             // A built-in method that `builtin_methods` lists but no arm above checks.
-            (_, _) => self.report_no_method(receiver_expr, &resolved, method, span),
+            (_, _) => self.report_no_method(receiver_expr, &resolved, method, args, span),
         }
     }
 
@@ -3574,6 +3550,7 @@ impl TypeChecker {
         receiver_expr: &Expr,
         recv_ty: &Ty,
         method: &str,
+        args: &[CallArg],
         span: Span,
     ) -> Ty {
         let (message, type_name) = match recv_ty {
@@ -3591,7 +3568,7 @@ impl TypeChecker {
             ),
         };
         let help = self
-            .method_hint(receiver_expr, recv_ty, method)
+            .method_hint(receiver_expr, recv_ty, method, args)
             .unwrap_or_else(|| {
                 available_methods_help(&type_name, method, &self.methods_of(recv_ty))
             });
@@ -3603,8 +3580,15 @@ impl TypeChecker {
     /// What to write instead of a method that another language has and
     /// RustScript spells differently. `None` when there is nothing better to
     /// say than which methods the type has.
-    fn method_hint(&self, receiver_expr: &Expr, recv_ty: &Ty, method: &str) -> Option<String> {
+    fn method_hint(
+        &self,
+        receiver_expr: &Expr,
+        recv_ty: &Ty,
+        method: &str,
+        args: &[CallArg],
+    ) -> Option<String> {
         let receiver = expr_text(receiver_expr);
+        let first_argument = args.first().and_then(|argument| expr_text(&argument.value));
         match recv_ty {
             Ty::Html => {
                 let receiver = receiver.unwrap_or_else(|| "page".to_string());
@@ -3637,25 +3621,50 @@ impl TypeChecker {
                     "parse text with `{target}.parse({text})`: it returns `{target}?`, `None` when the text is not a number (`{target}.parse({text}) ?? {fallback}`, or `let Some(number) = {target}.parse({text}) else {{ return ... }}`){also}"
                 ))
             }
-            Ty::Option(_) | Ty::Result(_, _)
-                if !matches!(
-                    method,
-                    "unwrap" | "expect" | "unwrap_or_default" | "unwrap_or_else"
-                ) =>
-            {
-                None
-            }
             Ty::Option(_) => {
                 let value = receiver.unwrap_or_else(|| "value".to_string());
-                Some(format!(
-                    "an optional is not unwrapped with a method: give a fallback with `{value} ?? fallback`, leave early with `let Some(x) = {value} else {{ return ... }}`, or pass `None` on with `{value}?` in a function that returns an optional"
-                ))
+                let fallback = first_argument.unwrap_or_else(|| "fallback".to_string());
+                Some(match method {
+                    "unwrap" | "expect" | "unwrap_or_default" | "unwrap_or_else" => format!(
+                        "an optional is not unwrapped with a method: give a fallback with `{value} ?? fallback`, leave early with `let Some(x) = {value} else {{ return ... }}`, or pass `None` on with `{value}?` in a function that returns an optional"
+                    ),
+                    "unwrap_or" => format!(
+                        "an optional has no methods: write the fallback as `{value} ?? {fallback}`"
+                    ),
+                    "is_some" => format!(
+                        "an optional has no methods: test for a value with `{value} != None`"
+                    ),
+                    "is_none" => format!(
+                        "an optional has no methods: test for no value with `{value} == None`"
+                    ),
+                    "ok_or" | "ok_or_else" => format!(
+                        "an optional has no methods: turn `None` into an error with `let Some(x) = {value} else {{ return Err(...) }}`, or with `match {value} {{ Some(x) => Ok(x), None => Err(...) }}`"
+                    ),
+                    _ => format!(
+                        "an optional has no methods: give a fallback with `{value} ?? fallback`, leave early with `let Some(x) = {value} else {{ return ... }}`, pass `None` on with `{value}?` in a function that returns an optional, reach into the value with `{value}?.field`, or handle both cases with `match {value} {{ Some(x) => ..., None => ... }}`"
+                    ),
+                })
             }
             Ty::Result(_, _) => {
                 let value = receiver.unwrap_or_else(|| "value".to_string());
-                Some(format!(
-                    "a `Result` is not unwrapped with a method: pass the error on with `{value}?` (in a function that returns a `Result`, or in a `test`), or handle both cases with `match {value} {{ Ok(x) => ..., Err(error) => ... }}` or `let Ok(x) = {value} else {{ return ... }}`"
-                ))
+                let fallback = first_argument.unwrap_or_else(|| "fallback".to_string());
+                Some(match method {
+                    "unwrap" | "expect" | "unwrap_or_default" | "unwrap_or_else" => format!(
+                        "a `Result` is not unwrapped with a method: pass the error on with `{value}?` (in a function that returns a `Result`, or in a `test`), or handle both cases with `match {value} {{ Ok(x) => ..., Err(error) => ... }}` or `let Ok(x) = {value} else {{ return ... }}`"
+                    ),
+                    "unwrap_or" => format!(
+                        "a `Result` has no methods: write the fallback as `match {value} {{ Ok(x) => x, Err(_) => {fallback} }}`"
+                    ),
+                    "is_ok" => format!(
+                        "a `Result` has no methods: test for success with `match {value} {{ Ok(_) => true, Err(_) => false }}`"
+                    ),
+                    "is_err" => format!(
+                        "a `Result` has no methods: test for failure with `match {value} {{ Ok(_) => false, Err(_) => true }}`"
+                    ),
+                    _ => format!(
+                        "a `Result` has no methods: pass the error on with `{value}?` (in a function that returns a `Result`, or in a `test`), or handle both cases with `match {value} {{ Ok(x) => ..., Err(error) => ... }}` or `let Ok(x) = {value} else {{ return ... }}`"
+                    ),
+                })
             }
             Ty::List(_) if method == "step_by" => Some(
                 "a range counts up by one from `start` to `end`: compute other values inside the loop, `for i in 0..n { let value = first + i * step ... }`"
