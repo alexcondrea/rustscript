@@ -1845,7 +1845,7 @@ impl TypeChecker {
                 }
 
                 let help = rust_type_help(name).unwrap_or_else(|| {
-                    "check variable spelling or import it explicitly with `use`".to_string()
+                    "check the spelling; a capability or a package item is imported as in `use std/sql::{Sql}`, built-in types and functions need no import".to_string()
                 });
                 self.diagnostics.push(
                     Diagnostic::error("typeck", format!("unknown identifier `{name}`"), *span)

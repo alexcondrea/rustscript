@@ -2324,3 +2324,14 @@ pub fn main() -> Int {{
     );
     messages(&source)
 }
+
+#[test]
+fn unknown_identifier_help_shows_what_an_import_looks_like() {
+    assert_eq!(
+        expression("Sql.execute(\"DELETE FROM nothing\")"),
+        (
+            vec!["unknown identifier `Sql`".to_string()],
+            "check the spelling; a capability or a package item is imported as in `use std/sql::{Sql}`, built-in types and functions need no import".to_string()
+        )
+    );
+}
