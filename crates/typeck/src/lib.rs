@@ -316,10 +316,13 @@ fn closest_method<'a>(wanted: &str, available: &'a [String]) -> Option<&'a str> 
         } else if shorter >= 3 && (candidate.starts_with(&wanted) || wanted.starts_with(&candidate))
         {
             Some(1)
+        } else if shorter <= 4 {
+            // One letter apart is another method here, not a typo: `max` is
+            // not `map`, `set` is not `get`.
+            None
         } else {
-            let allowed = if shorter <= 4 { 1 } else { 2 };
             let distance = edit_distance(&wanted, &candidate);
-            (distance <= allowed).then_some(1 + distance)
+            (distance <= 2).then_some(1 + distance)
         }
     };
     available

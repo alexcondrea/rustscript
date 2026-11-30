@@ -1346,3 +1346,50 @@ pub fn count() -> Result<Int, Error> !Sql {
 
     assert_eq!(messages(source), Vec::<String>::new());
 }
+
+#[test]
+fn short_method_name_one_letter_from_another_is_not_suggested() {
+    let source = r#"
+pub fn main() -> Int {
+    [3, 1].max()
+}
+"#;
+
+    assert!(
+        only_help(source).starts_with("`List<Int>` has these methods: "),
+        "{}",
+        only_help(source)
+    );
+}
+
+#[test]
+fn set_on_a_map_is_not_answered_with_get() {
+    let source = r#"
+pub fn main() -> Int {
+    var counts: Map<String, Int> = {}
+    counts.set("k", 1)
+    1
+}
+"#;
+
+    assert!(
+        only_help(source).starts_with("`Map<String, Int>` has these methods: "),
+        "{}",
+        only_help(source)
+    );
+}
+
+#[test]
+fn typo_in_a_longer_method_name_is_still_suggested() {
+    let source = r#"
+pub fn main() -> Bool {
+    "abc".contians("a")
+}
+"#;
+
+    assert!(
+        only_help(source).starts_with("did you mean `contains`?"),
+        "{}",
+        only_help(source)
+    );
+}
