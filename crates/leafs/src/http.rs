@@ -463,14 +463,13 @@ fn extract_multipart_boundary(content_type: &str) -> Result<String, String> {
     }
 
     for param in segments.iter().skip(1) {
-        if let Some((k, v)) = param.split_once('=') {
-            if k.trim().eq_ignore_ascii_case("boundary") {
+        if let Some((k, v)) = param.split_once('=')
+            && k.trim().eq_ignore_ascii_case("boundary") {
                 let boundary = unquote_param(v.trim());
                 if !boundary.is_empty() {
                     return Ok(boundary.to_string());
                 }
             }
-        }
     }
 
     Err("missing multipart boundary in Content-Type".to_string())
@@ -556,7 +555,7 @@ fn find_next_part_boundary(
             if pos >= body_start + 2 && &raw[pos - 2..pos] == b"\r\n" {
                 return Some((pos - 2, pos));
             }
-            if pos >= body_start + 1 && raw[pos - 1] == b'\n' {
+            if pos > body_start && raw[pos - 1] == b'\n' {
                 return Some((pos - 1, pos));
             }
         }
@@ -712,21 +711,19 @@ pub(crate) fn read_static_file(
         canon_dir.join(&clean_rel)
     };
 
-    if let Ok(canon_target) = std::fs::canonicalize(&candidate) {
-        if canon_target.starts_with(&canon_dir) && canon_target.is_file() {
+    if let Ok(canon_target) = std::fs::canonicalize(&candidate)
+        && canon_target.starts_with(&canon_dir) && canon_target.is_file() {
             let bytes = std::fs::read(&canon_target).ok()?;
             return Some((guess_content_type(&canon_target), bytes));
         }
-    }
 
     if spa_fallback && !clean_rel.to_string_lossy().contains('.') {
         let index = canon_dir.join("index.html");
-        if let Ok(canon_index) = std::fs::canonicalize(&index) {
-            if canon_index.starts_with(&canon_dir) && canon_index.is_file() {
+        if let Ok(canon_index) = std::fs::canonicalize(&index)
+            && canon_index.starts_with(&canon_dir) && canon_index.is_file() {
                 let bytes = std::fs::read(&canon_index).ok()?;
                 return Some((guess_content_type(&canon_index), bytes));
             }
-        }
     }
 
     None

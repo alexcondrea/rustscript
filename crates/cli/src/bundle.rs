@@ -212,15 +212,12 @@ fn package_rsc_project(proj_root: &Path, entries: &mut Vec<ArchiveEntry>) -> Res
     for file_path in &loaded.loaded_files {
         let fname = file_path.file_name().and_then(|n| n.to_str()).unwrap_or("mod.rsx");
         // Skip leaf contract files (already bundled inside `deps/<leaf>/contract.rsx`)
-        if let Some(parent) = file_path.parent() {
-            if parent.join("rsc.toml").is_file() {
-                if let Ok(m) = Manifest::from_dir(parent) {
-                    if m.package.kind == PackageKind::Leaf {
+        if let Some(parent) = file_path.parent()
+            && parent.join("rsc.toml").is_file()
+                && let Ok(m) = Manifest::from_dir(parent)
+                    && m.package.kind == PackageKind::Leaf {
                         continue;
                     }
-                }
-            }
-        }
         let data = fs::read(file_path)
             .map_err(|e| format!("failed reading `{}`: {e}", file_path.display()))?;
         entries.push(ArchiveEntry {
@@ -323,14 +320,12 @@ pub fn cmd_build(
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| PathBuf::from(format!("./{}", default_name.replace('_', "-"))));
 
-    if let Some(parent) = out_path.parent() {
-        if !parent.as_os_str().is_empty() {
-            if let Err(e) = fs::create_dir_all(parent) {
+    if let Some(parent) = out_path.parent()
+        && !parent.as_os_str().is_empty()
+            && let Err(e) = fs::create_dir_all(parent) {
                 eprintln!("error: failed to create `{}`: {e}", parent.display());
                 return ExitCode::FAILURE;
             }
-        }
-    }
 
     let host_bin = match read_clean_host_binary() {
         Ok(b) => b,
@@ -451,12 +446,11 @@ pub fn maybe_run_standalone() -> Option<ExitCode> {
         let _ = fs::remove_dir_all(&staging);
         for entry in entries {
             let out_file = staging.join(&entry.rel_path);
-            if let Some(parent) = out_file.parent() {
-                if let Err(e) = fs::create_dir_all(parent) {
+            if let Some(parent) = out_file.parent()
+                && let Err(e) = fs::create_dir_all(parent) {
                     eprintln!("error: failed extracting bundle dir: {e}");
                     return Some(ExitCode::FAILURE);
                 }
-            }
             if let Err(e) = fs::write(&out_file, &entry.data) {
                 eprintln!("error: failed extracting `{}`: {e}", entry.rel_path);
                 return Some(ExitCode::FAILURE);

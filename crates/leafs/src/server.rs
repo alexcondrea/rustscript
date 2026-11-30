@@ -61,8 +61,8 @@ async fn handle_request(State(state): State<Arc<ServerState>>, req: AxumRequest)
     let req_path = parts.uri.path().to_string();
     let is_get_or_head = matches!(parts.method, HttpMethod::GET | HttpMethod::HEAD);
 
-    if is_get_or_head {
-        if let Some(dir) = &state.static_dir {
+    if is_get_or_head
+        && let Some(dir) = &state.static_dir {
             // Only shadow `routes` when an actual static file matches (not SPA fallback for API paths).
             if let Some((ctype, bytes)) = read_static_file(dir, &req_path, false) {
                 return AxumResponse::builder()
@@ -72,7 +72,6 @@ async fn handle_request(State(state): State<Arc<ServerState>>, req: AxumRequest)
                     .unwrap_or_else(|_| AxumResponse::new(Body::empty()));
             }
         }
-    }
 
     let body_bytes = match axum::body::to_bytes(body, 10 * 1024 * 1024).await {
         Ok(b) => b,
@@ -228,14 +227,13 @@ fn rsc_response_to_axum(
     let mut builder = AxumResponse::builder().status(status_code);
     if let Some((_, Value::Map(hdrs))) = s.fields.iter().find(|(k, _)| k == "headers") {
         for (k, v) in hdrs.iter() {
-            if let (Value::String(ks), Value::String(vs)) = (k, v) {
-                if let (Ok(hk), Ok(hv)) = (
+            if let (Value::String(ks), Value::String(vs)) = (k, v)
+                && let (Ok(hk), Ok(hv)) = (
                     HeaderName::from_bytes(ks.as_bytes()),
                     HeaderValue::from_str(vs),
                 ) {
                     builder = builder.header(hk, hv);
                 }
-            }
         }
     }
 
@@ -299,15 +297,14 @@ fn rsc_response_to_axum(
             });
     }
 
-    if let Some((_, Value::Option(Some(inner)))) = s.fields.iter().find(|(k, _)| k == "raw_body") {
-        if let Value::Bytes(b) = inner.as_ref() {
+    if let Some((_, Value::Option(Some(inner)))) = s.fields.iter().find(|(k, _)| k == "raw_body")
+        && let Value::Bytes(b) = inner.as_ref() {
             return builder
                 .body(Body::from((**b).clone()))
                 .unwrap_or_else(|e| {
                     json_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
                 });
         }
-    }
 
     let body = s
         .fields

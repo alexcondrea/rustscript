@@ -129,12 +129,6 @@ impl Decimal {
         })
     }
 
-    pub fn neg(self) -> Self {
-        Self {
-            mantissa: -self.mantissa,
-            scale: self.scale,
-        }
-    }
 
     pub fn normalized_parts(self) -> (i128, u8) {
         if self.mantissa == 0 {
@@ -147,6 +141,17 @@ impl Decimal {
             s -= 1;
         }
         (m, s)
+    }
+}
+
+impl std::ops::Neg for Decimal {
+    type Output = Self;
+
+    fn neg(self) -> Self {
+        Self {
+            mantissa: -self.mantissa,
+            scale: self.scale,
+        }
     }
 }
 
@@ -662,8 +667,8 @@ impl<'a> Lowerer<'a> {
                     ..
                 } => {
                     let val_ir = self.lower_expr(value);
-                    if let ast::Pattern::Ident(name, _) = pattern {
-                        if else_block.is_none() {
+                    if let ast::Pattern::Ident(name, _) = pattern
+                        && else_block.is_none() {
                             self.declare_local(name);
                             ir_stmts.push(IrStmt::Let {
                                 name: name.clone(),
@@ -671,7 +676,6 @@ impl<'a> Lowerer<'a> {
                             });
                             continue;
                         }
-                    }
 
                     // Destructuring or `let ... else`: match into extracted bindings!
                     let pat_ir = self.lower_pattern(pattern);
@@ -1250,8 +1254,8 @@ impl<'a> Lowerer<'a> {
             let e_name = &path[0];
             let v_name = &path[1];
             let mut lowered_fields = Vec::new();
-            if let Some(e_info) = self.env.enums.get(e_name) {
-                if let Some(rsc_typeck::VariantInfo::Struct(v_fields)) = e_info.variants.get(v_name)
+            if let Some(e_info) = self.env.enums.get(e_name)
+                && let Some(rsc_typeck::VariantInfo::Struct(v_fields)) = e_info.variants.get(v_name)
                 {
                     for df in v_fields {
                         if let Some(given) = fields.iter().find(|f| f.name == df.name) {
@@ -1261,7 +1265,6 @@ impl<'a> Lowerer<'a> {
                         }
                     }
                 }
-            }
             IrExpr::MakeEnum {
                 enum_name: e_name.clone(),
                 variant: v_name.clone(),
@@ -1282,11 +1285,10 @@ impl<'a> Lowerer<'a> {
             } else {
                 Some(i)
             };
-            if let Some(idx) = target_idx {
-                if idx < slots.len() {
+            if let Some(idx) = target_idx
+                && idx < slots.len() {
                     slots[idx] = Some(self.lower_expr(&arg.value));
                 }
-            }
         }
         for (i, p) in params.iter().enumerate() {
             if slots[i].is_none() {
@@ -1307,8 +1309,8 @@ impl<'a> Lowerer<'a> {
         _type_args: &[ast::TypeExpr],
         args: &[ast::CallArg],
     ) -> IrExpr {
-        if let ast::Expr::Ident(name, _) = callee {
-            if !self.is_local(name) {
+        if let ast::Expr::Ident(name, _) = callee
+            && !self.is_local(name) {
                 match name.as_str() {
                     "Some" => {
                         let inner = args
@@ -1419,10 +1421,9 @@ impl<'a> Lowerer<'a> {
                     };
                 }
             }
-        }
 
-        if let ast::Expr::Path(segs, _) = callee {
-            if segs.len() == 2 {
+        if let ast::Expr::Path(segs, _) = callee
+            && segs.len() == 2 {
                 let ir_args = args.iter().map(|a| self.lower_expr(&a.value)).collect();
                 return IrExpr::MakeEnum {
                     enum_name: segs[0].clone(),
@@ -1430,7 +1431,6 @@ impl<'a> Lowerer<'a> {
                     payload: IrEnumPayload::Tuple(ir_args),
                 };
             }
-        }
 
         let callee_ir = self.lower_expr(callee);
         let ir_args = args.iter().map(|a| self.lower_expr(&a.value)).collect();
@@ -1452,9 +1452,9 @@ impl<'a> Lowerer<'a> {
         let first_type_arg = type_args.first().map(|te| self.lower_simple_type(te));
 
         // 1. Static / Capability calls: `Int.parse`, `Decimal.from_int`, `Json.encode`, `Sql.query`
-        if !optional {
-            if let ast::Expr::Ident(target, _) = receiver {
-                if !self.is_local(target) {
+        if !optional
+            && let ast::Expr::Ident(target, _) = receiver
+                && !self.is_local(target) {
                     if matches!(
                         target.as_str(),
                         "Int" | "Float" | "Decimal" | "Bytes" | "DateTime" | "Json"
@@ -1497,8 +1497,6 @@ impl<'a> Lowerer<'a> {
                         };
                     }
                 }
-            }
-        }
 
         // 2. Desugar `recv?.method(...)`
         if optional {
@@ -1638,8 +1636,8 @@ impl<'a> Lowerer<'a> {
                         _ => {}
                     }
 
-                    if self.env.structs.contains_key(&path[0]) {
-                        if let ast::VariantPatternKind::Struct { fields, .. } = kind {
+                    if self.env.structs.contains_key(&path[0])
+                        && let ast::VariantPatternKind::Struct { fields, .. } = kind {
                             let fs = fields
                                 .iter()
                                 .map(|fp| {
@@ -1653,7 +1651,6 @@ impl<'a> Lowerer<'a> {
                                 .collect();
                             return IrPattern::Struct { fields: fs };
                         }
-                    }
                 }
 
                 let (enum_name, variant) = if path.len() == 2 {

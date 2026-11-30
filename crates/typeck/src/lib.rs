@@ -170,6 +170,9 @@ pub struct TypeEnv {
     pub concurrent_thunk_spans: BTreeSet<Span>,
 }
 
+/// A struct's name, its type parameters, and each field default with the field type.
+type StructDefaults = (String, Vec<String>, Vec<(Ty, Expr)>);
+
 fn expected_arguments(min: usize, max: usize) -> String {
     match (min, max) {
         (1, 1) => "1 argument".to_string(),
@@ -882,7 +885,7 @@ impl TypeChecker {
 
     fn check_bodies(&mut self, module: &Module) {
         // Check struct default expressions
-        let struct_defaults: Vec<(String, Vec<String>, Vec<(Ty, Expr)>)> = module
+        let struct_defaults: Vec<StructDefaults> = module
             .items
             .iter()
             .filter_map(|item| {
@@ -1105,8 +1108,8 @@ impl TypeChecker {
         }
         if let Some((explicit_opt, used)) = &mut self.closure_cap_collector {
             used.insert(cap.to_string());
-            if let Some(explicit) = explicit_opt {
-                if !explicit.contains(cap) {
+            if let Some(explicit) = explicit_opt
+                && !explicit.contains(cap) {
                     self.diagnostics.push(
                         Diagnostic::error(
                             "capability",
@@ -1118,7 +1121,6 @@ impl TypeChecker {
                         .with_help(format!("add `{cap}` to the closure's `!` capability list or omit `!` to infer capabilities automatically")),
                     );
                 }
-            }
             return;
         }
         if self.allowed_caps.contains(cap) {
@@ -1136,8 +1138,8 @@ impl TypeChecker {
             "add `!{cap}` to `{fn_name}`'s signature or wrap the call in `mock {cap} {{ ... }} in {{ ... }}`"
         ));
 
-        if !self.in_test {
-            if let Some(sig_span) = self.current_fn_sig_span {
+        if !self.in_test
+            && let Some(sig_span) = self.current_fn_sig_span {
                 let insert_at = Span::new(sig_span.file_id, sig_span.end, sig_span.end);
                 let text = if self.current_fn_had_caps {
                     format!(", {cap}")
@@ -1148,21 +1150,19 @@ impl TypeChecker {
                 // Record capability so repeated calls to the same capability in one fn emit one fix
                 self.allowed_caps.insert(cap.to_string());
             }
-        }
 
         self.diagnostics.push(diag);
     }
 
     fn check_block(&mut self, block: &Block, expected: Option<&Ty>) -> Ty {
         // Special-case empty `{}` when expected is `Map<K, V>`!
-        if block.stmts.is_empty() && block.tail.is_none() {
-            if let Some(exp) = expected {
+        if block.stmts.is_empty() && block.tail.is_none()
+            && let Some(exp) = expected {
                 let resolved = self.resolve(exp);
                 if matches!(resolved, Ty::Map(_, _)) {
                     return resolved;
                 }
             }
-        }
 
         self.push_scope();
         let mut diverged = false;
@@ -1444,8 +1444,8 @@ impl TypeChecker {
                 if segs.len() == 2 {
                     let enum_name = &segs[0];
                     let var_name = &segs[1];
-                    if let Some(e_info) = self.env.enums.get(enum_name).cloned() {
-                        if let Some(v_info) = e_info.variants.get(var_name) {
+                    if let Some(e_info) = self.env.enums.get(enum_name).cloned()
+                        && let Some(v_info) = e_info.variants.get(var_name) {
                             let mut mapping = HashMap::new();
                             let mut args = Vec::new();
                             for tp in &e_info.type_params {
@@ -1460,7 +1460,6 @@ impl TypeChecker {
                                 };
                             }
                         }
-                    }
                 }
                 let mut diag = Diagnostic::error(
                     "typeck",
@@ -1724,8 +1723,7 @@ impl TypeChecker {
                         span: if_span,
                         ..
                     }) = body.tail.as_deref()
-                    {
-                        if matches!(expected.map(|e| self.resolve(e)), Some(Ty::List(_))) {
+                        && matches!(expected.map(|e| self.resolve(e)), Some(Ty::List(_))) {
                             self.diagnostics.push(
                                 Diagnostic::error(
                                     "typeck",
@@ -1737,7 +1735,6 @@ impl TypeChecker {
                                 ),
                             );
                         }
-                    }
                     Ty::Unit
                 }
             }
@@ -2457,12 +2454,12 @@ impl TypeChecker {
         }
 
         // Enum tuple variant call: `Enum::Variant(a, b)`
-        if let Expr::Path(segs, _) = callee {
-            if segs.len() == 2 {
+        if let Expr::Path(segs, _) = callee
+            && segs.len() == 2 {
                 let e_name = &segs[0];
                 let v_name = &segs[1];
-                if let Some(e_info) = self.env.enums.get(e_name).cloned() {
-                    if let Some(VariantInfo::Tuple(v_tys)) = e_info.variants.get(v_name).cloned() {
+                if let Some(e_info) = self.env.enums.get(e_name).cloned()
+                    && let Some(VariantInfo::Tuple(v_tys)) = e_info.variants.get(v_name).cloned() {
                         let mut mapping = HashMap::new();
                         let mut resolved_args = Vec::new();
                         for (i, tp) in e_info.type_params.iter().enumerate() {
@@ -2494,7 +2491,6 @@ impl TypeChecker {
                             args: resolved_args,
                         };
                     }
-                }
                 let hint = match (e_name.as_str(), v_name.as_str()) {
                     ("List", "new") => "use `[]` (e.g. `var items: List<T> = []`) instead of `List::new()`".to_string(),
                     ("List", "from") => "use `[...]` directly instead of `List::from([...])`".to_string(),
@@ -2511,7 +2507,6 @@ impl TypeChecker {
                 );
                 return Ty::Error;
             }
-        }
 
         // First-class closure / function value call
         let callee_ty = self.check_expr(callee, None);
@@ -2606,6 +2601,7 @@ impl TypeChecker {
         self.instantiate(&fn_info.ret, &mapping)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn check_method_call(
         &mut self,
         receiver: &Expr,
@@ -2617,9 +2613,9 @@ impl TypeChecker {
         span: Span,
     ) -> Ty {
         // 1. Static / Associated Type & Capability Calls: `Int.parse(s)`, `Decimal.from_int(n)`, `Sql.query<T>(...)`
-        if !optional {
-            if let Expr::Ident(type_or_cap, _) = receiver {
-                if self.lookup_local(type_or_cap).is_none() {
+        if !optional
+            && let Expr::Ident(type_or_cap, _) = receiver
+                && self.lookup_local(type_or_cap).is_none() {
                     if let Some(static_ty) =
                         self.try_check_builtin_static(type_or_cap, method, type_args, args, span)
                     {
@@ -2642,14 +2638,10 @@ impl TypeChecker {
                         .methods
                         .get(&(type_or_cap.clone(), method.to_string()))
                         .cloned()
-                    {
-                        if m_info.receiver == Receiver::None {
+                        && m_info.receiver == Receiver::None {
                             return self.check_fn_info_call(&m_info, type_args, args, span);
                         }
-                    }
                 }
-            }
-        }
 
         // 2. Instance Methods (with `?.` optional chaining support!)
         let raw_recv = self.check_expr(receiver, None);
@@ -3019,7 +3011,7 @@ impl TypeChecker {
                     .first()
                     .map(|te| self.lower_type_expr(te, &[]))
                     .unwrap_or_else(|| self.fresh_var());
-                self.expect_arg_types("ok_or", args, &[err_ty.clone()], span);
+                self.expect_arg_types("ok_or", args, std::slice::from_ref(&err_ty), span);
                 Ty::Result(inner.clone(), Box::new(self.resolve(&err_ty)))
             }
             (Ty::Result(_, _), "is_ok" | "is_err") => {
@@ -3207,11 +3199,7 @@ impl TypeChecker {
             Pattern::Literal(_) | Pattern::List { .. } => true,
             Pattern::Variant { path, .. } => {
                 // Single-variant struct/enum destructuring is irrefutable; multi-variant is refutable
-                if path.len() == 1 && self.env.structs.contains_key(&path[0]) {
-                    false
-                } else {
-                    true
-                }
+                !(path.len() == 1 && self.env.structs.contains_key(&path[0]))
             }
         }
     }
@@ -3486,15 +3474,14 @@ impl TypeChecker {
                 let mut saw_some = false;
                 let mut saw_none = false;
                 for arm in arms.iter().filter(|a| a.guard.is_none()) {
-                    if let Pattern::Variant { path, .. } = &arm.pattern {
-                        if let Some(last) = path.last() {
+                    if let Pattern::Variant { path, .. } = &arm.pattern
+                        && let Some(last) = path.last() {
                             if last == "Some" {
                                 saw_some = true;
                             } else if last == "None" {
                                 saw_none = true;
                             }
                         }
-                    }
                 }
                 let mut missing = Vec::new();
                 if !saw_some {
@@ -3518,15 +3505,14 @@ impl TypeChecker {
                 let mut saw_ok = false;
                 let mut saw_err = false;
                 for arm in arms.iter().filter(|a| a.guard.is_none()) {
-                    if let Pattern::Variant { path, .. } = &arm.pattern {
-                        if let Some(last) = path.last() {
+                    if let Pattern::Variant { path, .. } = &arm.pattern
+                        && let Some(last) = path.last() {
                             if last == "Ok" {
                                 saw_ok = true;
                             } else if last == "Err" {
                                 saw_err = true;
                             }
                         }
-                    }
                 }
                 let mut missing = Vec::new();
                 if !saw_ok {
@@ -3552,13 +3538,11 @@ impl TypeChecker {
                 };
                 let mut covered = BTreeSet::new();
                 for arm in arms.iter().filter(|a| a.guard.is_none()) {
-                    if let Pattern::Variant { path, kind, .. } = &arm.pattern {
-                        if let Some(v_name) = path.last() {
-                            if self.variant_subpatterns_irrefutable(kind) {
+                    if let Pattern::Variant { path, kind, .. } = &arm.pattern
+                        && let Some(v_name) = path.last()
+                            && self.variant_subpatterns_irrefutable(kind) {
                                 covered.insert(v_name.clone());
                             }
-                        }
-                    }
                 }
                 let missing: Vec<String> = e_info
                     .variant_order

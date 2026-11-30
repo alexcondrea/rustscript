@@ -419,7 +419,7 @@ pub fn eval_simple_ir_default(expr: &IrExpr) -> Option<Value> {
         } => match eval_simple_ir_default(inner)? {
             Value::Int(n) => n.checked_neg().map(Value::Int),
             Value::Float(f) => Some(Value::Float(-f)),
-            Value::Decimal(d) => Some(Value::Decimal(d.neg())),
+            Value::Decimal(d) => Some(Value::Decimal(-d)),
             _ => None,
         },
         _ => None,

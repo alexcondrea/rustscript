@@ -1497,7 +1497,7 @@ impl Vm {
                                 .ok_or_else(|| "integer overflow in unary `-`".to_string())?,
                         ),
                         Value::Float(v) => Value::Float(-v),
-                        Value::Decimal(d) => Value::Decimal(d.neg()),
+                        Value::Decimal(d) => Value::Decimal(-*d),
                         other => return Err(format!("cannot negate `{other}`")),
                     };
                 }
@@ -1716,7 +1716,7 @@ impl Vm {
                 } => {
                     let mut extracted = Vec::with_capacity(bind_regs.len());
                     if match_pattern(&regs[*scrut as usize], pattern, &mut extracted) {
-                        for (&r, v) in bind_regs.iter().zip(extracted.into_iter()) {
+                        for (&r, v) in bind_regs.iter().zip(extracted) {
                             regs[r as usize] = v;
                         }
                     } else {
@@ -1792,8 +1792,8 @@ impl Vm {
                     let (mutated_recv, ret) =
                         self.exec_method_by_name(&mut recv_val, method, &call_args)?;
                     regs[*dst as usize] = ret;
-                    if mutated_recv {
-                        if let Some((root_reg, steps)) = writeback_reg {
+                    if mutated_recv
+                        && let Some((root_reg, steps)) = writeback_reg {
                             if steps.is_empty() {
                                 regs[*root_reg as usize] = recv_val;
                             } else {
@@ -1813,7 +1813,6 @@ impl Vm {
                                 )?;
                             }
                         }
-                    }
                 }
                 Instr::CallCapability {
                     dst,
@@ -2071,8 +2070,8 @@ impl Vm {
             Value::Enum(e) => Some(e.enum_name.clone()),
             _ => None,
         };
-        if let Some(ty_name) = user_type_name {
-            if let Some(&(fid, mutates)) = self
+        if let Some(ty_name) = user_type_name
+            && let Some(&(fid, mutates)) = self
                 .program
                 .method_lookup
                 .get(&(ty_name.clone(), method.to_string()))
@@ -2089,7 +2088,6 @@ impl Vm {
                 }
                 return Ok((false, ret));
             }
-        }
 
         if method == "clone" {
             return Ok((false, recv.clone()));

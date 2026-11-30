@@ -710,7 +710,7 @@ fn merge_same_span_edits(edits: Vec<rsc_diagnostics::TextEdit>) -> Vec<rsc_diagn
         })
         .collect();
 
-    merged.sort_by(|a, b| b.span.start.cmp(&a.span.start));
+    merged.sort_by_key(|edit| std::cmp::Reverse(edit.span.start));
     merged
 }
 
@@ -959,11 +959,10 @@ fn cmd_types(args: &[String]) -> ExitCode {
 
     let dts = emit_typescript_dts(&bundle.user_module, &bundle.env);
     if let Some(path) = out_path {
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty() {
                 let _ = fs::create_dir_all(parent);
             }
-        }
         if let Err(e) = fs::write(&path, &dts) {
             eprintln!("error: failed to write `{}`: {e}", path.display());
             return ExitCode::FAILURE;
@@ -1035,11 +1034,10 @@ fn cmd_dev(args: &[String]) -> ExitCode {
 
     // Emit initial `.rsc/types.d.ts` automatically!
     let dts = emit_typescript_dts(&exec.user_module, &exec.env);
-    if let Some(parent) = dts_path.parent() {
-        if !parent.as_os_str().is_empty() {
+    if let Some(parent) = dts_path.parent()
+        && !parent.as_os_str().is_empty() {
             let _ = fs::create_dir_all(parent);
         }
-    }
     let _ = fs::write(&dts_path, dts);
 
     if !exec.program.fn_by_name.contains_key("routes") {

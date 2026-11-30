@@ -898,7 +898,7 @@ mod tests {
 
     #[test]
     fn lexes_decimals_ints_and_floats() {
-        let (tokens, diags) = tokenize(0, "42 1_000 3.14 19.99d 0d");
+        let (tokens, diags) = tokenize(0, "42 1_000 2.5 19.99d 0d");
         assert!(diags.is_empty(), "{diags:?}");
         let kinds: Vec<_> = tokens.into_iter().map(|t| t.kind).collect();
         assert_eq!(
@@ -906,7 +906,7 @@ mod tests {
             vec![
                 TokenKind::IntLit(42),
                 TokenKind::IntLit(1000),
-                TokenKind::FloatLit(3.14),
+                TokenKind::FloatLit(2.5),
                 TokenKind::DecimalLit("19.99".into()),
                 TokenKind::DecimalLit("0".into()),
                 TokenKind::Eof,
