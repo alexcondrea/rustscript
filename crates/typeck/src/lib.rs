@@ -168,7 +168,15 @@ pub struct TypeEnv {
     pub concurrent_thunk_spans: BTreeSet<Span>,
 }
 
-const STRING_METHODS: [&str; 11] = [
+/// The methods of the built-in types, sorted by name.
+/// `check_instance_method` resolves a method of a built-in type only when it
+/// is listed here, and a "no method" error shows the same list, so what the
+/// compiler says a type has cannot drift from what it accepts.
+const INT_METHODS: &[&str] = &["abs", "to_string"];
+const FLOAT_METHODS: &[&str] = &["round", "to_string"];
+const DECIMAL_METHODS: &[&str] = &["to_string"];
+const BOOL_METHODS: &[&str] = &["to_string"];
+const STRING_METHODS: &[&str] = &[
     "contains",
     "ends_with",
     "is_empty",
@@ -181,6 +189,198 @@ const STRING_METHODS: [&str; 11] = [
     "to_upper",
     "trim",
 ];
+const BYTES_METHODS: &[&str] = &["len", "to_utf8"];
+const DATE_TIME_METHODS: &[&str] = &["to_iso", "unix"];
+const HTML_METHODS: &[&str] = &["render"];
+const LIST_METHODS: &[&str] = &[
+    "all",
+    "any",
+    "contains",
+    "filter",
+    "find",
+    "fold",
+    "group_by",
+    "is_empty",
+    "join",
+    "len",
+    "map",
+    "pop",
+    "push",
+    "sort_by",
+    "sort_by_key",
+    "sum",
+];
+const MAP_METHODS: &[&str] = &[
+    "contains_key",
+    "get",
+    "insert",
+    "is_empty",
+    "keys",
+    "len",
+    "remove",
+    "values",
+];
+const OPTION_METHODS: &[&str] = &["is_none", "is_some", "ok_or", "unwrap_or"];
+const RESULT_METHODS: &[&str] = &["is_err", "is_ok", "unwrap_or"];
+
+/// The static methods of the built-in types (`Int.parse(text)`), sorted by
+/// name. `try_check_builtin_static` resolves only what is listed here.
+const BUILTIN_STATIC_METHODS: &[(&str, &[&str])] = &[
+    ("Bool", &[]),
+    ("Bytes", &["from_utf8"]),
+    ("DateTime", &["from_unix", "parse"]),
+    ("Decimal", &["from_int", "parse"]),
+    ("Float", &["parse"]),
+    ("Html", &[]),
+    ("Int", &["parse"]),
+    ("Json", &["decode", "encode", "parse"]),
+    ("List", &[]),
+    ("Map", &[]),
+    ("String", &[]),
+];
+
+/// How many method names a "no method" help lists before it says how many
+/// more there are.
+const MAX_LISTED_METHODS: usize = 16;
+
+/// The methods of a built-in type, or `None` for a type whose methods are
+/// declared in the program (`struct`, `enum`, `interface`).
+fn builtin_methods(ty: &Ty) -> Option<&'static [&'static str]> {
+    match ty {
+        Ty::Struct { .. } | Ty::Enum { .. } | Ty::Interface { .. } | Ty::Error => None,
+        Ty::Int => Some(INT_METHODS),
+        Ty::Float => Some(FLOAT_METHODS),
+        Ty::Decimal => Some(DECIMAL_METHODS),
+        Ty::Bool => Some(BOOL_METHODS),
+        Ty::String => Some(STRING_METHODS),
+        Ty::Bytes => Some(BYTES_METHODS),
+        Ty::DateTime => Some(DATE_TIME_METHODS),
+        Ty::Html => Some(HTML_METHODS),
+        Ty::List(_) => Some(LIST_METHODS),
+        Ty::Map(_, _) => Some(MAP_METHODS),
+        Ty::Option(_) => Some(OPTION_METHODS),
+        Ty::Result(_, _) => Some(RESULT_METHODS),
+        Ty::Unit
+        | Ty::Json
+        | Ty::SqlParam
+        | Ty::Tuple(_)
+        | Ty::Fn { .. }
+        | Ty::Param(_)
+        | Ty::Dynamic
+        | Ty::Var(_)
+        | Ty::Never => Some(&[]),
+    }
+}
+
+fn builtin_static_methods(type_name: &str) -> Option<&'static [&'static str]> {
+    BUILTIN_STATIC_METHODS
+        .iter()
+        .find(|(name, _)| *name == type_name)
+        .map(|(_, methods)| *methods)
+}
+
+/// A method name without case and underscores, so that `startsWith` and
+/// `starts_with` compare equal.
+fn normalized_method_name(name: &str) -> String {
+    name.chars()
+        .filter(|character| *character != '_')
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn edit_distance(left: &str, right: &str) -> usize {
+    let right: Vec<char> = right.chars().collect();
+    let mut row: Vec<usize> = (0..=right.len()).collect();
+    for (i, left_char) in left.chars().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, right_char) in right.iter().enumerate() {
+            let substitution = diagonal + usize::from(left_char != *right_char);
+            diagonal = row[j + 1];
+            row[j + 1] = substitution.min(row[j] + 1).min(diagonal + 1);
+        }
+    }
+    row[right.len()]
+}
+
+/// The existing method the author most likely meant: the same name written
+/// differently (`startsWith`), a longer or shorter form of it (`length`,
+/// `to_uppercase`), or a typo of it.
+fn closest_method<'a>(wanted: &str, available: &'a [String]) -> Option<&'a str> {
+    let wanted = normalized_method_name(wanted);
+    let rank = |candidate: &str| -> Option<usize> {
+        let candidate = normalized_method_name(candidate);
+        let shorter = wanted.len().min(candidate.len());
+        if candidate == wanted {
+            Some(0)
+        } else if shorter >= 3 && (candidate.starts_with(&wanted) || wanted.starts_with(&candidate))
+        {
+            Some(1)
+        } else {
+            let allowed = if shorter <= 4 { 1 } else { 2 };
+            let distance = edit_distance(&wanted, &candidate);
+            (distance <= allowed).then_some(1 + distance)
+        }
+    };
+    available
+        .iter()
+        .filter_map(|candidate| rank(candidate).map(|rank| (rank, candidate.as_str())))
+        .min_by_key(|(rank, _)| *rank)
+        .map(|(_, candidate)| candidate)
+}
+
+/// "`String` has these methods: `contains`, `ends_with`, ...", led by a "did
+/// you mean" when one of them is close to `wanted`.
+fn available_methods_help(type_name: &str, wanted: &str, available: &[String]) -> String {
+    let listed: Vec<String> = available
+        .iter()
+        .take(MAX_LISTED_METHODS)
+        .map(|method| format!("`{method}`"))
+        .collect();
+    let more = match available.len().saturating_sub(MAX_LISTED_METHODS) {
+        0 => String::new(),
+        hidden => format!(", and {hidden} more"),
+    };
+    let list = match available.len() {
+        0 => format!("`{type_name}` has no methods"),
+        1 => format!("`{type_name}` has this method: {}", listed[0]),
+        _ => format!(
+            "`{type_name}` has these methods: {}{more}",
+            listed.join(", ")
+        ),
+    };
+    match closest_method(wanted, available) {
+        Some(closest) => format!("did you mean `{closest}`? {list}"),
+        None => list,
+    }
+}
+
+/// The source text of a simple expression, for a help that shows the fix with
+/// the author's own names (`Decimal.from_int(line.qty)`).
+fn expr_text(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::Ident(name, _) => Some(name.clone()),
+        Expr::SelfVal(_) => Some("self".to_string()),
+        Expr::Int(value, _) => Some(value.to_string()),
+        Expr::Field {
+            base,
+            field,
+            optional: false,
+            ..
+        } => Some(format!("{}.{field}", expr_text(base)?)),
+        Expr::MethodCall {
+            receiver,
+            method,
+            optional: false,
+            type_args,
+            args,
+            ..
+        } if type_args.is_empty() && args.is_empty() => {
+            Some(format!("{}.{method}()", expr_text(receiver)?))
+        }
+        _ => None,
+    }
+}
 
 /// A struct's name, its type parameters, and each field default with the field type.
 type StructDefaults = (String, Vec<String>, Vec<(Ty, Expr)>);
@@ -2693,8 +2893,10 @@ impl TypeChecker {
             && let Expr::Ident(type_or_cap, _) = receiver
             && self.lookup_local(type_or_cap).is_none()
         {
-            if let Some(static_ty) =
-                self.try_check_builtin_static(type_or_cap, method, type_args, args, span)
+            let builtin_statics = builtin_static_methods(type_or_cap);
+            if builtin_statics.is_some_and(|statics| statics.contains(&method))
+                && let Some(static_ty) =
+                    self.try_check_builtin_static(type_or_cap, method, type_args, args, span)
             {
                 return static_ty;
             }
@@ -2702,11 +2904,20 @@ impl TypeChecker {
                 if let Some(m_info) = cap_methods.get(method) {
                     return self.check_fn_info_call(m_info, type_args, args, span);
                 } else {
-                    self.diagnostics.push(Diagnostic::error(
-                        "typeck",
-                        format!("capability `{type_or_cap}` has no method `{method}`"),
-                        span,
-                    ));
+                    let mut available: Vec<String> = cap_methods.keys().cloned().collect();
+                    available.sort();
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "typeck",
+                            format!("capability `{type_or_cap}` has no method `{method}`"),
+                            span,
+                        )
+                        .with_help(available_methods_help(
+                            type_or_cap,
+                            method,
+                            &available,
+                        )),
+                    );
                     return Ty::Error;
                 }
             }
@@ -2718,6 +2929,12 @@ impl TypeChecker {
                 && m_info.receiver == Receiver::None
             {
                 return self.check_fn_info_call(&m_info, type_args, args, span);
+            }
+            if builtin_statics.is_some()
+                || self.env.structs.contains_key(type_or_cap)
+                || self.env.enums.contains_key(type_or_cap)
+            {
+                return self.report_no_static_method(type_or_cap, method, span);
             }
         }
 
@@ -2844,6 +3061,9 @@ impl TypeChecker {
         if method == "clone" {
             self.expect_arg_types("clone", args, &[], span);
             return resolved;
+        }
+        if builtin_methods(&resolved).is_some_and(|methods| !methods.contains(&method)) {
+            return self.report_no_method(receiver_expr, &resolved, method, span);
         }
         match (&resolved, method) {
             (Ty::Error, _) => Ty::Error,
@@ -3153,12 +3373,7 @@ impl TypeChecker {
                         }
                         self.instantiate(&m_info.ret, &mapping)
                     } else {
-                        self.diagnostics.push(Diagnostic::error(
-                            "typeck",
-                            format!("interface `{name}` has no method `{method}`"),
-                            span,
-                        ));
-                        Ty::Error
+                        self.report_no_method(receiver_expr, &resolved, method, span)
                     }
                 } else {
                     Ty::Error
@@ -3215,47 +3430,171 @@ impl TypeChecker {
                     }
                     self.instantiate(&m_info.ret, &mapping)
                 } else {
-                    self.diagnostics.push(Diagnostic::error(
-                        "typeck",
-                        format!("type `{name}` has no method `{method}`"),
-                        span,
-                    ));
-                    Ty::Error
+                    self.report_no_method(receiver_expr, &resolved, method, span)
                 }
             }
 
-            (Ty::Html, _) => {
-                let receiver = match receiver_expr {
-                    Expr::Ident(name, _) => name.as_str(),
-                    _ => "page",
-                };
-                let help = if STRING_METHODS.contains(&method) {
+            // A built-in method that `builtin_methods` lists but no arm above checks.
+            (_, _) => self.report_no_method(receiver_expr, &resolved, method, span),
+        }
+    }
+
+    /// The instance methods of a type, sorted by name: the table for a
+    /// built-in type, the `impl` blocks of a `struct` or `enum`, the
+    /// declaration of an `interface`.
+    fn methods_of(&self, ty: &Ty) -> Vec<String> {
+        let mut methods: Vec<String> = match ty {
+            Ty::Struct { name, .. } | Ty::Enum { name, .. } => self
+                .env
+                .methods
+                .iter()
+                .filter(|((type_name, _), info)| {
+                    type_name == name && info.receiver != Receiver::None
+                })
+                .map(|((_, method), _)| method.clone())
+                .collect(),
+            Ty::Interface { name, .. } => self
+                .env
+                .interfaces
+                .get(name)
+                .map(|interface| interface.methods.keys().cloned().collect())
+                .unwrap_or_default(),
+            other => builtin_methods(other)
+                .unwrap_or_default()
+                .iter()
+                .map(|method| method.to_string())
+                .collect(),
+        };
+        methods.sort();
+        methods
+    }
+
+    fn report_no_method(
+        &mut self,
+        receiver_expr: &Expr,
+        recv_ty: &Ty,
+        method: &str,
+        span: Span,
+    ) -> Ty {
+        let (message, type_name) = match recv_ty {
+            Ty::Interface { name, .. } => (
+                format!("interface `{name}` has no method `{method}`"),
+                name.clone(),
+            ),
+            Ty::Struct { name, .. } | Ty::Enum { name, .. } => (
+                format!("type `{name}` has no method `{method}`"),
+                name.clone(),
+            ),
+            other => (
+                format!("type `{}` has no method `{method}`", other.display()),
+                other.display(),
+            ),
+        };
+        let help = self
+            .method_hint(receiver_expr, recv_ty, method)
+            .unwrap_or_else(|| {
+                available_methods_help(&type_name, method, &self.methods_of(recv_ty))
+            });
+        self.diagnostics
+            .push(Diagnostic::error("typeck", message, span).with_help(help));
+        Ty::Error
+    }
+
+    /// What to write instead of a method that another language has and
+    /// RustScript spells differently. `None` when there is nothing better to
+    /// say than which methods the type has.
+    fn method_hint(&self, receiver_expr: &Expr, recv_ty: &Ty, method: &str) -> Option<String> {
+        let receiver = expr_text(receiver_expr);
+        match recv_ty {
+            Ty::Html => {
+                let receiver = receiver.unwrap_or_else(|| "page".to_string());
+                Some(if STRING_METHODS.contains(&method) {
                     format!(
                         "`render()` turns `Html` into its markup as a `String`, which has `{method}`: `{receiver}.render().{method}(...)` (text in the markup is HTML-escaped)"
                     )
                 } else {
                     "`Html` has one method, `render()`, which returns its markup as a `String`"
                         .to_string()
-                };
-                self.diagnostics.push(
-                    Diagnostic::error(
-                        "typeck",
-                        format!("type `Html` has no method `{method}`"),
-                        span,
+                })
+            }
+            Ty::Struct { name, .. } => {
+                let is_field = self
+                    .env
+                    .structs
+                    .get(name)
+                    .is_some_and(|info| info.fields.iter().any(|field| field.name == method));
+                let receiver = receiver.unwrap_or_else(|| "value".to_string());
+                is_field.then(|| {
+                    format!(
+                        "`{method}` is a field of `{name}`, not a method: write `{receiver}.{method}` without `()`"
                     )
-                    .with_help(help),
-                );
-                Ty::Error
+                })
             }
-            (other, _) => {
-                self.diagnostics.push(Diagnostic::error(
-                    "typeck",
-                    format!("type `{}` has no method `{method}`", other.display()),
-                    span,
-                ));
-                Ty::Error
-            }
+            _ => None,
         }
+    }
+
+    fn report_no_static_method(&mut self, type_name: &str, method: &str, span: Span) -> Ty {
+        let mut statics: Vec<String> = match builtin_static_methods(type_name) {
+            Some(statics) => statics.iter().map(|name| name.to_string()).collect(),
+            None => self
+                .env
+                .methods
+                .iter()
+                .filter(|((owner, _), info)| owner == type_name && info.receiver == Receiver::None)
+                .map(|((_, name), _)| name.clone())
+                .collect(),
+        };
+        statics.sort();
+
+        let is_variant = self
+            .env
+            .enums
+            .get(type_name)
+            .is_some_and(|info| info.variants.contains_key(method));
+        let help = if is_variant {
+            format!("an enum variant is written with `::`: `{type_name}::{method}`")
+        } else {
+            let listed: Vec<String> = statics
+                .iter()
+                .map(|name| format!("`{type_name}.{name}(...)`"))
+                .collect();
+            let list = match listed.len() {
+                0 => format!("`{type_name}` has no static methods"),
+                1 => format!("`{type_name}` has this static method: {}", listed[0]),
+                _ => format!(
+                    "`{type_name}` has these static methods: {}",
+                    listed.join(", ")
+                ),
+            };
+            let literal = match type_name {
+                "List" => "; a list is written `[a, b]`, an empty one `[]`".to_string(),
+                "Map" => "; a map is written `{key: value}`, an empty one `{}`".to_string(),
+                "String" => {
+                    "; text is written `\"...\"`, and a value becomes text with `\"${value}\"`"
+                        .to_string()
+                }
+                _ if self.env.structs.contains_key(type_name) => {
+                    format!("; a struct is built with `{type_name} {{ field: value }}`")
+                }
+                _ => String::new(),
+            };
+            match closest_method(method, &statics) {
+                Some(closest) => {
+                    format!("did you mean `{type_name}.{closest}(...)`? {list}{literal}")
+                }
+                None => format!("{list}{literal}"),
+            }
+        };
+        self.diagnostics.push(
+            Diagnostic::error(
+                "typeck",
+                format!("type `{type_name}` has no static method `{method}`"),
+                span,
+            )
+            .with_help(help),
+        );
+        Ty::Error
     }
 
     fn expect_arg_types(&mut self, name: &str, args: &[CallArg], expected: &[Ty], span: Span) {
@@ -3756,6 +4095,86 @@ mod tests {
         let (env, tc_diags) = check_module(&module);
         diags.extend(tc_diags);
         (env, diags)
+    }
+
+    fn messages(src: &str) -> Vec<String> {
+        let (_, diags) = typecheck(src);
+        diags.into_iter().map(|d| d.message).collect()
+    }
+
+    /// The tables promise a method in every "no method" help, so each entry
+    /// must be one the checker resolves (it may still object to the missing
+    /// arguments of this probe call).
+    #[test]
+    fn every_listed_method_of_a_built_in_type_resolves() {
+        let receivers: [(&str, &[&str]); 12] = [
+            ("Int", INT_METHODS),
+            ("Float", FLOAT_METHODS),
+            ("Decimal", DECIMAL_METHODS),
+            ("Bool", BOOL_METHODS),
+            ("String", STRING_METHODS),
+            ("Bytes", BYTES_METHODS),
+            ("DateTime", DATE_TIME_METHODS),
+            ("Html", HTML_METHODS),
+            ("List<Int>", LIST_METHODS),
+            ("Map<String, Int>", MAP_METHODS),
+            ("Int?", OPTION_METHODS),
+            ("Result<Int, String>", RESULT_METHODS),
+        ];
+
+        let unresolved: Vec<String> = receivers
+            .iter()
+            .flat_map(|(ty, methods)| methods.iter().map(move |method| (ty, method)))
+            .flat_map(|(ty, method)| {
+                messages(&format!(
+                    "fn probe(value: {ty}) {{ var copy = value\n let _ = copy.{method}() }}"
+                ))
+            })
+            .filter(|message| message.contains("has no method"))
+            .collect();
+
+        assert_eq!(unresolved, Vec::<String>::new());
+    }
+
+    #[test]
+    fn every_listed_static_method_of_a_built_in_type_resolves() {
+        let unresolved: Vec<String> = BUILTIN_STATIC_METHODS
+            .iter()
+            .flat_map(|(ty, methods)| methods.iter().map(move |method| (ty, method)))
+            .flat_map(|(ty, method)| messages(&format!("fn probe() {{ let _ = {ty}.{method}() }}")))
+            .filter(|message| message.contains("has no static method"))
+            .collect();
+
+        assert_eq!(unresolved, Vec::<String>::new());
+    }
+
+    #[test]
+    fn method_tables_are_sorted_so_that_helps_list_them_in_order() {
+        let tables = [
+            INT_METHODS,
+            FLOAT_METHODS,
+            DECIMAL_METHODS,
+            BOOL_METHODS,
+            STRING_METHODS,
+            BYTES_METHODS,
+            DATE_TIME_METHODS,
+            HTML_METHODS,
+            LIST_METHODS,
+            MAP_METHODS,
+            OPTION_METHODS,
+            RESULT_METHODS,
+        ];
+
+        assert!(tables.iter().all(|table| table.is_sorted()));
+    }
+
+    #[test]
+    fn help_for_a_type_with_many_methods_says_how_many_are_not_listed() {
+        let available: Vec<String> = (10..30).map(|n| format!("method_{n}")).collect();
+
+        let help = available_methods_help("Big", "frobnicate", &available);
+
+        assert!(help.ends_with("`method_25`, and 4 more"), "{help}");
     }
 
     #[test]

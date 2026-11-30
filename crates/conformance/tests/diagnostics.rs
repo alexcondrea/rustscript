@@ -614,3 +614,196 @@ pub fn label(count: Int, name: String) -> String {
         vec!["type mismatch: expected `Int`, found `String`"]
     );
 }
+
+fn only_help(source: &str) -> String {
+    let mut all = helps(source);
+    assert_eq!(all.len(), 1, "{:?}", messages(source));
+    all.remove(0)
+}
+
+#[test]
+fn unknown_method_lists_the_methods_of_the_type() {
+    let source = r#"
+pub fn main() -> Int {
+    "abc".frobnicate()
+}
+"#;
+
+    assert_eq!(
+        only_help(source),
+        "`String` has these methods: `contains`, `ends_with`, `is_empty`, `len`, `replace`, `split`, `starts_with`, `to_lower`, `to_string`, `to_upper`, `trim`"
+    );
+}
+
+#[test]
+fn unknown_method_close_to_a_real_one_names_it_first() {
+    let source = r#"
+pub fn main() -> String {
+    "abc".to_uppercase()
+}
+"#;
+
+    assert!(
+        only_help(source).starts_with("did you mean `to_upper`? `String` has these methods: "),
+        "{}",
+        only_help(source)
+    );
+}
+
+#[test]
+fn camel_case_method_name_points_to_the_snake_case_one() {
+    let source = r#"
+pub fn main() -> Bool {
+    "abc".startsWith("a")
+}
+"#;
+
+    assert!(
+        only_help(source).starts_with("did you mean `starts_with`?"),
+        "{}",
+        only_help(source)
+    );
+}
+
+#[test]
+fn length_on_a_list_points_to_len() {
+    let source = r#"
+pub fn main() -> Int {
+    [1, 2].length()
+}
+"#;
+
+    assert!(
+        only_help(source)
+            .starts_with("did you mean `len`? `List<Int>` has these methods: `all`, `any`, "),
+        "{}",
+        only_help(source)
+    );
+}
+
+#[test]
+fn unknown_method_far_from_every_real_one_suggests_none() {
+    let source = r#"
+pub fn main() -> Int {
+    [1, 2].iter()
+}
+"#;
+
+    assert!(
+        only_help(source).starts_with("`List<Int>` has these methods: "),
+        "{}",
+        only_help(source)
+    );
+}
+
+const STRUCT_WITH_METHODS: &str = r#"
+pub struct Cart { pub items: List<Int> }
+
+impl Cart {
+    pub fn empty() -> Cart { Cart { items: [] } }
+    pub fn total(self) -> Int { self.items.sum() }
+    pub fn count(self) -> Int { self.items.len() }
+}
+"#;
+
+#[test]
+fn unknown_method_on_a_struct_lists_its_methods() {
+    let source = format!(
+        "{STRUCT_WITH_METHODS}
+pub fn main() -> Int {{
+    Cart.empty().size()
+}}
+"
+    );
+
+    assert_eq!(
+        only_help(&source),
+        "`Cart` has these methods: `count`, `total`"
+    );
+}
+
+#[test]
+fn field_called_like_a_method_is_named_as_a_field() {
+    let source = format!(
+        "{STRUCT_WITH_METHODS}
+pub fn main() -> List<Int> {{
+    let cart = Cart.empty()
+    cart.items()
+}}
+"
+    );
+
+    assert_eq!(
+        only_help(&source),
+        "`items` is a field of `Cart`, not a method: write `cart.items` without `()`"
+    );
+}
+
+#[test]
+fn unknown_static_method_on_a_struct_lists_its_static_methods() {
+    let source = format!(
+        "{STRUCT_WITH_METHODS}
+pub fn main() -> Int {{
+    Cart.new().total()
+}}
+"
+    );
+
+    assert_eq!(
+        (messages(&source), only_help(&source)),
+        (
+            vec!["type `Cart` has no static method `new`".to_string()],
+            "`Cart` has this static method: `Cart.empty(...)`; a struct is built with `Cart { field: value }`".to_string()
+        )
+    );
+}
+
+#[test]
+fn unknown_static_method_on_a_built_in_type_lists_its_static_methods() {
+    let source = r#"
+pub fn main() -> Decimal {
+    Decimal.new("1.50")
+}
+"#;
+
+    assert_eq!(
+        (messages(source), only_help(source)),
+        (
+            vec!["type `Decimal` has no static method `new`".to_string()],
+            "`Decimal` has these static methods: `Decimal.from_int(...)`, `Decimal.parse(...)`"
+                .to_string()
+        )
+    );
+}
+
+#[test]
+fn unknown_method_on_an_interface_lists_its_methods() {
+    let source = r#"
+pub interface Notifier {
+    fn notify(self, message: String) -> Bool
+}
+
+pub fn ping(notifier: Notifier) -> Bool {
+    notifier.send("ping")
+}
+"#;
+
+    assert_eq!(
+        (messages(source), only_help(source)),
+        (
+            vec!["interface `Notifier` has no method `send`".to_string()],
+            "`Notifier` has this method: `notify`".to_string()
+        )
+    );
+}
+
+#[test]
+fn unknown_method_on_a_type_without_methods_says_so() {
+    let source = r#"
+pub fn main() -> Int {
+    (1, 2).first()
+}
+"#;
+
+    assert_eq!(only_help(source), "`(Int, Int)` has no methods");
+}
