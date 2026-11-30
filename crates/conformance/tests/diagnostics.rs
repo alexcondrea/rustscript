@@ -1812,3 +1812,162 @@ pub fn main() -> String {
 
     assert_eq!(messages(source), Vec::<String>::new());
 }
+
+fn binding_of_type(annotation: &str, value: &str) -> (Vec<String>, String) {
+    let source = format!(
+        "pub fn main() -> Int {{\n    let value: {annotation} = {value}\n    let _ = value\n    1\n}}\n"
+    );
+    (messages(&source), only_help(&source))
+}
+
+#[test]
+fn rust_hash_map_type_points_to_map() {
+    assert_eq!(
+        binding_of_type("HashMap<String, Int>", "{}"),
+        (
+            vec!["unknown type `HashMap`".to_string()],
+            "the RustScript type is `Map<K, V>`: write `Map<String, Int>`".to_string()
+        )
+    );
+}
+
+#[test]
+fn rust_vec_type_points_to_list() {
+    assert_eq!(
+        binding_of_type("Vec<String>", "[]"),
+        (
+            vec!["unknown type `Vec`".to_string()],
+            "the RustScript type is `List<T>`: write `List<String>`".to_string()
+        )
+    );
+}
+
+#[test]
+fn rust_number_and_text_types_point_to_the_rustscript_type() {
+    let helps: Vec<String> = ["i64", "usize", "u8", "f64", "bool", "str", "string"]
+        .into_iter()
+        .map(|rust_type| binding_of_type(rust_type, "1").1)
+        .collect();
+
+    assert_eq!(
+        helps,
+        vec![
+            "the RustScript type is `Int`",
+            "the RustScript type is `Int`",
+            "the RustScript type is `Int`",
+            "the RustScript type is `Float`",
+            "the RustScript type is `Bool`",
+            "the RustScript type is `String`",
+            "the RustScript type is `String`"
+        ]
+    );
+}
+
+#[test]
+fn rust_type_inside_another_type_is_named_once() {
+    let source = "pub fn main() -> Int {\n    let value: List<VecDeque<i32>> = []\n    1\n}\n";
+
+    assert_eq!(
+        (messages(source), helps(source)),
+        (
+            vec![
+                "unknown type `i32`".to_string(),
+                "unknown type `VecDeque`".to_string()
+            ],
+            vec![
+                "the RustScript type is `Int`".to_string(),
+                "the RustScript type is `List<T>`".to_string()
+            ]
+        )
+    );
+}
+
+#[test]
+fn type_that_is_no_rust_name_keeps_the_general_help() {
+    assert_eq!(
+        binding_of_type("Invoice", "1").1,
+        "check spelling or declare `struct` / `enum` before using it"
+    );
+}
+
+#[test]
+fn struct_named_like_a_rust_type_is_fine() {
+    let source = r#"
+pub struct Vec { pub x: Float, pub y: Float }
+
+pub fn main() -> Float {
+    let point: Vec = Vec { x: 1.0, y: 2.0 }
+    point.x
+}
+"#;
+
+    assert_eq!(messages(source), Vec::<String>::new());
+}
+
+fn expression(expression: &str) -> (Vec<String>, String) {
+    let source = format!("pub fn main() -> Int {{\n    let value = {expression}\n    1\n}}\n");
+    (messages(&source), only_help(&source))
+}
+
+#[test]
+fn rust_vec_new_points_to_the_empty_list() {
+    assert_eq!(
+        expression("Vec::new()"),
+        (
+            vec!["`Vec::new()` is not used in RustScript".to_string()],
+            "`Vec` is `List<T>` in RustScript: an empty list is written `[]`, with the type on the binding: `var items: List<String> = []`".to_string()
+        )
+    );
+}
+
+#[test]
+fn rust_hash_map_new_points_to_the_empty_map() {
+    assert_eq!(
+        expression("HashMap::new()"),
+        (
+            vec!["`HashMap::new()` is not used in RustScript".to_string()],
+            "`HashMap` is `Map<K, V>` in RustScript: an empty map is written `{}`, with the type on the binding: `var totals: Map<String, Int> = {}`".to_string()
+        )
+    );
+}
+
+#[test]
+fn rust_constructors_written_with_a_dot_get_the_same_help() {
+    assert_eq!(
+        (
+            expression("Vec.new()"),
+            expression("BTreeMap.new()").1,
+            expression("Vec::with_capacity(8)").1
+        ),
+        (
+            (
+                vec!["`Vec.new()` is not used in RustScript".to_string()],
+                expression("Vec::new()").1
+            ),
+            expression("BTreeMap::new()").1,
+            expression("Vec::new()").1
+        )
+    );
+}
+
+#[test]
+fn rust_type_name_used_as_a_value_points_to_the_rustscript_type() {
+    assert_eq!(
+        expression("HashMap"),
+        (
+            vec!["unknown identifier `HashMap`".to_string()],
+            "the RustScript type is `Map<K, V>`; a map is written `{key: value}`, an empty one `{}`".to_string()
+        )
+    );
+}
+
+#[test]
+fn rust_static_call_on_a_number_type_points_to_the_rustscript_type() {
+    assert_eq!(
+        expression("i64::from(3)"),
+        (
+            vec!["`i64::from` is not an enum variant".to_string()],
+            "the RustScript type is `Int`".to_string()
+        )
+    );
+}

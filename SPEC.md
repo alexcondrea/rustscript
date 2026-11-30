@@ -329,6 +329,7 @@ Building a rich SPA in Svelte, React, or Vue? Serve your built bundle via `Http.
 
 - **Folder = Module:** Every folder under `src/` is a module. Zero `mod.rs` files.
 - **Explicit Imports Only:** `use std/sql::{Sql}` or `use app/billing`. Wildcard `use foo::*` is forbidden.
+- **Rust Type Names Point to the RustScript Type:** `HashMap`/`BTreeMap` (`Map<K, V>`), `Vec`/`VecDeque` (`List<T>`), `i8`...`i64`, `u8`...`u64`, `isize`, `usize` (`Int`), `f32`/`f64` (`Float`), `bool` (`Bool`), `str`/`string`/`char` (`String`) are not types. Used as a type or as a value, each is an error whose help names the RustScript type (`let m: HashMap<String, Int>` → "write `Map<String, Int>`"), and `Vec::new()` / `HashMap::new()` are answered with the empty literals `[]` and `{}`.
 - **Built-in Types Need No Import:** `Int`, `Float`, `Decimal`, `Bool`, `String`, `Bytes`, `DateTime`, `Html`, `List<T>`, `Map<K, V>`, `T?` and `Result<T, E>` are always available. A `use` line in the shape of another language (`use decimal.Decimal;`, `use std::collections::HashMap;`) is a compile error that says so.
 
 ### Capability Leafs (`capability` & `!`)

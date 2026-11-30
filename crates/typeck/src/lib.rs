@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use rsc_diagnostics::{Diagnostic, Span};
 use rsc_parser::ast::*;
+use rsc_parser::rust_names::rustscript_type_for;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ty {
@@ -359,6 +360,68 @@ fn available_methods_help(type_name: &str, wanted: &str, available: &[String]) -
         Some(closest) => format!("did you mean `{closest}`? {list}"),
         None => list,
     }
+}
+
+/// What RustScript has where Rust has the type `name`; `None` when `name` is
+/// not a Rust type with a RustScript counterpart.
+fn rust_type_help(name: &str) -> Option<String> {
+    Some(match rustscript_type_for(name)? {
+        "Map<K, V>" => {
+            "the RustScript type is `Map<K, V>`; a map is written `{key: value}`, an empty one `{}`"
+                .to_string()
+        }
+        "List<T>" => {
+            "the RustScript type is `List<T>`; a list is written `[a, b]`, an empty one `[]`"
+                .to_string()
+        }
+        "T?" => "an optional is written `T?`; its values are `Some(value)` and `None`".to_string(),
+        rustscript => format!("the RustScript type is `{rustscript}`"),
+    })
+}
+
+/// `rust_type_help` for a type annotation: with the type arguments the
+/// author wrote, the help shows the whole RustScript type.
+fn rust_type_annotation_help(name: &str, args: &[Ty]) -> Option<String> {
+    let rustscript = rustscript_type_for(name)?;
+    let complete = !args.iter().any(|arg| arg.display().contains("<error>"));
+    let written = match (rustscript, args) {
+        ("Map<K, V>", [key, value]) if complete => {
+            Some(format!("Map<{}, {}>", key.display(), value.display()))
+        }
+        ("List<T>", [element]) if complete => Some(format!("List<{}>", element.display())),
+        ("T?", [inner]) if complete => Some(format!("{}?", inner.display())),
+        _ => None,
+    };
+    let lead = match rustscript {
+        "T?" => "an optional is written `T?`".to_string(),
+        rustscript => format!("the RustScript type is `{rustscript}`"),
+    };
+    Some(match written {
+        Some(written) => format!("{lead}: write `{written}`"),
+        None => lead,
+    })
+}
+
+/// Rust builds an empty collection with a constructor (`Vec::new()`,
+/// `HashMap::new()`); RustScript writes the empty literal. `None` when
+/// `type_name.method` is not such a constructor.
+fn empty_literal_help(type_name: &str, method: &str) -> Option<String> {
+    if !matches!(method, "new" | "default" | "with_capacity") {
+        return None;
+    }
+    let rustscript = rustscript_type_for(type_name)?;
+    let empty = match rustscript {
+        "List<T>" => {
+            "an empty list is written `[]`, with the type on the binding: `var items: List<String> = []`"
+        }
+        "Map<K, V>" => {
+            "an empty map is written `{}`, with the type on the binding: `var totals: Map<String, Int> = {}`"
+        }
+        _ => return None,
+    };
+    Some(format!(
+        "`{type_name}` is `{rustscript}` in RustScript: {empty}"
+    ))
 }
 
 /// The value of an `Int` literal, with its sign.
@@ -1029,15 +1092,18 @@ impl TypeChecker {
                                 args: lowered_args,
                             }
                         } else {
+                            let help = rust_type_annotation_help(other, &lowered_args)
+                                .unwrap_or_else(|| {
+                                    "check spelling or declare `struct` / `enum` before using it"
+                                        .to_string()
+                                });
                             self.diagnostics.push(
                                 Diagnostic::error(
                                     "typeck",
                                     format!("unknown type `{other}`"),
                                     *span,
                                 )
-                                .with_help(
-                                    "check spelling or declare `struct` / `enum` before using it",
-                                ),
+                                .with_help(help),
                             );
                             Ty::Error
                         }
@@ -1787,9 +1853,12 @@ impl TypeChecker {
                     };
                 }
 
+                let help = rust_type_help(name).unwrap_or_else(|| {
+                    "check variable spelling or import it explicitly with `use`".to_string()
+                });
                 self.diagnostics.push(
                     Diagnostic::error("typeck", format!("unknown identifier `{name}`"), *span)
-                        .with_help("check variable spelling or import it explicitly with `use`"),
+                        .with_help(help),
                 );
                 Ty::Error
             }
@@ -2904,6 +2973,18 @@ impl TypeChecker {
                     args: resolved_args,
                 };
             }
+            let declared = self.is_declared_name(e_name);
+            if !declared && let Some(help) = empty_literal_help(e_name, v_name) {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        format!("`{e_name}::{v_name}()` is not used in RustScript"),
+                        span,
+                    )
+                    .with_help(help),
+                );
+                return Ty::Error;
+            }
             let hint = match (e_name.as_str(), v_name.as_str()) {
                 ("List", "new") => {
                     "use `[]` (e.g. `var items: List<T> = []`) instead of `List::new()`".to_string()
@@ -2914,7 +2995,9 @@ impl TypeChecker {
                 ("Map", "new") => {
                     "use `{}` (e.g. `var m: Map<K, V> = {}`) instead of `Map::new()`".to_string()
                 }
-                (t, m) => format!("use `.` instead of `::` for static calls (`{t}.{m}(...)`)"),
+                (t, m) => rust_type_help(t).filter(|_| !declared).unwrap_or_else(|| {
+                    format!("use `.` instead of `::` for static calls (`{t}.{m}(...)`)")
+                }),
             };
             self.diagnostics.push(
                 Diagnostic::error(
@@ -3078,6 +3161,19 @@ impl TypeChecker {
                 || self.env.enums.contains_key(type_or_cap)
             {
                 return self.report_no_static_method(type_or_cap, method, span);
+            }
+            if !self.is_declared_name(type_or_cap)
+                && let Some(help) = empty_literal_help(type_or_cap, method)
+            {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        format!("`{type_or_cap}.{method}()` is not used in RustScript"),
+                        span,
+                    )
+                    .with_help(help),
+                );
+                return Ty::Error;
             }
         }
 
@@ -3618,6 +3714,16 @@ impl TypeChecker {
             // A built-in method that `builtin_methods` lists but no arm above checks.
             (_, _) => self.report_no_method(receiver_expr, &resolved, method, args, span),
         }
+    }
+
+    /// Whether the program declares something called `name`, so that it is
+    /// not mistaken for the Rust type of the same name.
+    fn is_declared_name(&self, name: &str) -> bool {
+        self.env.structs.contains_key(name)
+            || self.env.enums.contains_key(name)
+            || self.env.interfaces.contains_key(name)
+            || self.env.capabilities.contains_key(name)
+            || self.env.functions.contains_key(name)
     }
 
     /// The instance methods of a type, sorted by name: the table for a
