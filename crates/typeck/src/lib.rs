@@ -3618,6 +3618,26 @@ impl TypeChecker {
                     "parse text with `{target}.parse({text})`: it returns `{target}?`, `None` when the text is not a number (`{target}.parse({text}) ?? {fallback}`, or `let Some(number) = {target}.parse({text}) else {{ return ... }}`){also}"
                 ))
             }
+            Ty::Option(_) | Ty::Result(_, _)
+                if !matches!(
+                    method,
+                    "unwrap" | "expect" | "unwrap_or_default" | "unwrap_or_else"
+                ) =>
+            {
+                None
+            }
+            Ty::Option(_) => {
+                let value = receiver.unwrap_or_else(|| "value".to_string());
+                Some(format!(
+                    "an optional is not unwrapped with a method: give a fallback with `{value} ?? fallback`, leave early with `let Some(x) = {value} else {{ return ... }}`, or pass `None` on with `{value}?` in a function that returns an optional"
+                ))
+            }
+            Ty::Result(_, _) => {
+                let value = receiver.unwrap_or_else(|| "value".to_string());
+                Some(format!(
+                    "a `Result` is not unwrapped with a method: pass the error on with `{value}?` (in a function that returns a `Result`, or in a `test`), or handle both cases with `match {value} {{ Ok(x) => ..., Err(error) => ... }}` or `let Ok(x) = {value} else {{ return ... }}`"
+                ))
+            }
             Ty::Int if matches!(method, "to_decimal" | "as_decimal" | "into_decimal") => {
                 Some(int_to_decimal_help(receiver_expr))
             }

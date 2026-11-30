@@ -1023,3 +1023,73 @@ pub fn ratio(raw: String) -> Float {
         only_help(source)
     );
 }
+
+#[test]
+fn unwrap_on_an_optional_points_to_the_three_ways_to_unwrap_it() {
+    let source = r#"
+pub fn first(items: List<Int>) -> Int {
+    let head = items[0]
+    head.unwrap()
+}
+"#;
+
+    assert_eq!(
+        (messages(source), only_help(source)),
+        (
+            vec!["type `Int?` has no method `unwrap`".to_string()],
+            "an optional is not unwrapped with a method: give a fallback with `head ?? fallback`, leave early with `let Some(x) = head else { return ... }`, or pass `None` on with `head?` in a function that returns an optional".to_string()
+        )
+    );
+}
+
+#[test]
+fn expect_on_an_optional_gets_the_same_help_as_unwrap() {
+    let source = r#"
+pub fn first(items: List<Int>) -> Int {
+    items[0].expect("at least one item")
+}
+"#;
+
+    assert!(
+        only_help(source).contains("`value ?? fallback`"),
+        "{}",
+        only_help(source)
+    );
+}
+
+#[test]
+fn unwrap_on_a_result_points_to_the_question_mark_and_match() {
+    let source = r#"
+fn risky() -> Result<Int, String> { Err("boom") }
+
+pub fn main() -> Int {
+    let outcome = risky()
+    outcome.unwrap()
+}
+"#;
+
+    assert_eq!(
+        (messages(source), only_help(source)),
+        (
+            vec!["type `Result<Int, String>` has no method `unwrap`".to_string()],
+            "a `Result` is not unwrapped with a method: pass the error on with `outcome?` (in a function that returns a `Result`, or in a `test`), or handle both cases with `match outcome { Ok(x) => ..., Err(error) => ... }` or `let Ok(x) = outcome else { return ... }`".to_string()
+        )
+    );
+}
+
+#[test]
+fn unwrap_or_else_on_a_result_gets_the_same_help_as_unwrap() {
+    let source = r#"
+fn risky() -> Result<Int, String> { Err("boom") }
+
+pub fn main() -> Int {
+    risky().unwrap_or_else(fn(error) { 0 })
+}
+"#;
+
+    assert!(
+        only_help(source).starts_with("a `Result` is not unwrapped with a method"),
+        "{}",
+        only_help(source)
+    );
+}
