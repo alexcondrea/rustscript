@@ -17,6 +17,12 @@ RustScript is **statically typed** with local type inference, **no implicit coer
 | `Json` | `Json.parse(raw)` | Dynamic JSON escape hatch |
 | `Unit` | `()` | Empty return type |
 
+`String` methods: `.len()` (characters), `.is_empty()`, `.trim()`, `.to_upper()`, `.to_lower()`, `.contains(s)`, `.starts_with(s)`, `.ends_with(s)`, `.replace(from, to)`, `.split(sep)` and `.chars()`.
+
+- `text.chars()` is a `List<String>` with one one-character `String` per character (`"héllo".chars().len() == 5`). It is the one way through the characters: `for c in text.chars() { ... }`. `for c in text` is a compile error.
+- `text.split(sep)` needs a non-empty separator; `split("")` is an error that points to `.chars()`.
+- A part of a string: `let chars = text.chars()`, then `(start..end).map(fn(i) { chars[i] ?? "" }).join("")`.
+
 ---
 
 ## Collections (Safe Indexing!)

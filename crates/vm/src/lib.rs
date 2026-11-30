@@ -2204,10 +2204,23 @@ impl Vm {
                 };
                 Ok((false, Value::Bool(s.ends_with(pat.as_str()))))
             }
+            (Value::String(s), "chars") => {
+                let characters = s
+                    .chars()
+                    .map(|character| Value::String(Arc::new(character.to_string())))
+                    .collect();
+                Ok((false, Value::List(Arc::new(characters))))
+            }
             (Value::String(s), "split") => {
                 let Value::String(sep) = &args[0] else {
                     return Ok((false, Value::List(Arc::new(Vec::new()))));
                 };
+                if sep.is_empty() {
+                    return Err(
+                        "`split` needs a separator that is not empty: the characters of a string are `.chars()`"
+                            .into(),
+                    );
+                }
                 let parts = s
                     .split(sep.as_str())
                     .map(|p| Value::String(Arc::new(p.to_string())))

@@ -631,7 +631,7 @@ pub fn main() -> Int {
 
     assert_eq!(
         only_help(source),
-        "`String` has these methods: `contains`, `ends_with`, `is_empty`, `len`, `replace`, `split`, `starts_with`, `to_lower`, `to_string`, `to_upper`, `trim`"
+        "`String` has these methods: `chars`, `contains`, `ends_with`, `is_empty`, `len`, `replace`, `split`, `starts_with`, `to_lower`, `to_string`, `to_upper`, `trim`"
     );
 }
 
@@ -1566,6 +1566,68 @@ pub fn main() -> String {
     let succeeded = match outcome { Ok(_) => true, Err(_) => false }
     let failed = match outcome { Ok(_) => false, Err(_) => true }
     "${fallback} ${present} ${absent} ${result_fallback} ${succeeded} ${failed} ${first(head)} ${second(head)}"
+}
+"#;
+
+    assert_eq!(messages(source), Vec::<String>::new());
+}
+
+#[test]
+fn for_over_a_string_points_to_chars() {
+    let source = r#"
+pub fn main() -> Int {
+    let text = "abc"
+    var count = 0
+    for c in text {
+        count += 1
+    }
+    count
+}
+"#;
+
+    assert_eq!(
+        (messages(source), only_help(source)),
+        (
+            vec!["cannot iterate over `String` in `for` loop".to_string()],
+            "a `String` is not a list: go through its characters with `for c in text.chars() { ... }`".to_string()
+        )
+    );
+}
+
+#[test]
+fn for_over_a_list_of_characters_is_fine() {
+    let source = r#"
+pub fn main() -> List<String> {
+    for c in "abc".chars() { c.to_upper() }
+}
+"#;
+
+    assert_eq!(messages(source), Vec::<String>::new());
+}
+
+#[test]
+fn split_with_an_empty_literal_separator_points_to_chars() {
+    let source = r#"
+pub fn main() -> List<String> {
+    let text = "abc"
+    text.split("")
+}
+"#;
+
+    assert_eq!(
+        (messages(source), only_help(source)),
+        (
+            vec!["`split` needs a separator that is not empty".to_string()],
+            "the characters of a string are `text.chars()`".to_string()
+        )
+    );
+}
+
+#[test]
+fn split_with_a_separator_is_fine() {
+    let source = r#"
+pub fn main() -> List<String> {
+    "a,b".split(",")
 }
 "#;
 

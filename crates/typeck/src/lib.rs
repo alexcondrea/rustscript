@@ -177,6 +177,7 @@ const FLOAT_METHODS: &[&str] = &["round", "to_string"];
 const DECIMAL_METHODS: &[&str] = &["to_string"];
 const BOOL_METHODS: &[&str] = &["to_string"];
 const STRING_METHODS: &[&str] = &[
+    "chars",
     "contains",
     "ends_with",
     "is_empty",
@@ -2030,11 +2031,18 @@ impl TypeChecker {
                     Ty::Map(k, v) => Ty::Tuple(vec![*k, *v]),
                     Ty::Error => Ty::Error,
                     other => {
-                        self.diagnostics.push(Diagnostic::error(
+                        let mut diagnostic = Diagnostic::error(
                             "typeck",
                             format!("cannot iterate over `{}` in `for` loop", other.display()),
                             iter.span(),
-                        ));
+                        );
+                        if other == Ty::String {
+                            let text = expr_text(iter).unwrap_or_else(|| "text".to_string());
+                            diagnostic = diagnostic.with_help(format!(
+                                "a `String` is not a list: go through its characters with `for c in {text}.chars() {{ ... }}`"
+                            ));
+                        }
+                        self.diagnostics.push(diagnostic);
                         Ty::Error
                     }
                 };
@@ -3201,8 +3209,25 @@ impl TypeChecker {
                 self.expect_arg_types(method, args, &[Ty::String], span);
                 Ty::Bool
             }
+            (Ty::String, "chars") => {
+                self.expect_arg_types("chars", args, &[], span);
+                Ty::List(Box::new(Ty::String))
+            }
             (Ty::String, "split") => {
                 self.expect_arg_types("split", args, &[Ty::String], span);
+                if let [separator] = args
+                    && matches!(&separator.value, Expr::String(text, _) if text.is_empty())
+                {
+                    let text = expr_text(receiver_expr).unwrap_or_else(|| "text".to_string());
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "typeck",
+                            "`split` needs a separator that is not empty",
+                            separator.span,
+                        )
+                        .with_help(format!("the characters of a string are `{text}.chars()`")),
+                    );
+                }
                 Ty::List(Box::new(Ty::String))
             }
             (Ty::String, "replace") => {

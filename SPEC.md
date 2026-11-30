@@ -262,6 +262,20 @@ let sql = """
     """
 ```
 
+### Characters and Parts of a String
+
+`text.chars()` is the `List<String>` of the characters of `text`: one element per character (Unicode scalar value), each a one-character `String`. `"héllo".chars().len()` is `5`, the same as `"héllo".len()`. There is no separate character type.
+
+```rust
+for c in text.chars() { ... }                                  // the one way through the characters
+let chars = text.chars()
+let part = (start..end).map(fn(i) { chars[i] ?? "" }).join("") // characters `start` up to, not including, `end`
+```
+
+- `for c in text` is a compile error that names `for c in text.chars()`.
+- `text.split(separator)` needs a separator that is not empty. `text.split("")` is a compile error and an empty separator that only shows up at run time is a runtime error; both point to `.chars()`.
+- A part of a string is the line above: a range of positions, mapped to characters and joined. Positions past the end add nothing, so the line never fails.
+
 ### Built-in `<Html>` Expressions
 
 `<Html>` literals construct structured, XSS-escaped `Html` values using the exact same `${expr}`, `if`, and `for` expressions as the rest of the language:
