@@ -68,3 +68,20 @@ pub fn main() -> String {
 fn percent_followed_by_a_sign_is_kept_as_written() {
     assert_eq!(query_of("/x?q=%+1", "q"), Ok("% 1".into()));
 }
+
+#[test]
+fn rendered_html_can_be_searched_as_text() {
+    let output = run_source(
+        r#"
+pub fn Credits(n: Int) -> Html {
+    <p>"${n} credits"</p>
+}
+
+pub fn main() -> String {
+    "${Credits(6).render().contains("6 credits")}"
+}
+"#,
+    );
+
+    assert_eq!(output, Ok("true".into()));
+}

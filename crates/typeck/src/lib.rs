@@ -3142,6 +3142,19 @@ impl TypeChecker {
                 }
             }
 
+            (Ty::Html, _) => {
+                let receiver = match receiver_expr {
+                    Expr::Ident(name, _) => name.as_str(),
+                    _ => "page",
+                };
+                self.diagnostics.push(
+                    Diagnostic::error("typeck", format!("type `Html` has no method `{method}`"), span)
+                        .with_help(format!(
+                            "`render()` turns `Html` into its markup as a `String`, which has `{method}`: `{receiver}.render().{method}(...)` (text in the markup is HTML-escaped)"
+                        )),
+                );
+                Ty::Error
+            }
             (other, _) => {
                 self.diagnostics.push(Diagnostic::error(
                     "typeck",

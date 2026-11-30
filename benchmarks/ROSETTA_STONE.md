@@ -47,7 +47,8 @@ let lines: List<String> = for it in cart {
 // `let ... else` keeps happy path flat (`else` MUST diverge with `return`, `break`, or `continue`):
 let Some(id) = Int.parse(raw_id) else { return Ok(Http.bad_request("invalid id")) }
 
-// `<Html>` auto-escapes Strings and splices Html / List<Html>. Static text inside tags MUST be `"..."` or `${expr}`:
+// `<Html>` auto-escapes Strings and splices Html / List<Html>. Static text inside tags MUST be `"..."` or `${expr}`.
+// `view.render() -> String` is the only Html method (tests: `assert(CartView(items).render().contains("Your Cart"))`):
 pub fn CartView(items: List<Item>) -> Html {
     <section class="cart">
         <h1>"Your Cart"</h1>

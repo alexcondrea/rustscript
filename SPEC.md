@@ -259,6 +259,7 @@ pub fn DegreeCard(degree: Degree, title: String) -> Html {
 
 - Interpolating a `String` (`${title}`) **escapes HTML entities automatically**.
 - Interpolating an `Html` or `List<Html>` (`${for d in degrees { DegreeCard(d, "...") }}`) **composes without double-escaping**.
+- `html.render()` returns the escaped markup as a `String`; it is the only method of `Html` and the way to inspect a view in a test.
 
 ### Seamless Frontend Interop (`Http.static` + `types.d.ts`)
 

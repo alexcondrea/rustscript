@@ -185,3 +185,21 @@ pub fn twice() -> Result<Int, String> {
 
     assert_eq!(messages(source), Vec::<String>::new());
 }
+
+const HTML_CONTAINS: &str = r#"
+pub fn Credits(n: Int) -> Html {
+    <p>"${n} credits"</p>
+}
+
+test "page shows credits" {
+    let page = Credits(6)
+    assert_eq(page.contains("6 credits"), true)
+}
+"#;
+
+#[test]
+fn string_method_on_html_points_to_render() {
+    let help = check_source(HTML_CONTAINS).remove(0).help.unwrap_or_default();
+
+    assert!(help.contains("page.render().contains("), "{help}");
+}

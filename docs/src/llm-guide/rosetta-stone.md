@@ -18,7 +18,7 @@ use std/clock::{Clock}
 use std/proc::{Proc, ProcOutput}
 use std/log::{Log}
 
-- Primitives: `Int` (`42`), `Float` (`3.14`), `Decimal` (`19.99d`, `0d`, `Decimal.from_int(n)`, `Decimal.parse(s) -> Decimal?`), `Bool`, `String` (`"hi ${x}"`, auto-dedented `"""..."""`), `Bytes` (`Bytes.from_utf8(s)`, `bytes.to_utf8()`), `DateTime` (`DateTime.parse(...) -> DateTime?`, `DateTime.from_unix(sec)`), `Html`, `Json`, `Unit` (`()`).
+- Primitives: `Int` (`42`), `Float` (`3.14`), `Decimal` (`19.99d`, `0d`, `Decimal.from_int(n)`, `Decimal.parse(s) -> Decimal?`), `Bool`, `String` (`"hi ${x}"`, auto-dedented `"""..."""`), `Bytes` (`Bytes.from_utf8(s)`, `bytes.to_utf8()`), `DateTime` (`DateTime.parse(...) -> DateTime?`, `DateTime.from_unix(sec)`), `Html` (`view.render() -> String`), `Json`, `Unit` (`()`).
 - Optionals & Results: `T?` (`Some(v)` / `None`), `x?.field`, `x?.method()`, `a ?? b ?? fallback`. `Result<T, E>` (`Ok(v)` / `Err(e)`), `?` early-return unwrap. A `Result` statement must be used (`?`, `match`, or `let _ = ...`). Automatic closure `!Capability` inference & `concurrent(fn() { ... }, fn() { ... })`.
 - Collections (Safe Indexing — returns `T?` / `V?`):
   - `List<T>` (`[1, 2]`): `items[i] -> T?`. Methods: `.len()`, `.is_empty()`, `.contains(x)`, `.join(sep)`, `.sum()`, `.push(x)`/`.pop()` (on `var`), `.map(fn(x) { ... })`, `.filter(fn(x) { ... })`, `.sort_by(fn(a, b) { ... })`, `.sort_by_key(fn(x) { ... })`, `.any(...)`, `.all(...)`, `.find(...)`, `.fold(init, fn(acc, x) { ... })`, `.group_by(fn(x) { ... })`.
