@@ -30,6 +30,8 @@ RustScript makes application primitives first-class citizens from day one:
 | `Html` | Structured, auto-escaped HTML fragment (XSS-safe by construction) | `<p class="lead">${title}</p>` |
 | `Json` | Explicit dynamic JSON value (`Null`, `Bool`, `Number`, `Str`, `Arr`, `Obj`) | `Json.parse(raw_payload)?` |
 
+`Decimal` addition, subtraction and multiplication are exact. Division keeps six fractional digits and truncates the rest toward zero, it does not round: `10d / 3d` is `3.333333`, `2d / 3d` is `0.666666`, `-2d / 3d` is `-0.666666`, `1d / 3000000d` is `0`. Trailing zeros are dropped, but never below the larger scale of the two operands (`1.10d / 1d` is `1.10`). Division by zero is a runtime error.
+
 ### Collections & Optionals
 
 - **`List<T>`** — Dynamic, value-semantic array: `[1, 2, 3]`.

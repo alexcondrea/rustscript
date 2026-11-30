@@ -302,3 +302,23 @@ pub fn Badge() -> Html {
 
     assert_eq!(messages(source), Vec::<String>::new());
 }
+
+#[test]
+fn argument_count_without_a_range_names_the_exact_number() {
+    let source = r#"
+fn add(a: Int, b: Int) -> Int { a + b }
+pub fn main() -> Int { add(1) }
+"#;
+
+    assert_eq!(messages(source), vec!["`add` expects 2 arguments, found 1"]);
+}
+
+#[test]
+fn argument_count_with_a_default_names_the_range() {
+    let source = r#"
+fn add(a: Int, b: Int = 1) -> Int { a + b }
+pub fn main() -> Int { add() }
+"#;
+
+    assert_eq!(messages(source), vec!["`add` expects 1 to 2 arguments, found 0"]);
+}

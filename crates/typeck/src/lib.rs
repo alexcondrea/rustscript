@@ -170,6 +170,14 @@ pub struct TypeEnv {
     pub concurrent_thunk_spans: BTreeSet<Span>,
 }
 
+fn expected_arguments(min: usize, max: usize) -> String {
+    match (min, max) {
+        (1, 1) => "1 argument".to_string(),
+        (min, max) if min == max => format!("{max} arguments"),
+        (min, max) => format!("{min} to {max} arguments"),
+    }
+}
+
 pub fn check_module(module: &Module) -> (TypeEnv, Vec<Diagnostic>) {
     let mut checker = TypeChecker::new();
     checker.collect_declarations(module);
@@ -2469,8 +2477,8 @@ impl TypeChecker {
                             self.diagnostics.push(Diagnostic::error(
                                 "typeck",
                                 format!(
-                                    "`{e_name}::{v_name}` expects {} argument(s), found {}",
-                                    v_tys.len(),
+                                    "`{e_name}::{v_name}` expects {}, found {}",
+                                    expected_arguments(v_tys.len(), v_tys.len()),
                                     args.len()
                                 ),
                                 span,
@@ -2516,8 +2524,8 @@ impl TypeChecker {
                     self.diagnostics.push(Diagnostic::error(
                         "typeck",
                         format!(
-                            "function expects {} argument(s), found {}",
-                            params.len(),
+                            "function expects {}, found {}",
+                            expected_arguments(params.len(), params.len()),
                             args.len()
                         ),
                         span,
@@ -2567,10 +2575,9 @@ impl TypeChecker {
             self.diagnostics.push(Diagnostic::error(
                 "typeck",
                 format!(
-                    "`{}` expects {}..={} argument(s), found {}",
+                    "`{}` expects {}, found {}",
                     fn_info.name,
-                    min_args,
-                    max_args,
+                    expected_arguments(min_args, max_args),
                     args.len()
                 ),
                 span,
@@ -3048,9 +3055,8 @@ impl TypeChecker {
                             self.diagnostics.push(Diagnostic::error(
                                 "typeck",
                                 format!(
-                                    "interface method `{name}.{method}` expects {}..={} argument(s), found {}",
-                                    min_args,
-                                    max_args,
+                                    "interface method `{name}.{method}` expects {}, found {}",
+                                    expected_arguments(min_args, max_args),
                                     args.len()
                                 ),
                                 span,
@@ -3111,9 +3117,8 @@ impl TypeChecker {
                         self.diagnostics.push(Diagnostic::error(
                             "typeck",
                             format!(
-                                "method `{name}.{method}` expects {}..={} argument(s), found {}",
-                                min_args,
-                                max_args,
+                                "method `{name}.{method}` expects {}, found {}",
+                                expected_arguments(min_args, max_args),
                                 args.len()
                             ),
                             span,
@@ -3171,8 +3176,8 @@ impl TypeChecker {
             self.diagnostics.push(Diagnostic::error(
                 "typeck",
                 format!(
-                    "`{name}` expects {} argument(s), found {}",
-                    expected.len(),
+                    "`{name}` expects {}, found {}",
+                    expected_arguments(expected.len(), expected.len()),
                     args.len()
                 ),
                 span,

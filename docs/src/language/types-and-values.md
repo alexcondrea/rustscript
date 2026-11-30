@@ -8,7 +8,7 @@ RustScript is **statically typed** with local type inference, **no implicit coer
 | :--- | :--- | :--- |
 | `Int` | `42`, `-7`, `Int.parse("42") -> Int?` | 64-bit signed integer |
 | `Float` | `3.14`, `0.0` | 64-bit IEEE-754 float |
-| `Decimal` | `19.99d`, `0d`, `Decimal.from_int(n)`, `Decimal.parse(s) -> Decimal?` | Exact base-10 arithmetic (never drifts on money/billing) |
+| `Decimal` | `19.99d`, `0d`, `Decimal.from_int(n)`, `Decimal.parse(s) -> Decimal?` | Exact base-10 arithmetic (never drifts on money/billing); division truncates to 6 fractional digits (`10d / 3d == 3.333333d`) |
 | `Bool` | `true`, `false` | Logical `&&`, `||`, `!` |
 | `String` | `"hello ${name}"`, `"""..."""` | UTF-8 strings; `"""` strips common leading indentation automatically |
 | `Bytes` | `Bytes.from_utf8(s)`, `bytes.to_utf8()` | Raw binary buffers (files, multipart uploads, crypto) |
