@@ -87,6 +87,7 @@ pub enum TokenKind {
     SlashEq,
     Percent,
     AmpAmp,
+    Amp,
     PipePipe,
     Pipe,
 
@@ -168,6 +169,7 @@ impl TokenKind {
             TokenKind::SlashEq => "`/=`",
             TokenKind::Percent => "`%`",
             TokenKind::AmpAmp => "`&&`",
+            TokenKind::Amp => "`&`",
             TokenKind::PipePipe => "`||`",
             TokenKind::Pipe => "`|`",
             TokenKind::Eof => "end of file",
@@ -407,6 +409,10 @@ impl<'a> Lexer<'a> {
                     self.pos += 2;
                     self.push(TokenKind::AmpAmp, start, self.pos);
                 }
+                b'&' => {
+                    self.pos += 1;
+                    self.push(TokenKind::Amp, start, self.pos);
+                }
                 b'|' => {
                     if self.peek_at(1) == Some(b'|') {
                         self.pos += 2;
@@ -443,10 +449,6 @@ impl<'a> Lexer<'a> {
                     if ch == '\'' {
                         diag = diag.with_help(
                             "RustScript uses double quotes `\"...\"` for all strings",
-                        );
-                    } else if ch == '&' {
-                        diag = diag.with_help(
-                            "RustScript has Copy-on-Write value semantics and no `&` references; pass values directly (`x` instead of `&x`)",
                         );
                     }
                     self.diagnostics.push(diag);

@@ -592,7 +592,21 @@ impl<'a> Parser<'a> {
 
     // --- Types ---
 
+    /// Reports a Rust borrow `&x`, `&mut x` or `&Type` once and consumes the
+    /// `&` and a following `mut`, so the operand behind it is still parsed.
+    fn report_borrow(&mut self) {
+        let span = self.advance().span;
+        self.eat(&TokenKind::Mut);
+        self.report(
+            Diagnostic::error("parser", "`&` borrows are not used in RustScript", span)
+                .with_help("values are passed by value in RustScript, remove the `&`"),
+        );
+    }
+
     fn parse_type(&mut self) -> TypeExpr {
+        if self.kind() == &TokenKind::Amp {
+            self.report_borrow();
+        }
         let mut base = match self.kind().clone() {
             TokenKind::LParen => {
                 let start = self.advance().span;
@@ -1162,6 +1176,10 @@ impl<'a> Parser<'a> {
             }
             TokenKind::Break => Expr::Break(self.advance().span),
             TokenKind::Continue => Expr::Continue(self.advance().span),
+            TokenKind::Amp => {
+                self.report_borrow();
+                self.parse_expr_bp(15)
+            }
             TokenKind::Pipe | TokenKind::PipePipe => {
                 let sp = self.advance().span;
                 self.report(

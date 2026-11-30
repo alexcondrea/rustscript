@@ -203,3 +203,77 @@ fn string_method_on_html_points_to_render() {
 
     assert!(help.contains("page.render().contains("), "{help}");
 }
+
+const BORROWS: &str = r#"
+pub struct Degree { pub code: String }
+
+fn label(degree: &Degree) -> String {
+    degree.code
+}
+
+pub fn main() -> String {
+    let degree = Degree { code: "BSC" }
+    label(&degree)
+}
+"#;
+
+#[test]
+fn borrow_in_an_expression_is_one_error() {
+    let source = r#"
+pub fn total(items: List<Int>) -> Int { items.sum() }
+
+pub fn main() -> Int {
+    let items = [1, 2]
+    total(&items)
+}
+"#;
+
+    assert_eq!(messages(source), vec!["`&` borrows are not used in RustScript"]);
+}
+
+#[test]
+fn borrow_error_says_to_remove_the_ampersand() {
+    let help = check_source(BORROWS).remove(0).help.unwrap_or_default();
+
+    assert!(help.contains("remove the `&`"), "{help}");
+}
+
+#[test]
+fn borrows_in_a_type_and_an_argument_are_two_errors() {
+    assert_eq!(messages(BORROWS), vec!["`&` borrows are not used in RustScript"; 2]);
+}
+
+#[test]
+fn mutable_borrow_is_one_error() {
+    let source = r#"
+pub fn main() -> Int {
+    var items = [1]
+    let more = &mut items
+    1
+}
+"#;
+
+    assert_eq!(messages(source), vec!["`&` borrows are not used in RustScript"]);
+}
+
+#[test]
+fn logical_and_still_works() {
+    let source = r#"
+pub fn both(a: Bool, b: Bool) -> Bool { a && b }
+"#;
+
+    assert_eq!(messages(source), Vec::<String>::new());
+}
+
+#[test]
+fn ampersand_in_strings_and_html_text_is_text() {
+    let source = r#"
+pub fn Title() -> Html {
+    <h1>"Q&A"</h1>
+}
+
+pub fn name() -> String { "Tom & Jerry" }
+"#;
+
+    assert_eq!(messages(source), Vec::<String>::new());
+}
