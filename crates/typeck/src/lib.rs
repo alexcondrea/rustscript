@@ -168,6 +168,20 @@ pub struct TypeEnv {
     pub concurrent_thunk_spans: BTreeSet<Span>,
 }
 
+const STRING_METHODS: [&str; 11] = [
+    "contains",
+    "ends_with",
+    "is_empty",
+    "len",
+    "replace",
+    "split",
+    "starts_with",
+    "to_lower",
+    "to_string",
+    "to_upper",
+    "trim",
+];
+
 /// A struct's name, its type parameters, and each field default with the field type.
 type StructDefaults = (String, Vec<String>, Vec<(Ty, Expr)>);
 
@@ -3174,11 +3188,21 @@ impl TypeChecker {
                     Expr::Ident(name, _) => name.as_str(),
                     _ => "page",
                 };
+                let help = if STRING_METHODS.contains(&method) {
+                    format!(
+                        "`render()` turns `Html` into its markup as a `String`, which has `{method}`: `{receiver}.render().{method}(...)` (text in the markup is HTML-escaped)"
+                    )
+                } else {
+                    "`Html` has one method, `render()`, which returns its markup as a `String`"
+                        .to_string()
+                };
                 self.diagnostics.push(
-                    Diagnostic::error("typeck", format!("type `Html` has no method `{method}`"), span)
-                        .with_help(format!(
-                            "`render()` turns `Html` into its markup as a `String`, which has `{method}`: `{receiver}.render().{method}(...)` (text in the markup is HTML-escaped)"
-                        )),
+                    Diagnostic::error(
+                        "typeck",
+                        format!("type `Html` has no method `{method}`"),
+                        span,
+                    )
+                    .with_help(help),
                 );
                 Ty::Error
             }

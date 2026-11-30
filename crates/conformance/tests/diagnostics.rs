@@ -340,3 +340,20 @@ pub fn main() -> Int { add() }
         vec!["`add` expects 1 to 2 arguments, found 0"]
     );
 }
+
+#[test]
+fn unknown_method_on_html_names_render_without_promising_the_method() {
+    let source = r#"
+pub fn Credits() -> Html {
+    <p>"6 credits"</p>
+}
+
+pub fn main() -> Int {
+    Credits().frobnicate()
+}
+"#;
+
+    let help = check_source(source).remove(0).help.unwrap_or_default();
+
+    assert!(!help.contains("frobnicate"), "{help}");
+}
