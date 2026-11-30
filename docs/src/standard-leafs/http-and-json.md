@@ -91,6 +91,8 @@ pub capability Http {
 
 Zero-boilerplate JSON serialization for any `struct`, `enum` (flat `{ "type": "Variant", ... }`), `List`, `Map`, and `Decimal`:
 
+JSON keys are the field names exactly as written. For a camelCase API, name the field in camelCase (`pub isActive: Bool`); it is encoded and decoded as `isActive`, `rsc types` exports it as `isActive`, and SQL rows fill it from a column alias (`SELECT is_active AS isActive ...`).
+
 ```rust
 use std/json::{Json}
 

@@ -1,0 +1,37 @@
+//! JSON keys are the field names as written, so a camelCase API needs no
+//! renaming feature: name the field `isActive`.
+
+use rsc_conformance::run_source;
+
+const CAMEL_CASE: &str = r#"
+use std/json::{Json}
+use std/sql::{Sql, Error}
+
+pub struct Degree {
+    pub id: Int,
+    pub isActive: Bool,
+}
+
+fn load() -> Result<List<Degree>, Error> !Sql {
+    let _ = Sql.execute("CREATE TABLE degree (id INTEGER, is_active INTEGER)")?
+    let _ = Sql.execute("INSERT INTO degree VALUES (1, 1)")?
+    Sql.query<Degree>("SELECT id, is_active AS isActive FROM degree")
+}
+
+pub fn main() -> Result<String, Error> !Sql {
+    let encoded = Json.encode(load()?)
+    let decoded = match Json.decode<List<Degree>>(encoded) {
+        Ok(rows) => rows.map(fn(row) { "${row.isActive}" }).join(","),
+        Err(message) => message,
+    }
+    Ok("${encoded} ${decoded}")
+}
+"#;
+
+#[test]
+fn camel_case_field_survives_sql_json_encode_and_decode() {
+    assert_eq!(
+        run_source(CAMEL_CASE),
+        Ok(r#"Ok("[{"id":1,"isActive":true}] true")"#.into())
+    );
+}
