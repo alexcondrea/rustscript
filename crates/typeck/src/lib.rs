@@ -355,6 +355,29 @@ fn available_methods_help(type_name: &str, wanted: &str, available: &[String]) -
     }
 }
 
+/// How to turn the `Int` expression `value` into a `Decimal`.
+fn int_to_decimal_help(value: &Expr) -> String {
+    let literal = match value {
+        Expr::Int(number, _) => Some(number.to_string()),
+        Expr::Unary {
+            op: UnaryOp::Neg,
+            expr,
+            ..
+        } => match expr.as_ref() {
+            Expr::Int(number, _) => Some(format!("-{number}")),
+            _ => None,
+        },
+        _ => None,
+    };
+    match (literal, expr_text(value)) {
+        (Some(number), _) => format!("write the number as a `Decimal`, `{number}d`"),
+        (None, Some(text)) => {
+            format!("`{text}` is an `Int`, convert it with `Decimal.from_int({text})`")
+        }
+        (None, None) => "convert the `Int` with `Decimal.from_int(...)`".to_string(),
+    }
+}
+
 /// The source text of a simple expression, for a help that shows the fix with
 /// the author's own names (`Decimal.from_int(line.qty)`).
 fn expr_text(expr: &Expr) -> Option<String> {
@@ -701,14 +724,64 @@ impl TypeChecker {
         if exp == Ty::Decimal && act == Ty::Float {
             diag = diag.with_help("append `d` for an exact `Decimal` literal (e.g. `19.99d`)");
         } else if exp == Ty::Decimal && act == Ty::Int {
-            diag =
-                diag.with_help("use `Decimal.from_int(...)` or write a `Decimal` literal (`0d`)");
+            diag = diag.with_help(
+                "convert the `Int` with `Decimal.from_int(...)`, or write a number as a `Decimal` literal (`2d`)",
+            );
+        } else if exp == Ty::Int && act == Ty::Decimal {
+            diag = diag.with_help(
+                "a `Decimal` does not become an `Int`: make the target a `Decimal` (an `Int` becomes one with `Decimal.from_int(...)`)",
+            );
         } else if matches!(exp, Ty::Option(_)) {
             diag = diag.with_help("wrap the value in `Some(...)` or use `None`");
         }
 
         self.diagnostics.push(diag);
         false
+    }
+
+    /// `unify` for the type of `value`. When an `Int` stands where a
+    /// `Decimal` is needed, the help shows the conversion of `value` itself.
+    fn unify_value(&mut self, expected: &Ty, actual: &Ty, value: &Expr, span: Span) -> bool {
+        let int_for_decimal =
+            self.resolve(expected) == Ty::Decimal && self.resolve(actual) == Ty::Int;
+        let unified = self.unify(expected, actual, span);
+        if !unified
+            && int_for_decimal
+            && let Some(mismatch) = self.diagnostics.last_mut()
+        {
+            mismatch.help = Some(int_to_decimal_help(value));
+        }
+        unified
+    }
+
+    /// `Int` and `Decimal` in one operation: reported once, at the `Int`
+    /// operand, with its conversion. Returns whether the operands were this
+    /// mix.
+    fn report_int_mixed_with_decimal(
+        &mut self,
+        lhs: &Expr,
+        lhs_ty: &Ty,
+        rhs: &Expr,
+        rhs_ty: &Ty,
+    ) -> bool {
+        let int_operand = match (self.resolve(lhs_ty), self.resolve(rhs_ty)) {
+            (Ty::Int, Ty::Decimal) => lhs,
+            (Ty::Decimal, Ty::Int) => rhs,
+            _ => return false,
+        };
+        self.diagnostics.push(
+            Diagnostic::error(
+                "typeck",
+                "type mismatch: expected `Decimal`, found `Int`",
+                int_operand.span(),
+            )
+            .with_expected_found("Decimal", "Int")
+            .with_help(format!(
+                "`Int` and `Decimal` do not mix: {}",
+                int_to_decimal_help(int_operand)
+            )),
+        );
+        true
     }
 
     fn instantiate(&mut self, ty: &Ty, mapping: &HashMap<String, Ty>) -> Ty {
@@ -1448,7 +1521,7 @@ impl TypeChecker {
                 let annotated_ty = ty.as_ref().map(|t| self.lower_type_expr(t, &[]));
                 let val_ty = self.check_expr(value, annotated_ty.as_ref());
                 if let Some(ann) = &annotated_ty {
-                    self.unify(ann, &val_ty, *span);
+                    self.unify_value(ann, &val_ty, value, *span);
                 }
                 let final_ty = annotated_ty.unwrap_or(val_ty);
 
@@ -1489,7 +1562,7 @@ impl TypeChecker {
                 let annotated_ty = ty.as_ref().map(|t| self.lower_type_expr(t, &[]));
                 let val_ty = self.check_expr(value, annotated_ty.as_ref());
                 if let Some(ann) = &annotated_ty {
-                    self.unify(ann, &val_ty, *span);
+                    self.unify_value(ann, &val_ty, value, *span);
                 }
                 let final_ty = annotated_ty.unwrap_or(val_ty);
                 self.define_local(name.clone(), final_ty, true);
@@ -1543,7 +1616,7 @@ impl TypeChecker {
                             ));
                         }
                     }
-                    self.unify(&target_ty, &rhs_ty, *span);
+                    self.unify_value(&target_ty, &rhs_ty, value, *span);
                 }
                 Ty::Unit
             }
@@ -2274,7 +2347,7 @@ impl TypeChecker {
                 if let Some(decl_f) = s_info.fields.iter().find(|df| df.name == f.name) {
                     let expected_f = self.instantiate(&decl_f.ty, &mapping);
                     let actual_f = self.check_expr(&f.value, Some(&expected_f));
-                    self.unify(&expected_f, &actual_f, f.span);
+                    self.unify_value(&expected_f, &actual_f, &f.value, f.span);
                 } else {
                     self.diagnostics.push(Diagnostic::error(
                         "typeck",
@@ -2351,7 +2424,7 @@ impl TypeChecker {
                 if let Some(decl_f) = v_fields.iter().find(|df| df.name == f.name) {
                     let expected_f = self.instantiate(&decl_f.ty, &mapping);
                     let actual_f = self.check_expr(&f.value, Some(&expected_f));
-                    self.unify(&expected_f, &actual_f, f.span);
+                    self.unify_value(&expected_f, &actual_f, &f.value, f.span);
                 } else {
                     self.diagnostics.push(Diagnostic::error(
                         "typeck",
@@ -2427,12 +2500,17 @@ impl TypeChecker {
             BinOp::Eq | BinOp::NotEq => {
                 let l = self.check_expr(lhs, None);
                 let r = self.check_expr(rhs, Some(&l));
-                self.unify(&l, &r, span);
+                if !self.report_int_mixed_with_decimal(lhs, &l, rhs, &r) {
+                    self.unify(&l, &r, span);
+                }
                 Ty::Bool
             }
             BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq => {
                 let l = self.check_expr(lhs, None);
                 let r = self.check_expr(rhs, Some(&l));
+                if self.report_int_mixed_with_decimal(lhs, &l, rhs, &r) {
+                    return Ty::Bool;
+                }
                 self.unify(&l, &r, span);
                 let resolved = self.resolve(&l);
                 if !matches!(
@@ -2450,6 +2528,9 @@ impl TypeChecker {
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                 let l = self.check_expr(lhs, None);
                 let r = self.check_expr(rhs, Some(&l));
+                if self.report_int_mixed_with_decimal(lhs, &l, rhs, &r) {
+                    return Ty::Decimal;
+                }
                 if !self.unify(&l, &r, span) {
                     return Ty::Error;
                 }
@@ -2711,7 +2792,7 @@ impl TypeChecker {
                     if let Some(f) = target_field {
                         let exp_t = self.instantiate(&f.ty, &mapping);
                         let act_t = self.check_expr(&arg.value, Some(&exp_t));
-                        self.unify(&exp_t, &act_t, arg.span);
+                        self.unify_value(&exp_t, &act_t, &arg.value, arg.span);
                     }
                 }
                 return Ty::Struct {
@@ -2754,7 +2835,7 @@ impl TypeChecker {
                 for (a, vt) in args.iter().zip(v_tys.iter()) {
                     let exp_t = self.instantiate(vt, &mapping);
                     let act_t = self.check_expr(&a.value, Some(&exp_t));
-                    self.unify(&exp_t, &act_t, a.span);
+                    self.unify_value(&exp_t, &act_t, &a.value, a.span);
                 }
                 return Ty::Enum {
                     name: e_name.clone(),
@@ -2804,7 +2885,7 @@ impl TypeChecker {
                 }
                 for (a, p) in args.iter().zip(params.iter()) {
                     let act = self.check_expr(&a.value, Some(p));
-                    self.unify(p, &act, a.span);
+                    self.unify_value(p, &act, &a.value, a.span);
                 }
                 *ret
             }
@@ -2864,7 +2945,7 @@ impl TypeChecker {
             if let Some(p) = param {
                 let exp_t = self.instantiate(&p.ty, &mapping);
                 let act_t = self.check_expr(&arg.value, Some(&exp_t));
-                self.unify(&exp_t, &act_t, arg.span);
+                self.unify_value(&exp_t, &act_t, &arg.value, arg.span);
             } else if let Some(lbl) = &arg.label {
                 self.diagnostics.push(Diagnostic::error(
                     "typeck",
@@ -3368,7 +3449,7 @@ impl TypeChecker {
                             if let Some(p) = p {
                                 let exp_t = self.instantiate(&p.ty, &mapping);
                                 let act_t = self.check_expr(&a.value, Some(&exp_t));
-                                self.unify(&exp_t, &act_t, a.span);
+                                self.unify_value(&exp_t, &act_t, &a.value, a.span);
                             }
                         }
                         self.instantiate(&m_info.ret, &mapping)
@@ -3425,7 +3506,7 @@ impl TypeChecker {
                         if let Some(p) = p {
                             let exp_t = self.instantiate(&p.ty, &mapping);
                             let act_t = self.check_expr(&a.value, Some(&exp_t));
-                            self.unify(&exp_t, &act_t, a.span);
+                            self.unify_value(&exp_t, &act_t, &a.value, a.span);
                         }
                     }
                     self.instantiate(&m_info.ret, &mapping)
@@ -3516,6 +3597,9 @@ impl TypeChecker {
                     "`Html` has one method, `render()`, which returns its markup as a `String`"
                         .to_string()
                 })
+            }
+            Ty::Int if matches!(method, "to_decimal" | "as_decimal" | "into_decimal") => {
+                Some(int_to_decimal_help(receiver_expr))
             }
             Ty::Struct { name, .. } => {
                 let is_field = self
@@ -3611,7 +3695,7 @@ impl TypeChecker {
         }
         for (a, exp) in args.iter().zip(expected.iter()) {
             let act = self.check_expr(&a.value, Some(exp));
-            self.unify(exp, &act, a.span);
+            self.unify_value(exp, &act, &a.value, a.span);
         }
     }
 

@@ -807,3 +807,145 @@ pub fn main() -> Int {
 
     assert_eq!(only_help(source), "`(Int, Int)` has no methods");
 }
+
+const LINE: &str = r#"
+pub struct Line { pub price: Decimal, pub qty: Int }
+"#;
+
+fn int_where_decimal_is_needed(body: &str) -> (Vec<String>, String) {
+    let source = format!("{LINE}\npub fn total(line: Line) -> Decimal {{\n{body}\n}}\n");
+
+    (messages(&source), only_help(&source))
+}
+
+#[test]
+fn decimal_times_int_shows_the_conversion_of_the_int() {
+    let (messages, help) = int_where_decimal_is_needed("    line.price * line.qty");
+
+    assert_eq!(
+        (messages, help),
+        (
+            vec!["type mismatch: expected `Decimal`, found `Int`".to_string()],
+            "`Int` and `Decimal` do not mix: `line.qty` is an `Int`, convert it with `Decimal.from_int(line.qty)`".to_string()
+        )
+    );
+}
+
+#[test]
+fn int_times_decimal_shows_the_conversion_of_the_int() {
+    let (messages, help) = int_where_decimal_is_needed("    line.qty * line.price");
+
+    assert_eq!(
+        (messages, help),
+        (
+            vec!["type mismatch: expected `Decimal`, found `Int`".to_string()],
+            "`Int` and `Decimal` do not mix: `line.qty` is an `Int`, convert it with `Decimal.from_int(line.qty)`".to_string()
+        )
+    );
+}
+
+#[test]
+fn decimal_times_an_int_literal_shows_the_decimal_literal() {
+    let (_, help) = int_where_decimal_is_needed("    line.price * 2");
+
+    assert_eq!(
+        help,
+        "`Int` and `Decimal` do not mix: write the number as a `Decimal`, `2d`"
+    );
+}
+
+#[test]
+fn decimal_compared_with_int_shows_the_conversion_of_the_int() {
+    let (_, help) =
+        int_where_decimal_is_needed("    if line.price > line.qty { return 0d }\n    line.price");
+
+    assert!(help.contains("Decimal.from_int(line.qty)"), "{help}");
+}
+
+#[test]
+fn int_assigned_to_a_decimal_shows_the_conversion() {
+    let (_, help) = int_where_decimal_is_needed(
+        "    let quantity: Decimal = line.qty\n    line.price * quantity",
+    );
+
+    assert_eq!(
+        help,
+        "`line.qty` is an `Int`, convert it with `Decimal.from_int(line.qty)`"
+    );
+}
+
+#[test]
+fn int_added_to_a_decimal_variable_shows_the_conversion() {
+    let (_, help) = int_where_decimal_is_needed("    var sum = 0d\n    sum += line.qty\n    sum");
+
+    assert!(help.contains("Decimal.from_int(line.qty)"), "{help}");
+}
+
+#[test]
+fn int_passed_for_a_decimal_parameter_shows_the_conversion() {
+    let source = format!(
+        "{LINE}
+fn half(amount: Decimal) -> Decimal {{ amount / 2d }}
+
+pub fn total(line: Line) -> Decimal {{
+    half(line.qty)
+}}
+"
+    );
+
+    assert!(
+        only_help(&source).contains("Decimal.from_int(line.qty)"),
+        "{}",
+        only_help(&source)
+    );
+}
+
+#[test]
+fn int_in_a_decimal_field_shows_the_decimal_literal() {
+    let source = format!(
+        "{LINE}
+pub fn free() -> Line {{
+    Line {{ price: 0, qty: 1 }}
+}}
+"
+    );
+
+    assert!(
+        only_help(&source).contains("`0d`"),
+        "{}",
+        only_help(&source)
+    );
+}
+
+#[test]
+fn to_decimal_on_an_int_shows_the_conversion() {
+    let (messages, help) = int_where_decimal_is_needed("    line.price * line.qty.to_decimal()");
+
+    assert_eq!(
+        (messages, help),
+        (
+            vec!["type `Int` has no method `to_decimal`".to_string()],
+            "`line.qty` is an `Int`, convert it with `Decimal.from_int(line.qty)`".to_string()
+        )
+    );
+}
+
+#[test]
+fn decimal_where_an_int_is_needed_says_there_is_no_way_back() {
+    let source = format!(
+        "{LINE}
+pub fn count(line: Line) -> Int {{
+    let count: Int = line.price
+    count
+}}
+"
+    );
+
+    assert_eq!(
+        (messages(&source), only_help(&source)),
+        (
+            vec!["type mismatch: expected `Int`, found `Decimal`".to_string()],
+            "a `Decimal` does not become an `Int`: make the target a `Decimal` (an `Int` becomes one with `Decimal.from_int(...)`)".to_string()
+        )
+    );
+}
