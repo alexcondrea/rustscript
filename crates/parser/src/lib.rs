@@ -110,6 +110,15 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Error recovery for list loops: when an iteration consumed nothing, the
+    /// current token can never be parsed here, so it is skipped. Without this a
+    /// malformed list makes the parser loop forever.
+    fn skip_token_if_stuck(&mut self, before: usize) {
+        if self.pos == before && self.kind() != &TokenKind::Eof {
+            self.advance();
+        }
+    }
+
     fn synchronize_item(&mut self) {
         while !matches!(
             self.kind(),
@@ -223,11 +232,13 @@ impl<'a> Parser<'a> {
                 );
             } else if self.eat(&TokenKind::LBrace) {
                 while self.kind() != &TokenKind::RBrace && self.kind() != &TokenKind::Eof {
+                    let before = self.pos;
                     let (sym, _) = self.expect_ident("imported symbol");
                     symbols.push(sym);
                     if !self.eat(&TokenKind::Comma) {
                         break;
                     }
+                    self.skip_token_if_stuck(before);
                 }
                 self.expect(&TokenKind::RBrace);
             } else {
@@ -247,11 +258,13 @@ impl<'a> Parser<'a> {
         let mut params = Vec::new();
         if self.eat(&TokenKind::Lt) {
             while self.kind() != &TokenKind::Gt && self.kind() != &TokenKind::Eof {
+                let before = self.pos;
                 let (name, _) = self.expect_ident("type parameter");
                 params.push(name);
                 if !self.eat(&TokenKind::Comma) {
                     break;
                 }
+                self.skip_token_if_stuck(before);
             }
             self.expect(&TokenKind::Gt);
         }
@@ -277,6 +290,7 @@ impl<'a> Parser<'a> {
     fn parse_field_decls(&mut self) -> Vec<FieldDecl> {
         let mut fields = Vec::new();
         while self.kind() != &TokenKind::RBrace && self.kind() != &TokenKind::Eof {
+            let before = self.pos;
             let f_start = self.cur().span;
             let f_pub = self.eat(&TokenKind::Pub);
             let (name, _) = self.expect_ident("field name");
@@ -295,6 +309,7 @@ impl<'a> Parser<'a> {
                 default,
                 span: f_start.merge(self.prev_span()),
             });
+            self.skip_token_if_stuck(before);
         }
         fields
     }
@@ -306,6 +321,7 @@ impl<'a> Parser<'a> {
         self.expect(&TokenKind::LBrace);
         let mut variants = Vec::new();
         while self.kind() != &TokenKind::RBrace && self.kind() != &TokenKind::Eof {
+            let before = self.pos;
             let v_start = self.cur().span;
             let (v_name, _) = self.expect_ident("variant name");
             let kind = if self.eat(&TokenKind::LBrace) {
@@ -315,10 +331,12 @@ impl<'a> Parser<'a> {
             } else if self.eat(&TokenKind::LParen) {
                 let mut tys = Vec::new();
                 while self.kind() != &TokenKind::RParen && self.kind() != &TokenKind::Eof {
+                    let before = self.pos;
                     tys.push(self.parse_type());
                     if !self.eat(&TokenKind::Comma) {
                         break;
                     }
+                    self.skip_token_if_stuck(before);
                 }
                 self.expect(&TokenKind::RParen);
                 VariantKind::Tuple(tys)
@@ -331,6 +349,7 @@ impl<'a> Parser<'a> {
                 kind,
                 span: v_start.merge(self.prev_span()),
             });
+            self.skip_token_if_stuck(before);
         }
         let end = self.expect(&TokenKind::RBrace);
         EnumDecl {
@@ -349,10 +368,12 @@ impl<'a> Parser<'a> {
         self.expect(&TokenKind::LBrace);
         let mut methods = Vec::new();
         while self.kind() != &TokenKind::RBrace && self.kind() != &TokenKind::Eof {
+            let before = self.pos;
             let m_start = self.cur().span;
             let m_pub = self.eat(&TokenKind::Pub);
             methods.push(self.parse_fn_sig(m_pub, m_start, true));
             self.eat(&TokenKind::Semi);
+            self.skip_token_if_stuck(before);
         }
         let end = self.expect(&TokenKind::RBrace);
         InterfaceDecl {
@@ -371,10 +392,12 @@ impl<'a> Parser<'a> {
         let mut first_type_args = Vec::new();
         if self.eat(&TokenKind::Lt) {
             while self.kind() != &TokenKind::Gt && self.kind() != &TokenKind::Eof {
+                let before = self.pos;
                 first_type_args.push(self.parse_type());
                 if !self.eat(&TokenKind::Comma) {
                     break;
                 }
+                self.skip_token_if_stuck(before);
             }
             self.expect(&TokenKind::Gt);
         }
@@ -390,6 +413,7 @@ impl<'a> Parser<'a> {
         self.expect(&TokenKind::LBrace);
         let mut methods = Vec::new();
         while self.kind() != &TokenKind::RBrace && self.kind() != &TokenKind::Eof {
+            let before = self.pos;
             let m_start = self.cur().span;
             let m_pub = self.eat(&TokenKind::Pub);
             if self.kind() == &TokenKind::Fn {
@@ -403,6 +427,7 @@ impl<'a> Parser<'a> {
                 ));
                 self.advance();
             }
+            self.skip_token_if_stuck(before);
         }
         let end = self.expect(&TokenKind::RBrace);
         ImplDecl {
@@ -421,10 +446,12 @@ impl<'a> Parser<'a> {
         let mut methods = Vec::new();
         if self.eat(&TokenKind::LBrace) {
             while self.kind() != &TokenKind::RBrace && self.kind() != &TokenKind::Eof {
+                let before = self.pos;
                 let m_start = self.cur().span;
                 let m_pub = self.eat(&TokenKind::Pub);
                 methods.push(self.parse_fn_sig(m_pub, m_start, false));
                 self.eat(&TokenKind::Semi);
+                self.skip_token_if_stuck(before);
             }
             self.expect(&TokenKind::RBrace);
         }
@@ -466,6 +493,7 @@ impl<'a> Parser<'a> {
         }
 
         while self.kind() != &TokenKind::RParen && self.kind() != &TokenKind::Eof {
+            let before = self.pos;
             let p_start = self.cur().span;
             let (p_name, _) = self.expect_ident("parameter name");
             self.expect(&TokenKind::Colon);
@@ -484,6 +512,7 @@ impl<'a> Parser<'a> {
             if !self.eat(&TokenKind::Comma) {
                 break;
             }
+            self.skip_token_if_stuck(before);
         }
         self.expect(&TokenKind::RParen);
 
@@ -556,10 +585,12 @@ impl<'a> Parser<'a> {
                 } else {
                     let mut elems = Vec::new();
                     while self.kind() != &TokenKind::RParen && self.kind() != &TokenKind::Eof {
+                        let before = self.pos;
                         elems.push(self.parse_type());
                         if !self.eat(&TokenKind::Comma) {
                             break;
                         }
+                        self.skip_token_if_stuck(before);
                     }
                     let end = self.expect(&TokenKind::RParen);
                     if elems.len() == 1 {
@@ -574,10 +605,12 @@ impl<'a> Parser<'a> {
                 self.expect(&TokenKind::LParen);
                 let mut params = Vec::new();
                 while self.kind() != &TokenKind::RParen && self.kind() != &TokenKind::Eof {
+                    let before = self.pos;
                     params.push(self.parse_type());
                     if !self.eat(&TokenKind::Comma) {
                         break;
                     }
+                    self.skip_token_if_stuck(before);
                 }
                 self.expect(&TokenKind::RParen);
                 let ret = if self.eat(&TokenKind::Arrow) {
@@ -605,10 +638,12 @@ impl<'a> Parser<'a> {
                 let mut args = Vec::new();
                 if self.eat(&TokenKind::Lt) {
                     while self.kind() != &TokenKind::Gt && self.kind() != &TokenKind::Eof {
+                        let before = self.pos;
                         args.push(self.parse_type());
                         if !self.eat(&TokenKind::Comma) {
                             break;
                         }
+                        self.skip_token_if_stuck(before);
                     }
                     self.expect(&TokenKind::Gt);
                 }
@@ -648,6 +683,7 @@ impl<'a> Parser<'a> {
         let mut tail = None;
 
         while self.kind() != &TokenKind::RBrace && self.kind() != &TokenKind::Eof {
+            let before = self.pos;
             match self.kind() {
                 TokenKind::Let => {
                     stmts.push(self.parse_let_stmt());
@@ -676,6 +712,7 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
+            self.skip_token_if_stuck(before);
         }
 
         self.allow_struct_lit = prev_allow;
@@ -945,10 +982,12 @@ impl<'a> Parser<'a> {
 
         let mut args = Vec::new();
         while self.kind() != &TokenKind::Gt && self.kind() != &TokenKind::Eof {
+            let before = self.pos;
             args.push(self.parse_type());
             if !self.eat(&TokenKind::Comma) {
                 break;
             }
+            self.skip_token_if_stuck(before);
         }
 
         if self.eat(&TokenKind::Gt)
@@ -971,6 +1010,7 @@ impl<'a> Parser<'a> {
 
         let mut args = Vec::new();
         while self.kind() != &TokenKind::RParen && self.kind() != &TokenKind::Eof {
+            let before = self.pos;
             let a_start = self.cur().span;
             let label = if let TokenKind::Ident(name) = self.kind().clone() {
                 if self.peek_kind(1) == &TokenKind::Colon {
@@ -992,6 +1032,7 @@ impl<'a> Parser<'a> {
             if !self.eat(&TokenKind::Comma) {
                 break;
             }
+            self.skip_token_if_stuck(before);
         }
 
         self.allow_struct_lit = prev;
@@ -1041,10 +1082,12 @@ impl<'a> Parser<'a> {
                 if self.eat(&TokenKind::Comma) {
                     let mut elems = vec![first];
                     while self.kind() != &TokenKind::RParen && self.kind() != &TokenKind::Eof {
+                        let before = self.pos;
                         elems.push(self.parse_expr());
                         if !self.eat(&TokenKind::Comma) {
                             break;
                         }
+                        self.skip_token_if_stuck(before);
                     }
                     self.allow_struct_lit = prev;
                     let end = self.expect(&TokenKind::RParen);
@@ -1061,10 +1104,12 @@ impl<'a> Parser<'a> {
                 self.allow_struct_lit = true;
                 let mut elems = Vec::new();
                 while self.kind() != &TokenKind::RBracket && self.kind() != &TokenKind::Eof {
+                    let before = self.pos;
                     elems.push(self.parse_expr());
                     if !self.eat(&TokenKind::Comma) {
                         break;
                     }
+                    self.skip_token_if_stuck(before);
                 }
                 self.allow_struct_lit = prev;
                 let end = self.expect(&TokenKind::RBracket);
@@ -1133,6 +1178,7 @@ impl<'a> Parser<'a> {
         self.allow_struct_lit = true;
         let mut parts = Vec::new();
         while self.kind() != &TokenKind::InterpEnd && self.kind() != &TokenKind::Eof {
+            let before = self.pos;
             match self.kind().clone() {
                 TokenKind::StringSegment(s) => {
                     self.advance();
@@ -1154,6 +1200,7 @@ impl<'a> Parser<'a> {
                     self.advance();
                 }
             }
+            self.skip_token_if_stuck(before);
         }
         self.allow_struct_lit = prev;
         let end = self.expect(&TokenKind::InterpEnd);
@@ -1185,10 +1232,12 @@ impl<'a> Parser<'a> {
             let mut type_args = Vec::new();
             if self.eat(&TokenKind::Lt) {
                 while self.kind() != &TokenKind::Gt && self.kind() != &TokenKind::Eof {
+                    let before = self.pos;
                     type_args.push(self.parse_type());
                     if !self.eat(&TokenKind::Comma) {
                         break;
                     }
+                    self.skip_token_if_stuck(before);
                 }
                 if !self.eat(&TokenKind::Gt) {
                     self.pos = checkpoint;
@@ -1240,6 +1289,7 @@ impl<'a> Parser<'a> {
         }
 
         while self.kind() != &TokenKind::RBrace && self.kind() != &TokenKind::Eof {
+            let before = self.pos;
             if self.eat(&TokenKind::DotDotDot) {
                 spread = Some(Box::new(self.parse_expr()));
                 self.eat(&TokenKind::Comma);
@@ -1261,6 +1311,7 @@ impl<'a> Parser<'a> {
             if !self.eat(&TokenKind::Comma) {
                 break;
             }
+            self.skip_token_if_stuck(before);
         }
 
         let end = self.expect(&TokenKind::RBrace);
@@ -1298,6 +1349,7 @@ impl<'a> Parser<'a> {
                 let mut entries = vec![(first_key, first_val)];
                 if self.eat(&TokenKind::Comma) {
                     while self.kind() != &TokenKind::RBrace && self.kind() != &TokenKind::Eof {
+                        let before = self.pos;
                         let k = self.parse_expr();
                         self.expect(&TokenKind::Colon);
                         let v = self.parse_expr();
@@ -1305,6 +1357,7 @@ impl<'a> Parser<'a> {
                         if !self.eat(&TokenKind::Comma) {
                             break;
                         }
+                        self.skip_token_if_stuck(before);
                     }
                 }
                 self.allow_struct_lit = prev;
@@ -1365,6 +1418,7 @@ impl<'a> Parser<'a> {
         self.expect(&TokenKind::LBrace);
         let mut arms = Vec::new();
         while self.kind() != &TokenKind::RBrace && self.kind() != &TokenKind::Eof {
+            let before = self.pos;
             let a_start = self.cur().span;
             let pattern = self.parse_pattern();
             let guard = if self.eat(&TokenKind::If) {
@@ -1381,6 +1435,7 @@ impl<'a> Parser<'a> {
                 body,
                 span: a_start.merge(self.prev_span()),
             });
+            self.skip_token_if_stuck(before);
         }
         let end = self.expect(&TokenKind::RBrace);
         Expr::Match {
@@ -1395,6 +1450,7 @@ impl<'a> Parser<'a> {
         self.expect(&TokenKind::LParen);
         let mut params = Vec::new();
         while self.kind() != &TokenKind::RParen && self.kind() != &TokenKind::Eof {
+            let before = self.pos;
             let p_start = self.cur().span;
             let (name, _) = self.expect_ident("closure parameter");
             let ty = if self.eat(&TokenKind::Colon) {
@@ -1410,6 +1466,7 @@ impl<'a> Parser<'a> {
             if !self.eat(&TokenKind::Comma) {
                 break;
             }
+            self.skip_token_if_stuck(before);
         }
         self.expect(&TokenKind::RParen);
         let return_type = if self.eat(&TokenKind::Arrow) {
@@ -1439,6 +1496,7 @@ impl<'a> Parser<'a> {
             self.expect(&TokenKind::LBrace);
             let mut arms = Vec::new();
             while self.kind() != &TokenKind::RBrace && self.kind() != &TokenKind::Eof {
+                let before = self.pos;
                 let a_start = self.cur().span;
                 let (method, _) = self.expect_ident("capability method name");
                 // Allow optional `<T>` type annotation on mock arms (`query<MetricRow>(sql, params) => ...`)
@@ -1446,11 +1504,13 @@ impl<'a> Parser<'a> {
                 self.expect(&TokenKind::LParen);
                 let mut params = Vec::new();
                 while self.kind() != &TokenKind::RParen && self.kind() != &TokenKind::Eof {
+                    let before = self.pos;
                     let (p, _) = self.expect_ident("mock parameter");
                     params.push(p);
                     if !self.eat(&TokenKind::Comma) {
                         break;
                     }
+                    self.skip_token_if_stuck(before);
                 }
                 self.expect(&TokenKind::RParen);
                 self.expect(&TokenKind::FatArrow);
@@ -1462,6 +1522,7 @@ impl<'a> Parser<'a> {
                     body,
                     span: a_start.merge(self.prev_span()),
                 });
+                self.skip_token_if_stuck(before);
             }
             let c_end = self.expect(&TokenKind::RBrace);
             clauses.push((capability, arms, c_start.merge(c_end)));
@@ -1510,6 +1571,7 @@ impl<'a> Parser<'a> {
             self.kind(),
             TokenKind::Gt | TokenKind::SlashGt | TokenKind::Eof
         ) {
+            let before = self.pos;
             let a_start = self.cur().span;
             let attr_name = self.parse_html_name("HTML attribute name");
             let value = if self.eat(&TokenKind::Eq) {
@@ -1548,6 +1610,7 @@ impl<'a> Parser<'a> {
                 value,
                 span: a_start.merge(self.prev_span()),
             });
+            self.skip_token_if_stuck(before);
         }
 
         if self.eat(&TokenKind::SlashGt) {
@@ -1562,6 +1625,7 @@ impl<'a> Parser<'a> {
         self.expect(&TokenKind::Gt);
         let mut children = Vec::new();
         while self.kind() != &TokenKind::LtSlash && self.kind() != &TokenKind::Eof {
+            let before = self.pos;
             match self.kind().clone() {
                 TokenKind::Lt => {
                     if let Some(child) = self.parse_html_element() {
@@ -1601,6 +1665,7 @@ impl<'a> Parser<'a> {
                     self.advance();
                 }
             }
+            self.skip_token_if_stuck(before);
         }
 
         self.expect(&TokenKind::LtSlash);
@@ -1665,10 +1730,12 @@ impl<'a> Parser<'a> {
                 let start = self.advance().span;
                 let mut elems = Vec::new();
                 while self.kind() != &TokenKind::RParen && self.kind() != &TokenKind::Eof {
+                    let before = self.pos;
                     elems.push(self.parse_pattern());
                     if !self.eat(&TokenKind::Comma) {
                         break;
                     }
+                    self.skip_token_if_stuck(before);
                 }
                 let end = self.expect(&TokenKind::RParen);
                 Pattern::Tuple(elems, start.merge(end))
@@ -1678,6 +1745,7 @@ impl<'a> Parser<'a> {
                 let mut elements = Vec::new();
                 let mut has_rest = false;
                 while self.kind() != &TokenKind::RBracket && self.kind() != &TokenKind::Eof {
+                    let before = self.pos;
                     if self.eat(&TokenKind::DotDot) || self.eat(&TokenKind::DotDotDot) {
                         has_rest = true;
                         self.eat(&TokenKind::Comma);
@@ -1687,6 +1755,7 @@ impl<'a> Parser<'a> {
                     if !self.eat(&TokenKind::Comma) {
                         break;
                     }
+                    self.skip_token_if_stuck(before);
                 }
                 let end = self.expect(&TokenKind::RBracket);
                 Pattern::List {
@@ -1706,6 +1775,7 @@ impl<'a> Parser<'a> {
                 if self.eat(&TokenKind::LParen) {
                     let mut args = Vec::new();
                     while self.kind() != &TokenKind::RParen && self.kind() != &TokenKind::Eof {
+                        let before = self.pos;
                         if self.eat(&TokenKind::DotDot) {
                             args.push(Pattern::Wildcard(self.prev_span()));
                         } else {
@@ -1714,6 +1784,7 @@ impl<'a> Parser<'a> {
                         if !self.eat(&TokenKind::Comma) {
                             break;
                         }
+                        self.skip_token_if_stuck(before);
                     }
                     let end = self.expect(&TokenKind::RParen);
                     Pattern::Variant {
@@ -1725,6 +1796,7 @@ impl<'a> Parser<'a> {
                     let mut fields = Vec::new();
                     let mut has_rest = false;
                     while self.kind() != &TokenKind::RBrace && self.kind() != &TokenKind::Eof {
+                        let before = self.pos;
                         if self.eat(&TokenKind::DotDot) {
                             has_rest = true;
                             self.eat(&TokenKind::Comma);
@@ -1745,6 +1817,7 @@ impl<'a> Parser<'a> {
                         if !self.eat(&TokenKind::Comma) {
                             break;
                         }
+                        self.skip_token_if_stuck(before);
                     }
                     let end = self.expect(&TokenKind::RBrace);
                     Pattern::Variant {
