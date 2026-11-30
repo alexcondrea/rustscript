@@ -28,6 +28,8 @@ pub fn parse_tokens(file_id: u32, tokens: &[Token]) -> (Module, Vec<Diagnostic>)
 
 const QUIET_TOKENS_AFTER_ERROR: usize = 3;
 
+const ONLY_LOOP_HELP: &str = "the only loop is `for`: `for item in items { ... }` goes through a list, `for i in 0..n { ... }` repeats n times, and `break` leaves it early (`for attempt in 0..limit { if done { break } ... }`)";
+
 /// What to write instead of the Rust macro `name!(...)`. The formatting
 /// macros have no function of the same shape: their `{}` placeholders are
 /// string interpolation in RustScript.
@@ -1314,6 +1316,14 @@ impl<'a> Parser<'a> {
                 );
                 Expr::Unit(sp)
             }
+            TokenKind::Ident(name) if name == "while" => self.reject_while(),
+            TokenKind::Ident(name)
+                if name == "loop"
+                    && self.allow_struct_lit
+                    && self.peek_kind(1) == &TokenKind::LBrace =>
+            {
+                self.reject_loop()
+            }
             TokenKind::Ident(_) => self.parse_ident_or_path_or_struct_lit(),
             _ => {
                 let cur = self.cur().clone();
@@ -1574,6 +1584,50 @@ impl<'a> Parser<'a> {
         self.parse_pattern();
         self.expect(&TokenKind::Eq);
         self.parse_expr_no_struct()
+    }
+
+    /// Rust's `while CONDITION { ... }` and `while let PATTERN = VALUE { ... }`.
+    /// RustScript has one loop, `for`. The condition and the body are
+    /// consumed so that the one error names the loop to write instead and
+    /// nothing behind it is misread.
+    fn reject_while(&mut self) -> Expr {
+        let start = self.advance().span;
+        self.report(
+            Diagnostic::error("parser", "`while` is not used in RustScript", start)
+                .with_help(ONLY_LOOP_HELP),
+        );
+        if self.eat(&TokenKind::Let) {
+            self.parse_pattern();
+            self.expect(&TokenKind::Eq);
+        }
+        let condition_follows = !matches!(
+            self.kind(),
+            TokenKind::LBrace
+                | TokenKind::RBrace
+                | TokenKind::RParen
+                | TokenKind::RBracket
+                | TokenKind::Comma
+                | TokenKind::Semi
+                | TokenKind::Eof
+        );
+        if condition_follows {
+            self.parse_expr_no_struct();
+        }
+        if self.kind() == &TokenKind::LBrace {
+            self.parse_block();
+        }
+        Expr::Unit(start.merge(self.prev_span()))
+    }
+
+    /// Rust's endless `loop { ... }`, reported and consumed like `while`.
+    fn reject_loop(&mut self) -> Expr {
+        let start = self.advance().span;
+        self.report(
+            Diagnostic::error("parser", "`loop` is not used in RustScript", start)
+                .with_help(ONLY_LOOP_HELP),
+        );
+        self.parse_block();
+        Expr::Unit(start.merge(self.prev_span()))
     }
 
     fn parse_for_expr(&mut self) -> Expr {

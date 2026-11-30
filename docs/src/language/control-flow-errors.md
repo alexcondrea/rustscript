@@ -42,7 +42,7 @@ let labels: List<String> = for item in cart {
 }
 ```
 
-`for` is the **only loop**: there is no `while` and no `loop`.
+`for` is the **only loop**: there is no `while` and no `loop`. Writing either is a compile error that names `for`.
 
 ## Ranges: Repeating n Times
 

@@ -1186,3 +1186,89 @@ pub fn label(count: Int) -> String {
 
     assert_eq!(messages(source), Vec::<String>::new());
 }
+
+const LOOP_HELP: &str = "the only loop is `for`: `for item in items { ... }` goes through a list, `for i in 0..n { ... }` repeats n times, and `break` leaves it early (`for attempt in 0..limit { if done { break } ... }`)";
+
+fn loop_that_is_not_for(header: &str) -> (Vec<String>, String) {
+    let source = format!(
+        "pub fn count(n: Int) -> Int {{
+    var items = [1, 2, 3]
+    var i = 0
+    {header} {{
+        i += 1
+        if i > 10 {{ break }}
+    }}
+    i
+}}
+
+pub fn untouched() -> Int {{
+    1
+}}
+"
+    );
+
+    (messages(&source), only_help(&source))
+}
+
+#[test]
+fn while_loop_is_one_error_that_names_the_for_loop() {
+    assert_eq!(
+        loop_that_is_not_for("while i < n"),
+        (
+            vec!["`while` is not used in RustScript".to_string()],
+            LOOP_HELP.to_string()
+        )
+    );
+}
+
+#[test]
+fn while_loop_with_a_parenthesised_condition_is_one_error() {
+    let (messages, _) = loop_that_is_not_for("while (i < n)");
+
+    assert_eq!(messages, vec!["`while` is not used in RustScript"]);
+}
+
+#[test]
+fn while_true_is_one_error() {
+    let (messages, _) = loop_that_is_not_for("while true");
+
+    assert_eq!(messages, vec!["`while` is not used in RustScript"]);
+}
+
+#[test]
+fn while_let_is_one_error() {
+    let (messages, _) = loop_that_is_not_for("while let Some(item) = items.pop()");
+
+    assert_eq!(messages, vec!["`while` is not used in RustScript"]);
+}
+
+#[test]
+fn endless_loop_is_one_error_that_names_the_for_loop() {
+    assert_eq!(
+        loop_that_is_not_for("loop"),
+        (
+            vec!["`loop` is not used in RustScript".to_string()],
+            LOOP_HELP.to_string()
+        )
+    );
+}
+
+#[test]
+fn mistake_behind_a_rejected_loop_is_still_reported() {
+    let source = r#"
+pub fn count(n: Int) -> Int {
+    var i = 0
+    while i < n {
+        i += 1
+    }
+    i
+}
+
+pub fn broken() -> Int {
+    let a = )
+    1
+}
+"#;
+
+    assert_eq!(messages(source).len(), 2);
+}
