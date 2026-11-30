@@ -1,0 +1,15 @@
+[package]
+name = "rsc-conformance"
+description = "Tests that run whole RustScript sources through the toolchain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+rsc-diagnostics.workspace = true
+rsc-lexer.workspace = true
+rsc-parser.workspace = true
+rsc-typeck.workspace = true
+rsc-leafs.workspace = true

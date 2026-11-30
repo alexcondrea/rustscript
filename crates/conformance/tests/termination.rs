@@ -1,0 +1,81 @@
+//! Any input must end in a result or in diagnostics: no hang, no panic.
+
+use rsc_conformance::{
+    check_all, check_source, single_character_mutations, single_token_mutations,
+};
+
+const VALID_SOURCES: [&str; 3] = [
+    include_str!("../../../examples/degrees/app.rsx"),
+    include_str!("../../../examples/degrees.rsx"),
+    LEXER_SAMPLE,
+];
+
+/// Small on purpose: every kind of literal and nesting the lexer switches modes for.
+const LEXER_SAMPLE: &str = r#"
+use std/http::{Http, Response}
+
+pub struct Price { pub label: String, pub amount: Decimal = 19.99d }
+
+// a comment with "quotes" and ${braces}
+pub fn describe(price: Price, tags: List<String>) -> String {
+    let note = """
+        multi "line" text
+        with ${price.label}
+    """
+    let ratio = 1.5 * 2.0
+    let count = tags.len() + 3
+    "${price.label}: ${price.amount} (${count}) ${note} ${ratio}"
+}
+
+pub fn Card(price: Price) -> Html {
+    <div class="card" data-id=${price.label}>
+        <h1>"Price"</h1>
+        <span>${describe(price, ["a", "b"])}</span>
+        <br />
+    </div>
+}
+
+pub fn page(price: Price) -> Response {
+    Http.html(Card(price))
+}
+"#;
+
+#[test]
+fn sources_are_valid_before_they_are_mutated() {
+    for source in VALID_SOURCES {
+        assert_eq!(check_source(source), vec![]);
+    }
+}
+
+#[test]
+fn mock_arm_with_a_wrong_arrow_is_rejected() {
+    let source = r#"
+test "t" {
+    mock Sql {
+        query(sql, params) < {
+            Ok(1)
+        }
+    } in {
+        assert(true)
+    }
+}
+"#;
+
+    let rejected = check_all(std::iter::once(source.to_string()));
+
+    assert_eq!(rejected, 1);
+}
+
+#[test]
+fn check_ends_for_every_single_token_mutation_of_the_valid_sources() {
+    let rejected = check_all(VALID_SOURCES.into_iter().flat_map(single_token_mutations));
+
+    assert!(rejected > 0);
+}
+
+#[test]
+fn check_ends_for_every_single_character_mutation_of_the_lexer_sample() {
+    let rejected = check_all(single_character_mutations(LEXER_SAMPLE));
+
+    assert!(rejected > 0);
+}

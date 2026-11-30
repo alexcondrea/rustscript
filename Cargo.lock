@@ -707,6 +707,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rsc-conformance"
+version = "0.3.0"
+dependencies = [
+ "rsc-diagnostics",
+ "rsc-leafs",
+ "rsc-lexer",
+ "rsc-parser",
+ "rsc-typeck",
+]
+
+[[package]]
 name = "rsc-diagnostics"
 version = "0.3.0"
 
