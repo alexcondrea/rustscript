@@ -294,6 +294,7 @@ Building a rich SPA in Svelte, React, or Vue? Serve your built bundle via `Http.
 
 - **Folder = Module:** Every folder under `src/` is a module. Zero `mod.rs` files.
 - **Explicit Imports Only:** `use std/sql::{Sql}` or `use app/billing`. Wildcard `use foo::*` is forbidden.
+- **Built-in Types Need No Import:** `Int`, `Float`, `Decimal`, `Bool`, `String`, `Bytes`, `DateTime`, `Html`, `List<T>`, `Map<K, V>`, `T?` and `Result<T, E>` are always available. A `use` line in the shape of another language (`use decimal.Decimal;`, `use std::collections::HashMap;`) is a compile error that says so.
 
 ### Capability Leafs (`capability` & `!`)
 

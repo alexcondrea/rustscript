@@ -1272,3 +1272,77 @@ pub fn broken() -> Int {
 
     assert_eq!(messages(source).len(), 2);
 }
+
+const IMPORT_HELP: &str = "remove the line: built-in types (`Int`, `Decimal`, `String`, `List<T>`, `Map<K, V>`, ...) are always available. Only capabilities and packages are imported, as in `use std/sql::{Sql}`";
+
+fn program_with_import(import: &str) -> String {
+    format!("{import}\n\npub fn price() -> Decimal {{\n    19.99d\n}}\n")
+}
+
+#[test]
+fn dotted_import_of_a_built_in_type_is_one_error() {
+    let source = program_with_import("use decimal.Decimal;");
+
+    assert_eq!(
+        (messages(&source), only_help(&source)),
+        (
+            vec!["`Decimal` is a built-in type and needs no import".to_string()],
+            IMPORT_HELP.to_string()
+        )
+    );
+}
+
+#[test]
+fn rust_path_import_is_one_error() {
+    let source = program_with_import("use std::collections::HashMap;");
+
+    assert_eq!(
+        (messages(&source), only_help(&source)),
+        (
+            vec!["this `use` line is not a RustScript import".to_string()],
+            IMPORT_HELP.to_string()
+        )
+    );
+}
+
+#[test]
+fn rust_path_import_of_several_names_is_one_error() {
+    let source = program_with_import("use std::collections::{HashMap, HashSet};");
+
+    assert_eq!(
+        messages(&source),
+        vec!["this `use` line is not a RustScript import"]
+    );
+}
+
+#[test]
+fn rust_path_import_of_a_built_in_type_names_the_type() {
+    let source = program_with_import("use rust_decimal::prelude::Decimal");
+
+    assert_eq!(
+        messages(&source),
+        vec!["`Decimal` is a built-in type and needs no import"]
+    );
+}
+
+#[test]
+fn item_behind_a_rejected_import_is_still_checked() {
+    let source =
+        "use decimal.Decimal;\n\npub fn price() -> Decimal {\n    let a = )\n    19.99d\n}\n";
+
+    assert_eq!(messages(source).len(), 2);
+}
+
+#[test]
+fn rustscript_imports_with_and_without_braces_are_fine() {
+    let source = r#"
+use std/sql::{Sql, Error}
+use std/json::Json
+
+pub fn count() -> Result<Int, Error> !Sql {
+    Sql.execute("DELETE FROM nothing")
+}
+"#;
+
+    assert_eq!(messages(source), Vec::<String>::new());
+}

@@ -28,6 +28,10 @@ pub fn parse_tokens(file_id: u32, tokens: &[Token]) -> (Module, Vec<Diagnostic>)
 
 const QUIET_TOKENS_AFTER_ERROR: usize = 3;
 
+const BUILT_IN_TYPE_NAMES: [&str; 10] = [
+    "Int", "Float", "Decimal", "Bool", "String", "Bytes", "DateTime", "Html", "List", "Map",
+];
+
 const ONLY_LOOP_HELP: &str = "the only loop is `for`: `for item in items { ... }` goes through a list, `for i in 0..n { ... }` repeats n times, and `break` leaves it early (`for attempt in 0..limit { if done { break } ... }`)";
 
 /// What to write instead of the Rust macro `name!(...)`. The formatting
@@ -266,6 +270,9 @@ impl<'a> Parser<'a> {
             let (seg, _) = self.expect_ident("module path segment");
             path.push(seg);
         }
+        if self.kind() == &TokenKind::Dot {
+            return self.reject_foreign_use(start, path);
+        }
         let mut symbols = Vec::new();
         if self.eat(&TokenKind::ColonColon) {
             if self.eat(&TokenKind::Star) {
@@ -290,6 +297,9 @@ impl<'a> Parser<'a> {
                 self.expect(&TokenKind::RBrace);
             } else {
                 let (sym, _) = self.expect_ident("imported symbol");
+                if self.kind() == &TokenKind::ColonColon {
+                    return self.reject_foreign_use(start, path);
+                }
                 symbols.push(sym);
             }
         }
@@ -298,6 +308,37 @@ impl<'a> Parser<'a> {
             path,
             symbols,
             span: start.merge(self.prev_span()),
+        }
+    }
+
+    /// A `use` line in the shape of another language (`use decimal.Decimal;`,
+    /// `use std::collections::HashMap;`), written mostly to import a type
+    /// that is built in. The path is not interpreted: the rest of the line is
+    /// skipped and reported once.
+    fn reject_foreign_use(&mut self, start: Span, path: Vec<String>) -> UseDecl {
+        let mut last_name = None;
+        while !self.cur().had_newline && !matches!(self.kind(), TokenKind::Semi | TokenKind::Eof) {
+            if let TokenKind::Ident(name) = self.kind() {
+                last_name = Some(name.clone());
+            }
+            self.advance();
+        }
+        self.eat(&TokenKind::Semi);
+        let span = start.merge(self.prev_span());
+
+        let message = match last_name {
+            Some(name) if BUILT_IN_TYPE_NAMES.contains(&name.as_str()) => {
+                format!("`{name}` is a built-in type and needs no import")
+            }
+            _ => "this `use` line is not a RustScript import".to_string(),
+        };
+        self.report(Diagnostic::error("parser", message, span).with_help(
+            "remove the line: built-in types (`Int`, `Decimal`, `String`, `List<T>`, `Map<K, V>`, ...) are always available. Only capabilities and packages are imported, as in `use std/sql::{Sql}`",
+        ));
+        UseDecl {
+            path,
+            symbols: Vec::new(),
+            span,
         }
     }
 
