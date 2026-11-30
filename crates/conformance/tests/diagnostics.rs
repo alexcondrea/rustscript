@@ -520,3 +520,97 @@ pub fn first(items: List<Int>) -> Int {
 
     assert_eq!(messages(source), Vec::<String>::new());
 }
+
+#[test]
+fn match_on_a_failed_expression_reports_only_that_expression() {
+    let source = r#"
+pub fn quantity(raw: String) -> Int {
+    match raw.to_int() {
+        Some(value) => value + 1,
+        None => 0,
+    }
+}
+"#;
+
+    assert_eq!(
+        messages(source),
+        vec!["type `String` has no method `to_int`"]
+    );
+}
+
+#[test]
+fn let_else_on_a_failed_expression_reports_only_that_expression() {
+    let source = r#"
+pub fn quantity(raw: String) -> Int {
+    let Some(value) = raw.to_int() else { return 0 }
+    value + 1
+}
+"#;
+
+    assert_eq!(
+        messages(source),
+        vec!["type `String` has no method `to_int`"]
+    );
+}
+
+#[test]
+fn loop_over_a_failed_expression_reports_only_that_expression() {
+    let source = r#"
+pub fn total() -> Int {
+    var sum = 0
+    for (name, amount) in missing {
+        sum += amount + name.len()
+    }
+    sum
+}
+"#;
+
+    assert_eq!(messages(source), vec!["unknown identifier `missing`"]);
+}
+
+#[test]
+fn pattern_that_cannot_match_reports_only_the_pattern() {
+    let source = r#"
+pub fn quantity(count: Int) -> Int {
+    match count {
+        Some(value) => value + 1,
+        _ => 0,
+    }
+}
+"#;
+
+    assert_eq!(
+        messages(source),
+        vec!["cannot match pattern `Some` against `Int`"]
+    );
+}
+
+#[test]
+fn tuple_pattern_of_the_wrong_size_reports_only_the_pattern() {
+    let source = r#"
+pub fn sum(pair: (Int, Int)) -> Int {
+    let (first, second, third) = pair
+    first + second + third
+}
+"#;
+
+    assert_eq!(
+        messages(source),
+        vec!["cannot match 3-element tuple pattern against `(Int, Int)`"]
+    );
+}
+
+#[test]
+fn arithmetic_on_two_different_types_is_one_error() {
+    let source = r#"
+pub fn label(count: Int, name: String) -> String {
+    let text: String = count + name
+    text
+}
+"#;
+
+    assert_eq!(
+        messages(source),
+        vec!["type mismatch: expected `Int`, found `String`"]
+    );
+}

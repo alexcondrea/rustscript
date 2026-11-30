@@ -185,6 +185,37 @@ const STRING_METHODS: [&str; 11] = [
 /// A struct's name, its type parameters, and each field default with the field type.
 type StructDefaults = (String, Vec<String>, Vec<(Ty, Expr)>);
 
+fn collect_pattern_names(pat: &Pattern, names: &mut Vec<String>) {
+    match pat {
+        Pattern::Wildcard(_) | Pattern::Literal(_) => {}
+        Pattern::Ident(name, _) => names.push(name.clone()),
+        Pattern::Tuple(parts, _)
+        | Pattern::List {
+            elements: parts, ..
+        } => {
+            for part in parts {
+                collect_pattern_names(part, names);
+            }
+        }
+        Pattern::Variant { kind, .. } => match kind {
+            VariantPatternKind::Unit => {}
+            VariantPatternKind::Tuple(parts) => {
+                for part in parts {
+                    collect_pattern_names(part, names);
+                }
+            }
+            VariantPatternKind::Struct { fields, .. } => {
+                for field in fields {
+                    match &field.pattern {
+                        Some(part) => collect_pattern_names(part, names),
+                        None => names.push(field.name.clone()),
+                    }
+                }
+            }
+        },
+    }
+}
+
 fn expected_arguments(min: usize, max: usize) -> String {
     match (min, max) {
         (1, 1) => "1 argument".to_string(),
@@ -1548,6 +1579,7 @@ impl TypeChecker {
                                 format!("unary `-` cannot be applied to `{}`", resolved.display()),
                                 *span,
                             ));
+                            return Ty::Error;
                         }
                         resolved
                     }
@@ -2218,7 +2250,9 @@ impl TypeChecker {
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                 let l = self.check_expr(lhs, None);
                 let r = self.check_expr(rhs, Some(&l));
-                self.unify(&l, &r, span);
+                if !self.unify(&l, &r, span) {
+                    return Ty::Error;
+                }
                 let resolved = self.resolve(&l);
                 if op == BinOp::Add && (resolved == Ty::String || matches!(resolved, Ty::List(_))) {
                     return resolved;
@@ -3265,7 +3299,27 @@ impl TypeChecker {
         }
     }
 
+    /// Binds the names of `pat` to the parts of `scrut_ty`. A name whose part
+    /// could not be determined (the value already failed to check, or the
+    /// pattern does not fit it) is bound to the error type, so that using it
+    /// does not report "unknown identifier" on top of the real mistake.
     fn bind_pattern(&mut self, pat: &Pattern, scrut_ty: &Ty, mutable: bool) {
+        self.scopes.push(HashMap::new());
+        self.bind_pattern_parts(pat, scrut_ty, mutable);
+        let mut bound = self.scopes.pop().unwrap_or_default();
+
+        let mut names = Vec::new();
+        collect_pattern_names(pat, &mut names);
+        for name in names {
+            let binding = bound.remove(&name).unwrap_or(LocalBinding {
+                ty: Ty::Error,
+                mutable,
+            });
+            self.define_local(name, binding.ty, binding.mutable);
+        }
+    }
+
+    fn bind_pattern_parts(&mut self, pat: &Pattern, scrut_ty: &Ty, mutable: bool) {
         let resolved = self.resolve(scrut_ty);
         match pat {
             Pattern::Wildcard(_) => {}
@@ -3279,7 +3333,7 @@ impl TypeChecker {
             Pattern::Tuple(pats, span) => match resolved {
                 Ty::Tuple(ts) if ts.len() == pats.len() => {
                     for (p, t) in pats.iter().zip(ts.iter()) {
-                        self.bind_pattern(p, t, mutable);
+                        self.bind_pattern_parts(p, t, mutable);
                     }
                 }
                 Ty::Error => {}
@@ -3298,7 +3352,7 @@ impl TypeChecker {
             Pattern::List { elements, span, .. } => match resolved {
                 Ty::List(elem_ty) => {
                     for p in elements {
-                        self.bind_pattern(p, &elem_ty, mutable);
+                        self.bind_pattern_parts(p, &elem_ty, mutable);
                     }
                 }
                 Ty::Error => {}
@@ -3321,19 +3375,19 @@ impl TypeChecker {
                         ("Some", Ty::Option(inner), VariantPatternKind::Tuple(args))
                             if args.len() == 1 =>
                         {
-                            self.bind_pattern(&args[0], inner, mutable);
+                            self.bind_pattern_parts(&args[0], inner, mutable);
                             return;
                         }
                         ("Ok", Ty::Result(ok, _), VariantPatternKind::Tuple(args))
                             if args.len() == 1 =>
                         {
-                            self.bind_pattern(&args[0], ok, mutable);
+                            self.bind_pattern_parts(&args[0], ok, mutable);
                             return;
                         }
                         ("Err", Ty::Result(_, err), VariantPatternKind::Tuple(args))
                             if args.len() == 1 =>
                         {
-                            self.bind_pattern(&args[0], err, mutable);
+                            self.bind_pattern_parts(&args[0], err, mutable);
                             return;
                         }
                         _ => {}
@@ -3365,7 +3419,7 @@ impl TypeChecker {
                                 if let Some(df) = s_info.fields.iter().find(|f| f.name == fp.name) {
                                     let f_ty = self.instantiate(&df.ty, &mapping);
                                     if let Some(sub_pat) = &fp.pattern {
-                                        self.bind_pattern(sub_pat, &f_ty, mutable);
+                                        self.bind_pattern_parts(sub_pat, &f_ty, mutable);
                                     } else {
                                         self.define_local(fp.name.clone(), f_ty, mutable);
                                     }
@@ -3459,7 +3513,7 @@ impl TypeChecker {
                     (VariantInfo::Tuple(tys), VariantPatternKind::Tuple(pats)) => {
                         for (p, t) in pats.iter().zip(tys.iter()) {
                             let inst = self.instantiate(t, &mapping);
-                            self.bind_pattern(p, &inst, mutable);
+                            self.bind_pattern_parts(p, &inst, mutable);
                         }
                     }
                     (VariantInfo::Struct(v_fields), VariantPatternKind::Struct { fields, .. }) => {
@@ -3467,7 +3521,7 @@ impl TypeChecker {
                             if let Some(df) = v_fields.iter().find(|f| f.name == fp.name) {
                                 let f_ty = self.instantiate(&df.ty, &mapping);
                                 if let Some(sub_pat) = &fp.pattern {
-                                    self.bind_pattern(sub_pat, &f_ty, mutable);
+                                    self.bind_pattern_parts(sub_pat, &f_ty, mutable);
                                 } else {
                                     self.define_local(fp.name.clone(), f_ty, mutable);
                                 }
