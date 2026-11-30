@@ -206,6 +206,14 @@ for item in cart {
 }
 ```
 
+A list and a map are looped over **directly**. There are no iterators: `.iter()`, `.into_iter()` and `.collect()` do not exist, and `.map(...)` / `.filter(...)` are called on the list itself and return a list. Going through a map yields each key with its value, in insertion order; this is the one way to walk a map:
+
+```rust
+for (name, total) in totals {
+    print("${name}: ${total}")
+}
+```
+
 `for` is the **only loop** in RustScript: there is no `while` and no `loop`. To repeat something n times, loop over a range: `for i in 0..n { ... }`. Writing `while ... { }` or `loop { }` is a compile error that names `for`; because the compiler reads the two words that way where an expression starts, do not use them as names.
 
 ### Ranges (`start..end`): the One Way to Repeat

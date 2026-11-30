@@ -3867,6 +3867,38 @@ impl TypeChecker {
                 "a range counts up by one from `start` to `end`: compute other values inside the loop, `for i in 0..n { let value = first + i * step ... }`"
                     .to_string(),
             ),
+            Ty::List(_)
+                if matches!(
+                    method,
+                    "iter" | "into_iter" | "iter_mut" | "collect" | "to_vec" | "cloned" | "copied"
+                ) =>
+            {
+                let (items, item) = match receiver {
+                    Some(list) if list == "entries" => (list, "entry"),
+                    Some(list) => (list, "item"),
+                    None => ("items".to_string(), "item"),
+                };
+                Some(format!(
+                    "a list is used directly, with no `.iter()` before and no `.collect()` after: `for {item} in {items} {{ ... }}`, `{items}.map(fn(x) {{ ... }})`, `{items}.filter(fn(x) {{ ... }})`"
+                ))
+            }
+            Ty::List(_) if method == "enumerate" => {
+                let items = receiver.unwrap_or_else(|| "items".to_string());
+                Some(format!(
+                    "a list has no `enumerate`: loop over its positions, `for i in 0..{items}.len() {{ let Some(entry) = {items}[i] else {{ continue }} ... }}`"
+                ))
+            }
+            Ty::Map(_, _)
+                if matches!(
+                    method,
+                    "iter" | "into_iter" | "iter_mut" | "entries" | "items" | "collect"
+                ) =>
+            {
+                let map = receiver.unwrap_or_else(|| "map".to_string());
+                Some(format!(
+                    "a map is used directly: `for (key, value) in {map} {{ ... }}` visits every key with its value, in insertion order (`{map}.keys()` and `{map}.values()` are lists)"
+                ))
+            }
             Ty::Int if matches!(method, "to_decimal" | "as_decimal" | "into_decimal") => {
                 Some(int_to_decimal_help(receiver_expr))
             }

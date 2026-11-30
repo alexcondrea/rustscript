@@ -685,7 +685,7 @@ pub fn main() -> Int {
 fn unknown_method_far_from_every_real_one_suggests_none() {
     let source = r#"
 pub fn main() -> Int {
-    [1, 2].iter()
+    [1, 2].shuffle()
 }
 "#;
 
@@ -2194,4 +2194,133 @@ pub fn main() -> Int {
 "#;
 
     assert_eq!(messages(source), Vec::<String>::new());
+}
+
+const LIST_USED_DIRECTLY_HELP: &str = "a list is used directly, with no `.iter()` before and no `.collect()` after: `for entry in entries { ... }`, `entries.map(fn(x) { ... })`, `entries.filter(fn(x) { ... })`";
+
+fn loop_over(header: &str) -> (Vec<String>, String) {
+    let source = format!(
+        r#"
+pub struct Entry {{ pub name: String, pub score: Int }}
+
+pub fn main() -> Int {{
+    let entries: List<Entry> = []
+    var totals: Map<String, Int> = {{}}
+    totals["a"] = 1
+    var count = 0
+    {header} {{
+        count += 1
+    }}
+    count
+}}
+"#
+    );
+    (messages(&source), only_help(&source))
+}
+
+#[test]
+fn iter_on_a_list_in_a_for_header_says_the_list_is_used_directly() {
+    assert_eq!(
+        loop_over("for entry in entries.iter()"),
+        (
+            vec!["type `List<Entry>` has no method `iter`".to_string()],
+            LIST_USED_DIRECTLY_HELP.to_string()
+        )
+    );
+}
+
+#[test]
+fn into_iter_on_a_list_gets_the_same_help_as_iter() {
+    assert_eq!(
+        loop_over("for entry in entries.into_iter()").1,
+        LIST_USED_DIRECTLY_HELP
+    );
+}
+
+#[test]
+fn iter_map_collect_on_a_list_is_one_error() {
+    assert_eq!(
+        loop_over("for name in entries.iter().map(fn(entry) { entry.name }).collect()"),
+        (
+            vec!["type `List<Entry>` has no method `iter`".to_string()],
+            LIST_USED_DIRECTLY_HELP.to_string()
+        )
+    );
+}
+
+#[test]
+fn collect_on_its_own_gets_the_same_explanation() {
+    assert_eq!(
+        loop_over("for name in entries.map(fn(entry) { entry.name }).collect()"),
+        (
+            vec!["type `List<String>` has no method `collect`".to_string()],
+            "a list is used directly, with no `.iter()` before and no `.collect()` after: `for item in items { ... }`, `items.map(fn(x) { ... })`, `items.filter(fn(x) { ... })`".to_string()
+        )
+    );
+}
+
+#[test]
+fn enumerate_on_a_list_points_to_a_loop_over_its_positions() {
+    assert_eq!(
+        loop_over("for pair in entries.enumerate()"),
+        (
+            vec!["type `List<Entry>` has no method `enumerate`".to_string()],
+            "a list has no `enumerate`: loop over its positions, `for i in 0..entries.len() { let Some(entry) = entries[i] else { continue } ... }`".to_string()
+        )
+    );
+}
+
+#[test]
+fn iter_on_a_map_points_to_the_loop_over_keys_and_values() {
+    assert_eq!(
+        loop_over("for (name, total) in totals.iter()"),
+        (
+            vec!["type `Map<String, Int>` has no method `iter`".to_string()],
+            "a map is used directly: `for (key, value) in totals { ... }` visits every key with its value, in insertion order (`totals.keys()` and `totals.values()` are lists)".to_string()
+        )
+    );
+}
+
+#[test]
+fn entries_on_a_map_gets_the_same_help_as_iter() {
+    assert_eq!(
+        loop_over("for pair in totals.entries()").1,
+        loop_over("for pair in totals.iter()").1
+    );
+}
+
+#[test]
+fn loops_named_in_the_iter_helps_compile() {
+    let (list_loop, map_loop, positions) = (
+        loop_over_is_fine("for entry in entries"),
+        loop_over_is_fine("for (key, value) in totals"),
+        loop_over_is_fine("for i in 0..entries.len()"),
+    );
+
+    assert_eq!(
+        (list_loop, map_loop, positions),
+        (Vec::<String>::new(), Vec::new(), Vec::new())
+    );
+}
+
+fn loop_over_is_fine(header: &str) -> Vec<String> {
+    let source = format!(
+        r#"
+pub struct Entry {{ pub name: String, pub score: Int }}
+
+pub fn main() -> Int {{
+    let entries: List<Entry> = []
+    var totals: Map<String, Int> = {{}}
+    totals["a"] = 1
+    var count = 0
+    {header} {{
+        count += 1
+    }}
+    let names = entries.map(fn(x) {{ x.name }})
+    let high = entries.filter(fn(x) {{ x.score > 1 }})
+    count + names.len() + high.len() + totals.keys().len() + totals.values().len()
+}}
+"#
+    );
+    messages(&source)
 }

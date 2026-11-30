@@ -43,6 +43,8 @@ let labels: List<String> = for item in cart {
 }
 ```
 
+Lists and maps are looped over directly: there is no `.iter()` and no `.collect()`. `for (key, value) in totals { ... }` visits every key of a map with its value, in insertion order.
+
 `for` is the **only loop**: there is no `while` and no `loop`. Writing either is a compile error that names `for`.
 
 ## Ranges: Repeating n Times

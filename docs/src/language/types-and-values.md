@@ -66,6 +66,8 @@ counts.insert("pears", 5)
 
 Common methods: `.len()`, `.get(k)`, `.contains_key(k)`, `.keys()`, `.values()`.
 
+Walk a map with `for (key, value) in counts { ... }`: every key with its value, in insertion order. Lists and maps have no `.iter()` and no `.collect()`.
+
 ---
 
 ## `let` vs `var` and Copy-on-Write (CoW) Value Semantics

@@ -22,7 +22,7 @@ use std/log::{Log}
 - Optionals & Results: `T?` (`Some(v)` / `None`), `x?.field`, `x?.method()`, `a ?? b ?? fallback`, `x != None`. `Result<T, E>` (`Ok(v)` / `Err(e)`), `?` early-return unwrap. NO methods on `T?`/`Result` (no `unwrap_or`, `is_some`, `ok_or`, `is_ok`, `map`): use `??`, `let ... else`, `?`, `match`. A `Result` statement must be used (`?`, `match`, or `let _ = ...`). Automatic closure `!Capability` inference & `concurrent(fn() { ... }, fn() { ... })`.
 - Collections (Safe Indexing — returns `T?` / `V?`):
   - `List<T>` (`[1, 2]`): `items[i] -> T?`. Methods: `.len()`, `.is_empty()`, `.contains(x)`, `.join(sep)`, `.sum()`, `.push(x)`/`.pop()` (on `var`), `.map(fn(x) { ... })`, `.filter(fn(x) { ... })`, `.sort_by(fn(a, b) { a.n - b.n })` (returns an `Int`: negative when `a` comes first), `.sort_by_key(fn(x) { ... })`, `.any(...)`, `.all(...)`, `.find(...)`, `.fold(init, fn(acc, x) { ... })`, `.group_by(fn(x) { ... })`.
-  - `Map<K, V>` (`{"k": v}`, empty `{}`): `m[k] -> V?`. Mutate `var m: Map<String, Int> = {}` via `m[k] = v` or `m.insert(k, v)`. Methods: `.len()`, `.get(k)`, `.contains_key(k)`, `.keys()`, `.values()`.
+  - `Map<K, V>` (`{"k": v}`, empty `{}`): `m[k] -> V?`. Mutate `var m: Map<String, Int> = {}` via `m[k] = v` or `m.insert(k, v)`. Methods: `.len()`, `.get(k)`, `.contains_key(k)`, `.keys()`, `.values()`. Walk it with `for (k, v) in m { ... }` (insertion order). NO `.iter()`/`.into_iter()`/`.collect()` on lists or maps: use them directly.
 
 ## 2. Structs, Enums, `interface`, `impl` & CoW (`let` vs `var`)
 pub struct Item { pub sku: String, pub price: Decimal, pub qty: Int = 1, pub note: String? = None }
