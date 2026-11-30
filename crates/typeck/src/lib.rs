@@ -402,26 +402,28 @@ fn rust_type_annotation_help(name: &str, args: &[Ty]) -> Option<String> {
     })
 }
 
-/// Rust builds an empty collection with a constructor (`Vec::new()`,
-/// `HashMap::new()`); RustScript writes the empty literal. `None` when
-/// `type_name.method` is not such a constructor.
+/// Rust builds an empty collection or string with a constructor
+/// (`Vec::new()`, `Map::new()`, `String::new()`); RustScript writes the
+/// empty literal. `None` when `type_name.method` is not such a constructor.
 fn empty_literal_help(type_name: &str, method: &str) -> Option<String> {
     if !matches!(method, "new" | "default" | "with_capacity") {
         return None;
     }
-    let rustscript = rustscript_type_for(type_name)?;
-    let empty = match rustscript {
-        "List<T>" => {
+    let rust_name = rustscript_type_for(type_name);
+    let empty = match rust_name.unwrap_or(type_name) {
+        "List<T>" | "List" => {
             "an empty list is written `[]`, with the type on the binding: `var items: List<String> = []`"
         }
-        "Map<K, V>" => {
+        "Map<K, V>" | "Map" => {
             "an empty map is written `{}`, with the type on the binding: `var totals: Map<String, Int> = {}`"
         }
+        "String" => "an empty string is written `\"\"`: `var text = \"\"`",
         _ => return None,
     };
-    Some(format!(
-        "`{type_name}` is `{rustscript}` in RustScript: {empty}"
-    ))
+    Some(match rust_name {
+        Some(rustscript) => format!("`{type_name}` is `{rustscript}` in RustScript: {empty}"),
+        None => empty.to_string(),
+    })
 }
 
 /// The value of an `Int` literal, with its sign.
@@ -2975,15 +2977,10 @@ impl TypeChecker {
                 return Ty::Error;
             }
             let hint = match (e_name.as_str(), v_name.as_str()) {
-                ("List", "new") => {
-                    "use `[]` (e.g. `var items: List<T> = []`) instead of `List::new()`".to_string()
-                }
                 ("List", "from") => {
                     "use `[...]` directly instead of `List::from([...])`".to_string()
                 }
-                ("Map", "new") => {
-                    "use `{}` (e.g. `var m: Map<K, V> = {}`) instead of `Map::new()`".to_string()
-                }
+
                 (t, m) => rust_type_help(t).filter(|_| !declared).unwrap_or_else(|| {
                     format!("use `.` instead of `::` for static calls (`{t}.{m}(...)`)")
                 }),
@@ -3145,12 +3142,6 @@ impl TypeChecker {
             {
                 return self.check_fn_info_call(&m_info, type_args, args, span);
             }
-            if builtin_statics.is_some()
-                || self.env.structs.contains_key(type_or_cap)
-                || self.env.enums.contains_key(type_or_cap)
-            {
-                return self.report_no_static_method(type_or_cap, method, span);
-            }
             if !self.is_declared_name(type_or_cap)
                 && let Some(help) = empty_literal_help(type_or_cap, method)
             {
@@ -3163,6 +3154,12 @@ impl TypeChecker {
                     .with_help(help),
                 );
                 return Ty::Error;
+            }
+            if builtin_statics.is_some()
+                || self.env.structs.contains_key(type_or_cap)
+                || self.env.enums.contains_key(type_or_cap)
+            {
+                return self.report_no_static_method(type_or_cap, method, span);
             }
         }
 

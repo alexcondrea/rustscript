@@ -2073,3 +2073,125 @@ fn mistake_behind_a_rejected_import_is_still_reported() {
 
     assert_eq!(messages(source).len(), 2);
 }
+
+const EMPTY_MAP_HELP: &str = "an empty map is written `{}`, with the type on the binding: `var totals: Map<String, Int> = {}`";
+const EMPTY_LIST_HELP: &str =
+    "an empty list is written `[]`, with the type on the binding: `var items: List<String> = []`";
+const EMPTY_STRING_HELP: &str = "an empty string is written `\"\"`: `var text = \"\"`";
+
+fn constructor(annotation: &str, call: &str) -> (Vec<String>, String) {
+    let source = format!(
+        "pub fn main() -> Int {{\n    var value: {annotation} = {call};\n    let _ = value\n    1\n}}\n"
+    );
+    (messages(&source), only_help(&source))
+}
+
+#[test]
+fn map_new_points_to_the_empty_map_literal() {
+    assert_eq!(
+        constructor("Map<String, Int>", "Map::new()"),
+        (
+            vec!["`Map::new()` is not used in RustScript".to_string()],
+            EMPTY_MAP_HELP.to_string()
+        )
+    );
+}
+
+#[test]
+fn list_new_points_to_the_empty_list_literal() {
+    assert_eq!(
+        constructor("List<String>", "List::new()"),
+        (
+            vec!["`List::new()` is not used in RustScript".to_string()],
+            EMPTY_LIST_HELP.to_string()
+        )
+    );
+}
+
+#[test]
+fn string_new_points_to_the_empty_string_literal() {
+    assert_eq!(
+        constructor("String", "String::new()"),
+        (
+            vec!["`String::new()` is not used in RustScript".to_string()],
+            EMPTY_STRING_HELP.to_string()
+        )
+    );
+}
+
+#[test]
+fn constructors_of_built_in_types_written_with_a_dot_read_the_same() {
+    assert_eq!(
+        [
+            constructor("Map<String, Int>", "Map.new()"),
+            constructor("List<String>", "List.new()"),
+            constructor("String", "String.new()"),
+        ],
+        [
+            (
+                vec!["`Map.new()` is not used in RustScript".to_string()],
+                EMPTY_MAP_HELP.to_string()
+            ),
+            (
+                vec!["`List.new()` is not used in RustScript".to_string()],
+                EMPTY_LIST_HELP.to_string()
+            ),
+            (
+                vec!["`String.new()` is not used in RustScript".to_string()],
+                EMPTY_STRING_HELP.to_string()
+            ),
+        ]
+    );
+}
+
+#[test]
+fn rust_and_rustscript_collection_constructors_end_in_the_same_help() {
+    assert_eq!(
+        (
+            expression("Vec::new()").1,
+            expression("HashMap::new()").1,
+            expression("List::with_capacity(8)").1,
+            expression("Map::default()").1
+        ),
+        (
+            format!("`Vec` is `List<T>` in RustScript: {EMPTY_LIST_HELP}"),
+            format!("`HashMap` is `Map<K, V>` in RustScript: {EMPTY_MAP_HELP}"),
+            EMPTY_LIST_HELP.to_string(),
+            EMPTY_MAP_HELP.to_string()
+        )
+    );
+}
+
+#[test]
+fn empty_literals_named_in_the_constructor_helps_compile() {
+    let source = r#"
+pub fn main() -> Int {
+    var totals: Map<String, Int> = {}
+    var items: List<String> = []
+    var text = ""
+    totals["a"] = 1
+    items.push("a")
+    text = "b"
+    totals.len() + items.len() + text.len()
+}
+"#;
+
+    assert_eq!(messages(source), Vec::<String>::new());
+}
+
+#[test]
+fn static_method_new_of_a_struct_of_the_program_is_fine() {
+    let source = r#"
+pub struct Vec { pub size: Int }
+
+impl Vec {
+    pub fn new() -> Vec { Vec { size: 0 } }
+}
+
+pub fn main() -> Int {
+    Vec.new().size
+}
+"#;
+
+    assert_eq!(messages(source), Vec::<String>::new());
+}
