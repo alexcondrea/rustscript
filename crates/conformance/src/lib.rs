@@ -3,7 +3,7 @@
 use std::{
     panic,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, mpsc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
@@ -11,12 +11,15 @@ use std::{
 };
 
 use rsc_diagnostics::{Diagnostic, Span};
-use rsc_leafs::preamble_for_imports;
+use rsc_ir::lower_module;
+use rsc_leafs::{SqlState, attach_std_leafs, preamble_for_imports};
 use rsc_lexer::tokenize;
 use rsc_parser::{Module, parse_source};
 use rsc_typeck::check_module;
+use rsc_vm::{VM_STACK_SIZE, Value, Vm, compile_program};
 
 const STALL_LIMIT: Duration = Duration::from_millis(500);
+const RUN_LIMIT: Duration = Duration::from_secs(10);
 const TOKEN_REPLACEMENTS: [&str; 14] = [
     "", "<", ">", "{", "}", "(", ")", "[", "]", "=>", ",", "\"", "${", "x",
 ];
@@ -25,25 +28,72 @@ const CHARACTER_INSERTIONS: [&str; 9] = ["\"", "$", "{", "}", "<", ">", "/", "\\
 /// What `rsc check` does for a single file: lex and parse it, and type-check
 /// it together with the standard contracts it imports when it parsed cleanly.
 pub fn check_source(source: &str) -> Vec<Diagnostic> {
+    checked_module(source).err().unwrap_or_default()
+}
+
+/// What `rsc run` does for a single file: check it, then run `main()` on a VM
+/// with the standard leafs and an in-memory database. `Ok` holds what `rsc run`
+/// prints, `Err` the first diagnostic or the runtime error.
+///
+/// A run that takes longer than `RUN_LIMIT` ends the whole test process, for
+/// the same reason as in `check_all`.
+pub fn run_source(source: &str) -> Result<String, String> {
+    let (full_module, env) = match checked_module(source) {
+        Ok(checked) => checked,
+        Err(diagnostics) => return Err(diagnostics[0].message.clone()),
+    };
+    let program = compile_program(&lower_module(&full_module, &env));
+
+    let (sender, receiver) = mpsc::channel();
+    thread::Builder::new()
+        .stack_size(VM_STACK_SIZE)
+        .spawn(move || {
+            let mut vm = Vm::new(program);
+            let outcome = SqlState::in_memory().and_then(|sql_state| {
+                attach_std_leafs(&mut vm, sql_state);
+                vm.run_main()
+            });
+            let _ = sender.send(outcome);
+        })
+        .expect("failed to spawn a VM thread");
+
+    let Ok(outcome) = receiver.recv_timeout(RUN_LIMIT) else {
+        eprintln!("the program did not finish within {RUN_LIMIT:?}:\n{source}");
+        std::process::exit(101);
+    };
+    match outcome? {
+        Value::Result { is_ok: false, val } => {
+            Err(format!("main() returned Err({})", val.debug_str()))
+        }
+        Value::Unit => Ok(String::new()),
+        value => Ok(value.to_string()),
+    }
+}
+
+fn checked_module(source: &str) -> Result<(Module, rsc_typeck::TypeEnv), Vec<Diagnostic>> {
     let (user_module, mut diagnostics) = parse_source(0, source);
 
     let standard_contracts = preamble_for_imports(&user_module);
     let (standard_module, standard_diagnostics) = parse_source(1, &standard_contracts);
     diagnostics.extend(standard_diagnostics);
 
-    if diagnostics.is_empty() {
-        let full_module = Module {
-            items: standard_module
-                .items
-                .into_iter()
-                .chain(user_module.items)
-                .collect(),
-            span: Span::new(0, 0, 0),
-        };
-        diagnostics.extend(check_module(&full_module).1);
+    if !diagnostics.is_empty() {
+        return Err(diagnostics);
     }
-
-    diagnostics
+    let full_module = Module {
+        items: standard_module
+            .items
+            .into_iter()
+            .chain(user_module.items)
+            .collect(),
+        span: Span::new(0, 0, 0),
+    };
+    let (env, type_diagnostics) = check_module(&full_module);
+    if type_diagnostics.is_empty() {
+        Ok((full_module, env))
+    } else {
+        Err(type_diagnostics)
+    }
 }
 
 /// Checks every source and returns how many were rejected with diagnostics.

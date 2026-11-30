@@ -127,6 +127,12 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
                 ],
             })))
         }
+        "parse_query" => {
+            let Some(Value::String(raw)) = args.first() else {
+                return Err("`Http.parse_query` expects `query: String`".into());
+            };
+            Ok(query_map(raw))
+        }
         "parse_multipart" => {
             let Some(Value::Struct(req)) = args.first() else {
                 return Err("`Http.parse_multipart` expects `req: Request`".into());
@@ -256,6 +262,56 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
         }
         other => Err(format!("unknown method `Http.{other}`")),
     }
+}
+
+/// Decodes a URL query string (`a=1&b=x+y`, without the `?`) into a
+/// `Map<String, String>`. Keys and values are percent-decoded and `+` is a
+/// space; a malformed escape stays as written. A repeated key keeps its last
+/// value.
+pub(crate) fn query_map(raw: &str) -> Value {
+    let mut entries: Vec<(Value, Value)> = Vec::new();
+    for pair in raw.split('&').filter(|pair| !pair.is_empty()) {
+        let (raw_key, raw_value) = pair.split_once('=').unwrap_or((pair, ""));
+        let key = decode_query_component(raw_key);
+        if key.is_empty() {
+            continue;
+        }
+        let key = Value::String(Arc::new(key));
+        let value = Value::String(Arc::new(decode_query_component(raw_value)));
+        match entries.iter_mut().find(|(existing, _)| *existing == key) {
+            Some(entry) => entry.1 = value,
+            None => entries.push((key, value)),
+        }
+    }
+    Value::Map(Arc::new(entries))
+}
+
+fn decode_query_component(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let escaped = (bytes[i] == b'%')
+            .then(|| raw.get(i + 1..i + 3))
+            .flatten()
+            .filter(|hex| hex.bytes().all(|digit| digit.is_ascii_hexdigit()))
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        match (bytes[i], escaped) {
+            (_, Some(byte)) => {
+                decoded.push(byte);
+                i += 3;
+            }
+            (b'+', None) => {
+                decoded.push(b' ');
+                i += 1;
+            }
+            (byte, None) => {
+                decoded.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&decoded).into_owned()
 }
 
 fn ureq_resp_to_value(resp: ureq::Response) -> Value {

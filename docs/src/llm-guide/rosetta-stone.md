@@ -54,7 +54,7 @@ pub fn CartView(items: List<Item>) -> Html {
 ## 4. Standard Capability Leafs (`!Cap` Required on Callers Unless Discharged by `mock`)
 - `Error`: `pub struct Error { pub message: String }` (shared across `Sql`, `Http`, `Crypto`, `Fs`, `Env`, `Proc`).
 - `Sql` (`!Sql`): `query<T>(sql, params = [])`, `query_optional<T>(sql, params = [])`, `execute(sql, params = [])`.
-- `Http`: pure builders `json`, `html`, `text`, `bytes`, `sse`, `sse_stream`, `parse_multipart`, `bad_request`, `not_found`, `redirect`, `static_file`; `!Http`: `get`, `post_json<T, R>`.
+- `Http`: pure builders `json`, `html`, `text`, `bytes`, `sse`, `sse_stream`, `parse_multipart`, `bad_request`, `not_found`, `redirect`, `static_file`, `parse_query`; `!Http`: `get`, `post_json<T, R>`.
 - `Json` (pure): `encode(val)`, `decode<T>(raw)`, `parse(raw)`.
 - `Crypto`: pure `sha256`, `hmac_sha256`, `verify_password`; `!Crypto`: `hash_password`, `random_token(bytes = 32)`.
 - `Fs` (`!Fs`): `read_text`, `read_bytes`, `write_text`, `write_bytes`, `exists`, `list_dir`, `create_dir_all`, `remove`, `temp_dir`.

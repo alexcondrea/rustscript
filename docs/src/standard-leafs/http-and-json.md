@@ -2,7 +2,7 @@
 
 ## `std/http`
 
-Response builders (`Http.json`, `Http.html`, `Http.text`, `Http.bytes`, `Http.bad_request`, `Http.not_found`, `Http.redirect`, `Http.static_file`, `Http.parse_multipart`, `Http.sse`, `Http.sse_stream`) are **pure** and do **not** require `!Http`. Outbound network requests (`Http.get`, `Http.post_json`) require `!Http`.
+Response builders (`Http.json`, `Http.html`, `Http.text`, `Http.bytes`, `Http.bad_request`, `Http.not_found`, `Http.redirect`, `Http.static_file`, `Http.parse_query`, `Http.parse_multipart`, `Http.sse`, `Http.sse_stream`) are **pure** and do **not** require `!Http`. Outbound network requests (`Http.get`, `Http.post_json`) require `!Http`.
 
 ### Contract
 
@@ -21,6 +21,8 @@ pub struct Request {
     pub raw_body: Bytes = Bytes.from_utf8(""),
 }
 // Helpers: Request.get(url), Request.post(url, body = ""), req.with_header(k, v), req.accepts_html()
+// `query` is URL-decoded in tests and in `rsc dev` alike: `?q=a+b&l=Sci%20ence` gives "a b" and "Sci ence".
+// `Http.parse_query(raw)` decodes a form body (`application/x-www-form-urlencoded`) the same way.
 
 pub struct Response {
     pub status: Int = 200,
@@ -52,6 +54,7 @@ pub capability Http {
     fn bytes(data: Bytes, content_type: String = "application/octet-stream", status: Int = 200) -> Response
     fn sse(events: List<SseEvent>) -> Response
     fn sse_stream(producer: fn(Int) -> SseEvent?) -> Response
+    fn parse_query(query: String) -> Map<String, String>
     fn parse_multipart(req: Request) -> Result<List<MultipartPart>, Error>
     fn bad_request(message: String) -> Response
     fn not_found(message: String = "Not found") -> Response

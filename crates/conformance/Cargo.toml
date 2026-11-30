@@ -13,3 +13,5 @@ rsc-lexer.workspace = true
 rsc-parser.workspace = true
 rsc-typeck.workspace = true
 rsc-leafs.workspace = true
+rsc-ir.workspace = true
+rsc-vm.workspace = true

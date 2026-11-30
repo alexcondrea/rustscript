@@ -60,10 +60,10 @@ pub fn CartView(items: List<Item>) -> Html {
 - `Error`: `pub struct Error { pub message: String }` (shared across `Sql`, `Http`, `Crypto`, `Fs`, `Env`, `Proc`).
 - `Sql` (`!Sql`): `Sql.query<T>(sql, params = []) -> Result<List<T>, Error>`, `Sql.query_optional<T>(sql, params = []) -> Result<T?, Error>`, `Sql.execute(sql, params = []) -> Result<Int, Error>`. (`params` accepts mixed scalars `[1, "abc", 9.99d, None]`; rows decode into any `struct` by column name).
 - `Http`:
-  - Pure builders (NO `!Http` needed): `Http.json(val, status: 200)`, `Http.html(h, status: 200)`, `Http.text(s, status: 200)`, `Http.bad_request(msg)`, `Http.not_found(msg = "Not found")`, `Http.redirect(loc, status: 302)`, `Http.static_file(dir, req) -> Response?`, `Http.bytes(...)`, `Http.parse_multipart(...)`.
+  - Pure builders (NO `!Http` needed): `Http.json(val, status: 200)`, `Http.html(h, status: 200)`, `Http.text(s, status: 200)`, `Http.bad_request(msg)`, `Http.not_found(msg = "Not found")`, `Http.redirect(loc, status: 302)`, `Http.static_file(dir, req) -> Response?`, `Http.bytes(...)`, `Http.parse_query(form_body) -> Map<String, String>`, `Http.parse_multipart(...)`.
   - Network (`!Http`): `Http.get(url, headers = {}) -> Result<Response, Error>`, `Http.post_json<T, R>(url, body) -> Result<R, Error>`, `Http.sse(...)`, `Http.sse_stream(...)`.
   - Types: `SseEvent`, `MultipartPart`.
-  - `Request`: fields `method` (`Method::Get|Post|Put|Patch|Delete`), `path: String`, `segments: List<String>`, `query: Map<String, String>`, `headers: Map<String, String>`, `body: String`; helpers `Request.get("/a?k=v")`, `Request.post("/a", body)`, `req.with_header(k, v)`, `req.accepts_html()`. `Response`: `status`, `headers`, `body`, `res.body_text()`.
+  - `Request`: fields `method` (`Method::Get|Post|Put|Patch|Delete`), `path: String`, `segments: List<String>`, `query: Map<String, String>` (URL-decoded), `headers: Map<String, String>`, `body: String`; helpers `Request.get("/a?k=v")`, `Request.post("/a", body)`, `req.with_header(k, v)`, `req.accepts_html()`. `Response`: `status`, `headers`, `body`, `res.body_text()`.
 - `Json` (pure): `Json.encode(val) -> String`, `Json.decode<T>(raw) -> Result<T, String>`.
 - `Crypto`: pure `Crypto.sha256(s)`, `Crypto.hmac_sha256(k, m)`, `Crypto.verify_password(pw, hash)`; `!Crypto`: `Crypto.hash_password(pw) -> Result<String, Error>`, `Crypto.random_token(bytes = 32) -> String`.
 - `Fs` (`!Fs`): `read_text(p)`, `write_text(p, s)`, `exists(p) -> Bool`, `list_dir(p)`, `create_dir_all(p)`, `remove(p)`, `temp_dir() -> String`.

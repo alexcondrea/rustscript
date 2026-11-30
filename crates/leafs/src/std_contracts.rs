@@ -48,23 +48,11 @@ impl Request {
                 segments.push(seg)
             }
         }
-        var query: Map<String, String> = {}
-        let qs = parts[1] ?? ""
-        for pair in qs.split("&") {
-            if !pair.is_empty() {
-                let kv = pair.split("=")
-                let k = kv[0] ?? ""
-                let v = kv[1] ?? ""
-                if !k.is_empty() {
-                    query[k] = v
-                }
-            }
-        }
         Request {
             method: Method::Get,
             path: path,
             segments: segments,
-            query: query,
+            query: Http.parse_query(parts[1] ?? ""),
             headers: {},
             body: "",
         }
@@ -127,6 +115,7 @@ pub capability Http {
     fn bytes(data: Bytes, content_type: String = "application/octet-stream", status: Int = 200) -> Response
     fn sse(events: List<SseEvent>) -> Response
     fn sse_stream(producer: fn(Int) -> SseEvent?) -> Response
+    fn parse_query(query: String) -> Map<String, String>
     fn parse_multipart(req: Request) -> Result<List<MultipartPart>, Error>
     fn bad_request(message: String) -> Response
     fn not_found(message: String = "Not found") -> Response
@@ -231,23 +220,11 @@ impl Request {
                 segments.push(seg)
             }
         }
-        var query: Map<String, String> = {}
-        let qs = parts[1] ?? ""
-        for pair in qs.split("&") {
-            if !pair.is_empty() {
-                let kv = pair.split("=")
-                let k = kv[0] ?? ""
-                let v = kv[1] ?? ""
-                if !k.is_empty() {
-                    query[k] = v
-                }
-            }
-        }
         Request {
             method: Method::Get,
             path: path,
             segments: segments,
-            query: query,
+            query: Http.parse_query(parts[1] ?? ""),
             headers: {},
             body: "",
         }
@@ -310,6 +287,7 @@ pub capability Http {
     fn bytes(data: Bytes, content_type: String = "application/octet-stream", status: Int = 200) -> Response
     fn sse(events: List<SseEvent>) -> Response
     fn sse_stream(producer: fn(Int) -> SseEvent?) -> Response
+    fn parse_query(query: String) -> Map<String, String>
     fn parse_multipart(req: Request) -> Result<List<MultipartPart>, Error>
     fn bad_request(message: String) -> Response
     fn not_found(message: String = "Not found") -> Response

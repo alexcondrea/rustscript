@@ -140,21 +140,7 @@ pub(crate) fn build_rsc_request(
         .map(|s| Value::String(Arc::new(s.to_string())))
         .collect();
 
-    let mut query_entries: Vec<(Value, Value)> = Vec::new();
-    if let Some(qs) = uri.query() {
-        for pair in qs.split('&') {
-            if pair.is_empty() {
-                continue;
-            }
-            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-            if !k.is_empty() {
-                query_entries.push((
-                    Value::String(Arc::new(k.to_string())),
-                    Value::String(Arc::new(v.to_string())),
-                ));
-            }
-        }
-    }
+    let query = crate::http::query_map(uri.query().unwrap_or(""));
 
     let hdr_entries: Vec<(Value, Value)> = headers
         .iter()
@@ -173,7 +159,7 @@ pub(crate) fn build_rsc_request(
             ("method".to_string(), method_val),
             ("path".to_string(), Value::String(Arc::new(path))),
             ("segments".to_string(), Value::List(Arc::new(segments))),
-            ("query".to_string(), Value::Map(Arc::new(query_entries))),
+            ("query".to_string(), query),
             ("headers".to_string(), Value::Map(Arc::new(hdr_entries))),
             ("body".to_string(), Value::String(Arc::new(body))),
             ("raw_body".to_string(), Value::Bytes(Arc::new(raw_body))),
