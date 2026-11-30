@@ -3598,6 +3598,26 @@ impl TypeChecker {
                         .to_string()
                 })
             }
+            Ty::String => {
+                let (target, fallback, also) = match method {
+                    "to_int" | "parse" | "parse_int" | "to_i" | "to_i32" | "to_i64"
+                    | "to_integer" | "as_int" | "to_number" | "to_num" | "int" => {
+                        ("Int", "0", Some("Decimal"))
+                    }
+                    "to_decimal" | "parse_decimal" | "as_decimal" => ("Decimal", "0d", None),
+                    "to_float" | "parse_float" | "to_f64" | "to_f32" | "as_float" => {
+                        ("Float", "0.0", None)
+                    }
+                    _ => return None,
+                };
+                let text = receiver.unwrap_or_else(|| "text".to_string());
+                let also = also
+                    .map(|other| format!("; `{other}.parse({text})` does the same for a `{other}`"))
+                    .unwrap_or_default();
+                Some(format!(
+                    "parse text with `{target}.parse({text})`: it returns `{target}?`, `None` when the text is not a number (`{target}.parse({text}) ?? {fallback}`, or `let Some(number) = {target}.parse({text}) else {{ return ... }}`){also}"
+                ))
+            }
             Ty::Int if matches!(method, "to_decimal" | "as_decimal" | "into_decimal") => {
                 Some(int_to_decimal_help(receiver_expr))
             }

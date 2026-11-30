@@ -949,3 +949,77 @@ pub fn count(line: Line) -> Int {{
         )
     );
 }
+
+fn text_to_number(call: &str) -> (Vec<String>, String) {
+    let source = format!("pub fn quantity(raw: String) -> Int {{\n    {call} ?? 0\n}}\n");
+
+    (messages(&source), only_help(&source))
+}
+
+#[test]
+fn to_int_on_a_string_points_to_int_parse() {
+    assert_eq!(
+        text_to_number("raw.to_int()"),
+        (
+            vec!["type `String` has no method `to_int`".to_string()],
+            "parse text with `Int.parse(raw)`: it returns `Int?`, `None` when the text is not a number (`Int.parse(raw) ?? 0`, or `let Some(number) = Int.parse(raw) else { return ... }`); `Decimal.parse(raw)` does the same for a `Decimal`".to_string()
+        )
+    );
+}
+
+#[test]
+fn parse_on_a_string_points_to_int_parse() {
+    let (_, help) = text_to_number("raw.parse()");
+
+    assert!(
+        help.starts_with("parse text with `Int.parse(raw)`"),
+        "{help}"
+    );
+}
+
+#[test]
+fn rust_turbofish_parse_on_a_string_is_one_error_pointing_to_int_parse() {
+    let (messages, help) = text_to_number("raw.trim().parse::<i64>()");
+
+    assert_eq!(
+        (
+            messages,
+            help.starts_with("parse text with `Int.parse(raw.trim())`")
+        ),
+        (
+            vec!["type `String` has no method `parse`".to_string()],
+            true
+        )
+    );
+}
+
+#[test]
+fn to_decimal_on_a_string_points_to_decimal_parse() {
+    let source = r#"
+pub fn price(raw: String) -> Decimal {
+    raw.to_decimal() ?? 0d
+}
+"#;
+
+    assert!(
+        only_help(source)
+            .starts_with("parse text with `Decimal.parse(raw)`: it returns `Decimal?`"),
+        "{}",
+        only_help(source)
+    );
+}
+
+#[test]
+fn to_float_on_a_string_points_to_float_parse() {
+    let source = r#"
+pub fn ratio(raw: String) -> Float {
+    raw.to_float() ?? 0.0
+}
+"#;
+
+    assert!(
+        only_help(source).starts_with("parse text with `Float.parse(raw)`: it returns `Float?`"),
+        "{}",
+        only_help(source)
+    );
+}
