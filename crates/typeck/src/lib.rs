@@ -3657,6 +3657,10 @@ impl TypeChecker {
                     "a `Result` is not unwrapped with a method: pass the error on with `{value}?` (in a function that returns a `Result`, or in a `test`), or handle both cases with `match {value} {{ Ok(x) => ..., Err(error) => ... }}` or `let Ok(x) = {value} else {{ return ... }}`"
                 ))
             }
+            Ty::List(_) if method == "step_by" => Some(
+                "a range counts up by one from `start` to `end`: compute other values inside the loop, `for i in 0..n { let value = first + i * step ... }`"
+                    .to_string(),
+            ),
             Ty::Int if matches!(method, "to_decimal" | "as_decimal" | "into_decimal") => {
                 Some(int_to_decimal_help(receiver_expr))
             }

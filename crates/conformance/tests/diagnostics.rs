@@ -1393,3 +1393,24 @@ pub fn main() -> Bool {
         only_help(source)
     );
 }
+
+#[test]
+fn step_by_on_a_range_says_that_a_range_has_no_step() {
+    let source = r#"
+pub fn main() -> Int {
+    var total = 0
+    for i in (0..10).step_by(2) {
+        total += i
+    }
+    total
+}
+"#;
+
+    assert_eq!(
+        (messages(source), only_help(source)),
+        (
+            vec!["type `List<Int>` has no method `step_by`".to_string()],
+            "a range counts up by one from `start` to `end`: compute other values inside the loop, `for i in 0..n { let value = first + i * step ... }`".to_string()
+        )
+    );
+}
