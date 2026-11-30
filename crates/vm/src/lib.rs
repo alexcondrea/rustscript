@@ -1333,7 +1333,28 @@ pub struct Vm {
     mock_stack: Vec<(String, HashMap<String, Value>)>,
     host_caps: HashMap<String, HostCapabilityHandler>,
     builtin_ext: Option<HostCapabilityHandler>,
+    call_depth: usize,
     pub stdout: Vec<String>,
+}
+
+/// How deep RustScript calls may nest before the VM stops with a runtime
+/// error instead of overflowing the native stack.
+pub const MAX_CALL_DEPTH: usize = 1_000;
+
+/// Native stack for a thread that runs a VM. One RustScript call takes up to
+/// about 35 KiB of native stack in a debug build (a method call; about 3 KiB
+/// in a release build), so `MAX_CALL_DEPTH` calls fit with room to spare. The
+/// 2 MiB of a default spawned thread would overflow after about 60 calls.
+pub const VM_STACK_SIZE: usize = 64 * 1024 * 1024;
+
+/// Runs `work` on a fresh thread with `VM_STACK_SIZE` of native stack.
+pub fn on_vm_stack<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    std::thread::Builder::new()
+        .stack_size(VM_STACK_SIZE)
+        .spawn(work)
+        .expect("failed to spawn a VM thread")
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
 #[derive(Debug, Clone)]
@@ -1354,6 +1375,7 @@ impl Vm {
             mock_stack: Vec::new(),
             host_caps: HashMap::new(),
             builtin_ext: None,
+            call_depth: 0,
             stdout: Vec::new(),
         }
     }
@@ -1425,6 +1447,24 @@ impl Vm {
 
     /// Executes `func_id`, returning `(final_r0_for_mut_self, return_value)`.
     fn call_func_with_self(
+        &mut self,
+        func_id: FuncId,
+        args: &[Value],
+        captures: &[Value],
+    ) -> Result<(Option<Value>, Value), String> {
+        if self.call_depth >= MAX_CALL_DEPTH {
+            return Err(format!(
+                "call depth exceeded {MAX_CALL_DEPTH} nested calls in `{}`; turn the recursion into a `for` loop or `.fold(...)`",
+                self.program.chunks[func_id].name
+            ));
+        }
+        self.call_depth += 1;
+        let result = self.run_chunk(func_id, args, captures);
+        self.call_depth -= 1;
+        result
+    }
+
+    fn run_chunk(
         &mut self,
         func_id: FuncId,
         args: &[Value],
@@ -1912,16 +1952,19 @@ impl Vm {
                             let mocks = mocks.clone();
                             let caps = caps.clone();
                             let ext = ext.clone();
-                            s.spawn(move || {
+                            std::thread::Builder::new()
+                                .stack_size(VM_STACK_SIZE)
+                                .spawn_scoped(s, move || {
                                 let mut sub_vm = Vm {
                                     program: prog,
                                     mock_stack: mocks,
                                     host_caps: caps,
                                     builtin_ext: ext,
+                                    call_depth: 0,
                                     stdout: Vec::new(),
                                 };
                                 sub_vm.call_func(cl.func_id, &[], &cl.captures)
-                            })
+                            }).expect("failed to spawn a concurrent VM thread")
                         })
                         .collect();
                     handles
@@ -2741,6 +2784,59 @@ mod tests {
         let compiled = compile_program(&ir);
         let mut vm = Vm::new(compiled);
         vm.run_tests()
+    }
+
+    fn run_rsx_tests_on_vm_stack(src: &'static str) -> Vec<TestOutcome> {
+        on_vm_stack(move || run_rsx_tests(src))
+    }
+
+    fn first_error(outcomes: &[TestOutcome]) -> String {
+        outcomes[0].error.clone().unwrap_or_default()
+    }
+
+    #[test]
+    fn runaway_recursion_ends_with_a_call_depth_error() {
+        let outcomes = run_rsx_tests_on_vm_stack(
+            "fn depth(n: Int) -> Int { if n == 0 { 0 } else { 1 + depth(n - 1) } }\ntest \"t\" { assert_eq(depth(1000000), 1000000) }",
+        );
+
+        assert!(first_error(&outcomes).contains("call depth exceeded"), "{outcomes:?}");
+    }
+
+    #[test]
+    fn recursion_through_a_method_reaches_the_limit_without_overflowing() {
+        let outcomes = run_rsx_tests_on_vm_stack(
+            "pub struct S { pub k: Int }\nimpl S { pub fn d(self, n: Int) -> Int { if n == 0 { 0 } else { 1 + self.d(n - 1) } } }\ntest \"t\" { assert_eq(S { k: 1 }.d(1000000), 0) }",
+        );
+
+        assert!(first_error(&outcomes).contains("call depth exceeded"), "{outcomes:?}");
+    }
+
+    #[test]
+    fn recursion_through_a_closure_reaches_the_limit_without_overflowing() {
+        let outcomes = run_rsx_tests_on_vm_stack(
+            "fn depth(n: Int) -> Int { if n == 0 { 0 } else { [n].map(fn(x) { 1 + depth(x - 1) }).sum() } }\ntest \"t\" { assert_eq(depth(1000000), 0) }",
+        );
+
+        assert!(first_error(&outcomes).contains("call depth exceeded"), "{outcomes:?}");
+    }
+
+    #[test]
+    fn recursion_below_the_limit_completes() {
+        let outcomes = run_rsx_tests_on_vm_stack(
+            "fn depth(n: Int) -> Int { if n == 0 { 0 } else { 1 + depth(n - 1) } }\ntest \"t\" { assert_eq(depth(990), 990) }",
+        );
+
+        assert!(outcomes[0].passed, "{outcomes:?}");
+    }
+
+    #[test]
+    fn call_depth_starts_over_after_a_test_hit_the_limit() {
+        let outcomes = run_rsx_tests_on_vm_stack(
+            "fn depth(n: Int) -> Int { if n == 0 { 0 } else { 1 + depth(n - 1) } }\ntest \"a\" { assert_eq(depth(1000000), 0) }\ntest \"b\" { assert_eq(depth(990), 990) }",
+        );
+
+        assert!(outcomes[1].passed, "{outcomes:?}");
     }
 
     #[test]

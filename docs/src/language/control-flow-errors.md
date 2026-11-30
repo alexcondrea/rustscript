@@ -58,6 +58,10 @@ let next = fn(value: Int) -> Int { value + 1 }
 count = next(count)
 ```
 
+## Recursion Depth
+
+Calls nest at most 1000 deep; recursion through closures and methods counts too. A deeper recursion stops with the runtime error `call depth exceeded 1000 nested calls in ...` instead of crashing the process. Write deep iterations as `for` loops or `.fold(...)`.
+
 ## Structured Concurrency (`concurrent`)
 
 The VM runs on a Tokio-backed cooperative fiber scheduler—there is **no `async`/`await` function coloring**. Use `concurrent(...)` to fan out independent I/O calls in parallel and collect their results as a tuple:

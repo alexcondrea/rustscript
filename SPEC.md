@@ -219,6 +219,8 @@ match (req.method, req.segments) {
 
 No exceptions. Any call that can fail returns `Result<T, E>` (`Ok(value)` or `Err(error)`), and `?` unwraps `Ok` or returns `Err` immediately to the caller.
 
+Calls nest at most 1000 deep (recursion, closures and methods all count). A deeper recursion stops the program with the runtime error `call depth exceeded 1000 nested calls in ...`; write it as a `for` loop or `.fold(...)` instead.
+
 ---
 
 ## 4. Strings, Inline SQL & Native `<Html>` Views

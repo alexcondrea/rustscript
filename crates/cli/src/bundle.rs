@@ -501,7 +501,7 @@ fn execute_extracted_bundle(bundle_root: &Path) -> ExitCode {
         };
 
         let mut vm = proj.new_vm(sql_state);
-        return match vm.run_main() {
+        return match rsc_vm::on_vm_stack(move || vm.run_main()) {
             Ok(Value::Result { is_ok: false, val }) => {
                 eprintln!("runtime error: main() returned Err({})", val.debug_str());
                 ExitCode::FAILURE
@@ -572,7 +572,7 @@ fn execute_extracted_bundle(bundle_root: &Path) -> ExitCode {
 
         if proj.program.fn_by_name.contains_key("boot") {
             let mut boot_vm = proj.new_vm(sql_state.clone());
-            match boot_vm.call_named("boot", &[]) {
+            match rsc_vm::on_vm_stack(move || boot_vm.call_named("boot", &[])) {
                 Ok(Value::Result { is_ok: false, val }) => {
                     eprintln!("error: `boot()` returned Err({})", val.debug_str());
                     return ExitCode::FAILURE;

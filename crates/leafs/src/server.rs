@@ -25,7 +25,10 @@ pub fn serve_http(
     static_dir: Option<PathBuf>,
     make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>,
 ) -> Result<(), String> {
-    let rt = tokio::runtime::Runtime::new()
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(rsc_vm::VM_STACK_SIZE)
+        .build()
         .map_err(|e| format!("failed to initialize Tokio runtime: {e}"))?;
     rt.block_on(serve_http_async(addr, static_dir, make_vm))
 }
