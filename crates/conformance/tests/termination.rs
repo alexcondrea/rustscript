@@ -44,6 +44,27 @@ pub fn page(price: Price) -> Response {
 }
 "#;
 
+/// What the parser rejects with one targeted error and then consumes itself:
+/// each of these skips tokens in a loop of its own, which must end on any
+/// input.
+const REJECTED_CONSTRUCTS: &str = r#"
+use decimal.Decimal;
+use std::collections::HashMap;
+
+pub fn count(items: List<Int>, n: Int) -> Int {
+    var i = 0
+    while i < n { i += 1 }
+    while let Some(item) = items[i] { i += item }
+    loop { break }
+    for step in 0..=n { i += step }
+    for step in 0.. { i += step }
+    for step in ..n { i += step }
+    for step in 0..n..2 { i += step }
+    println!("{}", format!("{}", i))
+    i
+}
+"#;
+
 #[test]
 fn sources_are_valid_before_they_are_mutated() {
     for source in VALID_SOURCES {
@@ -80,6 +101,22 @@ fn check_ends_for_every_single_token_mutation_of_the_valid_sources() {
 #[test]
 fn check_ends_for_every_single_character_mutation_of_the_lexer_sample() {
     let rejected = check_all(single_character_mutations(LEXER_SAMPLE));
+
+    assert!(rejected > 0);
+}
+
+#[test]
+fn check_ends_for_every_single_token_mutation_of_the_rejected_constructs() {
+    let mutations: Vec<String> = single_token_mutations(REJECTED_CONSTRUCTS).collect();
+
+    let rejected = check_all(mutations.iter().cloned());
+
+    assert_eq!(rejected, mutations.len());
+}
+
+#[test]
+fn check_ends_for_every_single_character_mutation_of_the_rejected_constructs() {
+    let rejected = check_all(single_character_mutations(REJECTED_CONSTRUCTS));
 
     assert!(rejected > 0);
 }
