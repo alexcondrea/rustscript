@@ -30,7 +30,7 @@ RustScript is built pragmatically—proving fast bytecode execution first, wirin
 - **Tokio-Backed Fiber Suspension:**
   - Cooperative VM fiber scheduler yielding transparently to Tokio on Leaf I/O calls, plus `concurrent(...)` fan-out.
 - **Core Standard Capability Leafs:**
-  - `std/sql` — SQLite Leaf backed by `rusqlite` (parameterized queries, transactions, automatic `struct` row decoding).
+  - `std/sql` — SQLite Leaf backed by `rusqlite` (parameterized queries, automatic `struct` row decoding). Transactions are not available yet: a leaf cannot call back into the VM during a call, and one connection is shared by all requests.
   - `std/http` — HTTP server & client Leaf backed by `axum`/`hyper` + `Http.static("./web/dist")` asset serving.
   - `std/json` — Zero-boilerplate `struct` / flat `{ "type": "..." }` `enum` codecs + dynamic `Json` value escape hatch.
   - `std/crypto` — Password hashing (`Argon2`), HMAC/SHA-256, CSPRNG tokens.

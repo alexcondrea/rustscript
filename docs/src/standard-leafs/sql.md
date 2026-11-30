@@ -14,6 +14,8 @@ pub capability Sql {
 }
 ```
 
+Transactions are not available yet. Do not issue `BEGIN`/`COMMIT` through `Sql.execute`: `rsc dev` shares one connection between all requests, so statements of other requests would land inside the transaction.
+
 ## Example
 
 ```rust
