@@ -6,6 +6,7 @@
 - Optional chaining: `user?.profile?.avatar_url`
 - Null-coalescing: `user?.name ?? "Anonymous"`
 - Early-return error propagation: `?` unwraps `Ok(v)` or returns `Err(e)` from the enclosing function (or fails the test inside `test "..."`).
+- A `Result` used as a statement must not be dropped silently: `Sql.execute(...)` on its own line is a compile error. Write `Sql.execute(...)?`, `match` on it, or `let _ = Sql.execute(...)` to discard it on purpose.
 
 ## `let ... else`
 

@@ -116,3 +116,72 @@ fn rust_if_let_error_shows_the_rustscript_way() {
 
     assert!(help.contains("let Some(x) = value else"), "{help}");
 }
+
+const IGNORED_RESULT: &str = r#"
+fn risky() -> Result<Int, String> { Err("boom") }
+
+pub fn main() -> String {
+    risky()
+    "nobody looked at the error"
+}
+"#;
+
+#[test]
+fn ignored_result_is_an_error() {
+    assert_eq!(
+        messages(IGNORED_RESULT),
+        vec!["the `Result<Int, String>` of this expression is ignored"]
+    );
+}
+
+#[test]
+fn ignored_result_error_names_the_ways_out() {
+    let help = check_source(IGNORED_RESULT).remove(0).help.unwrap_or_default();
+
+    assert!(
+        help.contains("?") && help.contains("match") && help.contains("let _ = "),
+        "{help}"
+    );
+}
+
+#[test]
+fn ignored_sql_execute_is_an_error() {
+    let source = r#"
+use std/sql::{Sql, Error}
+
+pub fn wipe() -> Result<Int, Error> !Sql {
+    Sql.execute("DELETE FROM nothing")
+    Ok(0)
+}
+"#;
+
+    assert_eq!(messages(source).len(), 1);
+}
+
+#[test]
+fn result_dropped_on_purpose_with_let_underscore_is_fine() {
+    let source = r#"
+fn risky() -> Result<Int, String> { Err("boom") }
+
+pub fn main() -> String {
+    let _ = risky()
+    "dropped on purpose"
+}
+"#;
+
+    assert_eq!(messages(source), Vec::<String>::new());
+}
+
+#[test]
+fn result_as_the_value_of_a_block_is_fine() {
+    let source = r#"
+fn risky() -> Result<Int, String> { Err("boom") }
+
+pub fn twice() -> Result<Int, String> {
+    risky()?
+    risky()
+}
+"#;
+
+    assert_eq!(messages(source), Vec::<String>::new());
+}

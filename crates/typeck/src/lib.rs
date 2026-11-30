@@ -1164,6 +1164,9 @@ impl TypeChecker {
             if st_ty == Ty::Never {
                 diverged = true;
             }
+            if let Stmt::Expr(expr) = stmt {
+                self.report_ignored_result(&st_ty, expr.span());
+            }
         }
 
         let result = if let Some(tail) = &block.tail {
@@ -1176,6 +1179,22 @@ impl TypeChecker {
 
         self.pop_scope();
         result
+    }
+
+    fn report_ignored_result(&mut self, ty: &Ty, span: Span) {
+        let resolved = self.resolve(ty);
+        if let Ty::Result(_, _) = resolved {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "typeck",
+                    format!("the `{}` of this expression is ignored", resolved.display()),
+                    span,
+                )
+                .with_help(
+                    "handle the failure: add `?` to pass it on, `match` on `Ok(...)` and `Err(...)`, or drop it on purpose with `let _ = ...`",
+                ),
+            );
+        }
     }
 
     fn check_stmt(&mut self, stmt: &Stmt) -> Ty {
