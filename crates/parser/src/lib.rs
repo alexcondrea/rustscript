@@ -19,17 +19,21 @@ pub fn parse_tokens(file_id: u32, tokens: &[Token]) -> (Module, Vec<Diagnostic>)
         tokens,
         pos: 0,
         allow_struct_lit: true,
+        accepted_since_error: QUIET_TOKENS_AFTER_ERROR,
         diagnostics: Vec::new(),
     };
     let module = parser.parse_module();
     (module, parser.diagnostics)
 }
 
+const QUIET_TOKENS_AFTER_ERROR: usize = 3;
+
 struct Parser<'a> {
     file_id: u32,
     tokens: &'a [Token],
     pos: usize,
     allow_struct_lit: bool,
+    accepted_since_error: usize,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -62,6 +66,7 @@ impl<'a> Parser<'a> {
         let idx = self.pos;
         if self.pos + 1 < self.tokens.len() {
             self.pos += 1;
+            self.accepted_since_error = self.accepted_since_error.saturating_add(1);
         }
         &self.tokens[idx]
     }
@@ -80,7 +85,7 @@ impl<'a> Parser<'a> {
             self.advance().span
         } else {
             let cur = self.cur().clone();
-            self.diagnostics.push(
+            self.report(
                 Diagnostic::error(
                     "parser",
                     format!("expected {}, found {}", expected.describe(), cur.kind.describe()),
@@ -100,7 +105,7 @@ impl<'a> Parser<'a> {
             }
             _ => {
                 let cur = self.cur().clone();
-                self.diagnostics.push(Diagnostic::error(
+                self.report(Diagnostic::error(
                     "parser",
                     format!("expected {context}, found {}", cur.kind.describe()),
                     cur.span,
@@ -110,12 +115,23 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Records an error unless the parser is still recovering from the last
+    /// one: until it has accepted `QUIET_TOKENS_AFTER_ERROR` tokens again, what
+    /// it trips over is a consequence of that error, and reporting it buries
+    /// the line the author must fix. A mistake further on is reported as usual.
+    fn report(&mut self, diagnostic: Diagnostic) {
+        if self.accepted_since_error >= QUIET_TOKENS_AFTER_ERROR {
+            self.diagnostics.push(diagnostic);
+        }
+        self.accepted_since_error = 0;
+    }
+
     /// Error recovery for list loops: when an iteration consumed nothing, the
     /// current token can never be parsed here, so it is skipped. Without this a
     /// malformed list makes the parser loop forever.
     fn skip_token_if_stuck(&mut self, before: usize) {
         if self.pos == before && self.kind() != &TokenKind::Eof {
-            self.advance();
+            self.pos += 1;
         }
     }
 
@@ -165,7 +181,7 @@ impl<'a> Parser<'a> {
         match self.kind() {
             TokenKind::Use => {
                 if is_pub {
-                    self.diagnostics.push(
+                    self.report(
                         Diagnostic::error("parser", "`use` imports cannot be marked `pub`", start)
                             .with_help("remove `pub` before `use`"),
                     );
@@ -177,7 +193,7 @@ impl<'a> Parser<'a> {
             TokenKind::Interface => Some(Item::Interface(self.parse_interface(is_pub, start))),
             TokenKind::Impl => {
                 if is_pub {
-                    self.diagnostics.push(
+                    self.report(
                         Diagnostic::error("parser", "`impl` blocks are not marked `pub`", start)
                             .with_help("mark individual methods inside `impl` as `pub fn` instead"),
                     );
@@ -195,7 +211,7 @@ impl<'a> Parser<'a> {
             }
             _ => {
                 let cur = self.cur().clone();
-                self.diagnostics.push(
+                self.report(
                     Diagnostic::error(
                         "parser",
                         format!("expected top-level item, found {}", cur.kind.describe()),
@@ -222,7 +238,7 @@ impl<'a> Parser<'a> {
         let mut symbols = Vec::new();
         if self.eat(&TokenKind::ColonColon) {
             if self.eat(&TokenKind::Star) {
-                self.diagnostics.push(
+                self.report(
                     Diagnostic::error(
                         "parser",
                         "wildcard imports (`use ...::*`) are forbidden in RustScript",
@@ -420,7 +436,7 @@ impl<'a> Parser<'a> {
                 methods.push(self.parse_fn(m_pub, m_start, true));
             } else {
                 let cur = self.cur().clone();
-                self.diagnostics.push(Diagnostic::error(
+                self.report(Diagnostic::error(
                     "parser",
                     format!("expected method `fn` in `impl`, found {}", cur.kind.describe()),
                     cur.span,
@@ -562,7 +578,7 @@ impl<'a> Parser<'a> {
             }
             _ => {
                 let cur = self.cur().clone();
-                self.diagnostics.push(
+                self.report(
                     Diagnostic::error("parser", "expected string literal test name", cur.span)
                         .with_help("write `test \"describes behavior\" { ... }`"),
                 );
@@ -655,7 +671,7 @@ impl<'a> Parser<'a> {
             }
             _ => {
                 let cur = self.cur().clone();
-                self.diagnostics.push(Diagnostic::error(
+                self.report(Diagnostic::error(
                     "parser",
                     format!("expected type annotation, found {}", cur.kind.describe()),
                     cur.span,
@@ -740,7 +756,7 @@ impl<'a> Parser<'a> {
     fn parse_let_stmt(&mut self) -> Stmt {
         let start = self.expect(&TokenKind::Let);
         if self.eat(&TokenKind::Mut) {
-            self.diagnostics.push(
+            self.report(
                 Diagnostic::error(
                     "parser",
                     "`let mut` is not used in RustScript",
@@ -877,7 +893,7 @@ impl<'a> Parser<'a> {
                 {
                     let bang_span = self.advance().span;
                     if let Expr::Ident(ref name, _) = lhs {
-                        self.diagnostics.push(
+                        self.report(
                             Diagnostic::error(
                                 "parser",
                                 format!("`{name}!(...)` macro syntax is not used in RustScript"),
@@ -1148,7 +1164,7 @@ impl<'a> Parser<'a> {
             TokenKind::Continue => Expr::Continue(self.advance().span),
             TokenKind::Pipe | TokenKind::PipePipe => {
                 let sp = self.advance().span;
-                self.diagnostics.push(
+                self.report(
                     Diagnostic::error(
                         "parser",
                         "Rust-style `|x| ...` closures are not used in RustScript",
@@ -1161,7 +1177,7 @@ impl<'a> Parser<'a> {
             TokenKind::Ident(_) => self.parse_ident_or_path_or_struct_lit(),
             _ => {
                 let cur = self.cur().clone();
-                self.diagnostics.push(Diagnostic::error(
+                self.report(Diagnostic::error(
                     "parser",
                     format!("expected expression, found {}", cur.kind.describe()),
                     cur.span,
@@ -1192,7 +1208,7 @@ impl<'a> Parser<'a> {
                 }
                 _ => {
                     let cur = self.cur().clone();
-                    self.diagnostics.push(Diagnostic::error(
+                    self.report(Diagnostic::error(
                         "parser",
                         format!("unexpected token {} inside interpolated string", cur.kind.describe()),
                         cur.span,
@@ -1589,7 +1605,7 @@ impl<'a> Parser<'a> {
                     }
                     _ => {
                         let cur = self.cur().clone();
-                        self.diagnostics.push(
+                        self.report(
                             Diagnostic::error(
                                 "parser",
                                 format!("expected string or `${{...}}` for HTML attribute `{attr_name}`"),
@@ -1651,7 +1667,7 @@ impl<'a> Parser<'a> {
                 }
                 _ => {
                     let cur = self.cur().clone();
-                    self.diagnostics.push(
+                    self.report(
                         Diagnostic::error(
                             "parser",
                             format!(
@@ -1672,7 +1688,7 @@ impl<'a> Parser<'a> {
         let close_tag = self.parse_html_name("closing HTML tag name");
         let end = self.expect(&TokenKind::Gt);
         if close_tag != tag {
-            self.diagnostics.push(
+            self.report(
                 Diagnostic::error(
                     "parser",
                     format!("mismatched HTML closing tag `</{close_tag}>` for `<{tag}>`"),
@@ -1715,7 +1731,7 @@ impl<'a> Parser<'a> {
                     Pattern::Literal(Box::new(Expr::Int(-n, start.merge(end))))
                 } else {
                     let cur = self.cur().clone();
-                    self.diagnostics.push(Diagnostic::error(
+                    self.report(Diagnostic::error(
                         "parser",
                         "expected integer literal after `-` in pattern",
                         cur.span,
@@ -1842,7 +1858,7 @@ impl<'a> Parser<'a> {
             }
             _ => {
                 let cur = self.cur().clone();
-                self.diagnostics.push(Diagnostic::error(
+                self.report(Diagnostic::error(
                     "parser",
                     format!("expected pattern, found {}", cur.kind.describe()),
                     cur.span,
