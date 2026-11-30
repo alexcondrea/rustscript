@@ -31,7 +31,7 @@ Numbers never convert silently and there is no `as` cast: every conversion is `T
 
 ## Collections (Safe Indexing!)
 
-Indexing a `List<T>` or `Map<K, V>` **never panics**—it always returns `Option<T>` (`T?`).
+Indexing a `List<T>` or `Map<K, V>` **never panics**—it always returns an optional, `T?`.
 
 ### `List<T>`
 
@@ -88,4 +88,5 @@ assert_eq(b.len(), 4)
 > - Use `var x = ...`, **not** `let mut x = ...`.
 > - No `&` or `&mut` in signatures—just pass values (or `mut self` on methods).
 > - Use `[]` and `{}`, **not** `Vec::new()` or `HashMap::new()`.
+> - Rust type names are not types: write `List<T>`, `Map<K, V>`, `T?`, `Int`, `Float`, `Bool`, `String` for `Vec<T>`, `HashMap<K, V>`, `Option<T>`, `i64`, `f64`, `bool`, `&str`. The compiler names the RustScript type in the error.
 > - Use `assert_eq(a, b)` (regular function), **not** `assert_eq!(a, b)`.

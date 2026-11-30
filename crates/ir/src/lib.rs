@@ -1684,7 +1684,7 @@ impl<'a> Lowerer<'a> {
                     "Html" => Ty::Html,
                     "Json" => Ty::Json,
                     "List" if lowered.len() == 1 => Ty::List(Box::new(lowered[0].clone())),
-                    "Option" if lowered.len() == 1 => Ty::Option(Box::new(lowered[0].clone())),
+
                     "Map" if lowered.len() == 2 => {
                         Ty::Map(Box::new(lowered[0].clone()), Box::new(lowered[1].clone()))
                     }

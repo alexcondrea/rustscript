@@ -1,8 +1,8 @@
 # Control Flow, Errors & Concurrency
 
-## `Option<T>` (`T?`) and `Result<T, E>`
+## Optionals (`T?`) and `Result<T, E>`
 
-- `T?` is shorthand for `Option<T>` (`Some(v)` / `None`).
+- `T?` is the optional type (`Some(v)` / `None`). It is the only spelling: `Option<T>` is a compile error that says to write `T?`.
 - Optional chaining: `user?.profile?.avatar_url`
 - Null-coalescing: `user?.name ?? "Anonymous"`
 - `T?` and `Result` have **no methods**. Test for a value with `value != None` (or `value == None`); every other case is `??`, `let Some(x) = value else { ... }`, `?` or `match`. For a `Result`: `match result { Ok(x) => x, Err(_) => fallback }`. Calling `unwrap_or`, `ok_or`, `is_some`, `is_ok`, `map`, ... is a compile error whose help shows what to write.

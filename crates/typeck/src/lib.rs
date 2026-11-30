@@ -1033,18 +1033,7 @@ impl TypeChecker {
                             Ty::List(Box::new(lowered_args[0].clone()))
                         }
                     }
-                    "Option" => {
-                        if lowered_args.len() != 1 {
-                            self.diagnostics.push(Diagnostic::error(
-                                "typeck",
-                                "`Option<T>` expects 1 type argument (or write `T?`)",
-                                *span,
-                            ));
-                            Ty::Option(Box::new(Ty::Error))
-                        } else {
-                            Ty::Option(Box::new(lowered_args[0].clone()))
-                        }
-                    }
+
                     "Map" => {
                         if lowered_args.len() != 2 {
                             self.diagnostics.push(Diagnostic::error(

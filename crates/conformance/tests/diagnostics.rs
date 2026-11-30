@@ -1971,3 +1971,31 @@ fn rust_static_call_on_a_number_type_points_to_the_rustscript_type() {
         )
     );
 }
+
+#[test]
+fn rust_option_type_points_to_the_question_mark_type() {
+    assert_eq!(
+        binding_of_type("Option<Int>", "None"),
+        (
+            vec!["unknown type `Option`".to_string()],
+            "an optional is written `T?`: write `Int?`".to_string()
+        )
+    );
+}
+
+#[test]
+fn rust_option_type_in_a_signature_is_one_error() {
+    let source = r#"
+pub fn first(items: List<String>) -> Option<String> {
+    items[0]
+}
+"#;
+
+    assert_eq!(
+        (messages(source), only_help(source)),
+        (
+            vec!["unknown type `Option`".to_string()],
+            "an optional is written `T?`: write `String?`".to_string()
+        )
+    );
+}

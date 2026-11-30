@@ -30,11 +30,6 @@ pub fn emit_typescript_dts(module: &Module, _env: &TypeEnv) -> String {
                 for f in &s.fields {
                     let (is_opt, inner_ty) = match &f.ty {
                         TypeExpr::Optional(inner, _) => (true, (**inner).clone()),
-                        TypeExpr::Named { name, args, .. }
-                            if name == "Option" && !args.is_empty() =>
-                        {
-                            (true, args[0].clone())
-                        }
                         _ => (false, f.ty.clone()),
                     };
                     let opt_mark = if is_opt { "?" } else { "" };
@@ -71,11 +66,6 @@ pub fn emit_typescript_dts(module: &Module, _env: &TypeEnv) -> String {
                             for f in fields {
                                 let (is_opt, inner_ty) = match &f.ty {
                                     TypeExpr::Optional(inner, _) => (true, (**inner).clone()),
-                                    TypeExpr::Named { name, args, .. }
-                                        if name == "Option" && !args.is_empty() =>
-                                    {
-                                        (true, args[0].clone())
-                                    }
                                     _ => (false, f.ty.clone()),
                                 };
                                 let opt_mark = if is_opt { "?" } else { "" };
@@ -114,13 +104,7 @@ fn type_expr_to_ts(ty: &TypeExpr) -> String {
             "Bool" => "boolean".into(),
             "Bytes" => "number[]".into(),
             "Json" => "unknown".into(),
-            "Option" => {
-                if let Some(arg) = args.first() {
-                    format!("{} | null", type_expr_to_ts(arg))
-                } else {
-                    "null".into()
-                }
-            }
+
             "List" => {
                 if let Some(arg) = args.first() {
                     format!("Array<{}>", type_expr_to_ts(arg))

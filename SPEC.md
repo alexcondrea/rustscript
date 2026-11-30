@@ -58,7 +58,7 @@ There is no `as` cast and no `.to_int()`, `.to_float()`, `.to_decimal()` or `.to
   - Indexing **never panics**: `items[0]` returns `T?` (`Some(1)` or `None`).
 - **`Map<K, V>`** — Deterministic insertion-ordered hash map: `{"en": "Bachelor", "ro": "Licență"}`.
   - Lookup returns `V?`: `labels["en"] ?? "Untitled"`.
-- **`T?` (`Option<T>`)** — The **only** empty concept in RustScript (`Some(v)` or `None`).
+- **`T?`** — The **only** empty concept in RustScript (`Some(v)` or `None`), and the only way to write the type: Rust's `Option<T>` is a compile error that says to write `T?`.
   - Supports optional chaining (`user?.profile?.avatar`) and nullish fallback (`lang ?? "en"`).
   - **`T?` and `Result<T, E>` have no methods.** Each thing is written one way: a fallback is `value ?? fallback`, leaving early is `let Some(x) = value else { return ... }`, passing `None` or an `Err` on is `value?`, both cases are a `match`, and "is there a value" is `value != None` (`value == None` for the opposite). For a `Result`, a fallback is `match result { Ok(x) => x, Err(_) => fallback }` and "did it succeed" is `match result { Ok(_) => true, Err(_) => false }`. Rust's `unwrap_or`, `ok_or`, `is_some`, `is_none`, `is_ok`, `is_err`, `map` and the like are compile errors whose help shows the form above.
 
@@ -329,7 +329,7 @@ Building a rich SPA in Svelte, React, or Vue? Serve your built bundle via `Http.
 
 - **Folder = Module:** Every folder under `src/` is a module. Zero `mod.rs` files.
 - **Explicit Imports Only:** `use std/sql::{Sql}` or `use app/billing`. Wildcard `use foo::*` is forbidden.
-- **Rust Type Names Point to the RustScript Type:** `HashMap`/`BTreeMap` (`Map<K, V>`), `Vec`/`VecDeque` (`List<T>`), `i8`...`i64`, `u8`...`u64`, `isize`, `usize` (`Int`), `f32`/`f64` (`Float`), `bool` (`Bool`), `str`/`string`/`char` (`String`) are not types. Used as a type or as a value, each is an error whose help names the RustScript type (`let m: HashMap<String, Int>` → "write `Map<String, Int>`"), and `Vec::new()` / `HashMap::new()` are answered with the empty literals `[]` and `{}`.
+- **Rust Type Names Point to the RustScript Type:** `HashMap`/`BTreeMap` (`Map<K, V>`), `Vec`/`VecDeque` (`List<T>`), `Option<T>` (`T?`), `i8`...`i64`, `u8`...`u64`, `isize`, `usize` (`Int`), `f32`/`f64` (`Float`), `bool` (`Bool`), `str`/`string`/`char` (`String`) are not types. Used as a type or as a value, each is an error whose help names the RustScript type (`let m: HashMap<String, Int>` → "write `Map<String, Int>`"), and `Vec::new()` / `HashMap::new()` are answered with the empty literals `[]` and `{}`.
 - **Built-in Types Need No Import:** `Int`, `Float`, `Decimal`, `Bool`, `String`, `Bytes`, `DateTime`, `Html`, `List<T>`, `Map<K, V>`, `T?` and `Result<T, E>` are always available. A `use` line in the shape of another language (`use decimal.Decimal;`, `use std::collections::HashMap;`) is a compile error that says so.
 
 ### Capability Leafs (`capability` & `!`)
