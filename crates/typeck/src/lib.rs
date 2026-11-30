@@ -1558,6 +1558,13 @@ impl TypeChecker {
                 }
             }
             Expr::Binary { op, lhs, rhs, span } => self.check_binary(*op, lhs, rhs, *span),
+            Expr::Range { start, end, .. } => {
+                for bound in [start, end] {
+                    let bound_ty = self.check_expr(bound, Some(&Ty::Int));
+                    self.unify(&Ty::Int, &bound_ty, bound.span());
+                }
+                Ty::List(Box::new(Ty::Int))
+            }
             Expr::Field {
                 base,
                 field,

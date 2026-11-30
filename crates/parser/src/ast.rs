@@ -328,6 +328,12 @@ pub enum Expr {
         rhs: Box<Expr>,
         span: Span,
     },
+    /// `start..end`: the `Int`s from `start` up to, not including, `end`.
+    Range {
+        start: Box<Expr>,
+        end: Box<Expr>,
+        span: Span,
+    },
     Field {
         base: Box<Expr>,
         field: String,
@@ -410,6 +416,7 @@ impl Expr {
             | Expr::StructLit { span: s, .. }
             | Expr::Unary { span: s, .. }
             | Expr::Binary { span: s, .. }
+            | Expr::Range { span: s, .. }
             | Expr::Field { span: s, .. }
             | Expr::Index { span: s, .. }
             | Expr::Call { span: s, .. }

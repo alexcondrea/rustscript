@@ -21,7 +21,7 @@ use std/log::{Log}
 - Primitives: `Int` (`42`), `Float` (`3.14`), `Decimal` (`19.99d`, `0d`, `Decimal.from_int(n)`, `Decimal.parse(s) -> Decimal?`), `Bool`, `String` (`"hi ${x}"`, auto-dedented `"""..."""`), `Bytes` (`Bytes.from_utf8(s)`, `bytes.to_utf8()`), `DateTime` (`DateTime.parse(...) -> DateTime?`, `DateTime.from_unix(sec)`), `Html` (`view.render() -> String`), `Json`, `Unit` (`()`).
 - Optionals & Results: `T?` (`Some(v)` / `None`), `x?.field`, `x?.method()`, `a ?? b ?? fallback`. `Result<T, E>` (`Ok(v)` / `Err(e)`), `?` early-return unwrap. A `Result` statement must be used (`?`, `match`, or `let _ = ...`). Automatic closure `!Capability` inference & `concurrent(fn() { ... }, fn() { ... })`.
 - Collections (Safe Indexing — returns `T?` / `V?`):
-  - `List<T>` (`[1, 2]`): `items[i] -> T?`. Methods: `.len()`, `.is_empty()`, `.contains(x)`, `.join(sep)`, `.sum()`, `.push(x)`/`.pop()` (on `var`), `.map(fn(x) { ... })`, `.filter(fn(x) { ... })`, `.sort_by(fn(a, b) { ... })`, `.sort_by_key(fn(x) { ... })`, `.any(...)`, `.all(...)`, `.find(...)`, `.fold(init, fn(acc, x) { ... })`, `.group_by(fn(x) { ... })`.
+  - `List<T>` (`[1, 2]`): `items[i] -> T?`. Methods: `.len()`, `.is_empty()`, `.contains(x)`, `.join(sep)`, `.sum()`, `.push(x)`/`.pop()` (on `var`), `.map(fn(x) { ... })`, `.filter(fn(x) { ... })`, `.sort_by(fn(a, b) { a.n - b.n })` (returns an `Int`: negative when `a` comes first), `.sort_by_key(fn(x) { ... })`, `.any(...)`, `.all(...)`, `.find(...)`, `.fold(init, fn(acc, x) { ... })`, `.group_by(fn(x) { ... })`.
   - `Map<K, V>` (`{"k": v}`, empty `{}`): `m[k] -> V?`. Mutate `var m: Map<String, Int> = {}` via `m[k] = v` or `m.insert(k, v)`. Methods: `.len()`, `.get(k)`, `.contains_key(k)`, `.keys()`, `.values()`.
 
 ## 2. Structs, Enums, `interface`, `impl` & CoW (`let` vs `var`)
@@ -38,6 +38,7 @@ var draft = Item { ...base, qty: 2 }
 draft.add_qty(1)
 
 ## 3. Control Flow & `<Html>` Views (Quote Static Text in `<Html>`!)
+// `for` is the ONLY loop (NO `while`, NO `loop`): `for i in 0..n { ... }` repeats n times (the range `0..n` is a `List<Int>`, end NOT included).
 let lines: List<String> = for it in cart {
     if it.qty <= 0 { continue }
     "${it.sku}: ${it.subtotal()}"

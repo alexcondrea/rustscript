@@ -35,10 +35,13 @@ mutable_list.push("a")
 mutable_list.push("b")
 ```
 
+A range `start..end` is a `List<Int>` too (end not included): `0..3` is `[0, 1, 2]`. See [Control Flow](control-flow-errors.md).
+
 Common methods:
 - `.len()`, `.is_empty()`, `.contains(x)`, `.join(sep)` (on `List<String>`), `.sum()`
 - `.push(x)`, `.pop()` (on `var` bindings)
 - Higher-order: `.map(fn(x) { ... })`, `.filter(fn(x) { ... })`, `.find(fn(x) { ... })`, `.any(fn(x) { ... })`, `.all(fn(x) { ... })`, `.fold(init, fn(acc, x) { ... })`, `.sort_by(fn(a, b) { ... })`, `.sort_by_key(fn(x) { ... })`, `.group_by(fn(x) { ... })`
+- The function given to `.sort_by` returns an `Int`: negative when `a` comes first, positive when `b` comes first, `0` to keep their order (`fn(a, b) { a.price - b.price }`). To sort by one value, `.sort_by_key(fn(x) { x.name })` is shorter.
 
 ### `Map<K, V>`
 

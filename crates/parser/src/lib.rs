@@ -28,6 +28,12 @@ pub fn parse_tokens(file_id: u32, tokens: &[Token]) -> (Module, Vec<Diagnostic>)
 
 const QUIET_TOKENS_AFTER_ERROR: usize = 3;
 
+/// `start..end` binds looser than arithmetic and tighter than comparison, so
+/// `0..n - 1` is `0..(n - 1)` and `0..n == other` is `(0..n) == other`.
+const RANGE_LEFT_BP: u8 = 11;
+const RANGE_RIGHT_BP: u8 = 12;
+const UNARY_BP: u8 = 17;
+
 struct Parser<'a> {
     file_id: u32,
     tokens: &'a [Token],
@@ -968,6 +974,14 @@ impl<'a> Parser<'a> {
                 break;
             }
 
+            if self.kind() == &TokenKind::DotDot {
+                if RANGE_LEFT_BP < min_bp {
+                    break;
+                }
+                lhs = self.parse_range(lhs);
+                continue;
+            }
+
             // Binary infix operators
             let Some((op, l_bp, r_bp)) = self.infix_bp() else {
                 break;
@@ -989,6 +1003,87 @@ impl<'a> Parser<'a> {
         lhs
     }
 
+    /// `start..end` behind an already parsed `start`. What RustScript leaves
+    /// out on purpose (`..=`, a missing end, a second `..` as a step) is
+    /// reported once and consumed, so the loop body behind it still parses.
+    fn parse_range(&mut self, start: Expr) -> Expr {
+        let dots = self.advance().span;
+        if matches!(start, Expr::Range { .. }) {
+            self.report(
+                Diagnostic::error("parser", "a range has no step", dots).with_help(
+                    "a range counts up by one from `start` to `end`: compute other values inside the loop, `for i in 0..n { let value = first + i * step ... }`",
+                ),
+            );
+        }
+        if self.kind() == &TokenKind::Eq {
+            let equals = self.advance().span;
+            self.report(
+                Diagnostic::error(
+                    "parser",
+                    "`..=` is not used in RustScript",
+                    dots.merge(equals),
+                )
+                .with_help(
+                    "the end of a range is not included: write `start..end + 1` instead of `start..=end`",
+                ),
+            );
+        }
+        if self.range_end_is_missing() {
+            self.report(
+                Diagnostic::error("parser", "a range needs an end", dots).with_help(
+                    "write both ends, `start..end` (the end is not included): `0..items.len()` covers every index of a list",
+                ),
+            );
+            let span = start.span().merge(dots);
+            return Expr::Range {
+                start: Box::new(start),
+                end: Box::new(Expr::Unit(dots)),
+                span,
+            };
+        }
+        let end = self.parse_expr_bp(RANGE_RIGHT_BP);
+        let span = start.span().merge(end.span());
+        Expr::Range {
+            start: Box::new(start),
+            end: Box::new(end),
+            span,
+        }
+    }
+
+    /// In `for i in 0.. {` the `{` opens the loop body, it is not the end of
+    /// the range.
+    fn range_end_is_missing(&self) -> bool {
+        self.cur().had_newline
+            || matches!(
+                self.kind(),
+                TokenKind::RBrace
+                    | TokenKind::RParen
+                    | TokenKind::RBracket
+                    | TokenKind::Comma
+                    | TokenKind::Semi
+                    | TokenKind::FatArrow
+                    | TokenKind::ExprEnd
+                    | TokenKind::Eof
+            )
+            || (self.kind() == &TokenKind::LBrace && !self.allow_struct_lit)
+    }
+
+    /// `..end` where an expression starts: reported once, and the end is
+    /// consumed with it.
+    fn reject_range_without_start(&mut self) -> Expr {
+        let dots = self.advance().span;
+        self.eat(&TokenKind::Eq);
+        self.report(
+            Diagnostic::error("parser", "a range needs a start", dots).with_help(
+                "write both ends, `start..end` (the end is not included): `0..n` counts from 0 to n - 1",
+            ),
+        );
+        if !self.range_end_is_missing() {
+            self.parse_expr_bp(RANGE_RIGHT_BP);
+        }
+        Expr::Unit(dots)
+    }
+
     fn infix_bp(&self) -> Option<(BinOp, u8, u8)> {
         match self.kind() {
             // Right-associative so `a ?? b ?? default` groups as `a ?? (b ?? default)`
@@ -1001,11 +1096,11 @@ impl<'a> Parser<'a> {
             TokenKind::LtEq => Some((BinOp::LtEq, 9, 10)),
             TokenKind::Gt => Some((BinOp::Gt, 9, 10)),
             TokenKind::GtEq => Some((BinOp::GtEq, 9, 10)),
-            TokenKind::Plus => Some((BinOp::Add, 11, 12)),
-            TokenKind::Minus => Some((BinOp::Sub, 11, 12)),
-            TokenKind::Star => Some((BinOp::Mul, 13, 14)),
-            TokenKind::Slash => Some((BinOp::Div, 13, 14)),
-            TokenKind::Percent => Some((BinOp::Rem, 13, 14)),
+            TokenKind::Plus => Some((BinOp::Add, 13, 14)),
+            TokenKind::Minus => Some((BinOp::Sub, 13, 14)),
+            TokenKind::Star => Some((BinOp::Mul, 15, 16)),
+            TokenKind::Slash => Some((BinOp::Div, 15, 16)),
+            TokenKind::Percent => Some((BinOp::Rem, 15, 16)),
             _ => None,
         }
     }
@@ -1094,7 +1189,7 @@ impl<'a> Parser<'a> {
             TokenKind::SelfKw => Expr::SelfVal(self.advance().span),
             TokenKind::Minus => {
                 let start = self.advance().span;
-                let expr = self.parse_expr_bp(15);
+                let expr = self.parse_expr_bp(UNARY_BP);
                 let span = start.merge(expr.span());
                 Expr::Unary {
                     op: UnaryOp::Neg,
@@ -1104,7 +1199,7 @@ impl<'a> Parser<'a> {
             }
             TokenKind::Bang => {
                 let start = self.advance().span;
-                let expr = self.parse_expr_bp(15);
+                let expr = self.parse_expr_bp(UNARY_BP);
                 let span = start.merge(expr.span());
                 Expr::Unary {
                     op: UnaryOp::Not,
@@ -1188,9 +1283,10 @@ impl<'a> Parser<'a> {
             }
             TokenKind::Break => Expr::Break(self.advance().span),
             TokenKind::Continue => Expr::Continue(self.advance().span),
+            TokenKind::DotDot => self.reject_range_without_start(),
             TokenKind::Amp => {
                 self.report_borrow();
-                self.parse_expr_bp(15)
+                self.parse_expr_bp(UNARY_BP)
             }
             TokenKind::Pipe | TokenKind::PipePipe => {
                 let sp = self.advance().span;

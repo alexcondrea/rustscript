@@ -24,6 +24,10 @@ pub fn describe(price: Price, tags: List<String>) -> String {
     """
     let ratio = 1.5 * 2.0
     let count = tags.len() + 3
+    let indexes = 0..count - 1
+    for i in 0..3 {
+        print("${i} of ${indexes.len()}")
+    }
     "${price.label}: ${price.amount} (${count}) ${note} ${ratio}"
 }
 

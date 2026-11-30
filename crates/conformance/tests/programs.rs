@@ -45,6 +45,6 @@ fn every_program_produces_its_expected_output() {
         })
         .collect();
 
-    assert!(paths.len() >= 31, "found only {} programs", paths.len());
+    assert!(paths.len() >= 39, "found only {} programs", paths.len());
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }

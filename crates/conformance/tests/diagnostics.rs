@@ -357,3 +357,166 @@ pub fn main() -> Int {
 
     assert!(!help.contains("frobnicate"), "{help}");
 }
+
+fn helps(source: &str) -> Vec<String> {
+    check_source(source)
+        .into_iter()
+        .map(|diagnostic| diagnostic.help.unwrap_or_default())
+        .collect()
+}
+
+#[test]
+fn range_in_a_for_header_is_fine() {
+    let source = r#"
+pub fn main() -> Int {
+    var total = 0
+    for i in 0..3 {
+        total += i
+    }
+    total
+}
+"#;
+
+    assert_eq!(messages(source), Vec::<String>::new());
+}
+
+#[test]
+fn range_is_a_list_of_int() {
+    let source = r#"
+pub fn main() -> String {
+    let numbers: List<String> = 0..3
+    "never"
+}
+"#;
+
+    assert_eq!(
+        messages(source),
+        vec!["type mismatch: expected `String`, found `Int`"]
+    );
+}
+
+#[test]
+fn range_end_must_be_an_int() {
+    let source = r#"
+pub fn main() -> Int {
+    (0.."three").len()
+}
+"#;
+
+    assert_eq!(
+        messages(source),
+        vec!["type mismatch: expected `Int`, found `String`"]
+    );
+}
+
+const INCLUSIVE_RANGE: &str = r#"
+pub fn main() -> Int {
+    var total = 0
+    for i in 1..=3 {
+        total += i
+    }
+    total
+}
+"#;
+
+#[test]
+fn inclusive_range_is_one_error() {
+    assert_eq!(
+        messages(INCLUSIVE_RANGE),
+        vec!["`..=` is not used in RustScript"]
+    );
+}
+
+#[test]
+fn inclusive_range_error_says_the_end_is_not_included() {
+    let help = helps(INCLUSIVE_RANGE).remove(0);
+
+    assert!(
+        help.contains("not included") && help.contains("start..end + 1"),
+        "{help}"
+    );
+}
+
+#[test]
+fn range_without_an_end_is_one_error() {
+    let source = r#"
+pub fn main() -> Int {
+    var total = 0
+    for i in 0.. {
+        total += i
+    }
+    total
+}
+"#;
+
+    assert_eq!(messages(source), vec!["a range needs an end"]);
+}
+
+#[test]
+fn range_without_a_start_is_one_error() {
+    let source = r#"
+pub fn main() -> Int {
+    let n = 3
+    var total = 0
+    for i in ..n {
+        total += i
+    }
+    total
+}
+"#;
+
+    assert_eq!(messages(source), vec!["a range needs a start"]);
+}
+
+#[test]
+fn open_range_error_shows_both_ends() {
+    let source = r#"
+pub fn main() -> Int {
+    let numbers = [1, 2, 3]
+    let rest = numbers[1..]
+    1
+}
+"#;
+
+    let help = helps(source).remove(0);
+
+    assert!(help.contains("start..end"), "{help}");
+}
+
+#[test]
+fn range_with_a_step_is_one_error() {
+    let source = r#"
+pub fn main() -> Int {
+    var total = 0
+    for i in 0..10..2 {
+        total += i
+    }
+    total
+}
+"#;
+
+    assert_eq!(messages(source), vec!["a range has no step"]);
+}
+
+#[test]
+fn rest_patterns_still_use_two_dots() {
+    let source = r#"
+pub enum Shape { Circle { radius: Int, label: String }, Dot }
+
+pub fn radius(shape: Shape) -> Int {
+    match shape {
+        Shape::Circle { radius, .. } => radius,
+        Shape::Dot => 0,
+    }
+}
+
+pub fn first(items: List<Int>) -> Int {
+    match items {
+        [first, ..] => first,
+        _ => 0,
+    }
+}
+"#;
+
+    assert_eq!(messages(source), Vec::<String>::new());
+}

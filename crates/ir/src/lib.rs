@@ -379,6 +379,12 @@ pub enum IrExpr {
         lhs: Box<IrExpr>,
         rhs: Box<IrExpr>,
     },
+    /// The `Int`s from `start` up to, not including, `end`, as a list. A
+    /// backend may run a `ForLoop` over a `Range` without building that list.
+    Range {
+        start: Box<IrExpr>,
+        end: Box<IrExpr>,
+    },
     Concat(Vec<IrExpr>),
     GetField {
         base: Box<IrExpr>,
@@ -918,6 +924,10 @@ impl<'a> Lowerer<'a> {
             } => IrExpr::Unary {
                 op: *op,
                 expr: Box::new(self.lower_expr(inner)),
+            },
+            ast::Expr::Range { start, end, .. } => IrExpr::Range {
+                start: Box::new(self.lower_expr(start)),
+                end: Box::new(self.lower_expr(end)),
             },
             ast::Expr::Binary { op, lhs, rhs, .. } => {
                 if *op == BinOp::NullCoalesce {
@@ -1794,6 +1804,10 @@ fn collect_free_vars(expr: &IrExpr, out: &mut BTreeSet<String>) {
         | IrExpr::GetField { base: e, .. }
         | IrExpr::Try { expr: e, .. } => collect_free_vars(e, out),
         IrExpr::Binary { lhs, rhs, .. }
+        | IrExpr::Range {
+            start: lhs,
+            end: rhs,
+        }
         | IrExpr::Index {
             base: lhs,
             index: rhs,

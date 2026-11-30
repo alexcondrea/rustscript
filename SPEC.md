@@ -185,6 +185,24 @@ for item in cart {
 }
 ```
 
+`for` is the **only loop** in RustScript: there is no `while` and no `loop`. To repeat something n times, loop over a range: `for i in 0..n { ... }`.
+
+### Ranges (`start..end`): the One Way to Repeat
+
+`start..end` is the list of the `Int`s from `start` up to, **not including**, `end`. Both ends are `Int` expressions, and the range is an ordinary expression of type `List<Int>`:
+
+```rust
+for i in 0..3 { print(i) }                    // 0, 1, 2
+let doubled = (0..3).map(fn(i) { i * 2 })     // [0, 2, 4]
+let indexes = 0..items.len()                  // every index of `items`
+```
+
+- When `start >= end` the range is empty: `3..3` and `5..2` are `[]`.
+- `..` binds looser than arithmetic and tighter than comparison: `0..n - 1` is `0..(n - 1)`. A method call on a range needs parentheses: `(0..n).map(...)`.
+- There is one form only. `..=`, a range without a start or without an end (`..n`, `0..`) and steps are compile errors. Write `start..end + 1` to include the end, and compute any other step inside the loop: `for i in 0..n { let value = first + i * step }`.
+- A loop that ends on a condition is a `for` over an upper bound that leaves with `break`: `for attempt in 0..max_attempts { if done { break } }`.
+- **Cost:** a `for` loop directly over a range (`for i in a..b`) counts from `a` to `b` and builds no list, however far apart they are. Everywhere else a range is materialized as a `List<Int>` and takes memory for every element; a range of more than 10,000,000 elements used as a list stops the program with a runtime error.
+
 ### `let ... else` Guard Unwrapping
 
 Keep the happy path flat on the left margin without pyramid-of-doom indentation:

@@ -1345,7 +1345,10 @@ impl<'a> Formatter<'a> {
                 }
                 let needs_parens = matches!(
                     **inner,
-                    Expr::Binary { .. } | Expr::Unary { .. } | Expr::Return(_, _)
+                    Expr::Binary { .. }
+                        | Expr::Range { .. }
+                        | Expr::Unary { .. }
+                        | Expr::Return(_, _)
                 );
                 if needs_parens {
                     self.push_char('(');
@@ -1364,7 +1367,7 @@ impl<'a> Formatter<'a> {
                         let lp = binop_prec(*lop);
                         if is_right_assoc { lp <= p } else { lp < p }
                     }
-                    Expr::Return(_, _) => true,
+                    Expr::Range { .. } | Expr::Return(_, _) => true,
                     _ => false,
                 };
                 if lhs_parens {
@@ -1384,7 +1387,7 @@ impl<'a> Formatter<'a> {
                         let rp = binop_prec(*rop);
                         if is_right_assoc { rp < p } else { rp <= p }
                     }
-                    Expr::Return(_, _) => true,
+                    Expr::Range { .. } | Expr::Return(_, _) => true,
                     _ => false,
                 };
                 if rhs_parens {
@@ -1394,6 +1397,11 @@ impl<'a> Formatter<'a> {
                 if rhs_parens {
                     self.push_char(')');
                 }
+            }
+            Expr::Range { start, end, .. } => {
+                self.format_range_bound(start, allow_struct_lit);
+                self.push_str("..");
+                self.format_range_bound(end, allow_struct_lit);
             }
             Expr::Field {
                 base,
@@ -1588,11 +1596,30 @@ impl<'a> Formatter<'a> {
         }
     }
 
+    /// A range binds looser than arithmetic and tighter than everything else
+    /// with two operands, so only arithmetic goes into a bound without
+    /// parentheses.
+    fn format_range_bound(&mut self, bound: &Expr, allow_struct_lit: bool) {
+        let needs_parens = match bound {
+            Expr::Binary { op, .. } => binop_prec(*op) < binop_prec(BinOp::Add),
+            Expr::Range { .. } | Expr::Return(_, _) => true,
+            _ => false,
+        };
+        if needs_parens {
+            self.push_char('(');
+            self.format_expr(bound, true);
+            self.push_char(')');
+        } else {
+            self.format_expr(bound, allow_struct_lit);
+        }
+    }
+
     fn format_postfix_base(&mut self, base: &Expr, allow_struct_lit: bool) {
         let needs_parens = matches!(
             base,
             Expr::Unary { .. }
                 | Expr::Binary { .. }
+                | Expr::Range { .. }
                 | Expr::Return(_, _)
                 | Expr::If { .. }
                 | Expr::For { .. }
@@ -2084,7 +2111,7 @@ fn expr_starts_with_neg(expr: &Expr) -> bool {
         Expr::Unary {
             op: UnaryOp::Neg, ..
         } => true,
-        Expr::Binary { lhs, .. } => expr_starts_with_neg(lhs),
+        Expr::Binary { lhs, .. } | Expr::Range { start: lhs, .. } => expr_starts_with_neg(lhs),
         Expr::Field { base, .. } | Expr::Index { base, .. } | Expr::Try(base, _) => {
             expr_starts_with_neg(base)
         }
@@ -2466,6 +2493,32 @@ use std/http::{Response, Http}
         assert!(out.starts_with(
             "use std/sql::Sql\nuse std/http::{Http, Response}\n\npub fn a() -> Int {"
         ));
+    }
+
+    #[test]
+    fn formats_ranges_without_spaces_and_keeps_their_grouping() {
+        let messy = r#"
+pub fn main() -> Int {
+    let n = 4
+    let indexes = 0 .. n-1
+    let doubled = ( 0..3 ).map(fn(i) { i * 2 })
+    let same = (0..2) == [0, 1]
+    let longer = (0..2) + [2]
+    let upto = 0..(if same { 1 } else { n })
+    for i in  1..n+1 { print(i) }
+    indexes.len() + doubled.len() + longer.len() + upto.len()
+}
+"#;
+        let out = assert_idempotent(messy);
+
+        assert!(out.contains("let indexes = 0..n - 1\n"), "{out}");
+        assert!(
+            out.contains("let doubled = (0..3).map(fn(i) { i * 2 })\n"),
+            "{out}"
+        );
+        assert!(out.contains("let same = (0..2) == [0, 1]\n"), "{out}");
+        assert!(out.contains("let longer = (0..2) + [2]\n"), "{out}");
+        assert!(out.contains("for i in 1..n + 1 {"), "{out}");
     }
 
     #[test]

@@ -15,7 +15,7 @@ use std/log::{Log}
 - **Primitives:** `Int` (`42`), `Float` (`3.14`), `Decimal` (`19.99d`, `0d`, `"${19.99d}" == "19.99"`, `Decimal.from_int(n)`, `Decimal.parse(s) -> Decimal?`), `Bool`, `String` (`"hi ${x}"`, auto-dedented `"""..."""`), `Bytes` (`Bytes.from_utf8(s)`, `Bytes.to_utf8()`), `DateTime` (`DateTime.parse("2026-11-28T12:00:00Z") -> DateTime?`, `DateTime.from_unix(sec)`), `Html`, `Json`, `Unit` (`()`).
 - **Optionals & Results:** `T?` (`Some(v)` / `None`), `x?.field`, `x?.method()`, `a ?? b ?? fallback`. `Result<T, E>` (`Ok(v)` / `Err(e)`), `?` early-return unwrap. A `Result` statement must be used (`?`, `match`, or `let _ = ...`). Automatic closure `!Capability` inference & `concurrent(a(), b())` / `concurrent(fn() { ... }, fn() { ... })`.
 - **Collections (Safe Indexing!):**
-  - `List<T>` (`[1, 2]`): `items[i]` returns **`T?`** (unwrap via `??` or `let Some(x) = items[0] else`). Methods: `.len()`, `.is_empty()`, `.contains(x)`, `.join(sep)` (on `List<String>`), `.sum()`, `.push(x)`/`pop()` (on `var`), `.map(fn(x) { ... })`, `.filter(fn(x) { ... })`, `.sort_by(fn(a, b) { ... })`, `.sort_by_key(fn(x) { ... })`, `.any(fn(x) { ... })`, `.all(fn(x) { ... })`, `.find(fn(x) { ... })`, `.fold(init, fn(acc, x) { ... })`, `.group_by(fn(x) { ... })`.
+  - `List<T>` (`[1, 2]`): `items[i]` returns **`T?`** (unwrap via `??` or `let Some(x) = items[0] else`). Methods: `.len()`, `.is_empty()`, `.contains(x)`, `.join(sep)` (on `List<String>`), `.sum()`, `.push(x)`/`pop()` (on `var`), `.map(fn(x) { ... })`, `.filter(fn(x) { ... })`, `.sort_by(fn(a, b) { a.n - b.n })` (returns an `Int`: negative when `a` comes first), `.sort_by_key(fn(x) { ... })`, `.any(fn(x) { ... })`, `.all(fn(x) { ... })`, `.find(fn(x) { ... })`, `.fold(init, fn(acc, x) { ... })`, `.group_by(fn(x) { ... })`.
   - `Map<K, V>` (`{"k": v}`, empty `{}`): `m[k]` returns **`V?`**. Mutate `var m: Map<String, Int> = {}` via `m[k] = v` or `m.insert(k, v)`. Methods: `.len()`, `.get(k)`, `.contains_key(k)`, `.keys()`, `.values()`.
 
 ## 2. Structs, Enums, `interface`, `impl` & Copy-on-Write (`let` vs `var`)
@@ -39,7 +39,7 @@ draft.add_qty(1)
 
 ## 3. Control Flow & `<Html>` Views (Quote Static Text in `<Html>`!)
 ```rust
-// `for` is an expression returning `List<U>` when tail has a value (`continue` skips items):
+// `for` is the ONLY loop (NO `while`, NO `loop`): `for i in 0..n { ... }` repeats n times (the range `0..n` is a `List<Int>`, end NOT included). It is an expression returning `List<U>` when tail has a value (`continue` skips items):
 let lines: List<String> = for it in cart {
     if it.qty <= 0 { continue }
     "${it.sku}: ${it.subtotal()}"

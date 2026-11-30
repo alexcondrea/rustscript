@@ -343,6 +343,12 @@ pub enum Instr {
         dst: Reg,
         elems: Vec<Reg>,
     },
+    /// The `Int`s from `start` up to, not including, `end`, as a list.
+    MakeRange {
+        dst: Reg,
+        start: Reg,
+        end: Reg,
+    },
     ListPush {
         list_reg: Reg,
         val_reg: Reg,
@@ -834,6 +840,17 @@ impl FnCompiler {
                     IrUnaryOp::Not => self.emit(Instr::UnaryNot { dst, src: sr }),
                 };
             }
+            IrExpr::Range { start, end } => {
+                let start_reg = self.alloc_reg();
+                self.compile_expr(start, start_reg);
+                let end_reg = self.alloc_reg();
+                self.compile_expr(end, end_reg);
+                self.emit(Instr::MakeRange {
+                    dst,
+                    start: start_reg,
+                    end: end_reg,
+                });
+            }
             IrExpr::Binary { op, lhs, rhs } => {
                 // Short-circuit `&&` and `||`
                 if *op == IrBinOp::And {
@@ -1138,19 +1155,28 @@ impl FnCompiler {
         collect_list: bool,
         dst: Reg,
     ) {
+        // A loop over `start..end` counts from `start` to `end` itself, so no
+        // list is built however far apart the two are. Any other iterable is
+        // walked by index from 0 to its length.
         let iter_reg = self.alloc_reg();
-        self.compile_expr(iter, iter_reg);
         let len_reg = self.alloc_reg();
-        self.emit(Instr::ListLen {
-            dst: len_reg,
-            list_reg: iter_reg,
-        });
-
         let idx_reg = self.alloc_reg();
-        self.emit(Instr::LoadConst {
-            dst: idx_reg,
-            val: Value::Int(0),
-        });
+        let counts_a_range = if let IrExpr::Range { start, end } = iter {
+            self.compile_expr(start, idx_reg);
+            self.compile_expr(end, len_reg);
+            true
+        } else {
+            self.compile_expr(iter, iter_reg);
+            self.emit(Instr::ListLen {
+                dst: len_reg,
+                list_reg: iter_reg,
+            });
+            self.emit(Instr::LoadConst {
+                dst: idx_reg,
+                val: Value::Int(0),
+            });
+            false
+        };
         let one_reg = self.alloc_reg();
         self.emit(Instr::LoadConst {
             dst: one_reg,
@@ -1183,11 +1209,18 @@ impl FnCompiler {
         });
 
         let elem_reg = self.alloc_reg();
-        self.emit(Instr::ListGetRaw {
-            dst: elem_reg,
-            list_reg: iter_reg,
-            idx_reg,
-        });
+        if counts_a_range {
+            self.emit(Instr::Move {
+                dst: elem_reg,
+                src: idx_reg,
+            });
+        } else {
+            self.emit(Instr::ListGetRaw {
+                dst: elem_reg,
+                list_reg: iter_reg,
+                idx_reg,
+            });
+        }
 
         self.push_scope();
         let bind_names = pattern_bind_order(binding);
@@ -1353,6 +1386,12 @@ pub struct Vm {
 /// How deep RustScript calls may nest before the VM stops with a runtime
 /// error instead of overflowing the native stack.
 pub const MAX_CALL_DEPTH: usize = 1_000;
+
+/// How many elements a range may have when it is used as a list. A larger one
+/// stops the program with a runtime error instead of allocating until the
+/// machine is out of memory. A `for` loop over a range builds no list and has
+/// no such limit.
+pub const MAX_RANGE_LIST_LEN: i64 = 10_000_000;
 
 /// Native stack for a thread that runs a VM. One RustScript call takes up to
 /// about 35 KiB of native stack in a debug build (a method call; about 3 KiB
@@ -1540,6 +1579,22 @@ impl Vm {
                 Instr::MakeList { dst, elems } => {
                     let vs = elems.iter().map(|&r| regs[r as usize].clone()).collect();
                     regs[*dst as usize] = Value::List(Arc::new(vs));
+                }
+                Instr::MakeRange { dst, start, end } => {
+                    let (Value::Int(start), Value::Int(end)) =
+                        (&regs[*start as usize], &regs[*end as usize])
+                    else {
+                        return Err("expected Int range bounds".into());
+                    };
+                    let (start, end) = (*start, *end);
+                    let len = (end as i128 - start as i128).max(0);
+                    if len > MAX_RANGE_LIST_LEN as i128 {
+                        return Err(format!(
+                            "range `{start}..{end}` has {len} elements; as a list it may have at most {MAX_RANGE_LIST_LEN} (a `for` loop over a range builds no list)"
+                        ));
+                    }
+                    regs[*dst as usize] =
+                        Value::List(Arc::new((start..end).map(Value::Int).collect()));
                 }
                 Instr::ListPush { list_reg, val_reg } => {
                     let val = regs[*val_reg as usize].clone();

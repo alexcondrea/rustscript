@@ -42,6 +42,24 @@ let labels: List<String> = for item in cart {
 }
 ```
 
+`for` is the **only loop**: there is no `while` and no `loop`.
+
+## Ranges: Repeating n Times
+
+`start..end` is the list of the `Int`s from `start` up to, **not including**, `end`. It is an ordinary `List<Int>` expression:
+
+```rust
+for i in 0..3 { print(i) }                    // 0, 1, 2
+let doubled = (0..3).map(fn(i) { i * 2 })     // [0, 2, 4]
+let indexes = 0..items.len()                  // every index of `items`
+```
+
+- `start >= end` gives an empty list.
+- `..` binds looser than arithmetic and tighter than comparison: `0..n - 1` is `0..(n - 1)`.
+- One form only: `..=`, open ranges (`..n`, `0..`) and steps are compile errors. Write `start..end + 1` to include the end.
+- A loop that ends on a condition: `for attempt in 0..max_attempts { if done { break } }`.
+- `for i in a..b` builds no list. Anywhere else a range becomes a real list in memory (at most 10,000,000 elements, more is a runtime error).
+
 ## Closures
 
 Closures use `fn(args) { ... }` syntax (never `|args|`), and their `!Capability` requirements are inferred automatically:
