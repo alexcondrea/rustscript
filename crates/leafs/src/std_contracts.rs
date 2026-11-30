@@ -6,7 +6,9 @@
 //! pipeline (`preamble_for_imports`) to inject deduplicated declarations for
 //! `use std/*::{...}` imports.
 
+use rsc_diagnostics::Diagnostic;
 use rsc_parser::ast::{Item, Module};
+use rsc_parser::{NOT_AN_IMPORT_HELP, not_an_import_message};
 
 const ERROR_DECL: &str = r#"pub struct Error {
     pub message: String,
@@ -409,6 +411,50 @@ pub fn leaf_contract(module_path: &str) -> Option<&'static str> {
         "std/log" => Some(LOG_FULL_CONTRACT),
         _ => None,
     }
+}
+
+/// One error for every `use` line of `module` that imports neither a
+/// standard module nor one of `packages` (the names under `[dependencies]`
+/// of the package the file belongs to; none for a single file). Without
+/// this a line such as `use std::fmt;` would pass and do nothing.
+pub fn check_imports(module: &Module, packages: &[String]) -> Vec<Diagnostic> {
+    module
+        .items
+        .iter()
+        .filter_map(|item| {
+            let Item::Use(import) = item else {
+                return None;
+            };
+            let path = import.path.join("/");
+            let is_package = matches!(import.path.as_slice(), [name] if packages.contains(name));
+            if leaf_contract(&path).is_some() || is_package {
+                return None;
+            }
+
+            let imported_name = import.symbols.last().map(String::as_str);
+            let built_in_message = not_an_import_message(imported_name);
+            let (message, help) = if built_in_message != not_an_import_message(None)
+                || import.path == ["std"]
+            {
+                (built_in_message, NOT_AN_IMPORT_HELP.to_string())
+            } else if import.path.first().is_some_and(|first| first == "std") {
+                (
+                    format!("`{path}` is not a standard module"),
+                    "the standard modules are `std/sql`, `std/http`, `std/json`, `std/crypto`, `std/fs`, `std/env`, `std/clock`, `std/proc` and `std/log`; built-in types and functions need no import".to_string(),
+                )
+            } else {
+                (
+                    format!(
+                        "`{path}` is neither a standard module nor a package this project declares"
+                    ),
+                    format!(
+                        "{NOT_AN_IMPORT_HELP}; a package is imported by the name it has under `[dependencies]` in `rsc.toml`"
+                    ),
+                )
+            };
+            Some(Diagnostic::error("imports", message, import.span).with_help(help))
+        })
+        .collect()
 }
 
 /// Inspects `use` declarations in `module` and returns deduplicated `.rsx` preamble source

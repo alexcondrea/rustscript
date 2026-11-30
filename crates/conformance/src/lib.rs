@@ -13,7 +13,7 @@ use std::{
 
 use rsc_diagnostics::{Diagnostic, Span};
 use rsc_ir::lower_module;
-use rsc_leafs::{SqlState, attach_std_leafs, preamble_for_imports};
+use rsc_leafs::{SqlState, attach_std_leafs, check_imports, preamble_for_imports};
 use rsc_lexer::tokenize;
 use rsc_parser::{Module, parse_source};
 use rsc_typeck::check_module;
@@ -81,6 +81,7 @@ fn checked_module(source: &str) -> Result<(Module, rsc_typeck::TypeEnv), Vec<Dia
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }
+    let mut diagnostics = check_imports(&user_module, &[]);
     let full_module = Module {
         items: standard_module
             .items
@@ -90,10 +91,11 @@ fn checked_module(source: &str) -> Result<(Module, rsc_typeck::TypeEnv), Vec<Dia
         span: Span::new(0, 0, 0),
     };
     let (env, type_diagnostics) = check_module(&full_module);
-    if type_diagnostics.is_empty() {
+    diagnostics.extend(type_diagnostics);
+    if diagnostics.is_empty() {
         Ok((full_module, env))
     } else {
-        Err(type_diagnostics)
+        Err(diagnostics)
     }
 }
 

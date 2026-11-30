@@ -51,6 +51,8 @@ pub fn page(price: Price) -> Response {
 const REJECTED_CONSTRUCTS: &str = r#"
 use decimal.Decimal;
 use std::collections::HashMap;
+use std::fmt;
+use decimal::Decimal
 
 pub fn count(items: List<Int>, n: Int) -> Int {
     var i = 0

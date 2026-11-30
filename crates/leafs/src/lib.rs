@@ -22,7 +22,7 @@ pub mod std_contracts;
 pub use dts::emit_typescript_dts;
 pub use server::{serve_http, serve_http_async};
 pub use sql::SqlState;
-pub use std_contracts::{leaf_contract, list_std_leafs, preamble_for_imports};
+pub use std_contracts::{check_imports, leaf_contract, list_std_leafs, preamble_for_imports};
 
 /// Attaches all standard Capability Leafs (`Sql`, `Http`, `Crypto`, `Fs`,
 /// `Env`, `Clock`, `Proc`, `Log`) and the `Json` builtin extension

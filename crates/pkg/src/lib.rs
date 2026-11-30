@@ -385,4 +385,52 @@ pub fn main() -> String !Math {
             Value::String(Arc::new("5:division by zero".to_string()))
         );
     }
+
+    fn project_importing(tmp: &TempDir, dependencies: &str, import: &str) -> PathBuf {
+        let badge_dir = workspace_root().join("examples/v02_ecosystem/badge_pkg");
+        let app_dir = tmp.path().join("app");
+        fs::create_dir_all(app_dir.join("src")).unwrap();
+        fs::write(
+            app_dir.join("rsc.toml"),
+            format!(
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nkind = \"app\"\n\n[dependencies]\n{}\n",
+                dependencies.replace("BADGE_DIR", &badge_dir.display().to_string())
+            ),
+        )
+        .unwrap();
+        fs::write(
+            app_dir.join("src/main.rsx"),
+            format!("{import}\n\npub fn main() -> String {{\n    \"ok\"\n}}\n"),
+        )
+        .unwrap();
+        app_dir
+    }
+
+    #[test]
+    fn import_of_a_declared_package_is_fine() {
+        let tmp = TempDir::new("declared_import");
+        let app_dir = project_importing(
+            &tmp,
+            "badge_pkg = { path = \"BADGE_DIR\" }",
+            "use badge_pkg::{render_badge}\nuse std/json::{Json}",
+        );
+
+        assert!(check_project_structured(&app_dir).is_ok());
+    }
+
+    #[test]
+    fn import_of_a_package_missing_from_the_manifest_is_an_error() {
+        let tmp = TempDir::new("undeclared_import");
+        let app_dir = project_importing(&tmp, "", "use badge_pkg::{render_badge}");
+
+        let messages: Vec<String> = match check_project_structured(&app_dir) {
+            Err(Ok((_, diagnostics))) => diagnostics.into_iter().map(|d| d.message).collect(),
+            _ => Vec::new(),
+        };
+
+        assert_eq!(
+            messages,
+            vec!["`badge_pkg` is neither a standard module nor a package this project declares"]
+        );
+    }
 }

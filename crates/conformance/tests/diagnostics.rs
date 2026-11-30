@@ -1999,3 +1999,77 @@ pub fn first(items: List<String>) -> Option<String> {
         )
     );
 }
+
+#[test]
+fn rust_import_with_one_path_separator_is_one_error() {
+    let source = program_with_import("use std::fmt;");
+
+    assert_eq!(
+        (messages(&source), only_help(&source)),
+        (
+            vec!["this `use` line is not a RustScript import".to_string()],
+            IMPORT_HELP.to_string()
+        )
+    );
+}
+
+#[test]
+fn import_of_a_built_in_type_from_an_unknown_module_names_the_type() {
+    let source = program_with_import("use decimal::Decimal");
+
+    assert_eq!(
+        (messages(&source), only_help(&source)),
+        (
+            vec!["`Decimal` is a built-in type and needs no import".to_string()],
+            IMPORT_HELP.to_string()
+        )
+    );
+}
+
+#[test]
+fn import_of_an_unknown_standard_module_lists_the_standard_modules() {
+    let source = program_with_import("use std/math::{Math}");
+
+    assert_eq!(
+        (messages(&source), only_help(&source)),
+        (
+            vec!["`std/math` is not a standard module".to_string()],
+            "the standard modules are `std/sql`, `std/http`, `std/json`, `std/crypto`, `std/fs`, `std/env`, `std/clock`, `std/proc` and `std/log`; built-in types and functions need no import".to_string()
+        )
+    );
+}
+
+#[test]
+fn import_of_a_package_the_project_does_not_declare_is_one_error() {
+    let source = program_with_import("use money_utils::{round_half_up}");
+
+    assert_eq!(
+        (messages(&source), only_help(&source)),
+        (
+            vec![
+                "`money_utils` is neither a standard module nor a package this project declares"
+                    .to_string()
+            ],
+            format!(
+                "{IMPORT_HELP}; a package is imported by the name it has under `[dependencies]` in `rsc.toml`"
+            )
+        )
+    );
+}
+
+#[test]
+fn import_of_a_folder_of_the_project_is_an_error() {
+    let source = program_with_import("use app/billing");
+
+    assert_eq!(
+        messages(&source),
+        vec!["`app/billing` is neither a standard module nor a package this project declares"]
+    );
+}
+
+#[test]
+fn mistake_behind_a_rejected_import_is_still_reported() {
+    let source = "use std::fmt;\n\npub fn price() -> Decimal {\n    19\n}\n";
+
+    assert_eq!(messages(source).len(), 2);
+}

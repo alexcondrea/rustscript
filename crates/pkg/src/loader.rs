@@ -13,7 +13,7 @@ use rsc_diagnostics::{Diagnostic, SourceMap, Span};
 use rsc_ir::{Ty, lower_module};
 use rsc_leaf_sdk::RscBuf;
 use rsc_leafs::json::json_value_to_rsc;
-use rsc_leafs::{SqlState, preamble_for_imports};
+use rsc_leafs::{SqlState, check_imports, preamble_for_imports};
 use rsc_parser::ast::{FnSig, Item, Module, TypeExpr};
 use rsc_parser::parse_source;
 use rsc_typeck::{TypeEnv, check_module};
@@ -150,6 +150,7 @@ pub fn check_project_structured(
 
     let mut sm = SourceMap::new();
     let mut all_diags: Vec<Diagnostic> = Vec::new();
+    let mut import_diags: Vec<Diagnostic> = Vec::new();
     let mut loaded_files: Vec<PathBuf> = Vec::new();
 
     // 1. Load all `"pure"` dependencies FIRST and verify zero `Item::Capability` declarations.
@@ -163,10 +164,12 @@ pub fn check_project_structured(
                 pure_pkg.dir.display()
             )));
         }
+        let declared = declared_packages(&pure_pkg.manifest);
         for file_path in files {
             loaded_files.push(file_path.clone());
             let (module, p_diags) = parse_file(&mut sm, &file_path).map_err(Err)?;
             all_diags.extend(p_diags);
+            import_diags.extend(check_imports(&module, &declared));
             for item in module.items {
                 if let Item::Capability(cap) = &item {
                     return Err(Err(format!(
@@ -206,6 +209,10 @@ pub fn check_project_structured(
         loaded_files.push(contract_path.clone());
         let (contract_mod, c_diags) = parse_file(&mut sm, &contract_path).map_err(Err)?;
         all_diags.extend(c_diags);
+        import_diags.extend(check_imports(
+            &contract_mod,
+            &declared_packages(&leaf_pkg.manifest),
+        ));
 
         let mut method_returns_result = HashMap::new();
         let mut found_cap = false;
@@ -264,10 +271,12 @@ pub fn check_project_structured(
     }
 
     let mut user_items: Vec<Item> = Vec::new();
+    let declared = declared_packages(&root_manifest);
     for file_path in root_files {
         loaded_files.push(file_path.clone());
         let (module, p_diags) = parse_file(&mut sm, &file_path).map_err(Err)?;
         all_diags.extend(p_diags);
+        import_diags.extend(check_imports(&module, &declared));
         user_items.extend(module.items);
     }
 
@@ -316,8 +325,9 @@ pub fn check_project_structured(
     }
 
     let (env, tc_diags) = check_module(&full_module);
-    if !tc_diags.is_empty() {
-        return Err(Ok((sm, tc_diags)));
+    import_diags.extend(tc_diags);
+    if !import_diags.is_empty() {
+        return Err(Ok((sm, import_diags)));
     }
 
     Ok(CheckedProject {
@@ -329,6 +339,12 @@ pub fn check_project_structured(
         loaded_files,
         pending_leafs,
     })
+}
+
+/// The names a file of the package may import with `use`: the keys under
+/// `[dependencies]` of its own `rsc.toml`.
+fn declared_packages(manifest: &Manifest) -> Vec<String> {
+    manifest.dependencies.keys().cloned().collect()
 }
 
 /// Loads a RustScript project rooted at `project_dir` (containing `rsc.toml`):

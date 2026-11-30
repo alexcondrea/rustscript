@@ -33,6 +33,20 @@ const BUILT_IN_TYPE_NAMES: [&str; 10] = [
     "Int", "Float", "Decimal", "Bool", "String", "Bytes", "DateTime", "Html", "List", "Map",
 ];
 
+/// The help of every `use` line that imports nothing RustScript has.
+pub const NOT_AN_IMPORT_HELP: &str = "remove the line: built-in types (`Int`, `Decimal`, `String`, `List<T>`, `Map<K, V>`, ...) are always available. Only capabilities and packages are imported, as in `use std/sql::{Sql}`";
+
+/// The message for such a line. It names the built-in type when that is
+/// what the line tried to import.
+pub fn not_an_import_message(imported_name: Option<&str>) -> String {
+    match imported_name {
+        Some(name) if BUILT_IN_TYPE_NAMES.contains(&name) => {
+            format!("`{name}` is a built-in type and needs no import")
+        }
+        _ => "this `use` line is not a RustScript import".to_string(),
+    }
+}
+
 const ONLY_LOOP_HELP: &str = "the only loop is `for`: `for item in items { ... }` goes through a list, `for i in 0..n { ... }` repeats n times, and `break` leaves it early (`for attempt in 0..limit { if done { break } ... }`)";
 
 /// What to write instead of the Rust cast `value as target`.
@@ -349,15 +363,8 @@ impl<'a> Parser<'a> {
         self.eat(&TokenKind::Semi);
         let span = start.merge(self.prev_span());
 
-        let message = match last_name {
-            Some(name) if BUILT_IN_TYPE_NAMES.contains(&name.as_str()) => {
-                format!("`{name}` is a built-in type and needs no import")
-            }
-            _ => "this `use` line is not a RustScript import".to_string(),
-        };
-        self.report(Diagnostic::error("parser", message, span).with_help(
-            "remove the line: built-in types (`Int`, `Decimal`, `String`, `List<T>`, `Map<K, V>`, ...) are always available. Only capabilities and packages are imported, as in `use std/sql::{Sql}`",
-        ));
+        let message = not_an_import_message(last_name.as_deref());
+        self.report(Diagnostic::error("parser", message, span).with_help(NOT_AN_IMPORT_HELP));
         UseDecl {
             path,
             symbols: Vec::new(),

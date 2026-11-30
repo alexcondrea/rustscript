@@ -1,6 +1,6 @@
 # RustScript (`.rsx`) — 100-Line Rosetta Stone
 
-## 1. Imports, Types & Literals (No Semicolons Needed)
+## 1. Imports (ONLY these `std/...` modules or `rsc.toml` packages; any other `use` line is an error), Types & Literals (No Semicolons Needed)
 ```rust
 use std/sql::{Sql}
 use std/http::{Http, Method, Request, Response, Error}

@@ -7,7 +7,7 @@ Copy-paste this compact reference into any LLM system prompt or `AGENTS.md` to g
 ```markdown
 # RustScript (`.rsx`) — 100-Line Rosetta Stone
 
-## 1. Imports, Types & Literals (No Semicolons Needed)
+## 1. Imports (ONLY these `std/...` modules or `rsc.toml` packages; any other `use` line is an error), Types & Literals (No Semicolons Needed)
 use std/sql::{Sql}
 use std/http::{Http, Method, Request, Response, SseEvent, MultipartPart, Error}
 use std/json::{Json}

@@ -16,7 +16,7 @@ use rsc_diagnostics::{Diagnostic, SourceMap, Span};
 use rsc_fmt::format_source;
 use rsc_ir::lower_module;
 use rsc_leafs::{
-    SqlState, attach_std_leafs, emit_typescript_dts, leaf_contract, list_std_leafs,
+    SqlState, attach_std_leafs, check_imports, emit_typescript_dts, leaf_contract, list_std_leafs,
     preamble_for_imports, serve_http,
 };
 use rsc_parser::{Module, parse_source};
@@ -448,8 +448,9 @@ fn load_and_check_structured(target: &Path) -> Result<CheckedBundle, Result<Chec
     };
 
     if all_diags.is_empty() {
+        all_diags.extend(check_imports(&user_module, &[]));
         let (env, tc_diags) = check_module(&full_module);
-        if tc_diags.is_empty() {
+        if all_diags.is_empty() && tc_diags.is_empty() {
             return Ok(CheckedBundle {
                 user_module,
                 full_module,
