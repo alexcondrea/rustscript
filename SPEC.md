@@ -339,9 +339,40 @@ Building a rich SPA in Svelte, React, or Vue? Serve your built bundle via `Http.
 
 ### Modules & Explicit `use`
 
-- **Folder = Module:** Every folder under `src/` is a module. Zero `mod.rs` files.
-- **Explicit Imports Only:** a `use` line imports a standard module (`use std/sql::{Sql}`) or a package listed under `[dependencies]` in `rsc.toml` (`use badge_pkg::{render_badge}`). Wildcard `use foo::*` is forbidden. The files of one project see each other without `use`.
-- **Every `use` Line Is Checked:** a line that names neither a standard module nor a declared package is a compile error: `use std::fmt;`, `use decimal::Decimal`, `use std/math::{Math}` (not a standard module), `use app/billing` (a folder of the project needs no import). The imported names are checked too: `use std/sql::{Sql, Query}` is an error that lists what `std/sql` has, and a name that a package declares without `pub` cannot be imported.
+A package has modules, and a module is a folder. Zero `mod.rs` files.
+
+```text
+src/
+  main.rsx          the root module: the entry of the package (`main`, `routes`)
+  billing/
+    invoice.rsx     module `billing`
+    fees.rsx        module `billing` as well: the files of a folder see each other
+    tax/
+      rates.rsx     module `billing/tax`
+```
+
+```rust
+// src/main.rsx
+use billing::{Invoice}   // a type of another module is imported by name
+use billing/tax          // a nested folder; it is called by the last part of its path
+
+pub fn main() -> String {
+    let invoice: Invoice = billing::first()   // a function is called through its module
+    "${billing::total([invoice])} ${tax::rate()}"
+}
+```
+
+- **A Function Is Called Through Its Module:** `billing::total(...)` after `use billing`. `::` goes into a module, `.` is a call on a value, a type or a capability, so the call says where the function lives, and a local value may have the name of a module (`let user = user::find(id)?`, then `user.name`). A function is passed as a value the same way: `items.map(maths::double)`.
+- **A Type Is Imported by Name:** `use billing::{Invoice, Status}`, then `Invoice` and `Status::Paid`. The braces hold types, enums and interfaces only. Methods come with the type and need no import.
+- **One `use` Line per Module and File:** `use billing` or `use billing::{Invoice}`; either makes `billing::` usable. A `use` line counts for the file it is in.
+- **`pub` Means Visible Outside Its Folder:** the files of one folder see each other's functions and types without `use` and without `pub`; another module sees only what is `pub`. Inside `billing`, its own function is `total()`, not `billing::total()`.
+- **The Root Module:** the files directly in `src/` are the entry of the package. No folder can import them, so what several modules need lives in a folder of its own. A project without folders is one module: its files see each other and need no `use`.
+- **Packages:** a package listed under `[dependencies]` in `rsc.toml` is called by its name. `use labels` and `labels::shown(...)` reach the code directly in its `src/`, `use labels/render::{Badge}` and `render::badge(...)` one of its modules. The capability and types of a native leaf are imported by name (`use slug_leaf::{Slug}`), like those of a standard module (`use std/sql::{Sql}`).
+- **Modules May Import Each Other,** also in a circle.
+- **One Name, One Meaning:** two functions, or two types, with one name in a module are a compile error that points at both. Two modules may use the same name. In one file, two imported modules with the same last folder name, or two imported types with the same name, are an error that names both.
+- **A Folder Name Is a Name:** a folder with `.rsx` files is written in code, so it is spelled like a function name (`tax_rates`, not `tax-rates`), is not a keyword, and is neither `std` nor the name of a dependency.
+- **Every `use` Line Is Checked:** a line that names no module of the project, no declared package and no standard module is a compile error that lists the modules there are; so are `use std::fmt;`, `use decimal::Decimal` and `use std/math::{Math}` (not a standard module). Wildcard `use foo::*` is forbidden. The names in the braces are checked too: `use std/sql::{Sql, Query}` and `use billing::{Invoce}` are errors that list what the module has.
+- **The Compiler Says What to Write:** each of these is one error whose help shows the `use` line and the call: a name that only another module has (`total()` → "add `use billing` and call it as `billing::total(...)`"), a function in the braces (`use billing::{total}`), a type written through its module (`billing::Invoice`), a dot after a module (`billing.total()`), a call without the `use` line, a private item, and `use billing::tax` for the folder `billing/tax`.
 - **Rust Type Names Point to the RustScript Type:** `HashMap`/`BTreeMap` (`Map<K, V>`), `Vec`/`VecDeque` (`List<T>`), `Option<T>` (`T?`), `i8`...`i64`, `u8`...`u64`, `isize`, `usize` (`Int`), `f32`/`f64` (`Float`), `bool` (`Bool`), `str`/`string`/`char` (`String`) are not types. Used as a type or as a value, each is an error whose help names the RustScript type (`let m: HashMap<String, Int>` → "write `Map<String, Int>`"), and `Vec::new()` / `HashMap::new()` are answered with the empty literals `[]` and `{}`.
 - **No Constructors for Empty Values:** an empty list is `[]`, an empty map `{}`, an empty string `""`, with the type on the binding where it cannot be inferred (`var totals: Map<String, Int> = {}`). `List::new()`, `Map::new()`, `String::new()` and their `.new()` spellings are compile errors that say so.
 - **Built-in Types Need No Import:** `Int`, `Float`, `Decimal`, `Bool`, `String`, `Bytes`, `DateTime`, `Html`, `List<T>`, `Map<K, V>`, `T?` and `Result<T, E>` are always available. A `use` line in the shape of another language (`use decimal.Decimal;`, `use std::collections::HashMap;`) is a compile error that says so.
@@ -616,6 +647,7 @@ test "GET /degrees joins multilingual labels and GET /degrees/:id handles 200/40
 RustScript v0.2 introduces `rsc.toml` package management and dynamic Rust-crate leaf plugins:
 
 - **`rsc.toml` Packages:**
+  - A package is used by the name it has under `[dependencies]`: `use badge_pkg::{Formatter}` for its types, `badge_pkg::render_badge(...)` for its functions, `use badge_pkg/render` for one of its modules (see "Modules & Explicit `use`").
   - `kind = "pure"` guarantees zero ambient capabilities for business logic and packages.
   - `kind = "leaf"` wraps native Rust crates (via `rsc-leaf-sdk`) into compiled `.so` / `.dylib` plugins loaded in `<0.3ms`.
 - **CLI Commands:**

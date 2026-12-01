@@ -7,7 +7,7 @@ Copy-paste this compact reference into any LLM system prompt or `AGENTS.md` to g
 ```markdown
 # RustScript (`.rsx`) — 100-Line Rosetta Stone
 
-## 1. Imports (ONLY these `std/...` modules or `rsc.toml` packages; any other `use` line is an error), Types & Literals (No Semicolons Needed)
+## 1. Imports (ONLY these `std/...` modules, `rsc.toml` packages or folders of the project; any other `use` line is an error), Types & Literals (No Semicolons Needed)
 use std/sql::{Sql}
 use std/http::{Http, Method, Request, Response, SseEvent, MultipartPart, Error}
 use std/json::{Json}
@@ -18,6 +18,7 @@ use std/clock::{Clock}
 use std/proc::{Proc, ProcOutput}
 use std/log::{Log}
 
+- Modules (projects with folders): a folder under `src/` is a module; its files see each other. From another module: `use billing` then `billing::total(x)` (functions go through the module with `::`), `use billing::{Invoice}` (types by name), nested `use billing/tax` then `tax::rate()`, package `use labels` then `labels::shown(x)`. Only `pub` leaves a folder; files directly in `src/` cannot be imported.
 - Primitives: `Int` (`42`; `Int.from_decimal(d)`, `Int.from_float(f)` cut off the fraction), `Float` (`3.14`, `Float.from_int(n)`, `Float.from_decimal(d)`; `f.round()`/`f.floor()`/`f.ceil()` return an `Int`), `Decimal` (`19.99d`, `0d`, `Decimal.from_int(n)`, `Decimal.parse(s) -> Decimal?` (every `parse` reads plain digits only: `"-19.99"` yes, `" 7"`/`"+7"`/`"5d"` are `None`), `d.round(2)` rounds AND keeps 2 digits: `"${19.9d.round(2)}" == "19.90"`), NO `as` casts, NO `.to_int()`/`.to_float()`/`.to_fixed()`, `Bool`, `String` (`"hi ${x}"` is the ONLY way from a value to text: NO `.to_string()`; auto-dedented `"""..."""`, `s.chars() -> List<String>` is the ONLY way through its characters: NO `for c in s`, NO `s.split("")`), `Bytes` (`Bytes.from_utf8(s)`, `bytes.to_utf8()`), `DateTime` (`DateTime.parse(...) -> DateTime?`, `DateTime.from_unix(sec)`), `Html` (`view.render() -> String`), `Json`, `()` (no value: `-> Result<(), Error>`; NO `Unit`/`void`).
 - Optionals & Results: `T?` (`Some(v)` / `None`), `x?.field`, `x?.method()`, `a ?? b ?? fallback`, `x != None`. `Result<T, E>` (`Ok(v)` / `Err(e)`), `?` early-return unwrap. NO methods on `T?`/`Result` (no `unwrap_or`, `is_some`, `ok_or`, `is_ok`, `map`): use `??`, `let ... else`, `?`, `match`. A `Result` statement must be used (`?`, `match`, or `let _ = ...`), also as the last line of a `test`. Automatic closure `!Capability` inference & `concurrent(fn() { ... }, fn() { ... })`.
 - Collections (Safe Indexing — returns `T?` / `V?`):

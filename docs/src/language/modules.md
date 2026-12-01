@@ -1,0 +1,117 @@
+# Modules & `use`
+
+A package has modules, and a module is a folder. There are no `mod.rs` files and nothing to declare: the folder a file is in decides its module.
+
+```text
+src/
+  main.rsx          the root module: the entry of the package (`main`, `routes`)
+  billing/
+    invoice.rsx     module `billing`
+    fees.rsx        module `billing` as well
+    tax/
+      rates.rsx     module `billing/tax`
+```
+
+## Inside a Module
+
+The files of one folder see each other. Functions and types are written plainly, without `use` and without `pub`:
+
+```rust
+// src/billing/invoice.rsx
+pub struct Invoice {
+    pub id: Int,
+    pub amount: Int,
+}
+
+pub fn total(invoices: List<Invoice>) -> Int {
+    invoices.map(fn(invoice) { invoice.amount }).sum() + fee()
+}
+```
+
+```rust
+// src/billing/fees.rsx
+fn fee() -> Int {
+    1
+}
+```
+
+## From Another Module
+
+A function is called through its module, a type is imported by name:
+
+```rust
+// src/main.rsx
+use billing::{Invoice}
+use billing/tax
+
+pub fn main() -> String {
+    let invoice = Invoice { id: 1, amount: 10 }
+    "${billing::total([invoice])} ${tax::rate()}"
+}
+```
+
+- **`use billing`** makes `billing::` usable in this file. `use billing::{Invoice}` does the same and also imports the type `Invoice`. A module has one `use` line per file.
+- **`billing::total(...)`** calls a function of the module. `::` goes into a module, `.` is a call on a value, a type or a capability. The call says where the function lives, and a local value may have the name of a module: `let user = user::find(id)?`, then `user.name`.
+- **The braces hold types only:** structs, enums and interfaces. Methods come with the type and need no import. A function is never imported by name.
+- **A nested folder** is imported with its path and called by the last part: `use billing/tax`, then `tax::rate()`.
+- **A function as a value** is written the same way: `amounts.map(maths::double)`.
+
+## What Leaves a Folder
+
+Only `pub` functions and types are visible outside their folder. Everything else stays inside the module, so two modules can each have a private `fee()` or `Row`, and a public `total()`, without meeting.
+
+Two functions, or two types, with one name in the same module are an error that points at both definitions.
+
+## The Root Module
+
+The files directly in `src/` are the root module, the entry of the package: `main`, `routes` and whatever only they need. No folder can import it. Code that several modules share lives in a folder of its own:
+
+```text
+src/
+  main.rsx
+  shared/
+    money.rsx       `use shared`, then `shared::rounded(...)`
+```
+
+A project without folders is one module: its files see each other and need no `use`.
+
+## Packages
+
+A package under `[dependencies]` in `rsc.toml` is called by the name it has there:
+
+```rust
+use labels                    // the code directly in the `src/` of the package
+use labels/render::{Badge}    // its module `render`
+
+pub fn main() -> String {
+    let badge: Badge = render::badge("ok")
+    "${labels::shown("ok")} ${badge}"
+}
+```
+
+The capability and types of a native leaf are imported by name, like those of a standard module: `use slug_leaf::{Slug}`, `use std/sql::{Sql}`.
+
+## Rules for Names
+
+- **A folder name is a name.** A folder with `.rsx` files is written in code, so it is spelled like a function name (`tax_rates`, not `tax-rates`), is not a keyword, and is neither `std` nor the name of a dependency.
+- **Two imported modules with the same last folder name** (`billing/tax` and `shipping/tax`) cannot be used in one file.
+- **Two imported types with the same name** cannot be used in one file, and neither can an imported type with the name of a type of the module.
+- **Modules may import each other,** also in a circle.
+
+## What the Compiler Tells You
+
+Each of these mistakes is one error, and its help shows what to write:
+
+| Written | The help says |
+| :--- | :--- |
+| `total()` for a function of `billing` | add `use billing` and call it as `billing::total(...)` |
+| `Invoice` for a type of `billing` | import it by name with `use billing::{Invoice}` |
+| `use billing::{total}` | a function is not imported by name: `use billing` and `billing::total(...)` |
+| `billing::Invoice` | a type is imported by name: write `Invoice` and `use billing::{Invoice}` |
+| `billing.total()` | a module is entered with `::`: write `billing::total(...)` |
+| `billing::total()` without a `use` line | add `use billing` at the top of the file |
+| `billing::fee()` for a function that is not `pub` | declare it `pub fn fee` in `billing` |
+| `use billing::tax` for the folder `billing/tax` | a module path is written with `/`: `use billing/tax` |
+| `billing::total()` inside `billing` | write `total(...)` |
+| a name of the root module, from a folder | move what is shared into a folder and import that module |
+| `use payments` for a folder that does not exist | the modules the project has |

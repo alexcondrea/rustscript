@@ -15,6 +15,7 @@
 - [Control Flow, Errors & Concurrency](./language/control-flow-errors.md)
 - [XSS-Safe `<Html>` Views](./language/html-views.md)
 - [Capabilities & Deterministic Testing](./language/capabilities-testing.md)
+- [Modules & `use`](./language/modules.md)
 
 # Standard Capability Leafs
 
