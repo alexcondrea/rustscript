@@ -174,7 +174,7 @@ pub struct TypeEnv {
 /// is listed here, and a "no method" error shows the same list, so what the
 /// compiler says a type has cannot drift from what it accepts.
 const INT_METHODS: &[&str] = &["abs"];
-const FLOAT_METHODS: &[&str] = &["round"];
+const FLOAT_METHODS: &[&str] = &["ceil", "floor", "round"];
 const DECIMAL_METHODS: &[&str] = &["round"];
 const BOOL_METHODS: &[&str] = &[];
 const STRING_METHODS: &[&str] = &[
@@ -3415,8 +3415,8 @@ impl TypeChecker {
                 self.expect_arg_types("abs", args, &[], span);
                 Ty::Int
             }
-            (Ty::Float, "round") => {
-                self.expect_arg_types("round", args, &[], span);
+            (Ty::Float, "ceil" | "floor" | "round") => {
+                self.expect_arg_types(method, args, &[], span);
                 Ty::Int
             }
             (Ty::Decimal, "round") => {

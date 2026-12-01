@@ -1482,6 +1482,15 @@ pub fn on_vm_stack<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static)
         .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
+/// A `Float` without a fraction as an `Int`; `None` for `NaN`, an infinity
+/// and a value outside the `Int` range.
+fn float_to_int(whole: f64) -> Option<i64> {
+    // -2^63 and 2^63 are exact as `f64`; `i64::MAX as f64` is 2^63.
+    (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0)
+        .contains(&whole)
+        .then_some(whole as i64)
+}
+
 fn call_depth_error(function: &str) -> String {
     format!(
         "call depth exceeded {MAX_CALL_DEPTH} nested calls in `{function}`; turn the recursion into a `for` loop or `.fold(...)`"
@@ -2323,13 +2332,9 @@ impl Vm {
                 let Value::Float(f) = args[0] else {
                     return Err("Int.from_float expects Float".into());
                 };
-                let cut = f.trunc();
-                // -2^63 and 2^63 are exact as `f64`; `i64::MAX as f64` is 2^63.
-                if (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&cut) {
-                    Ok(Value::Int(cut as i64))
-                } else {
-                    Err(format!("`Int.from_float`: {f} does not fit into an `Int`"))
-                }
+                float_to_int(f.trunc())
+                    .map(Value::Int)
+                    .ok_or_else(|| format!("`Int.from_float`: {f} does not fit into an `Int`"))
             }
             ("Float", "from_int") => {
                 let Value::Int(n) = args[0] else {
@@ -2422,7 +2427,16 @@ impl Vm {
         // Built-in value methods
         match (recv, method) {
             (Value::Int(n), "abs") => Ok((false, Value::Int(n.abs()))),
-            (Value::Float(v), "round") => Ok((false, Value::Int(v.round() as i64))),
+            (Value::Float(v), "ceil" | "floor" | "round") => {
+                let whole = match method {
+                    "ceil" => v.ceil(),
+                    "floor" => v.floor(),
+                    _ => v.round(),
+                };
+                float_to_int(whole)
+                    .map(|n| (false, Value::Int(n)))
+                    .ok_or_else(|| format!("`{method}`: {v} does not fit into an `Int`"))
+            }
             (Value::Decimal(d), "round") => {
                 let Value::Int(places) = args[0] else {
                     return Err("round expects Int".into());

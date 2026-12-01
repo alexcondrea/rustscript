@@ -41,7 +41,8 @@ Numbers never convert silently, and there is one way per direction: a function o
 | `Int` → `Decimal` | `Decimal.from_int(n)` | Exact. |
 | `Int` → `Float` | `Float.from_int(n)` | The nearest `Float` (exact up to 2^53). |
 | `Decimal` → `Int` | `Int.from_decimal(d)` | Cuts off the fraction, toward zero: `19.99d` is `19`, `-19.99d` is `-19`. A value outside the `Int` range is a runtime error. |
-| `Float` → `Int` | `Int.from_float(f)` | Cuts off the fraction, toward zero. `NaN`, an infinity or a value outside the `Int` range is a runtime error. (`f.round()` is the nearest `Int` instead, halves away from zero.) |
+| `Float` → `Int` | `Int.from_float(f)` | Cuts off the fraction, toward zero. `NaN`, an infinity or a value outside the `Int` range is a runtime error. |
+| `Float` → `Int`, rounded | `f.round()`, `f.floor()`, `f.ceil()` | The nearest `Int` (halves away from zero), the next `Int` down, the next `Int` up: `2.5.round()` is `3`, `(0.0 - 2.5).floor()` is `-3`, `2.1.ceil()` is `3`. The same runtime error when the result does not fit. |
 | `Decimal` → `Float` | `Float.from_decimal(d)` | The nearest `Float`. |
 | `Float` → `Decimal` | none | Not every `Float` is a decimal number. Go through its text: `Decimal.parse("${f}")` returns a `Decimal?`. |
 | `String` → number | `Int.parse(s)`, `Float.parse(s)`, `Decimal.parse(s)` | Return `Int?`, `Float?`, `Decimal?`: `None` when the text is not a number. |
