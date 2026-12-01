@@ -173,10 +173,10 @@ pub struct TypeEnv {
 /// `check_instance_method` resolves a method of a built-in type only when it
 /// is listed here, and a "no method" error shows the same list, so what the
 /// compiler says a type has cannot drift from what it accepts.
-const INT_METHODS: &[&str] = &["abs", "to_string"];
-const FLOAT_METHODS: &[&str] = &["round", "to_string"];
-const DECIMAL_METHODS: &[&str] = &["round", "to_string"];
-const BOOL_METHODS: &[&str] = &["to_string"];
+const INT_METHODS: &[&str] = &["abs"];
+const FLOAT_METHODS: &[&str] = &["round"];
+const DECIMAL_METHODS: &[&str] = &["round"];
+const BOOL_METHODS: &[&str] = &[];
 const STRING_METHODS: &[&str] = &[
     "chars",
     "contains",
@@ -187,7 +187,6 @@ const STRING_METHODS: &[&str] = &[
     "split",
     "starts_with",
     "to_lower",
-    "to_string",
     "to_upper",
     "trim",
 ];
@@ -381,6 +380,40 @@ fn rust_type_help(name: &str) -> Option<String> {
 
 /// `rust_type_help` for a type annotation: with the type arguments the
 /// author wrote, the help shows the whole RustScript type.
+/// What other languages call the method that turns a value into text.
+fn is_to_text_method(method: &str) -> bool {
+    matches!(
+        method,
+        "to_string" | "to_str" | "to_s" | "to_text" | "toString" | "string" | "str"
+    )
+}
+
+/// Text is built by interpolation, so a value has no method that returns it
+/// as a `String`.
+fn to_text_help(recv_ty: &Ty, receiver: Option<&str>) -> Option<String> {
+    match recv_ty {
+        Ty::Int | Ty::Float | Ty::Decimal | Ty::Bool => {
+            let value = receiver.unwrap_or("value");
+            Some(format!(
+                "a value becomes text by interpolation: `\"${{{value}}}\"`"
+            ))
+        }
+        Ty::String => {
+            let text = receiver.unwrap_or("text");
+            Some(format!(
+                "`{text}` is already a `String`, there is nothing to convert: write `{text}`"
+            ))
+        }
+        Ty::DateTime => {
+            let moment = receiver.unwrap_or("moment");
+            Some(format!(
+                "a `DateTime` becomes text with `{moment}.to_iso()`, or inside a string with `\"${{{moment}.to_iso()}}\"`"
+            ))
+        }
+        _ => None,
+    }
+}
+
 /// `Unit`, `void` and the like name "no value", which has one spelling.
 fn no_value_type_help(name: &str) -> Option<String> {
     matches!(name, "Unit" | "Void" | "void" | "Nothing" | "Null").then(|| {
@@ -3317,11 +3350,6 @@ impl TypeChecker {
         match (&resolved, method) {
             (Ty::Error, _) => Ty::Error,
 
-            // Universal `.to_string()` on primitives
-            (Ty::Int | Ty::Float | Ty::Decimal | Ty::Bool | Ty::String, "to_string") => {
-                self.expect_arg_types("to_string", args, &[], span);
-                Ty::String
-            }
             (Ty::Int, "abs") => {
                 self.expect_arg_types("abs", args, &[], span);
                 Ty::Int
@@ -3794,6 +3822,11 @@ impl TypeChecker {
     ) -> Option<String> {
         let receiver = expr_text(receiver_expr);
         let first_argument = args.first().and_then(|argument| expr_text(&argument.value));
+        if is_to_text_method(method)
+            && let Some(help) = to_text_help(recv_ty, receiver.as_deref())
+        {
+            return Some(help);
+        }
         match recv_ty {
             Ty::Html => {
                 let receiver = receiver.unwrap_or_else(|| "page".to_string());

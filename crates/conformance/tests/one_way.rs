@@ -93,3 +93,81 @@ pub fn main() -> Int {
         vec!["type mismatch: expected `Int`, found `()`"]
     );
 }
+
+fn text_of(declaration: &str, receiver: &str) -> (Vec<String>, String) {
+    let source =
+        format!("pub fn main() -> String {{\n    {declaration}\n    {receiver}.to_string()\n}}\n");
+    message_and_help(&source)
+}
+
+#[test]
+fn to_string_on_an_int_points_to_interpolation() {
+    assert_eq!(
+        text_of("let count = 3", "count"),
+        (
+            vec!["type `Int` has no method `to_string`".to_string()],
+            "a value becomes text by interpolation: `\"${count}\"`".to_string()
+        )
+    );
+}
+
+#[test]
+fn to_string_on_a_decimal_a_float_and_a_bool_get_the_same_help() {
+    let helps = [
+        text_of("let price = 19.99d", "price").1,
+        text_of("let ratio = 0.5", "ratio").1,
+        text_of("let done = true", "done").1,
+    ];
+
+    assert_eq!(
+        helps,
+        [
+            "a value becomes text by interpolation: `\"${price}\"`",
+            "a value becomes text by interpolation: `\"${ratio}\"`",
+            "a value becomes text by interpolation: `\"${done}\"`",
+        ]
+    );
+}
+
+#[test]
+fn to_string_on_a_string_says_there_is_nothing_to_convert() {
+    assert_eq!(
+        text_of("let name = \"Ada\"", "name"),
+        (
+            vec!["type `String` has no method `to_string`".to_string()],
+            "`name` is already a `String`, there is nothing to convert: write `name`".to_string()
+        )
+    );
+}
+
+#[test]
+fn interpolation_named_in_the_to_string_help_compiles() {
+    let source = r#"
+pub fn main() -> String {
+    let count = 3
+    let price = 19.99d
+    "${count} ${price} ${true} ${0.5}"
+}
+"#;
+
+    assert_eq!(messages(source), Vec::<String>::new());
+}
+
+#[test]
+fn to_string_method_of_a_struct_is_still_legal() {
+    let source = r#"
+pub struct Money { pub cents: Int }
+
+impl Money {
+    pub fn to_string(self) -> String {
+        "${self.cents} ct"
+    }
+}
+
+pub fn main() -> String {
+    Money { cents: 5 }.to_string()
+}
+"#;
+
+    assert_eq!(messages(source), Vec::<String>::new());
+}

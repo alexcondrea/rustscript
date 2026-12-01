@@ -21,6 +21,8 @@ RustScript is **statically typed** with local type inference, **no implicit coer
 
 Numbers never convert silently and there is no `as` cast: every conversion is `Target.from_source(value)` as listed above. A `Float` becomes a `Decimal` through its text, `Decimal.parse("${f}")`, which returns a `Decimal?`. `amount.round(2)` is the one way to a money amount with two decimals; `places` goes from 0 to 18.
 
+A value becomes text by interpolation, `"${count}"`; there is no `.to_string()` on numbers, `Bool` or `String`.
+
 `String` methods: `.len()` (characters), `.is_empty()`, `.trim()`, `.to_upper()`, `.to_lower()`, `.contains(s)`, `.starts_with(s)`, `.ends_with(s)`, `.replace(from, to)`, `.split(sep)` and `.chars()`.
 
 - `text.chars()` is a `List<String>` with one one-character `String` per character (`"héllo".chars().len() == 5`). It is the one way through the characters: `for c in text.chars() { ... }`. `for c in text` is a compile error.

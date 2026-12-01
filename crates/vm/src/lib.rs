@@ -2193,10 +2193,6 @@ impl Vm {
         }
         // Built-in value methods
         match (recv, method) {
-            (
-                v @ (Value::Int(_) | Value::Float(_) | Value::Decimal(_) | Value::Bool(_)),
-                "to_string",
-            ) => Ok((false, Value::String(Arc::new(v.to_string())))),
             (Value::Int(n), "abs") => Ok((false, Value::Int(n.abs()))),
             (Value::Float(v), "round") => Ok((false, Value::Int(v.round() as i64))),
             (Value::Decimal(d), "round") => {
@@ -2217,7 +2213,6 @@ impl Vm {
             }
 
             // String
-            (Value::String(s), "to_string") => Ok((false, Value::String(s.clone()))),
             (Value::String(s), "len") => Ok((false, Value::Int(s.chars().count() as i64))),
             (Value::String(s), "is_empty") => Ok((false, Value::Bool(s.is_empty()))),
             (Value::String(s), "trim") => {

@@ -631,7 +631,7 @@ pub fn main() -> Int {
 
     assert_eq!(
         only_help(source),
-        "`String` has these methods: `chars`, `contains`, `ends_with`, `is_empty`, `len`, `replace`, `split`, `starts_with`, `to_lower`, `to_string`, `to_upper`, `trim`"
+        "`String` has these methods: `chars`, `contains`, `ends_with`, `is_empty`, `len`, `replace`, `split`, `starts_with`, `to_lower`, `to_upper`, `trim`"
     );
 }
 

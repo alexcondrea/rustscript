@@ -279,6 +279,7 @@ Calls nest at most 1000 deep (recursion, closures and methods all count). A deep
 ### `${expr}` String Interpolation & Auto-Trimmed `"""` Strings
 
 - Strings interpolate `${expr}`, so `{` and `}` in JSON snippets or CSS never require escaping.
+- Interpolation is the one way from a value to text: `"${count}"`, `"${price.round(2)}"`. Numbers and `Bool` have no `.to_string()`.
 - Triple-quoted `"""` multiline strings automatically strip common leading indentation based on the closing `"""`:
 
 ```rust
