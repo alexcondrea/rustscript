@@ -732,6 +732,26 @@ fn local_value_with_the_name_of_a_module_is_a_value() {
 }
 
 #[test]
+fn capability_of_a_function_of_another_module_is_required_from_its_caller() {
+    assert_eq!(
+        errors_of(&[
+            (
+                "app/src/main.rsx",
+                "use store\n\nfn report() -> Int {\n    match store::count() {\n        Ok(count) => count,\n        Err(_) => 0,\n    }\n}\n\nfn main() {\n    println(\"ok\")\n}\n"
+            ),
+            (
+                "app/src/store/invoices.rsx",
+                "use std/sql::{Sql, Error}\n\npub fn count() -> Result<Int, Error> !Sql {\n    let found = Sql.query_optional<Int>(\"SELECT 1\", [])?\n    Ok(found ?? 0)\n}\n"
+            ),
+        ]),
+        error(
+            "function `report` uses capability `Sql`, which requires `!Sql` in its signature",
+            "add `!Sql` to `report`'s signature or wrap the call in `mock Sql { ... } in { ... }`"
+        )
+    );
+}
+
+#[test]
 fn same_function_in_two_modules_is_fine() {
     assert_eq!(
         errors_of_main(&main_with(
