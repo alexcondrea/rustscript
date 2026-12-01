@@ -58,9 +58,15 @@ pub fn run_source(source: &str) -> Result<String, String> {
         })
         .expect("failed to spawn a VM thread");
 
-    let Ok(outcome) = receiver.recv_timeout(RUN_LIMIT) else {
-        eprintln!("the program did not finish within {RUN_LIMIT:?}:\n{source}");
-        std::process::exit(101);
+    let outcome = match receiver.recv_timeout(RUN_LIMIT) {
+        Ok(outcome) => outcome,
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            return Err("the toolchain panicked while running the program".to_string());
+        }
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            eprintln!("the program did not finish within {RUN_LIMIT:?}:\n{source}");
+            std::process::exit(101);
+        }
     };
     match outcome? {
         Value::Result { is_ok: false, val } => {

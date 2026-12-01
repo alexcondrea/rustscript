@@ -147,32 +147,38 @@ impl Decimal {
             .unwrap_or(f64::NAN)
     }
 
-    fn pow10(exp: u8) -> i128 {
-        10i128.pow(exp as u32)
+    /// `mantissa * 10^digits`, `None` when it does not fit.
+    fn scaled_up(mantissa: i128, digits: u8) -> Option<i128> {
+        mantissa.checked_mul(10i128.checked_pow(u32::from(digits))?)
     }
 
-    fn align(self, other: Self) -> (i128, i128, u8) {
-        if self.scale == other.scale {
-            (self.mantissa, other.mantissa, self.scale)
-        } else if self.scale < other.scale {
-            let diff = other.scale - self.scale;
+    /// Both mantissas at the larger of the two scales. `None` when the one
+    /// with fewer fractional digits does not fit at that scale.
+    fn align(self, other: Self) -> Option<(i128, i128, u8)> {
+        Some(if self.scale < other.scale {
             (
-                self.mantissa * Self::pow10(diff),
+                Self::scaled_up(self.mantissa, other.scale - self.scale)?,
                 other.mantissa,
                 other.scale,
             )
         } else {
-            let diff = self.scale - other.scale;
             (
                 self.mantissa,
-                other.mantissa * Self::pow10(diff),
+                Self::scaled_up(other.mantissa, self.scale - other.scale)?,
                 self.scale,
             )
-        }
+        })
+    }
+
+    pub fn checked_neg(self) -> Option<Self> {
+        Some(Self {
+            mantissa: self.mantissa.checked_neg()?,
+            scale: self.scale,
+        })
     }
 
     pub fn checked_add(self, rhs: Self) -> Option<Self> {
-        let (a, b, scale) = self.align(rhs);
+        let (a, b, scale) = self.align(rhs)?;
         Some(Self {
             mantissa: a.checked_add(b)?,
             scale,
@@ -180,7 +186,7 @@ impl Decimal {
     }
 
     pub fn checked_sub(self, rhs: Self) -> Option<Self> {
-        let (a, b, scale) = self.align(rhs);
+        let (a, b, scale) = self.align(rhs)?;
         Some(Self {
             mantissa: a.checked_sub(b)?,
             scale,
@@ -189,25 +195,27 @@ impl Decimal {
 
     pub fn checked_mul(self, rhs: Self) -> Option<Self> {
         let mut m = self.mantissa.checked_mul(rhs.mantissa)?;
-        let mut s = self.scale.saturating_add(rhs.scale);
+        let mut s = u16::from(self.scale) + u16::from(rhs.scale);
         while s > 8 && m % 10 == 0 {
             m /= 10;
             s -= 1;
         }
         Some(Self {
             mantissa: m,
-            scale: s,
+            scale: u8::try_from(s).ok()?,
         })
     }
 
+    /// `None` for a division by zero and for a result that does not fit;
+    /// `is_zero` tells the two apart.
     pub fn checked_div(self, rhs: Self) -> Option<Self> {
         if rhs.mantissa == 0 {
             return None;
         }
         let target_extra: u8 = 6;
-        let (a, b, _) = self.align(rhs);
-        let scaled_num = a.checked_mul(Self::pow10(target_extra))?;
-        let mut m = scaled_num / b;
+        let (a, b, _) = self.align(rhs)?;
+        let scaled_num = Self::scaled_up(a, target_extra)?;
+        let mut m = scaled_num.checked_div(b)?;
         let mut s = target_extra;
         let min_scale = self.scale.max(rhs.scale);
         while s > min_scale && m % 10 == 0 {
@@ -234,17 +242,6 @@ impl Decimal {
     }
 }
 
-impl std::ops::Neg for Decimal {
-    type Output = Self;
-
-    fn neg(self) -> Self {
-        Self {
-            mantissa: -self.mantissa,
-            scale: self.scale,
-        }
-    }
-}
-
 impl PartialEq for Decimal {
     fn eq(&self, other: &Self) -> bool {
         self.normalized_parts() == other.normalized_parts()
@@ -259,8 +256,17 @@ impl PartialOrd for Decimal {
 }
 impl Ord for Decimal {
     fn cmp(&self, other: &Self) -> Ordering {
-        let (a, b, _) = self.align(*other);
-        a.cmp(&b)
+        if let Some((a, b, _)) = self.align(*other) {
+            return a.cmp(&b);
+        }
+        // The one with fewer fractional digits does not fit at the scale of
+        // the other, so it is not zero and its magnitude is the larger one:
+        // its sign decides.
+        if self.scale < other.scale {
+            self.mantissa.cmp(&0)
+        } else {
+            0.cmp(&other.mantissa)
+        }
     }
 }
 
@@ -269,17 +275,16 @@ impl fmt::Display for Decimal {
         if self.scale == 0 {
             return write!(f, "{}", self.mantissa);
         }
-        let neg = self.mantissa < 0;
-        let abs = self.mantissa.unsigned_abs();
-        let div = 10u128.pow(self.scale as u32);
-        let int_part = abs / div;
-        let frac_part = abs % div;
-        let sign = if neg { "-" } else { "" };
-        write!(
-            f,
-            "{sign}{int_part}.{frac_part:0width$}",
-            width = self.scale as usize
-        )
+        let scale = usize::from(self.scale);
+        let sign = if self.mantissa < 0 { "-" } else { "" };
+        // At least one digit before the point: `0.05` has the digits `005`.
+        let digits = format!(
+            "{:0>width$}",
+            self.mantissa.unsigned_abs(),
+            width = scale + 1
+        );
+        let (int_part, frac_part) = digits.split_at(digits.len() - scale);
+        write!(f, "{sign}{int_part}.{frac_part}")
     }
 }
 
@@ -2055,5 +2060,92 @@ mod tests {
         let price = Decimal::parse("19.99").unwrap();
         let qty = Decimal::from_int(3);
         assert_eq!(price.checked_mul(qty).unwrap().to_string(), "59.97");
+    }
+
+    fn decimal(text: &str) -> Decimal {
+        Decimal::parse(text).unwrap()
+    }
+
+    const HUGE: &str = "99999999999999999999999999999999999999";
+    const TINY: &str = "0.00000000000000000000000000000000000001";
+
+    #[test]
+    fn sum_that_does_not_fit_at_the_finer_scale_is_none() {
+        let sums = (
+            decimal(HUGE).checked_add(decimal(TINY)),
+            decimal(TINY).checked_sub(decimal(HUGE)),
+        );
+
+        assert_eq!(sums, (None, None));
+    }
+
+    #[test]
+    fn comparison_never_overflows() {
+        let (huge, tiny) = (decimal(HUGE), decimal(TINY));
+        let negative_huge = huge.checked_neg().unwrap();
+
+        assert_eq!(
+            (
+                huge.cmp(&tiny),
+                tiny.cmp(&huge),
+                negative_huge.cmp(&tiny),
+                tiny.cmp(&negative_huge),
+                Decimal::from_int(0).cmp(&tiny),
+            ),
+            (
+                Ordering::Greater,
+                Ordering::Less,
+                Ordering::Less,
+                Ordering::Greater,
+                Ordering::Less,
+            )
+        );
+    }
+
+    #[test]
+    fn product_keeps_a_scale_beyond_the_width_of_the_mantissa() {
+        let product = decimal(TINY).checked_mul(decimal(TINY)).unwrap();
+
+        assert_eq!(
+            (product.mantissa, product.scale, product.to_string().len()),
+            (1, 76, 78)
+        );
+    }
+
+    #[test]
+    fn product_whose_scale_does_not_fit_is_none() {
+        let small = Decimal {
+            mantissa: 1,
+            scale: 200,
+        };
+
+        assert_eq!(small.checked_mul(small), None);
+    }
+
+    #[test]
+    fn quotient_that_does_not_fit_is_none_and_not_a_panic() {
+        let lowest = Decimal {
+            mantissa: i128::MIN,
+            scale: 0,
+        };
+
+        assert_eq!(
+            (
+                decimal(TINY).checked_div(decimal(HUGE)),
+                lowest.checked_div(Decimal::from_int(-1)),
+                lowest.checked_neg(),
+            ),
+            (None, None, None)
+        );
+    }
+
+    #[test]
+    fn small_fraction_is_printed_with_its_leading_zeros() {
+        let printed: Vec<String> = ["0.05", "-0.05", "-12.50", "7", "0.000"]
+            .into_iter()
+            .map(|text| decimal(text).to_string())
+            .collect();
+
+        assert_eq!(printed, ["0.05", "-0.05", "-12.50", "7", "0.000"]);
     }
 }

@@ -30,7 +30,7 @@ RustScript makes application primitives first-class citizens from day one:
 | `Html` | Structured, auto-escaped HTML fragment (XSS-safe by construction) | `<p class="lead">${title}</p>` |
 | `Json` | Explicit dynamic JSON value (`Null`, `Bool`, `Number`, `Str`, `Arr`, `Obj`) | `Json.parse(raw_payload)?` |
 
-`Decimal` addition, subtraction and multiplication are exact. Division keeps six fractional digits and truncates the rest toward zero, it does not round: `10d / 3d` is `3.333333`, `2d / 3d` is `0.666666`, `-2d / 3d` is `-0.666666`, `1d / 3000000d` is `0`. Trailing zeros are dropped, but never below the larger scale of the two operands (`1.10d / 1d` is `1.10`). Division by zero is a runtime error.
+`Decimal` addition, subtraction and multiplication are exact. Division keeps six fractional digits and truncates the rest toward zero, it does not round: `10d / 3d` is `3.333333`, `2d / 3d` is `0.666666`, `-2d / 3d` is `-0.666666`, `1d / 3000000d` is `0`. Trailing zeros are dropped, but never below the larger scale of the two operands (`1.10d / 1d` is `1.10`). Division by zero is a runtime error. So is a result that does not fit: the digits of a `Decimal` are a 128-bit integer (about 38 digits) and it has at most 255 fractional digits, and an operation that would need more stops the program with `Decimal overflow in ...` instead of returning a wrong number. Comparisons never overflow.
 
 ### Converting Between Number Types, and Rounding
 

@@ -1706,7 +1706,10 @@ impl Vm {
                                 .ok_or_else(|| "integer overflow in unary `-`".to_string())?,
                         ),
                         Value::Float(v) => Value::Float(-v),
-                        Value::Decimal(d) => Value::Decimal(-*d),
+                        Value::Decimal(d) => Value::Decimal(
+                            d.checked_neg()
+                                .ok_or_else(|| "Decimal overflow in unary `-`".to_string())?,
+                        ),
                         other => return Err(format!("cannot negate `{other}`")),
                     };
                 }
@@ -2996,15 +2999,19 @@ fn eval_binary(op: IrBinOp, lhs: &Value, rhs: &Value) -> Result<Value, String> {
                 Ok(Value::Int(a.checked_div(*b).ok_or("Int overflow in `/`")?))
             }
             (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a / b)),
+            (Value::Decimal(_), Value::Decimal(b)) if *b == Decimal::from_int(0) => {
+                Err("division by zero".into())
+            }
             (Value::Decimal(a), Value::Decimal(b)) => Ok(Value::Decimal(
-                a.checked_div(*b)
-                    .ok_or("Decimal division by zero or overflow")?,
+                a.checked_div(*b).ok_or("Decimal overflow in `/`")?,
             )),
             _ => Err(format!("invalid `/` between `{lhs}` and `{rhs}`")),
         },
         IrBinOp::Rem => match (lhs, rhs) {
             (Value::Int(_), Value::Int(0)) => Err("remainder by zero".into()),
-            (Value::Int(a), Value::Int(b)) => Ok(Value::Int(a % b)),
+            // `wrapping_rem` only differs for the smallest `Int` and `-1`,
+            // where the remainder is 0 and the plain `%` would panic.
+            (Value::Int(a), Value::Int(b)) => Ok(Value::Int(a.wrapping_rem(*b))),
             (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a % b)),
             _ => Err(format!("invalid `%` between `{lhs}` and `{rhs}`")),
         },
