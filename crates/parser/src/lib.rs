@@ -2,6 +2,7 @@
 
 pub mod ast;
 pub mod rust_names;
+pub mod visit;
 
 pub use ast::*;
 use rsc_diagnostics::{Diagnostic, Span};
