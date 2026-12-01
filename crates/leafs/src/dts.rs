@@ -1,5 +1,8 @@
 //! TypeScript `.d.ts` definition emitter for RustScript modules.
 
+use std::collections::BTreeSet;
+
+use rsc_diagnostics::{display_name, strip_module_prefixes};
 use rsc_parser::ast::*;
 use rsc_typeck::TypeEnv;
 
@@ -15,10 +18,17 @@ pub fn emit_typescript_dts(module: &Module, _env: &TypeEnv) -> String {
         "ProcOutput",
     ];
 
+    // A type of a module is declared under the name it is written with. Two
+    // modules may each have a `pub` type of one name; TypeScript has one
+    // namespace, so only the first is declared.
+    let mut declared: BTreeSet<&str> = BTreeSet::new();
+
     for item in &module.items {
         match item {
             Item::Struct(s) if s.is_pub => {
-                if std_lib_types.contains(&s.name.as_str()) {
+                if std_lib_types.contains(&s.name.as_str())
+                    || !declared.insert(display_name(&s.name))
+                {
                     continue;
                 }
                 let type_params = if s.type_params.is_empty() {
@@ -39,7 +49,9 @@ pub fn emit_typescript_dts(module: &Module, _env: &TypeEnv) -> String {
                 out.push_str("}\n\n");
             }
             Item::Enum(e) if e.is_pub => {
-                if std_lib_types.contains(&e.name.as_str()) {
+                if std_lib_types.contains(&e.name.as_str())
+                    || !declared.insert(display_name(&e.name))
+                {
                     continue;
                 }
                 let type_params = if e.type_params.is_empty() {
@@ -87,7 +99,7 @@ pub fn emit_typescript_dts(module: &Module, _env: &TypeEnv) -> String {
         }
     }
 
-    out
+    strip_module_prefixes(out)
 }
 
 fn type_expr_to_ts(ty: &TypeExpr) -> String {

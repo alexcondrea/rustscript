@@ -71,8 +71,9 @@ impl Ty {
                 format!("({})", inner.join(", "))
             }
             Ty::Struct { name, args } | Ty::Enum { name, args } | Ty::Interface { name, args } => {
+                let name = rsc_diagnostics::display_name(name);
                 if args.is_empty() {
-                    name.clone()
+                    name.to_string()
                 } else {
                     let inner: Vec<_> = args.iter().map(|t| t.display()).collect();
                     format!("{name}<{}>", inner.join(", "))

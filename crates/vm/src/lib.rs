@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
+use rsc_diagnostics::{display_name, strip_module_prefixes};
 use rsc_ir::{
     Decimal, FuncId, IrBinOp, IrEnumDef, IrEnumPatternPayload, IrEnumPayload, IrExpr, IrFunction,
     IrHtmlChild, IrLValue, IrMatchArm, IrPattern, IrProgram, IrStmt, IrStructDef, IrUnaryOp, Ty,
@@ -199,22 +200,25 @@ impl fmt::Display for Value {
                     .iter()
                     .map(|(k, v)| format!("{k}: {}", v.debug_str()))
                     .collect();
-                write!(f, "{} {{ {} }}", s.name, fs.join(", "))
+                write!(f, "{} {{ {} }}", display_name(&s.name), fs.join(", "))
             }
-            Value::Enum(e) => match &e.data {
-                EnumData::Unit => write!(f, "{}::{}", e.enum_name, e.variant),
-                EnumData::Tuple(vs) => {
-                    let ps: Vec<_> = vs.iter().map(|v| v.debug_str()).collect();
-                    write!(f, "{}::{}({})", e.enum_name, e.variant, ps.join(", "))
+            Value::Enum(e) => {
+                let enum_name = display_name(&e.enum_name);
+                match &e.data {
+                    EnumData::Unit => write!(f, "{enum_name}::{}", e.variant),
+                    EnumData::Tuple(vs) => {
+                        let ps: Vec<_> = vs.iter().map(|v| v.debug_str()).collect();
+                        write!(f, "{enum_name}::{}({})", e.variant, ps.join(", "))
+                    }
+                    EnumData::Struct(fs) => {
+                        let ps: Vec<_> = fs
+                            .iter()
+                            .map(|(k, v)| format!("{k}: {}", v.debug_str()))
+                            .collect();
+                        write!(f, "{enum_name}::{} {{ {} }}", e.variant, ps.join(", "))
+                    }
                 }
-                EnumData::Struct(fs) => {
-                    let ps: Vec<_> = fs
-                        .iter()
-                        .map(|(k, v)| format!("{k}: {}", v.debug_str()))
-                        .collect();
-                    write!(f, "{}::{} {{ {} }}", e.enum_name, e.variant, ps.join(", "))
-                }
-            },
+            }
             Value::Closure(c) => write!(f, "<fn#{}>", c.func_id),
         }
     }
@@ -1500,6 +1504,7 @@ fn float_to_int(whole: f64) -> Option<i64> {
 }
 
 fn call_depth_error(function: &str) -> String {
+    let function = strip_module_prefixes(function.to_string());
     format!(
         "call depth exceeded {MAX_CALL_DEPTH} nested calls in `{function}`; turn the recursion into a `for` loop or `.fold(...)`"
     )
@@ -1578,7 +1583,7 @@ impl Vm {
 
     pub fn call_named(&mut self, name: &str, args: &[Value]) -> Result<Value, String> {
         let Some(&fid) = self.program.fn_by_name.get(name) else {
-            return Err(format!("function `{name}` is not defined"));
+            return Err(format!("function `{}` is not defined", display_name(name)));
         };
         self.on_a_stack_for_the_call_depth(|vm| vm.call_func(fid, args, &[]))
     }
@@ -1937,7 +1942,9 @@ impl Vm {
                             .iter()
                             .find(|(k, _)| k == field)
                             .map(|(_, v)| v.clone())
-                            .ok_or_else(|| format!("missing field `{field}` on `{}`", s.name))?,
+                            .ok_or_else(|| {
+                                format!("missing field `{field}` on `{}`", display_name(&s.name))
+                            })?,
                         other => return Err(format!("cannot read field `{field}` on `{other}`")),
                     };
                 }
