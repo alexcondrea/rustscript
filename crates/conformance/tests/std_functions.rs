@@ -572,6 +572,42 @@ fn file_of_a_project_imports_the_standard_module_it_calls_into() {
 }
 
 #[test]
+fn former_spelling_in_a_module_of_a_project_is_one_error() {
+    let project = ProjectFixture::new(&[
+        ("app/rsc.toml", APP_MANIFEST),
+        (
+            "app/src/main.rsx",
+            "use web\n\npub fn main() -> Int {\n    web::page(\"x\").status\n}\n",
+        ),
+        (
+            "app/src/web/pages.rsx",
+            "use std/http::{Response}\n\npub fn page(title: String) -> Response {\n    Http.text(title)\n}\n",
+        ),
+    ]);
+
+    assert_eq!(
+        project_messages(&project),
+        vec!["`text` is a function of the module `std/http`, not a method of `Http`".to_string()]
+    );
+}
+
+#[test]
+fn dot_after_a_standard_module_in_a_project_points_to_the_double_colon() {
+    let project = ProjectFixture::new(&[
+        ("app/rsc.toml", APP_MANIFEST),
+        (
+            "app/src/main.rsx",
+            "use std/json\n\npub fn main() -> String {\n    json.encode([1])\n}\n",
+        ),
+    ]);
+
+    assert_eq!(
+        project_messages(&project),
+        vec!["`json` is a module: its functions are called with `::`".to_string()]
+    );
+}
+
+#[test]
 fn folder_and_standard_module_of_one_name_cannot_be_used_in_one_file() {
     let project = ProjectFixture::new(&[
         ("app/rsc.toml", APP_MANIFEST),
