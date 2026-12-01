@@ -98,3 +98,4 @@ test "GET /items/:id returns 200 and 404 deterministically" {
     }
 }
 ```
+- A `mock` handler may change a `var` of the test to count or record calls (`var calls = 0` before the `mock`, `calls += 1` in the handler, `assert_eq(calls, 2)` after it). A closure `fn(x) { ... }` may not.

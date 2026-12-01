@@ -532,6 +532,10 @@ pub enum IrExpr {
     Mock {
         capability: String,
         handlers: Vec<(String, IrExpr)>,
+        /// Variables of the enclosing function that a handler changes. The
+        /// handlers and the enclosing function share them, so a change made
+        /// while a handler runs is seen outside and by the next call.
+        shared: Vec<String>,
         body: Box<IrExpr>,
     },
     Try {
@@ -1230,6 +1234,7 @@ impl<'a> Lowerer<'a> {
                 ..
             } => {
                 let mut handlers = Vec::new();
+                let mut shared = BTreeSet::new();
                 for arm in arms {
                     let outer_locals = self.all_visible_locals();
                     let fid = self.reserve_func(format!("mock::{capability}::{}", arm.method));
@@ -1247,6 +1252,14 @@ impl<'a> Lowerer<'a> {
                         .filter(|v| !arm.params.contains(v) && referenced.contains(v))
                         .collect();
 
+                    let written = collect_written_vars(&arm_body);
+                    shared.extend(
+                        captures
+                            .iter()
+                            .filter(|name| written.contains(*name))
+                            .cloned(),
+                    );
+
                     self.functions[fid].params = arm.params.clone();
                     self.functions[fid].captures = captures.clone();
                     self.functions[fid].body = arm_body;
@@ -1263,6 +1276,7 @@ impl<'a> Lowerer<'a> {
                 IrExpr::Mock {
                     capability: capability.clone(),
                     handlers,
+                    shared: shared.into_iter().collect(),
                     body: Box::new(body_ir),
                 }
             }
@@ -1831,52 +1845,73 @@ fn collect_pattern_bindings(pat: &IrPattern) -> Vec<String> {
     out
 }
 
+/// The variables an expression reads or writes that it does not declare
+/// itself (an over-approximation: a name declared inside is included too).
 fn collect_free_vars(expr: &IrExpr, out: &mut BTreeSet<String>) {
+    walk_vars(expr, out, &mut BTreeSet::new());
+}
+
+/// The variables an expression assigns to, changes through an index or a
+/// field, or calls a changing method on.
+fn collect_written_vars(expr: &IrExpr) -> BTreeSet<String> {
+    let mut written = BTreeSet::new();
+    walk_vars(expr, &mut BTreeSet::new(), &mut written);
+    written
+}
+
+fn lval_root(target: &IrLValue) -> &str {
+    match target {
+        IrLValue::Var(name) => name,
+        IrLValue::Field { base, .. } | IrLValue::Index { base, .. } => lval_root(base),
+    }
+}
+
+fn walk_vars(expr: &IrExpr, out: &mut BTreeSet<String>, written: &mut BTreeSet<String>) {
     match expr {
         IrExpr::Var(name) => {
             out.insert(name.clone());
         }
         IrExpr::MakeTuple(es) | IrExpr::MakeList(es) | IrExpr::Concat(es) => {
             for e in es {
-                collect_free_vars(e, out);
+                walk_vars(e, out, written);
             }
         }
         IrExpr::MakeMap(kvs) => {
             for (k, v) in kvs {
-                collect_free_vars(k, out);
-                collect_free_vars(v, out);
+                walk_vars(k, out, written);
+                walk_vars(v, out, written);
             }
         }
         IrExpr::MakeStruct { fields, .. } => {
             for (_, v) in fields {
-                collect_free_vars(v, out);
+                walk_vars(v, out, written);
             }
         }
         IrExpr::MakeEnum { payload, .. } => match payload {
             IrEnumPayload::Unit => {}
             IrEnumPayload::Tuple(es) => {
                 for e in es {
-                    collect_free_vars(e, out);
+                    walk_vars(e, out, written);
                 }
             }
             IrEnumPayload::Struct(fs) => {
                 for (_, v) in fs {
-                    collect_free_vars(v, out);
+                    walk_vars(v, out, written);
                 }
             }
         },
         IrExpr::MakeOption(Some(e)) | IrExpr::MakeResult { val: e, .. } | IrExpr::Return(e) => {
-            collect_free_vars(e, out);
+            walk_vars(e, out, written);
         }
         IrExpr::MakeHtml {
             attrs, children, ..
         } => {
             for (_, v) in attrs {
-                collect_free_vars(v, out);
+                walk_vars(v, out, written);
             }
             for c in children {
                 if let IrHtmlChild::Expr(e) = c {
-                    collect_free_vars(e, out);
+                    walk_vars(e, out, written);
                 }
             }
         }
@@ -1885,7 +1920,7 @@ fn collect_free_vars(expr: &IrExpr, out: &mut BTreeSet<String>) {
         }
         IrExpr::Unary { expr: e, .. }
         | IrExpr::GetField { base: e, .. }
-        | IrExpr::Try { expr: e, .. } => collect_free_vars(e, out),
+        | IrExpr::Try { expr: e, .. } => walk_vars(e, out, written),
         IrExpr::Binary { lhs, rhs, .. }
         | IrExpr::Range {
             start: lhs,
@@ -1895,70 +1930,98 @@ fn collect_free_vars(expr: &IrExpr, out: &mut BTreeSet<String>) {
             base: lhs,
             index: rhs,
         } => {
-            collect_free_vars(lhs, out);
-            collect_free_vars(rhs, out);
+            walk_vars(lhs, out, written);
+            walk_vars(rhs, out, written);
         }
-        IrExpr::CallFn { args, .. }
-        | IrExpr::CallBuiltin { args, .. }
-        | IrExpr::CallCapability { args, .. } => {
+        IrExpr::CallFn { args, .. } | IrExpr::CallCapability { args, .. } => {
             for a in args {
-                collect_free_vars(a, out);
+                walk_vars(a, out, written);
+            }
+        }
+        IrExpr::CallBuiltin {
+            args, writeback, ..
+        } => {
+            if let Some(target) = writeback {
+                written.insert(lval_root(target).to_string());
+            }
+            for a in args {
+                walk_vars(a, out, written);
             }
         }
         IrExpr::CallValue { callee, args } => {
-            collect_free_vars(callee, out);
+            walk_vars(callee, out, written);
             for a in args {
-                collect_free_vars(a, out);
+                walk_vars(a, out, written);
             }
         }
-        IrExpr::CallMethod { receiver, args, .. }
-        | IrExpr::CallMethodByName { receiver, args, .. } => {
-            collect_free_vars(receiver, out);
+        IrExpr::CallMethod {
+            receiver,
+            args,
+            writeback,
+            ..
+        }
+        | IrExpr::CallMethodByName {
+            receiver,
+            args,
+            writeback,
+            ..
+        } => {
+            if let Some(target) = writeback {
+                written.insert(lval_root(target).to_string());
+            }
+            walk_vars(receiver, out, written);
             for a in args {
-                collect_free_vars(a, out);
+                walk_vars(a, out, written);
             }
         }
         IrExpr::Seq(stmts, tail) => {
             for s in stmts {
                 match s {
                     IrStmt::Let { value, .. } | IrStmt::Expr(value) => {
-                        collect_free_vars(value, out)
+                        walk_vars(value, out, written)
                     }
                     IrStmt::Assign { target, value } => {
+                        written.insert(lval_root(target).to_string());
                         collect_lval_vars(target, out);
-                        collect_free_vars(value, out);
+                        walk_vars(value, out, written);
                     }
                 }
             }
-            collect_free_vars(tail, out);
+            walk_vars(tail, out, written);
         }
         IrExpr::If {
             cond,
             then_br,
             else_br,
         } => {
-            collect_free_vars(cond, out);
-            collect_free_vars(then_br, out);
-            collect_free_vars(else_br, out);
+            walk_vars(cond, out, written);
+            walk_vars(then_br, out, written);
+            walk_vars(else_br, out, written);
         }
         IrExpr::ForLoop { iter, body, .. } => {
-            collect_free_vars(iter, out);
-            collect_free_vars(body, out);
+            walk_vars(iter, out, written);
+            walk_vars(body, out, written);
         }
         IrExpr::Match { scrutinee, arms } => {
-            collect_free_vars(scrutinee, out);
+            walk_vars(scrutinee, out, written);
             for arm in arms {
                 if let Some(g) = &arm.guard {
-                    collect_free_vars(g, out);
+                    walk_vars(g, out, written);
                 }
-                collect_free_vars(&arm.body, out);
+                walk_vars(&arm.body, out, written);
             }
         }
-        IrExpr::Mock { handlers, body, .. } => {
+        IrExpr::Mock {
+            handlers,
+            shared,
+            body,
+            ..
+        } => {
+            written.extend(shared.iter().cloned());
             for (_, h) in handlers {
-                collect_free_vars(h, out);
+                walk_vars(h, out, written);
             }
-            collect_free_vars(body, out);
+            walk_vars(body, out, written);
         }
         _ => {}
     }

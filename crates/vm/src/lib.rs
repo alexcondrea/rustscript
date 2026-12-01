@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use rsc_ir::{
     Decimal, FuncId, IrBinOp, IrEnumDef, IrEnumPatternPayload, IrEnumPayload, IrExpr, IrFunction,
@@ -468,11 +468,35 @@ pub enum Instr {
     PushMock {
         capability: String,
         handlers: Vec<(String, Reg)>,
+        /// Per handler, the register of this function that each of its
+        /// captures was copied from (`None` for a name without a register).
+        capture_sources: Vec<Vec<Option<Reg>>>,
+        /// Registers of this function that a handler changes.
+        shared: Vec<Reg>,
     },
     PopMock,
     Return {
         src: Reg,
     },
+}
+
+impl Instr {
+    /// For an instruction that may run other RustScript code (and with it a
+    /// mock handler): the registers it writes itself once that code is done.
+    fn registers_written_by_a_call(&self) -> Option<[Option<Reg>; 2]> {
+        match self {
+            Instr::CallFn { dst, .. }
+            | Instr::CallValue { dst, .. }
+            | Instr::CallCapability { dst, .. } => Some([Some(*dst), None]),
+            Instr::CallBuiltin {
+                dst, writeback_reg, ..
+            }
+            | Instr::CallMethodByName {
+                dst, writeback_reg, ..
+            } => Some([Some(*dst), writeback_reg.as_ref().map(|(reg, _)| *reg)]),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1091,17 +1115,30 @@ impl FnCompiler {
             IrExpr::Mock {
                 capability,
                 handlers,
+                shared,
                 body,
             } => {
                 let mut h_regs = Vec::with_capacity(handlers.len());
+                let mut capture_sources = Vec::with_capacity(handlers.len());
                 for (m_name, cl_expr) in handlers {
                     let r = self.alloc_reg();
                     self.compile_expr(cl_expr, r);
                     h_regs.push((m_name.clone(), r));
+                    capture_sources.push(match cl_expr {
+                        IrExpr::MakeClosure { captures, .. } => {
+                            captures.iter().map(|name| self.lookup_var(name)).collect()
+                        }
+                        _ => Vec::new(),
+                    });
                 }
                 self.emit(Instr::PushMock {
                     capability: capability.clone(),
                     handlers: h_regs,
+                    capture_sources,
+                    shared: shared
+                        .iter()
+                        .filter_map(|name| self.lookup_var(name))
+                        .collect(),
                 });
                 self.compile_expr(body, dst);
                 self.emit(Instr::PopMock);
@@ -1375,9 +1412,44 @@ pub struct CapabilityCallCtx<'a> {
 pub type HostCapabilityHandler =
     Arc<dyn Fn(&CapabilityCallCtx<'_>, &[Value]) -> Result<Value, String> + Send + Sync>;
 
+/// A handler of an active `mock`, with the shared variables behind the
+/// captures it changes or that another handler changes: `(capture, variable)`.
+#[derive(Debug, Clone)]
+struct MockHandler {
+    closure: Value,
+    shared: Vec<(usize, SharedVarId)>,
+}
+
+type SharedVarId = u64;
+
+/// Variables that the handlers of a `mock` share with the function the
+/// `mock` is written in. A handler runs far down the call stack, so the
+/// current value lives here while either side runs.
+#[derive(Debug, Default)]
+struct SharedVars {
+    next_id: SharedVarId,
+    values: HashMap<SharedVarId, Value>,
+}
+
+/// The shared variables of one running function: which of its registers
+/// stand for one, and which of them it introduced itself.
+#[derive(Debug, Default)]
+struct FrameSharedVars {
+    bound: Vec<(Reg, SharedVarId)>,
+    introduced: Vec<SharedVarId>,
+    /// Set while a call runs: the registers the call itself writes, which
+    /// keep their value when the shared variables are read back afterwards.
+    reload_except: Option<[Option<Reg>; 2]>,
+}
+
 pub struct Vm {
     program: Arc<CompiledProgram>,
-    mock_stack: Vec<(String, HashMap<String, Value>)>,
+    mock_stack: Vec<(String, HashMap<String, MockHandler>)>,
+    shared_vars: Arc<Mutex<SharedVars>>,
+    /// Held while a handler that uses shared variables runs, so that two
+    /// `concurrent` tasks cannot both read a counter before either adds to it.
+    shared_handler_lock: Arc<Mutex<()>>,
+    in_shared_handler: bool,
     host_caps: HashMap<String, HostCapabilityHandler>,
     builtin_ext: Option<HostCapabilityHandler>,
     call_depth: usize,
@@ -1410,6 +1482,12 @@ pub fn on_vm_stack<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static)
         .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
+fn call_depth_error(function: &str) -> String {
+    format!(
+        "call depth exceeded {MAX_CALL_DEPTH} nested calls in `{function}`; turn the recursion into a `for` loop or `.fold(...)`"
+    )
+}
+
 #[derive(Debug, Clone)]
 pub struct TestOutcome {
     pub name: String,
@@ -1426,6 +1504,9 @@ impl Vm {
         Self {
             program,
             mock_stack: Vec::new(),
+            shared_vars: Arc::default(),
+            shared_handler_lock: Arc::default(),
+            in_shared_handler: false,
             host_caps: HashMap::new(),
             builtin_ext: None,
             call_depth: 0,
@@ -1510,10 +1591,7 @@ impl Vm {
         captures: &[Value],
     ) -> Result<(Option<Value>, Value), String> {
         if self.call_depth >= MAX_CALL_DEPTH {
-            return Err(format!(
-                "call depth exceeded {MAX_CALL_DEPTH} nested calls in `{}`; turn the recursion into a `for` loop or `.fold(...)`",
-                self.program.chunks[func_id].name
-            ));
+            return Err(call_depth_error(&self.program.chunks[func_id].name));
         }
         self.call_depth += 1;
         let result = self.run_chunk(func_id, args, captures);
@@ -1527,6 +1605,19 @@ impl Vm {
         args: &[Value],
         captures: &[Value],
     ) -> Result<(Option<Value>, Value), String> {
+        self.run_frame(func_id, args, captures, Vec::new())
+    }
+
+    /// Runs `func_id` with some of its registers standing for shared
+    /// variables (`bound`): they are read when the function starts and
+    /// written back when it ends, however it ends.
+    fn run_frame(
+        &mut self,
+        func_id: FuncId,
+        args: &[Value],
+        captures: &[Value],
+        bound: Vec<(Reg, SharedVarId)>,
+    ) -> Result<(Option<Value>, Value), String> {
         let chunk = self.program.chunks[func_id].clone();
         let cap_offset = chunk.param_count;
         let mut regs = vec![Value::Unit; chunk.num_regs.max(cap_offset + captures.len() + 1)];
@@ -1537,12 +1628,73 @@ impl Vm {
             regs[cap_offset + i] = c.clone();
         }
 
+        let mut shared = FrameSharedVars {
+            bound,
+            ..FrameSharedVars::default()
+        };
+        self.read_shared_vars(&shared.bound, &mut regs, [None, None]);
+        let result = self.run_code(&chunk, &mut regs, &mut shared);
+        if !shared.bound.is_empty() {
+            if let Some(except) = shared.reload_except.take() {
+                self.read_shared_vars(&shared.bound, &mut regs, except);
+            }
+            self.write_shared_vars(&shared.bound, &regs);
+            let mut store = self.shared_vars.lock().unwrap_or_else(|e| e.into_inner());
+            for id in &shared.introduced {
+                store.values.remove(id);
+            }
+        }
+        result
+    }
+
+    fn read_shared_vars(
+        &self,
+        bound: &[(Reg, SharedVarId)],
+        regs: &mut [Value],
+        except: [Option<Reg>; 2],
+    ) {
+        if bound.is_empty() {
+            return;
+        }
+        let store = self.shared_vars.lock().unwrap_or_else(|e| e.into_inner());
+        for (reg, id) in bound {
+            if !except.contains(&Some(*reg))
+                && let Some(value) = store.values.get(id)
+            {
+                regs[*reg as usize] = value.clone();
+            }
+        }
+    }
+
+    fn write_shared_vars(&self, bound: &[(Reg, SharedVarId)], regs: &[Value]) {
+        let mut store = self.shared_vars.lock().unwrap_or_else(|e| e.into_inner());
+        for (reg, id) in bound {
+            store.values.insert(*id, regs[*reg as usize].clone());
+        }
+    }
+
+    fn run_code(
+        &mut self,
+        chunk: &BytecodeChunk,
+        regs: &mut [Value],
+        shared: &mut FrameSharedVars,
+    ) -> Result<(Option<Value>, Value), String> {
         let mock_depth_on_entry = self.mock_stack.len();
         let mut ip = 0usize;
 
         while ip < chunk.code.len() {
             let instr = &chunk.code[ip];
             ip += 1;
+
+            if !shared.bound.is_empty() {
+                if let Some(except) = shared.reload_except.take() {
+                    self.read_shared_vars(&shared.bound, regs, except);
+                }
+                if let Some(written) = instr.registers_written_by_a_call() {
+                    self.write_shared_vars(&shared.bound, regs);
+                    shared.reload_except = Some(written);
+                }
+            }
 
             match instr {
                 Instr::LoadConst { dst, val } => regs[*dst as usize] = val.clone(),
@@ -1895,10 +2047,41 @@ impl Vm {
                 Instr::PushMock {
                     capability,
                     handlers,
+                    capture_sources,
+                    shared: shared_regs,
                 } => {
+                    for reg in shared_regs {
+                        if shared.bound.iter().any(|(bound, _)| bound == reg) {
+                            continue;
+                        }
+                        let mut store = self.shared_vars.lock().unwrap_or_else(|e| e.into_inner());
+                        let id = store.next_id;
+                        store.next_id += 1;
+                        store.values.insert(id, regs[*reg as usize].clone());
+                        shared.bound.push((*reg, id));
+                        shared.introduced.push(id);
+                    }
                     let mut map = HashMap::new();
-                    for (m_name, r) in handlers {
-                        map.insert(m_name.clone(), regs[*r as usize].clone());
+                    for ((m_name, r), sources) in handlers.iter().zip(capture_sources) {
+                        let handler_shared = sources
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(capture, source)| {
+                                let source = (*source)?;
+                                shared
+                                    .bound
+                                    .iter()
+                                    .find(|(reg, _)| *reg == source)
+                                    .map(|(_, id)| (capture, *id))
+                            })
+                            .collect();
+                        map.insert(
+                            m_name.clone(),
+                            MockHandler {
+                                closure: regs[*r as usize].clone(),
+                                shared: handler_shared,
+                            },
+                        );
                     }
                     self.mock_stack.push((capability.clone(), map));
                 }
@@ -1927,8 +2110,12 @@ impl Vm {
     ) -> Result<Value, String> {
         for (mock_cap, handlers) in self.mock_stack.iter().rev() {
             if mock_cap == cap {
-                if let Some(Value::Closure(cl)) = handlers.get(method).cloned() {
-                    return self.call_func(cl.func_id, args, &cl.captures);
+                if let Some(MockHandler {
+                    closure: Value::Closure(cl),
+                    shared,
+                }) = handlers.get(method).cloned()
+                {
+                    return self.call_mock_handler(&cl, args, &shared);
                 } else if !self.host_caps.contains_key(cap) {
                     return Err(format!(
                         "`mock {cap}` did not provide a handler for `{cap}.{method}`"
@@ -1948,6 +2135,36 @@ impl Vm {
         Err(format!(
             "capability `{cap}.{method}` called without an active `mock {cap}` or host provider"
         ))
+    }
+
+    fn call_mock_handler(
+        &mut self,
+        handler: &ClosureVal,
+        args: &[Value],
+        shared: &[(usize, SharedVarId)],
+    ) -> Result<Value, String> {
+        if shared.is_empty() {
+            return self.call_func(handler.func_id, args, &handler.captures);
+        }
+        if self.call_depth >= MAX_CALL_DEPTH {
+            return Err(call_depth_error(&self.program.chunks[handler.func_id].name));
+        }
+        let first_capture = self.program.chunks[handler.func_id].param_count;
+        let bound = shared
+            .iter()
+            .map(|(capture, id)| ((first_capture + capture) as Reg, *id))
+            .collect();
+
+        let lock = self.shared_handler_lock.clone();
+        let guard = (!self.in_shared_handler)
+            .then(|| lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+        let was_in_shared_handler = std::mem::replace(&mut self.in_shared_handler, true);
+        self.call_depth += 1;
+        let result = self.run_frame(handler.func_id, args, &handler.captures, bound);
+        self.call_depth -= 1;
+        self.in_shared_handler = was_in_shared_handler;
+        drop(guard);
+        result.map(|(_, value)| value)
     }
 
     fn exec_builtin(
@@ -2006,6 +2223,9 @@ impl Vm {
 
                 let prog = self.program.clone();
                 let mocks = self.mock_stack.clone();
+                let shared_vars = self.shared_vars.clone();
+                let shared_handler_lock = self.shared_handler_lock.clone();
+                let in_shared_handler = self.in_shared_handler;
                 let caps = self.host_caps.clone();
                 let ext = self.builtin_ext.clone();
 
@@ -2015,6 +2235,8 @@ impl Vm {
                         .map(|cl| {
                             let prog = prog.clone();
                             let mocks = mocks.clone();
+                            let shared_vars = shared_vars.clone();
+                            let shared_handler_lock = shared_handler_lock.clone();
                             let caps = caps.clone();
                             let ext = ext.clone();
                             std::thread::Builder::new()
@@ -2023,6 +2245,9 @@ impl Vm {
                                     let mut sub_vm = Vm {
                                         program: prog,
                                         mock_stack: mocks,
+                                        shared_vars,
+                                        shared_handler_lock,
+                                        in_shared_handler,
                                         host_caps: caps,
                                         builtin_ext: ext,
                                         call_depth: 0,

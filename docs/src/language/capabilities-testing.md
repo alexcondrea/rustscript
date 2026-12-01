@@ -48,6 +48,27 @@ test "banner is deterministic with mocked Clock and Env" {
 }
 ```
 
+### Counting and Recording Calls
+
+A handler shares the `var`s of the function the `mock` is written in. What a handler changes is seen by the next call, by the block after `in`, and after the `mock`; this also holds when the calls come from `concurrent(...)` tasks. That is how a test checks how often a capability was called and with what:
+
+```rust
+test "purge runs both statements" {
+    var statements: List<String> = []
+    mock Sql {
+        execute(sql, _params) => {
+            statements.push(sql)
+            Ok(1)
+        }
+    } in {
+        purge()?
+    }
+    assert_eq(statements, ["DELETE FROM a", "DELETE FROM b"])
+}
+```
+
+A closure (`fn(x) { ... }`) still captures values and cannot change a variable of the enclosing function; only `mock` handlers share them.
+
 ### Why This Matters
 
 - Zero global monkey-patching (safe for parallel test execution).

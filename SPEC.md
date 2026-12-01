@@ -415,6 +415,23 @@ test "count_degrees returns mocked count" {
 }
 ```
 
+A handler shares the `var`s of the function the `mock` is written in: what it changes is seen by the next call, by the block after `in`, and after the `mock`, also when the calls come from `concurrent(...)` tasks. A test counts or records calls that way:
+
+```rust
+test "purge runs both statements" {
+    var statements: List<String> = []
+    mock Sql {
+        execute(sql, _params) => {
+            statements.push(sql)
+            Ok(1)
+        }
+    } in {
+        purge()?
+    }
+    assert_eq(statements, ["DELETE FROM a", "DELETE FROM b"])
+}
+```
+
 ---
 
 ## 6. Complete End-to-End Example: `degrees` + `degree_label`
