@@ -363,16 +363,16 @@ pub fn main() -> String {
 ```
 
 - **A Function Is Called Through Its Module:** `billing::total(...)` after `use billing`. `::` goes into a module, `.` is a call on a value, a type or a capability, so the call says where the function lives, and a local value may have the name of a module (`let user = user::find(id)?`, then `user.name`). A function is passed as a value the same way: `items.map(maths::double)`.
-- **A Type Is Imported by Name:** `use billing::{Invoice, Status}`, then `Invoice` and `Status::Paid`. The braces hold types, enums and interfaces only. Methods come with the type and need no import.
+- **A Type Is Imported by Name:** `use billing::{Invoice, Status}`, then `Invoice` and `Status::Paid`. The braces hold types, enums, interfaces and capabilities, never functions. Methods come with the type and need no import.
 - **One `use` Line per Module and File:** `use billing` or `use billing::{Invoice}`; either makes `billing::` usable. A `use` line counts for the file it is in.
 - **`pub` Means Visible Outside Its Folder:** the files of one folder see each other's functions and types without `use` and without `pub`; another module sees only what is `pub`. Inside `billing`, its own function is `total()`, not `billing::total()`.
 - **The Root Module:** the files directly in `src/` are the entry of the package. No folder can import them, so what several modules need lives in a folder of its own. A project without folders is one module: its files see each other and need no `use`.
-- **Packages:** a package listed under `[dependencies]` in `rsc.toml` is called by its name. `use labels` and `labels::shown(...)` reach the code directly in its `src/`, `use labels/render::{Badge}` and `render::badge(...)` one of its modules. The capability and types of a native leaf are imported by name (`use slug_leaf::{Slug}`), like those of a standard module (`use std/sql::{Sql}`).
+- **Packages:** a package listed under `[dependencies]` in `rsc.toml` is called by its name. `use labels` and `labels::shown(...)` reach the code directly in its `src/`, `use labels/render::{Badge}` and `render::badge(...)` one of its modules. A native leaf is a package too (see section 7): its contract files are its modules, its plain functions are called as `slug_leaf::slugify(...)`, and its types and capabilities are imported by name (`use slug_leaf::{Slug}`), like those of a standard module (`use std/sql::{Sql}`).
 - **Modules May Import Each Other,** also in a circle.
 - **One Name, One Meaning:** two functions, or two types, with one name in a module are a compile error that points at both. Two modules may use the same name. In one file, two imported modules with the same last folder name, or two imported types with the same name, are an error that names both.
 - **A Folder Name Is a Name:** a folder with `.rsx` files is written in code, so it is spelled like a function name (`tax_rates`, not `tax-rates`), is not a keyword, and is neither `std` nor the name of a dependency.
 - **Every `use` Line Is Checked:** a line that names no module of the project, no declared package and no standard module is a compile error that lists the modules there are; so are `use std::fmt;`, `use decimal::Decimal` and `use std/math::{Math}` (not a standard module). Wildcard `use foo::*` is forbidden. The names in the braces are checked too: `use std/sql::{Sql, Query}` and `use billing::{Invoce}` are errors that list what the module has.
-- **The Compiler Says What to Write:** each of these is one error whose help shows the `use` line and the call: a name that only another module has (`total()` → "add `use billing` and call it as `billing::total(...)`"), a function in the braces (`use billing::{total}`), a type written through its module (`billing::Invoice`), a dot after a module (`billing.total()`), a call without the `use` line, a private item, and `use billing::tax` for the folder `billing/tax`.
+- **The Compiler Says What to Write:** each of these is one error whose help shows the `use` line and the call: a name that only another module has (`total()` → "add `use billing` and call it as `billing::total(...)`"), a function in the braces (`use billing::{total}`), a type written through its module (`billing::Invoice`), a dot after a module (`billing.total()`), a call without the `use` line, a private item, `use billing::tax` for the folder `billing/tax`, a capability of a leaf that the file does not import, and a `mock` of a module or of one of its functions.
 - **Rust Type Names Point to the RustScript Type:** `HashMap`/`BTreeMap` (`Map<K, V>`), `Vec`/`VecDeque` (`List<T>`), `Option<T>` (`T?`), `i8`...`i64`, `u8`...`u64`, `isize`, `usize` (`Int`), `f32`/`f64` (`Float`), `bool` (`Bool`), `str`/`string`/`char` (`String`) are not types. Used as a type or as a value, each is an error whose help names the RustScript type (`let m: HashMap<String, Int>` → "write `Map<String, Int>`"), and `Vec::new()` / `HashMap::new()` are answered with the empty literals `[]` and `{}`.
 - **No Constructors for Empty Values:** an empty list is `[]`, an empty map `{}`, an empty string `""`, with the type on the binding where it cannot be inferred (`var totals: Map<String, Int> = {}`). `List::new()`, `Map::new()`, `String::new()` and their `.new()` spellings are compile errors that say so.
 - **Built-in Types Need No Import:** `Int`, `Float`, `Decimal`, `Bool`, `String`, `Bytes`, `DateTime`, `Html`, `List<T>`, `Map<K, V>`, `T?` and `Result<T, E>` are always available. A `use` line in the shape of another language (`use decimal.Decimal;`, `use std::collections::HashMap;`) is a compile error that says so.
@@ -650,6 +650,34 @@ RustScript v0.2 introduces `rsc.toml` package management and dynamic Rust-crate 
   - A package is used by the name it has under `[dependencies]`: `use badge_pkg::{Formatter}` for its types, `badge_pkg::render_badge(...)` for its functions, `use badge_pkg/render` for one of its modules (see "Modules & Explicit `use`").
   - `kind = "pure"` guarantees zero ambient capabilities for business logic and packages.
   - `kind = "leaf"` wraps native Rust crates (via `rsc-leaf-sdk`) into compiled `.so` / `.dylib` plugins loaded in `<0.3ms`.
+- **A Leaf Is a Package Whose Code Is a Rust Library.** Its contract says in RustScript what the library offers:
+
+  ```rust
+  // slug_leaf/contract.rsx: the root module of the leaf
+  pub fn slugify(title: String) -> String          // a plain function: pure
+
+  pub capability Slug {                            // a capability: its methods have an effect
+      fn unique(title: String) -> String !Slug
+  }
+  ```
+
+  ```rust
+  use slug_leaf::{Slug}
+
+  pub fn url(title: String) -> String {
+      "/posts/${slug_leaf::slugify(title)}"
+  }
+
+  pub fn new_url(title: String) -> String !Slug {
+      "/posts/${Slug.unique(title)}"
+  }
+  ```
+
+  - **A function declared outside a capability** has no body in the contract, is pure, and is called through the module like every other function of a package. It cannot have an effect (`!Slug`) or a type parameter, and a test does not `mock` it.
+  - **A capability** carries the effects. A file that uses it imports it by name, like a type: in a call, in a `!Slug` and in a `mock`.
+  - **Modules:** `contract.rsx` is the root module; a file `contract/history.rsx` is the module `history` (`use slug_leaf/history::{Entry}`, `history::count(...)`). A module may declare a capability of its own, so a leaf can have several, or none.
+  - **`Error`** (`pub struct Error { pub message: String }`) is one type across leafs and standard modules.
+  - **The library** exports its side with `rsc_leaf_sdk::export_leaf! { functions: ..., capabilities: ... }`. `[leaf]` in `rsc.toml` is optional.
 - **CLI Commands:**
   - `rsc init` — Initialize a new `rsc.toml` project.
   - `rsc add <dependency>` — Add packages or leaf plugins.

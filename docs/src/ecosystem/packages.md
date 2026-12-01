@@ -4,7 +4,7 @@ RustScript uses a minimal `rsc.toml` manifest with three package kinds:
 
 - `kind = "app"` — Executable application or web service (`src/main.rsx`).
 - `kind = "pure"` — **Pure `.rsx` library** guaranteed at compile time to perform **zero ambient I/O** (any `!Capability` declaration in a pure package is a compile error).
-- `kind = "leaf"` — **Native Rust-crate Capability Leaf** compiled to a cached `.so`/`.dylib` and loaded in `<0.3ms`.
+- `kind = "leaf"` — **Native leaf:** a package whose code is a Rust crate, compiled to a cached `.so`/`.dylib` and loaded in `<0.3ms`. It offers pure functions and capabilities (see [Authoring Native Rust Leafs](./custom-leafs.md)).
 
 ## Example `rsc.toml`
 
@@ -26,11 +26,15 @@ Use a package by the name it has under `[dependencies]`:
 
 ```rust
 use badge_pkg::{AcademicFormatter, Formatter}   // its types, by name
-use slug_leaf::{Slug}                           // the capability of a native leaf
+use slug_leaf::{Slug}                           // a capability of a native leaf, by name
 
-pub fn format_degree_badge(fmt: Formatter, title: String) -> String !Slug {
-    let slug = Slug.slugify(title)
+pub fn format_degree_badge(fmt: Formatter, title: String) -> String {
+    let slug = slug_leaf::slugify(title)        // a plain function of the leaf: pure
     badge_pkg::render_badge(fmt, title, slug)   // its functions, through the package
+}
+
+pub fn register_degree(title: String) -> String !Slug {
+    Slug.unique(title)                          // a capability method: an effect
 }
 ```
 

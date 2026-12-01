@@ -52,7 +52,7 @@ pub fn main() -> String {
 
 - **`use billing`** makes `billing::` usable in this file. `use billing::{Invoice}` does the same and also imports the type `Invoice`. A module has one `use` line per file.
 - **`billing::total(...)`** calls a function of the module. `::` goes into a module, `.` is a call on a value, a type or a capability. The call says where the function lives, and a local value may have the name of a module: `let user = user::find(id)?`, then `user.name`.
-- **The braces hold types only:** structs, enums and interfaces. Methods come with the type and need no import. A function is never imported by name.
+- **The braces hold types and capabilities:** structs, enums, interfaces, and the capabilities of a leaf or a standard module. Methods come with the type and need no import. A function is never imported by name.
 - **A nested folder** is imported with its path and called by the last part: `use billing/tax`, then `tax::rate()`.
 - **A function as a value** is written the same way: `amounts.map(maths::double)`.
 
@@ -89,7 +89,28 @@ pub fn main() -> String {
 }
 ```
 
-The capability and types of a native leaf are imported by name, like those of a standard module: `use slug_leaf::{Slug}`, `use std/sql::{Sql}`.
+## Native Leafs
+
+A native leaf is a package too. Its modules are its contract files instead of folders: `contract.rsx` is the root module, `contract/history.rsx` the module `history`.
+
+```rust
+use slug_leaf::{Slug}             // the capability `Slug`, imported by name
+use slug_leaf/history::{Entry}    // a type of its module `history`
+
+pub fn url(title: String) -> String {
+    "/posts/${slug_leaf::slugify(title)}"     // a plain function: pure
+}
+
+pub fn new_url(title: String) -> String !Slug {
+    "/posts/${Slug.unique(title)}"            // a capability method: an effect
+}
+```
+
+- **A plain function of a leaf** is called through the module, like every other function.
+- **A capability of a leaf** is imported by name in every file that uses it: in a call, in a `!Slug` and in a `mock`. The top of a file then says which package an effect comes from.
+- **Only a capability is mocked.** A plain function is pure, so a test calls it as it is.
+
+The standard modules are imported the same way: `use std/sql::{Sql}`.
 
 ## Rules for Names
 
@@ -115,3 +136,5 @@ Each of these mistakes is one error, and its help shows what to write:
 | `billing::total()` inside `billing` | write `total(...)` |
 | a name of the root module, from a folder | move what is shared into a folder and import that module |
 | `use payments` for a folder that does not exist | the modules the project has |
+| `Slug.unique(...)` or `!Slug` without importing the capability of a leaf | import it by name: `use slug_leaf::{Slug}` |
+| `mock slug_leaf { ... }` or `mock slugify { ... }` | only the methods of a capability are replaced in a test |
