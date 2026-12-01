@@ -138,3 +138,35 @@ fn binary_built_by_rsc_build_carries_every_contract_of_a_leaf() {
 
     assert_eq!(printed.trim(), SHOP_OUTPUT, "build said: {built}");
 }
+
+#[test]
+fn rsc_symbols_lists_what_a_leaf_declares_with_its_module() {
+    let scratch = Scratch::new("symbols");
+    let app = shop_app();
+
+    let printed = output_of(rsc(&["symbols", app.to_str().unwrap()], &scratch.0));
+    let symbols: serde_json::Value = serde_json::from_str(&printed).unwrap();
+    let module_of = |name: &str| {
+        symbols["symbols"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|symbol| symbol["name"] == name)
+            .map(|symbol| symbol["module"].as_str().unwrap_or("").to_string())
+    };
+
+    assert_eq!(
+        (
+            module_of("gross"),
+            module_of("Stock"),
+            module_of("label"),
+            module_of("Printer")
+        ),
+        (
+            Some("shop_leaf".to_string()),
+            Some("shop_leaf".to_string()),
+            Some("shop_leaf/labels".to_string()),
+            Some("shop_leaf/labels".to_string())
+        )
+    );
+}

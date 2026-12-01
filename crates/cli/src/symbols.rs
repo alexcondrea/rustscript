@@ -9,7 +9,7 @@ use rsc_diagnostics::{SourceMap, Span};
 use rsc_leafs::preamble_for_imports;
 use rsc_parser::ast::{FnDecl, FnSig, Item, Module, Receiver, TypeExpr, VariantKind};
 use rsc_parser::parse_source;
-use rsc_pkg::{Manifest, find_project_root};
+use rsc_pkg::{Manifest, PackageKind, find_project_root};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize)]
@@ -168,6 +168,19 @@ fn module_in_package(package_dir: &Path, file: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// The module of `file` inside a native leaf, whose modules are its contract
+/// files: empty for the root contract, `labels` for `contract/labels.rsx`.
+/// `None` for a file that is no contract of the leaf.
+fn module_in_leaf(leaf_dir: &Path, root_contract: &str, file: &Path) -> Option<String> {
+    let root = leaf_dir.join(root_contract);
+    if file == root {
+        return Some(String::new());
+    }
+    let module = file.with_extension("");
+    let relative = module.strip_prefix(root.with_extension("")).ok()?;
+    Some(relative.to_string_lossy().replace('\\', "/"))
+}
+
 /// Every `.rsx` file of the project and of its dependencies with the module
 /// it belongs to.
 fn gather_project_files(proj_root: &Path) -> Vec<(PathBuf, String)> {
@@ -192,8 +205,19 @@ fn gather_project_files(proj_root: &Path) -> Vec<(PathBuf, String)> {
             };
             let mut dep_files = Vec::new();
             collect_rsx_in(&dep_dir, &mut dep_files);
+            let leaf_contract = Manifest::from_dir(&dep_dir)
+                .ok()
+                .filter(|manifest| manifest.package.kind == PackageKind::Leaf)
+                .map(|manifest| manifest.leaf_config().contract);
             for file in dep_files {
-                let module = match module_in_package(&dep_dir, &file).as_str() {
+                let in_package = match &leaf_contract {
+                    Some(contract) => match module_in_leaf(&dep_dir, contract, &file) {
+                        Some(module) => module,
+                        None => continue,
+                    },
+                    None => module_in_package(&dep_dir, &file),
+                };
+                let module = match in_package.as_str() {
                     "" => dep_name.clone(),
                     folders => format!("{dep_name}/{folders}"),
                 };
