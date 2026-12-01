@@ -354,3 +354,17 @@ fn binary_built_by_rsc_build_keeps_the_modules_of_a_package() {
         "build said: {built}"
     );
 }
+
+#[test]
+fn rsc_symbols_lists_a_name_that_two_modules_have_with_each_module() {
+    let project = Project::new("symbols");
+
+    let printed = output_of(project.rsc(&["symbols", "--json", "."]));
+
+    assert!(
+        printed.contains("\"name\":\"total\",\"module\":\"billing\"")
+            && printed.contains("\"name\":\"total\",\"module\":\"shipping\"")
+            && printed.contains("\"name\":\"main\",\"module\":\"\""),
+        "{printed}"
+    );
+}

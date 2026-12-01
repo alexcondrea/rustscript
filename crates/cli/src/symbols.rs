@@ -1,7 +1,7 @@
 //! Fast AST-based symbol indexer (`rsc symbols --json <target>`) powering
 //! VS Code Hover, Go-to-Definition, and Autocomplete even when files have type errors.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -32,6 +32,11 @@ pub struct SymbolMethod {
 #[derive(Debug, Clone, Serialize)]
 pub struct SymbolEntry {
     pub name: String,
+    /// The module the symbol belongs to, as a `use` line of the project
+    /// writes it: `billing/tax`, `labels/render` for a module of the package
+    /// `labels`, and empty for the root module, a single file and the
+    /// standard library. Two modules may each have a symbol of one name.
+    pub module: String,
     pub kind: &'static str,
     pub detail: String,
     pub signature: String,
@@ -148,7 +153,24 @@ fn collect_rsx_in(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn gather_project_files(proj_root: &Path) -> Vec<PathBuf> {
+/// The module of `file` inside a package: the folders between the source
+/// folder of the package (`src/` when it has one) and the file.
+fn module_in_package(package_dir: &Path, file: &Path) -> String {
+    let src_dir = package_dir.join("src");
+    let source_dir = if src_dir.is_dir() {
+        src_dir
+    } else {
+        package_dir.to_path_buf()
+    };
+    file.parent()
+        .and_then(|folder| folder.strip_prefix(&source_dir).ok())
+        .map(|folders| folders.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default()
+}
+
+/// Every `.rsx` file of the project and of its dependencies with the module
+/// it belongs to.
+fn gather_project_files(proj_root: &Path) -> Vec<(PathBuf, String)> {
     let mut files = Vec::new();
     if let Ok(manifest) = Manifest::from_dir(proj_root) {
         for (dep_name, spec) in &manifest.dependencies {
@@ -168,10 +190,23 @@ fn gather_project_files(proj_root: &Path) -> Vec<PathBuf> {
                     base
                 }
             };
-            collect_rsx_in(&dep_dir, &mut files);
+            let mut dep_files = Vec::new();
+            collect_rsx_in(&dep_dir, &mut dep_files);
+            for file in dep_files {
+                let module = match module_in_package(&dep_dir, &file).as_str() {
+                    "" => dep_name.clone(),
+                    folders => format!("{dep_name}/{folders}"),
+                };
+                files.push((file, module));
+            }
         }
     }
-    collect_rsx_in(proj_root, &mut files);
+    let mut own_files = Vec::new();
+    collect_rsx_in(proj_root, &mut own_files);
+    for file in own_files {
+        let module = module_in_package(proj_root, &file);
+        files.push((file, module));
+    }
     files
 }
 
@@ -179,22 +214,30 @@ pub fn extract_symbols_json(target: &Path) -> String {
     let files = if let Some(proj_root) = find_project_root(target) {
         gather_project_files(&proj_root)
     } else if target.is_file() {
-        vec![target.to_path_buf()]
+        vec![(target.to_path_buf(), String::new())]
     } else {
         let mut out = Vec::new();
         collect_rsx_in(target, &mut out);
-        out
+        out.into_iter().map(|file| (file, String::new())).collect()
     };
 
     let mut sm = SourceMap::new();
     let mut user_items = Vec::new();
-    for f in &files {
+    let mut module_of_file: HashMap<u32, String> = HashMap::new();
+    for (f, module) in &files {
         if let Ok(src) = fs::read_to_string(f) {
             let fid = sm.add_file(f.to_string_lossy().to_string(), &src);
+            module_of_file.insert(fid, module.clone());
             let (m, _) = parse_source(fid, &src);
             user_items.extend(m.items);
         }
     }
+    let module_of = |span: Span| {
+        module_of_file
+            .get(&span.file_id)
+            .cloned()
+            .unwrap_or_default()
+    };
 
     let probe = Module {
         items: user_items.clone(),
@@ -209,8 +252,9 @@ pub fn extract_symbols_json(target: &Path) -> String {
     }
     all_items.extend(user_items);
 
-    let mut symbols_by_name: BTreeMap<String, SymbolEntry> = BTreeMap::new();
-    let mut impl_methods: BTreeMap<String, Vec<SymbolMethod>> = BTreeMap::new();
+    // Keyed by name and module: two modules may each have a symbol of one name.
+    let mut symbols_by_name: BTreeMap<(String, String), SymbolEntry> = BTreeMap::new();
+    let mut impl_methods: BTreeMap<(String, String), Vec<SymbolMethod>> = BTreeMap::new();
 
     for item in &all_items {
         match item {
@@ -239,9 +283,10 @@ pub fn extract_symbols_json(target: &Path) -> String {
                 }
                 sig.push('}');
                 symbols_by_name.insert(
-                    s.name.clone(),
+                    (s.name.clone(), module_of(s.span)),
                     SymbolEntry {
                         name: s.name.clone(),
+                        module: module_of(s.span),
                         kind: "struct",
                         detail,
                         signature: sig,
@@ -281,9 +326,10 @@ pub fn extract_symbols_json(target: &Path) -> String {
                 }
                 sig.push('}');
                 symbols_by_name.insert(
-                    e.name.clone(),
+                    (e.name.clone(), module_of(e.span)),
                     SymbolEntry {
                         name: e.name.clone(),
+                        module: module_of(e.span),
                         kind: "enum",
                         detail,
                         signature: sig,
@@ -320,9 +366,10 @@ pub fn extract_symbols_json(target: &Path) -> String {
                 }
                 sig.push('}');
                 symbols_by_name.insert(
-                    iface.name.clone(),
+                    (iface.name.clone(), module_of(iface.span)),
                     SymbolEntry {
                         name: iface.name.clone(),
+                        module: module_of(iface.span),
                         kind: "interface",
                         detail,
                         signature: sig,
@@ -354,9 +401,10 @@ pub fn extract_symbols_json(target: &Path) -> String {
                 }
                 sig.push('}');
                 symbols_by_name.insert(
-                    cap.name.clone(),
+                    (cap.name.clone(), module_of(cap.span)),
                     SymbolEntry {
                         name: cap.name.clone(),
+                        module: module_of(cap.span),
                         kind: "capability",
                         detail,
                         signature: sig,
@@ -372,9 +420,10 @@ pub fn extract_symbols_json(target: &Path) -> String {
                 let (file, line, col) = loc_for(&sm, f.sig.span);
                 let sig = format_fn_sig(&f.sig, true);
                 symbols_by_name.insert(
-                    f.sig.name.clone(),
+                    (f.sig.name.clone(), module_of(f.sig.span)),
                     SymbolEntry {
                         name: f.sig.name.clone(),
+                        module: module_of(f.sig.span),
                         kind: "fn",
                         detail: sig.clone(),
                         signature: sig,
@@ -387,7 +436,9 @@ pub fn extract_symbols_json(target: &Path) -> String {
                 );
             }
             Item::Impl(imp) => {
-                let list = impl_methods.entry(imp.target.clone()).or_default();
+                let list = impl_methods
+                    .entry((imp.target.clone(), module_of(imp.span)))
+                    .or_default();
                 for m in &imp.methods {
                     let (mf, ml, mc) = loc_for(&sm, m.sig.span);
                     list.push(SymbolMethod {
@@ -403,8 +454,8 @@ pub fn extract_symbols_json(target: &Path) -> String {
         }
     }
 
-    for (target_name, methods) in impl_methods {
-        if let Some(sym) = symbols_by_name.get_mut(&target_name) {
+    for (target, methods) in impl_methods {
+        if let Some(sym) = symbols_by_name.get_mut(&target) {
             sym.methods.extend(methods);
         }
     }
