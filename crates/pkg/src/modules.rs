@@ -7,6 +7,11 @@
 //! items leave their folder. The files directly in the source directory are
 //! the root module; a dependency's root module is called by the package name.
 //!
+//! A native leaf is a package too. Its modules are its contract files:
+//! `contract.rsx` is the root module, `contract/query.rsx` the module
+//! `query`. A capability keeps its own name behind the parser, but a file
+//! that uses the capability of a leaf imports it by name like a type.
+//!
 //! The type checker, the IR and the VM know one flat set of names. This pass
 //! runs between parser and type checker: it gives every function and type of
 //! a module an internal name (see [`MODULE_SEPARATOR`]), rewrites each use to
@@ -21,27 +26,21 @@ mod names;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rsc_diagnostics::{Diagnostic, MODULE_SEPARATOR};
-use rsc_leafs::Export;
 use rsc_parser::ast::{Item, Module};
 use rsc_parser::parse_source;
 
 use names::Resolver;
-
-/// What a name under `[dependencies]` stands for.
-pub(crate) enum Dependency {
-    /// A `.rsx` package: its index in the list given to [`resolve`].
-    Pure(usize),
-    /// A native leaf with what its contract declares. Its items are not part
-    /// of any module: a capability is known under its own name everywhere.
-    Leaf(Vec<Export>),
-}
 
 pub(crate) struct PackageInput {
     /// `package.name` of its `rsc.toml`.
     pub name: String,
     /// The project that is checked, as opposed to one of its dependencies.
     pub is_root: bool,
-    pub dependencies: HashMap<String, Dependency>,
+    /// A native leaf: its files are contracts.
+    pub is_leaf: bool,
+    /// The names under `[dependencies]`, each with the index of the package
+    /// in the list given to [`resolve`].
+    pub dependencies: HashMap<String, usize>,
     pub files: Vec<FileInput>,
 }
 
@@ -49,9 +48,15 @@ pub(crate) struct FileInput {
     pub file_id: u32,
     /// The folders between the source directory and the file: empty for the
     /// root module, `["billing", "tax"]` for `src/billing/tax/rates.rsx`.
+    /// For the contract of a leaf module, the path of the module.
     pub module_path: Vec<String>,
-    /// How the folder of the file is shown in a message (`src/billing`).
+    /// How the folder of the file is shown in a message (`src/billing`); for
+    /// a contract, the file itself (`contract/query.rsx`).
     pub folder: String,
+    /// The contract declares the `Error` type that every leaf and the
+    /// standard modules share, and whether it is `pub`. The type is known as
+    /// `Error` everywhere and is not among the items of `ast`.
+    pub shared_error: Option<bool>,
     pub ast: Module,
 }
 
@@ -98,10 +103,11 @@ struct ModuleInfo {
     prefix: String,
     functions: HashMap<String, Declaration>,
     types: HashMap<String, Declaration>,
-    /// The capabilities the files of the module declare. A capability is
-    /// known under its own name everywhere, so naming one in the braces of a
-    /// `use` line is allowed and changes nothing.
-    capabilities: HashSet<String>,
+    /// What the files of the module declare under a name that is the same
+    /// everywhere, each with whether it is `pub`: its capabilities, and the
+    /// shared `Error` type of a leaf contract. They go into the braces of a
+    /// `use` line like a type.
+    shared: HashMap<String, bool>,
 }
 
 impl ModuleInfo {
@@ -122,12 +128,34 @@ impl ModuleInfo {
         public.sort_unstable();
         public
     }
+
+    /// What the braces of a `use` line of this module can hold: its public
+    /// types, capabilities and shared `Error`.
+    fn importable_names(&self) -> Vec<&str> {
+        let mut names = Self::public_names(&self.types);
+        names.extend(
+            self.shared
+                .iter()
+                .filter(|(_, is_pub)| **is_pub)
+                .map(|(name, _)| name.as_str()),
+        );
+        names.sort_unstable();
+        names
+    }
+
+    fn has_capabilities(&self) -> bool {
+        self.shared.keys().any(|name| name != SHARED_ERROR)
+    }
 }
+
+/// The type that the standard modules and the leafs share under one name.
+const SHARED_ERROR: &str = "Error";
 
 struct PackageInfo {
     name: String,
     is_root: bool,
-    dependencies: HashMap<String, Dependency>,
+    is_leaf: bool,
+    dependencies: HashMap<String, usize>,
     modules: BTreeMap<Vec<String>, usize>,
 }
 
@@ -137,6 +165,9 @@ struct Project {
     /// For every package, the modules a file of it can import, each with the
     /// way the file writes it, in the order of the `use` paths.
     importable: Vec<Vec<(ModuleName, usize)>>,
+    /// The capabilities of the leafs with the module that declares each. A
+    /// file that uses one imports it by name.
+    leaf_capabilities: HashMap<String, usize>,
 }
 
 /// How a file of one package writes a module: `use billing/tax`, `tax::`.
@@ -155,6 +186,8 @@ struct FileScope {
     imported_types: HashMap<String, usize>,
     /// The names in the braces of the `use` line of each imported module.
     imported_names: HashMap<usize, Vec<String>>,
+    /// The capabilities imported by name.
+    imported_capabilities: HashSet<String>,
 }
 
 /// Gives every function and type of a module its internal name and rewrites
@@ -234,12 +267,18 @@ impl Project {
                             prefix,
                             functions: HashMap::new(),
                             types: HashMap::new(),
-                            capabilities: HashSet::new(),
+                            shared: HashMap::new(),
                         });
                         package_modules.insert(file.module_path.clone(), modules.len() - 1);
                         modules.len() - 1
                     }
                 };
+                if let Some(is_pub) = file.shared_error {
+                    modules[module]
+                        .shared
+                        .entry(SHARED_ERROR.to_string())
+                        .or_insert(is_pub);
+                }
                 for item in &file.ast.items {
                     let (names, name, is_pub, kind) = match item {
                         Item::Fn(f) => (
@@ -267,7 +306,15 @@ impl Project {
                             ItemKind::Interface,
                         ),
                         Item::Capability(c) => {
-                            modules[module].capabilities.insert(c.name.clone());
+                            // An internal name is the native side of the
+                            // plain functions of a leaf module, not a
+                            // capability a program can name.
+                            if !c.name.contains(MODULE_SEPARATOR) {
+                                modules[module]
+                                    .shared
+                                    .entry(c.name.clone())
+                                    .or_insert(c.is_pub);
+                            }
                             continue;
                         }
                         Item::Use(_) | Item::Impl(_) | Item::FnSig(_) | Item::Test(_) => continue,
@@ -282,25 +329,30 @@ impl Project {
             packages.push(PackageInfo {
                 name: input.name.clone(),
                 is_root: input.is_root,
-                dependencies: HashMap::new(),
+                is_leaf: input.is_leaf,
+                dependencies: input.dependencies.clone(),
                 modules: package_modules,
             });
         }
 
+        let leaf_capabilities = modules
+            .iter()
+            .enumerate()
+            .filter(|(_, module)| packages[module.package].is_leaf)
+            .flat_map(|(index, module)| {
+                module
+                    .shared
+                    .keys()
+                    .filter(|name| *name != SHARED_ERROR)
+                    .map(move |name| (name.clone(), index))
+            })
+            .collect();
         let mut project = Self {
             packages,
             modules,
             importable: Vec::new(),
+            leaf_capabilities,
         };
-        for (package, input) in project.packages.iter_mut().zip(inputs) {
-            for (name, dependency) in &input.dependencies {
-                let dependency = match dependency {
-                    Dependency::Pure(index) => Dependency::Pure(*index),
-                    Dependency::Leaf(exports) => Dependency::Leaf(exports.clone()),
-                };
-                package.dependencies.insert(name.clone(), dependency);
-            }
-        }
         project.importable = (0..project.packages.len())
             .map(|package| {
                 let mut found: Vec<(ModuleName, usize)> = (0..project.modules.len())
@@ -318,23 +370,28 @@ impl Project {
             return Ok(());
         };
         let folder = &file.folder;
+        let (what, holds) = if package.is_leaf {
+            ("contract", "A contract file of a leaf")
+        } else {
+            ("folder", "A folder with `.rsx` files")
+        };
         if let Some(segment) = file
             .module_path
             .iter()
             .find(|segment| !is_module_name(segment))
         {
             return Err(format!(
-                "folder `{folder}` cannot be a module: `{segment}` is not a name. A folder with `.rsx` files is a module and is called by its name (`use {segment}`), so it is written like a function name: letters, digits and `_`, and not a keyword"
+                "{what} `{folder}` cannot be a module: `{segment}` is not a name. {holds} is a module and is called by its name (`use {segment}`), so it is written like a function name: letters, digits and `_`, and not a keyword"
             ));
         }
         if first == "std" {
             return Err(format!(
-                "folder `{folder}` cannot be a module: `std` is the standard library (`use std/sql::{{Sql}}`). Give the folder another name"
+                "{what} `{folder}` cannot be a module: `std` is the standard library (`use std/sql::{{Sql}}`). Give the {what} another name"
             ));
         }
         if package.dependencies.contains_key(first) {
             return Err(format!(
-                "folder `{folder}` and the package `{first}` under `[dependencies]` have the same name, so `use {first}` could mean either. Give the folder or the dependency another name"
+                "{what} `{folder}` and the package `{first}` under `[dependencies]` have the same name, so `use {first}` could mean either. Give the {what} or the dependency another name"
             ));
         }
         Ok(())
@@ -355,9 +412,7 @@ impl Project {
         let mut names: Vec<&String> = self.packages[from_package]
             .dependencies
             .iter()
-            .filter(|(_, dependency)| {
-                matches!(dependency, Dependency::Pure(index) if *index == info.package)
-            })
+            .filter(|(_, dependency)| **dependency == info.package)
             .map(|(name, _)| name)
             .collect();
         names.sort();
@@ -386,6 +441,16 @@ impl Project {
             .iter()
             .find(|(name, module)| name.qualifier == qualifier && Some(*module) != except)
             .map(|(_, module)| *module)
+    }
+
+    /// What a module of `module`'s package is on disk, for a message about
+    /// what leaves it: a folder, or a contract of a native leaf.
+    fn place_of(&self, module: usize) -> &'static str {
+        if self.packages[self.modules[module].package].is_leaf {
+            "contract"
+        } else {
+            "folder"
+        }
     }
 
     fn root_module_of_root(&self) -> Option<usize> {

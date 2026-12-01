@@ -36,16 +36,35 @@ fn default_contract_path() -> String {
     "contract.rsx".to_string()
 }
 
-/// `[leaf]` section required when `package.kind = "leaf"`.
+/// `[leaf]` section of a package with `kind = "leaf"`. Every key has a
+/// default, so the section may be left out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeafConfig {
-    pub capability: String,
+    /// The capability whose methods a library of interface 1 answers by
+    /// their bare name. A leaf may have none, or declare more in its
+    /// contract.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capability: Option<String>,
+    /// The contract of the root module. A file `query.rsx` in the folder
+    /// named like the contract without `.rsx` (`contract/`) is the contract
+    /// of the module `query`.
     #[serde(default = "default_contract_path")]
     pub contract: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crate_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub returns_result: Option<bool>,
+}
+
+impl Default for LeafConfig {
+    fn default() -> Self {
+        Self {
+            capability: None,
+            contract: default_contract_path(),
+            crate_name: None,
+            returns_result: None,
+        }
+    }
 }
 
 /// Dependency entry in `[dependencies]`.
@@ -101,6 +120,11 @@ impl Manifest {
         Ok(manifest)
     }
 
+    /// The `[leaf]` section, with its defaults where the manifest has none.
+    pub fn leaf_config(&self) -> LeafConfig {
+        self.leaf.clone().unwrap_or_default()
+    }
+
     pub fn from_dir(dir: &Path) -> Result<Self, String> {
         let path = dir.join("rsc.toml");
         let raw = fs::read_to_string(&path)
@@ -125,15 +149,10 @@ impl Manifest {
         }
         match self.package.kind {
             PackageKind::Leaf => {
-                let Some(leaf) = &self.leaf else {
+                let capability = self.leaf.as_ref().and_then(|leaf| leaf.capability.as_ref());
+                if capability.is_some_and(|capability| capability.trim().is_empty()) {
                     return Err(format!(
-                        "package `{}` has `kind = \"leaf\"` but is missing `[leaf]` section",
-                        self.package.name
-                    ));
-                };
-                if leaf.capability.trim().is_empty() {
-                    return Err(format!(
-                        "package `{}` has empty `[leaf].capability`",
+                        "package `{}` has empty `[leaf].capability`: name the capability or remove the key",
                         self.package.name
                     ));
                 }

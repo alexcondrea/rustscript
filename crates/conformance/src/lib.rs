@@ -213,6 +213,77 @@ impl Drop for ProjectFixture {
     }
 }
 
+/// A project that lies in the repository, such as one that depends on a
+/// native leaf of `leaf_projects/`. The library of a leaf is built on the
+/// first load, which may take as long as `cargo build` does; what the project
+/// then runs is under the same time limit as every other run.
+pub struct RepositoryProject {
+    dir: PathBuf,
+}
+
+impl RepositoryProject {
+    /// The project in `crates/conformance/leaf_projects/<name>`.
+    pub fn with_leafs(name: &str) -> Self {
+        Self {
+            dir: Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("leaf_projects")
+                .join(name),
+        }
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Loads the project the way `rsc run` does, building what is not built.
+    pub fn load(&self) -> Result<rsc_pkg::LoadedProject, String> {
+        load_project(&self.dir)
+    }
+
+    fn on_vm<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Vm) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, String> {
+        self.load()?;
+        let dir = self.dir.clone();
+        on_vm_thread(move || {
+            let project = load_project(&dir)?;
+            let mut vm = project.new_vm(SqlState::in_memory()?);
+            work(&mut vm)
+        })
+    }
+
+    /// What `rsc run` prints for the value of `main()`, or the error.
+    pub fn run(&self) -> Result<String, String> {
+        self.call("main")
+    }
+
+    /// What the function `name` of the root module returns, shown the way
+    /// `rsc run` shows the value of `main()`, or the runtime error.
+    pub fn call(&self, name: &str) -> Result<String, String> {
+        let name = name.to_string();
+        match self.on_vm(move |vm| vm.call_named(&name, &[]))? {
+            Value::Result { is_ok: false, val } => {
+                Err(format!("returned Err({})", val.debug_str()))
+            }
+            Value::Unit => Ok(String::new()),
+            value => Ok(value.to_string()),
+        }
+    }
+
+    /// The outcome of every test of the project: its name and `None`, or the
+    /// error it failed with.
+    pub fn run_tests(&self) -> Result<Vec<(String, Option<String>)>, String> {
+        self.on_vm(|vm| {
+            Ok(vm
+                .run_tests()
+                .into_iter()
+                .map(|outcome| (outcome.name, outcome.error))
+                .collect())
+        })
+    }
+}
+
 fn write_fixture_file(path: &Path, content: &str) {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).expect("failed to create a fixture directory");

@@ -9,25 +9,28 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use libloading::Library;
-use rsc_diagnostics::{Diagnostic, SourceMap, Span};
+use rsc_diagnostics::{Diagnostic, MODULE_SEPARATOR, SourceMap, Span};
 use rsc_ir::{Ty, lower_module};
-use rsc_leaf_sdk::RscBuf;
+use rsc_leaf_sdk::{LEAF_INTERFACE, RscBuf};
 use rsc_leafs::json::json_value_to_rsc;
-use rsc_leafs::{
-    Export, SqlState, check_imports, check_package_imports, exports_of, preamble_for_imports,
+use rsc_leafs::{SqlState, preamble_for_imports};
+use rsc_parser::ast::{
+    Block, CallArg, CapabilityDecl, Expr, FnDecl, FnSig, Item, Module, TypeExpr,
 };
-use rsc_parser::ast::{FnSig, Item, Module, TypeExpr};
 use rsc_parser::parse_source;
 use rsc_typeck::{TypeEnv, check_module};
 use rsc_vm::{CompiledProgram, HostCapabilityHandler, StructVal, Value, Vm, compile_program};
 
-use crate::manifest::{Manifest, PackageKind, clone_git_repo, parse_git_spec, resolve_subpath};
-use crate::modules::{Dependency, FileInput, PackageInput, resolve};
+use crate::manifest::{
+    LeafConfig, Manifest, PackageKind, clone_git_repo, parse_git_spec, resolve_subpath,
+};
+use crate::modules::{FileInput, PackageInput, resolve};
 
 static CARGO_BUILD_LOCK: Mutex<()> = Mutex::new(());
 
 type LeafInvokeFn = unsafe extern "C" fn(*const u8, usize, *const u8, usize) -> RscBuf;
 type LeafFreeFn = unsafe extern "C" fn(RscBuf);
+type LeafInterfaceFn = unsafe extern "C" fn() -> u32;
 
 struct NativeLeafHandle {
     _lib: Library,
@@ -40,22 +43,43 @@ struct NativeLeafHandle {
 unsafe impl Send for NativeLeafHandle {}
 unsafe impl Sync for NativeLeafHandle {}
 
-/// A loaded external native Capability Leaf backed by a dynamically loaded shared library.
+/// A loaded native leaf: a package whose code is a dynamically loaded shared
+/// library.
 #[derive(Clone)]
 pub struct LoadedLeaf {
     pub package_name: String,
-    pub capability: String,
+    /// The directory of the package, with its `rsc.toml` and contracts.
+    pub dir: PathBuf,
+    /// The capabilities that its contracts declare, as written.
+    pub capabilities: Vec<String>,
+    /// The contract files, each with its path below `dir`.
+    pub contracts: Vec<(PathBuf, String)>,
     pub library_path: PathBuf,
-    pub handler: HostCapabilityHandler,
+    /// Which interface of `rsc-leaf-sdk` the library speaks.
+    pub interface: u32,
+    /// What a VM calls into the library: one handler per capability, and one
+    /// per module with plain functions, under the internal name of the
+    /// native side of that module.
+    handlers: Vec<(String, HostCapabilityHandler)>,
     pub load_time_ms: f64,
+}
+
+impl LoadedLeaf {
+    /// Makes the library answer the calls of `vm`.
+    pub fn attach(&self, vm: &mut Vm) {
+        for (name, handler) in &self.handlers {
+            vm.register_capability(name.clone(), handler.clone());
+        }
+    }
 }
 
 impl std::fmt::Debug for LoadedLeaf {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LoadedLeaf")
             .field("package_name", &self.package_name)
-            .field("capability", &self.capability)
+            .field("capabilities", &self.capabilities)
             .field("library_path", &self.library_path)
+            .field("interface", &self.interface)
             .finish()
     }
 }
@@ -92,7 +116,7 @@ impl LoadedProject {
     /// Registers all dynamically loaded external Capability Leafs onto `vm`.
     pub fn attach_leafs(&self, vm: &mut Vm) {
         for leaf in &self.leafs {
-            vm.register_capability(leaf.capability.clone(), leaf.handler.clone());
+            leaf.attach(vm);
         }
     }
 
@@ -121,33 +145,122 @@ struct ResolvedGraph {
     dependency_dirs: HashMap<(PathBuf, String), PathBuf>,
 }
 
-impl ResolvedGraph {
-    /// What each dependency of the package in `package_dir` declares, under
-    /// the name the package gives it in its `rsc.toml`.
-    fn dependency_exports(
-        &self,
-        package_dir: &Path,
-        manifest: &Manifest,
-        exports_by_dir: &HashMap<PathBuf, Vec<Export>>,
-    ) -> HashMap<String, Vec<Export>> {
-        manifest
-            .dependencies
-            .keys()
-            .filter_map(|name| {
-                let dir = self
-                    .dependency_dirs
-                    .get(&(package_dir.to_path_buf(), name.clone()))?;
-                Some((name.clone(), exports_by_dir.get(dir)?.clone()))
-            })
-            .collect()
-    }
+/// What a VM reaches in a leaf library under one capability name.
+#[derive(Clone)]
+enum NativeSide {
+    /// The methods of a capability of the contract.
+    Capability,
+    /// The plain functions of a module: `module` is its path in the leaf
+    /// (empty for the root contract), `qualifier` what a call is written
+    /// with (`slug_leaf::`, `query::`).
+    Functions { module: String, qualifier: String },
+}
+
+struct PendingHandler {
+    /// The name the capability is registered under in the VM.
+    vm_name: String,
+    side: NativeSide,
+    method_returns_result: HashMap<String, bool>,
 }
 
 struct PendingLeaf {
     pkg: ResolvedPackage,
-    cap_name: String,
+    contracts: Vec<(PathBuf, String)>,
+    handlers: Vec<PendingHandler>,
     fallback_returns_result: bool,
-    method_returns_result: HashMap<String, bool>,
+}
+
+/// A contract file of a leaf with the module it is the contract of.
+struct LeafContract {
+    path: PathBuf,
+    /// Its path below the directory of the leaf (`contract/query.rsx`).
+    shown: String,
+    module_path: Vec<String>,
+}
+
+/// The contracts of the leaf in `leaf_dir`: the root contract named in its
+/// manifest when the file exists, and every `.rsx` file in the folder named
+/// like that contract without its extension.
+fn leaf_contracts(leaf_dir: &Path, leaf_cfg: &LeafConfig) -> Result<Vec<LeafContract>, String> {
+    let shown = |path: &Path| {
+        path.strip_prefix(leaf_dir)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/")
+    };
+    let root = leaf_dir.join(&leaf_cfg.contract);
+    let mut contracts = Vec::new();
+    if root.is_file() {
+        contracts.push(LeafContract {
+            shown: shown(&root),
+            path: root.clone(),
+            module_path: Vec::new(),
+        });
+    }
+    let modules_dir = root.with_extension("");
+    if modules_dir.is_dir() {
+        let mut files = Vec::new();
+        collect_rsx_recursive(&modules_dir, &mut files)?;
+        files.sort();
+        for file in files {
+            let module_path = file
+                .with_extension("")
+                .strip_prefix(&modules_dir)
+                .map(|relative| {
+                    relative
+                        .components()
+                        .map(|part| part.as_os_str().to_string_lossy().to_string())
+                        .collect()
+                })
+                .unwrap_or_default();
+            contracts.push(LeafContract {
+                shown: shown(&file),
+                path: file,
+                module_path,
+            });
+        }
+    }
+    Ok(contracts)
+}
+
+/// The name under which the VM reaches the plain functions of a leaf module.
+/// It cannot be written in source, and a message shows it as `qualifier`.
+fn native_side_name(leaf_index: usize, module_path: &[String], qualifier: &str) -> String {
+    format!(
+        "leaf{leaf_index}/{}{MODULE_SEPARATOR}{qualifier}",
+        module_path.join("/")
+    )
+}
+
+/// The body of a function that a contract declares without one: the call
+/// into the library, through the native side of its module.
+fn native_function(sig: &FnSig, native_side: &str) -> FnDecl {
+    let span = sig.span;
+    let call = Expr::MethodCall {
+        receiver: Box::new(Expr::Ident(native_side.to_string(), span)),
+        method: sig.name.clone(),
+        optional: false,
+        type_args: Vec::new(),
+        args: sig
+            .params
+            .iter()
+            .map(|param| CallArg {
+                label: None,
+                value: Expr::Ident(param.name.clone(), span),
+                span,
+            })
+            .collect(),
+        span,
+    };
+    FnDecl {
+        sig: sig.clone(),
+        body: Block {
+            stmts: Vec::new(),
+            tail: Some(Box::new(call)),
+            span,
+        },
+        span,
+    }
 }
 
 /// Typechecked project metadata prior to compiling bytecode or `dlopen`ing `.so` Leafs.
@@ -199,109 +312,13 @@ pub fn check_project_structured(
     let mut import_diags: Vec<Diagnostic> = Vec::new();
     let mut loaded_files: Vec<PathBuf> = Vec::new();
 
-    // 1. Load `"leaf"` contracts and inspect method return signatures. What a
-    // contract declares is known under its own name in every module.
-    let mut leaf_items: Vec<Item> = Vec::new();
-    let mut pending_leafs: Vec<PendingLeaf> = Vec::new();
-    let mut declared_error_in_leaf = false;
-    let mut leaf_exports: HashMap<PathBuf, Vec<Export>> = HashMap::new();
-    let mut leaf_imports: Vec<(PathBuf, Manifest, Module)> = Vec::new();
-
-    for leaf_pkg in &graph.leaf_packages {
-        let Some(leaf_cfg) = &leaf_pkg.manifest.leaf else {
-            return Err(Err(format!(
-                "leaf package `{}` is missing `[leaf]` configuration",
-                leaf_pkg.manifest.package.name
-            )));
-        };
-        let contract_path = leaf_pkg.dir.join(&leaf_cfg.contract);
-        if !contract_path.exists() {
-            return Err(Err(format!(
-                "leaf package `{}` contract `{}` not found",
-                leaf_pkg.manifest.package.name,
-                contract_path.display()
-            )));
-        }
-        loaded_files.push(contract_path.clone());
-        let (contract_mod, c_diags) = parse_file(&mut sm, &contract_path).map_err(Err)?;
-        all_diags.extend(c_diags);
-        import_diags.extend(check_imports(
-            &contract_mod,
-            &declared_packages(&leaf_pkg.manifest),
-        ));
-        leaf_exports
-            .entry(leaf_pkg.dir.clone())
-            .or_default()
-            .extend(exports_of(&contract_mod.items));
-        leaf_imports.push((
-            leaf_pkg.dir.clone(),
-            leaf_pkg.manifest.clone(),
-            use_lines(&contract_mod),
-        ));
-
-        let mut method_returns_result = HashMap::new();
-        let mut found_cap = false;
-
-        for item in contract_mod.items {
-            match &item {
-                Item::Struct(s) if s.name == "Error" => {
-                    if declared_error_in_leaf {
-                        continue;
-                    }
-                    declared_error_in_leaf = true;
-                }
-                Item::Enum(e) if e.name == "Error" => {
-                    if declared_error_in_leaf {
-                        continue;
-                    }
-                    declared_error_in_leaf = true;
-                }
-                Item::Capability(cap) if cap.name == leaf_cfg.capability => {
-                    found_cap = true;
-                    for m in &cap.methods {
-                        method_returns_result.insert(m.name.clone(), fn_sig_returns_result(m));
-                    }
-                }
-                _ => {}
-            }
-            if !matches!(item, Item::Test(_)) {
-                leaf_items.push(item);
-            }
-        }
-
-        if !found_cap && all_diags.is_empty() {
-            return Err(Err(format!(
-                "leaf package `{}` contract `{}` does not declare `capability {}`",
-                leaf_pkg.manifest.package.name,
-                contract_path.display(),
-                leaf_cfg.capability
-            )));
-        }
-
-        pending_leafs.push(PendingLeaf {
-            pkg: leaf_pkg.clone(),
-            cap_name: leaf_cfg.capability.clone(),
-            fallback_returns_result: leaf_cfg.returns_result.unwrap_or(false),
-            method_returns_result,
-        });
-    }
-    for (package_dir, manifest, imports) in &leaf_imports {
-        let packages = graph.dependency_exports(package_dir, manifest, &leaf_exports);
-        import_diags.extend(check_package_imports(imports, &packages));
-    }
-
-    // 2. Read the project and every `"pure"` dependency, each file with the
-    // module its folder makes it part of. The project is package 0.
-    let root_files = collect_root_rsx_files(&root_dir).map_err(Err)?;
-    if root_files.is_empty() {
-        return Err(Err(format!(
-            "no `.rsx` files found in `{}`",
-            root_dir.display()
-        )));
-    }
+    // 1. Read the contracts of every `"leaf"` dependency. A contract file is
+    // a module of the leaf: its functions without a body get the call into
+    // the library, and its capabilities are what the library answers.
     let package_index: HashMap<&Path, usize> = graph
         .pure_packages
         .iter()
+        .chain(&graph.leaf_packages)
         .enumerate()
         .map(|(index, package)| (package.dir.as_path(), index + 1))
         .collect();
@@ -313,15 +330,182 @@ pub fn check_project_structured(
                 let dir = graph
                     .dependency_dirs
                     .get(&(package_dir.to_path_buf(), name.clone()))?;
-                let dependency = match package_index.get(dir.as_path()) {
-                    Some(index) => Dependency::Pure(*index),
-                    None => Dependency::Leaf(leaf_exports.get(dir)?.clone()),
-                };
-                Some((name.clone(), dependency))
+                Some((name.clone(), *package_index.get(dir.as_path())?))
             })
-            .collect::<HashMap<String, Dependency>>()
+            .collect::<HashMap<String, usize>>()
     };
 
+    let mut leaf_inputs: Vec<PackageInput> = Vec::new();
+    let mut shared_error: Option<Item> = None;
+    let mut pending_leafs: Vec<PendingLeaf> = Vec::new();
+
+    for (leaf_index, leaf_pkg) in graph.leaf_packages.iter().enumerate() {
+        let leaf_cfg = leaf_pkg.manifest.leaf_config();
+        let leaf_name = &leaf_pkg.manifest.package.name;
+        let contracts = leaf_contracts(&leaf_pkg.dir, &leaf_cfg).map_err(Err)?;
+        if contracts.is_empty() {
+            return Err(Err(format!(
+                "leaf package `{leaf_name}` contract `{}` not found",
+                leaf_pkg.dir.join(&leaf_cfg.contract).display()
+            )));
+        }
+
+        let mut input = PackageInput {
+            name: leaf_name.clone(),
+            is_root: false,
+            is_leaf: true,
+            dependencies: dependencies_of(&leaf_pkg.dir, &leaf_pkg.manifest),
+            files: Vec::new(),
+        };
+        let mut handlers: Vec<PendingHandler> = Vec::new();
+        let mut contract_files = Vec::new();
+
+        for contract in contracts {
+            loaded_files.push(contract.path.clone());
+            contract_files.push((contract.path.clone(), contract.shown.clone()));
+            let (file_id, contract_mod, c_diags) =
+                parse_file_with_id(&mut sm, &contract.path).map_err(Err)?;
+            all_diags.extend(c_diags);
+
+            let qualifier = contract
+                .module_path
+                .last()
+                .cloned()
+                .unwrap_or_else(|| leaf_name.clone());
+            let native_side = native_side_name(leaf_index, &contract.module_path, &qualifier);
+            let mut native_methods: Vec<FnSig> = Vec::new();
+            let mut error_is_pub = None;
+            let mut items = Vec::with_capacity(contract_mod.items.len());
+
+            for item in contract_mod.items {
+                match item {
+                    Item::Test(_) => {}
+                    Item::Struct(ref decl) if decl.name == "Error" => {
+                        error_is_pub = Some(decl.is_pub);
+                        shared_error.get_or_insert(item);
+                    }
+                    Item::Enum(ref decl) if decl.name == "Error" => {
+                        error_is_pub = Some(decl.is_pub);
+                        shared_error.get_or_insert(item);
+                    }
+                    Item::Capability(ref cap) => {
+                        handlers.push(PendingHandler {
+                            vm_name: cap.name.clone(),
+                            side: NativeSide::Capability,
+                            method_returns_result: cap
+                                .methods
+                                .iter()
+                                .map(|method| (method.name.clone(), fn_sig_returns_result(method)))
+                                .collect(),
+                        });
+                        items.push(item);
+                    }
+                    Item::FnSig(sig) => {
+                        if let Some(effect) = sig.capabilities.first() {
+                            import_diags.push(
+                                Diagnostic::error(
+                                    "contract",
+                                    format!(
+                                        "function `{}` is declared outside a capability and cannot have the effect `!{effect}`",
+                                        sig.name
+                                    ),
+                                    sig.span,
+                                )
+                                .with_help(format!(
+                                    "an effect belongs to a capability: declare it as `capability {effect} {{ fn {}(...) !{effect} }}`; a function outside a capability is pure",
+                                    sig.name
+                                )),
+                            );
+                        }
+                        if !sig.type_params.is_empty() {
+                            import_diags.push(
+                                Diagnostic::error(
+                                    "contract",
+                                    format!(
+                                        "function `{}` is declared outside a capability and cannot have a type parameter",
+                                        sig.name
+                                    ),
+                                    sig.span,
+                                )
+                                .with_help(format!(
+                                    "the library answers in JSON, and what it is read into has to be known at the call: declare it in a capability, where a call names the type (`Capability.{}<Row>(...)`), or give it a concrete return type",
+                                    sig.name
+                                )),
+                            );
+                        }
+                        let mut declared = sig;
+                        declared.capabilities.clear();
+                        items.push(Item::Fn(native_function(&declared, &native_side)));
+                        native_methods.push(FnSig {
+                            is_pub: false,
+                            ..declared
+                        });
+                    }
+                    other => items.push(other),
+                }
+            }
+
+            if !native_methods.is_empty() {
+                handlers.push(PendingHandler {
+                    vm_name: native_side.clone(),
+                    side: NativeSide::Functions {
+                        module: contract.module_path.join("/"),
+                        qualifier,
+                    },
+                    method_returns_result: native_methods
+                        .iter()
+                        .map(|method| (method.name.clone(), fn_sig_returns_result(method)))
+                        .collect(),
+                });
+                items.push(Item::Capability(CapabilityDecl {
+                    is_pub: false,
+                    name: native_side,
+                    methods: native_methods,
+                    span: contract_mod.span,
+                }));
+            }
+
+            input.files.push(FileInput {
+                file_id,
+                module_path: contract.module_path,
+                folder: contract.shown,
+                shared_error: error_is_pub,
+                ast: Module {
+                    items,
+                    span: contract_mod.span,
+                },
+            });
+        }
+
+        if let Some(capability) = &leaf_cfg.capability
+            && all_diags.is_empty()
+            && !handlers
+                .iter()
+                .any(|handler| &handler.vm_name == capability)
+        {
+            return Err(Err(format!(
+                "leaf package `{leaf_name}` names `capability = \"{capability}\"` under `[leaf]`, but no contract of it declares `capability {capability}`"
+            )));
+        }
+
+        leaf_inputs.push(input);
+        pending_leafs.push(PendingLeaf {
+            pkg: leaf_pkg.clone(),
+            contracts: contract_files,
+            handlers,
+            fallback_returns_result: leaf_cfg.returns_result.unwrap_or(false),
+        });
+    }
+
+    // 2. Read the project and every `"pure"` dependency, each file with the
+    // module its folder makes it part of. The project is package 0.
+    let root_files = collect_root_rsx_files(&root_dir).map_err(Err)?;
+    if root_files.is_empty() {
+        return Err(Err(format!(
+            "no `.rsx` files found in `{}`",
+            root_dir.display()
+        )));
+    }
     let layout_of = |package_dir: &Path, manifest: &Manifest, files: &[PathBuf]| PackageLayout {
         dir: package_dir.to_path_buf(),
         manifest: manifest.clone(),
@@ -343,6 +527,7 @@ pub fn check_project_structured(
     let mut packages = vec![PackageInput {
         name: root_manifest.package.name.clone(),
         is_root: true,
+        is_leaf: false,
         dependencies: dependencies_of(&root_dir, &root_manifest),
         files: Vec::new(),
     }];
@@ -368,6 +553,7 @@ pub fn check_project_structured(
         let mut package = PackageInput {
             name: pure_pkg.manifest.package.name.clone(),
             is_root: false,
+            is_leaf: false,
             dependencies: dependencies_of(&pure_pkg.dir, &pure_pkg.manifest),
             files: Vec::new(),
         };
@@ -393,6 +579,8 @@ pub fn check_project_structured(
         }
         packages.push(package);
     }
+    let pure_count = graph.pure_packages.len();
+    packages.extend(leaf_inputs);
 
     if !all_diags.is_empty() {
         return Err(Ok((sm, all_diags)));
@@ -404,16 +592,20 @@ pub fn check_project_structured(
     let mut resolved = std::mem::take(&mut resolution.items).into_iter();
     let user_items: Vec<Item> = resolved.next().unwrap_or_default();
     let pure_items: Vec<Item> = resolved
+        .by_ref()
+        .take(pure_count)
         .flatten()
         .filter(|item| !matches!(item, Item::Test(_)))
         .collect();
+    let mut leaf_items: Vec<Item> = resolved.flatten().collect();
 
     let user_declares_error =
         user_items.iter().any(is_error_type_item) || pure_items.iter().any(is_error_type_item);
 
-    // Deduplicate `Error` across leaf contracts if user/pure code already declared it.
-    if user_declares_error {
-        leaf_items.retain(|item| !is_error_type_item(item));
+    // The leafs share one `Error`, the first that a contract declares, unless
+    // the project or a package declares its own.
+    if !user_declares_error && let Some(error) = shared_error {
+        leaf_items.insert(0, error);
     }
 
     let user_module = Module {
@@ -511,27 +703,9 @@ fn file_input(file_id: u32, package_dir: &Path, file_path: &Path, ast: Module) -
         file_id,
         module_path,
         folder: shown_folder,
+        shared_error: None,
         ast,
     }
-}
-
-/// The `use` lines of `module` as a module of their own.
-fn use_lines(module: &Module) -> Module {
-    Module {
-        items: module
-            .items
-            .iter()
-            .filter(|item| matches!(item, Item::Use(_)))
-            .cloned()
-            .collect(),
-        span: module.span,
-    }
-}
-
-/// The names a file of the package may import with `use`: the keys under
-/// `[dependencies]` of its own `rsc.toml`.
-fn declared_packages(manifest: &Manifest) -> Vec<String> {
-    manifest.dependencies.keys().cloned().collect()
 }
 
 /// Loads a RustScript project rooted at `project_dir` (containing `rsc.toml`):
@@ -550,45 +724,59 @@ pub fn load_project(project_dir: &Path) -> Result<LoadedProject, String> {
     let ir = lower_module(&checked.full_module, &checked.env);
     let program = Arc::new(compile_program(&ir));
 
-    // 5. Resolve/build and `dlopen` native shared libraries for all Leaf dependencies.
+    // 5. Resolve/build and `dlopen` the library of every leaf dependency.
     let mut loaded_leafs = Vec::with_capacity(checked.pending_leafs.len());
     for pending in checked.pending_leafs {
         let leaf_t0 = std::time::Instant::now();
-        let leaf_cfg = pending
-            .pkg
-            .manifest
-            .leaf
-            .as_ref()
-            .expect("validated leaf config");
+        let leaf_cfg = pending.pkg.manifest.leaf_config();
+        let leaf_name = pending.pkg.manifest.package.name.clone();
         let library_path =
-            resolve_or_build_leaf_library(&pending.pkg.dir, &pending.pkg.manifest, leaf_cfg)?;
+            resolve_or_build_leaf_library(&pending.pkg.dir, &pending.pkg.manifest, &leaf_cfg)?;
+        let (handle, interface) = open_leaf_library(&library_path, &leaf_name)?;
+        check_leaf_interface(&leaf_name, &pending, &library_path, interface)?;
 
-        let method_ret_tys: HashMap<String, Ty> = checked
-            .env
-            .capabilities
-            .get(&pending.cap_name)
-            .map(|methods| {
-                methods
-                    .iter()
-                    .map(|(name, info)| (name.clone(), info.ret.clone()))
-                    .collect()
+        let capabilities = pending
+            .handlers
+            .iter()
+            .filter(|handler| matches!(handler.side, NativeSide::Capability))
+            .map(|handler| handler.vm_name.clone())
+            .collect();
+        let handlers = pending
+            .handlers
+            .into_iter()
+            .map(|handler| {
+                let method_ret_tys: HashMap<String, Ty> = checked
+                    .env
+                    .capabilities
+                    .get(&handler.vm_name)
+                    .map(|methods| {
+                        methods
+                            .iter()
+                            .map(|(name, info)| (name.clone(), info.ret.clone()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let native = native_leaf_handler(
+                    handle.clone(),
+                    interface,
+                    handler.side,
+                    method_ret_tys,
+                    handler.method_returns_result,
+                    pending.fallback_returns_result,
+                );
+                (handler.vm_name, native)
             })
-            .unwrap_or_default();
-
-        let handler = load_native_leaf_handler(
-            &library_path,
-            &pending.cap_name,
-            method_ret_tys,
-            pending.method_returns_result,
-            pending.fallback_returns_result,
-        )?;
+            .collect();
         let load_time_ms = leaf_t0.elapsed().as_secs_f64() * 1000.0;
 
         loaded_leafs.push(LoadedLeaf {
-            package_name: pending.pkg.manifest.package.name,
-            capability: pending.cap_name,
+            package_name: leaf_name,
+            dir: pending.pkg.dir,
+            capabilities,
+            contracts: pending.contracts,
             library_path,
-            handler,
+            interface,
+            handlers,
             load_time_ms,
         });
     }
@@ -707,7 +895,7 @@ fn resolve_or_build_leaf_library(
             return Ok(fast_prebuilt);
         }
         let fast_release = leaf_dir.join("target").join("release").join(&fast_name);
-        if fast_release.is_file() {
+        if fast_release.is_file() && !is_older_than_source(&fast_release, leaf_dir) {
             return Ok(fast_release);
         }
     }
@@ -721,7 +909,7 @@ fn resolve_or_build_leaf_library(
     }
 
     let release_lib = leaf_dir.join("target").join("release").join(&lib_filename);
-    if release_lib.is_file() {
+    if release_lib.is_file() && !is_older_than_source(&release_lib, leaf_dir) {
         return Ok(release_lib);
     }
 
@@ -737,7 +925,7 @@ fn resolve_or_build_leaf_library(
 
     let _guard = CARGO_BUILD_LOCK.lock().unwrap();
     // Re-check after acquiring lock in case another thread just built it.
-    if release_lib.is_file() {
+    if release_lib.is_file() && !is_older_than_source(&release_lib, leaf_dir) {
         return Ok(release_lib);
     }
 
@@ -778,6 +966,40 @@ fn resolve_or_build_leaf_library(
         ));
     }
     Ok(release_lib)
+}
+
+/// A library that `cargo build` left in `target/` is rebuilt when the crate
+/// of the leaf changed after it: its `Cargo.toml` or a file under `src/`.
+/// Without a `Cargo.toml` there is nothing to build it from.
+fn is_older_than_source(library: &Path, leaf_dir: &Path) -> bool {
+    fn newest(path: &Path, latest: &mut Option<std::time::SystemTime>) {
+        let Ok(meta) = fs::metadata(path) else {
+            return;
+        };
+        if meta.is_dir() {
+            if let Ok(entries) = fs::read_dir(path) {
+                for entry in entries.filter_map(|entry| entry.ok()) {
+                    newest(&entry.path(), latest);
+                }
+            }
+        } else if let Ok(modified) = meta.modified()
+            && latest.is_none_or(|latest| modified > latest)
+        {
+            *latest = Some(modified);
+        }
+    }
+
+    let cargo_toml = leaf_dir.join("Cargo.toml");
+    if !cargo_toml.is_file() {
+        return false;
+    }
+    let Ok(built) = fs::metadata(library).and_then(|meta| meta.modified()) else {
+        return false;
+    };
+    let mut latest = None;
+    newest(&cargo_toml, &mut latest);
+    newest(&leaf_dir.join("src"), &mut latest);
+    latest.is_some_and(|latest| latest > built)
 }
 
 fn resolve_leaf_crate_name(
@@ -863,23 +1085,22 @@ fn build_augmented_path() -> Option<std::ffi::OsString> {
     env::join_paths(paths).ok()
 }
 
-fn load_native_leaf_handler(
+/// Loads the library of the leaf `leaf_name` and asks which interface of
+/// `rsc-leaf-sdk` it speaks: 1 for a library without `rsc_leaf_interface`.
+fn open_leaf_library(
     library_path: &Path,
-    cap_name: &str,
-    method_ret_tys: HashMap<String, Ty>,
-    method_returns_result: HashMap<String, bool>,
-    fallback_returns_result: bool,
-) -> Result<HostCapabilityHandler, String> {
+    leaf_name: &str,
+) -> Result<(Arc<NativeLeafHandle>, u32), String> {
     // SAFETY: Loading a compiled Rust `cdylib` generated with `rsc_leaf_sdk::export_leaf!`.
     let lib = unsafe { Library::new(library_path) }.map_err(|e| {
         format!(
-            "failed to load native leaf library `{}` for capability `{cap_name}`: {e}",
+            "failed to load native leaf library `{}` of leaf `{leaf_name}`: {e}",
             library_path.display()
         )
     })?;
 
     // SAFETY: Verify symbol signatures at load time and retain `lib` in `NativeLeafHandle`.
-    let (invoke, free) = unsafe {
+    let (invoke, free, interface) = unsafe {
         let invoke_sym = lib.get::<LeafInvokeFn>(b"rsc_leaf_invoke\0").map_err(|e| {
             format!(
                 "leaf `{}` is missing `rsc_leaf_invoke` symbol: {e}",
@@ -892,16 +1113,95 @@ fn load_native_leaf_handler(
                 library_path.display()
             )
         })?;
-        (*invoke_sym, *free_sym)
+        let interface = match lib.get::<LeafInterfaceFn>(b"rsc_leaf_interface\0") {
+            Ok(interface_sym) => (*interface_sym)(),
+            Err(_) => 1,
+        };
+        (*invoke_sym, *free_sym, interface)
     };
 
-    let handle = Arc::new(NativeLeafHandle {
-        _lib: lib,
-        invoke,
-        free,
-    });
+    Ok((
+        Arc::new(NativeLeafHandle {
+            _lib: lib,
+            invoke,
+            free,
+        }),
+        interface,
+    ))
+}
 
-    Ok(Arc::new(move |ctx, args| {
+/// A library can only answer what its interface has a way to ask for. One
+/// that is older than its contract, or newer than this `rsc`, is an error
+/// here and never a call that goes wrong.
+fn check_leaf_interface(
+    leaf_name: &str,
+    pending: &PendingLeaf,
+    library_path: &Path,
+    interface: u32,
+) -> Result<(), String> {
+    if interface == 0 || interface > LEAF_INTERFACE {
+        return Err(format!(
+            "leaf `{leaf_name}`: its library `{}` speaks interface {interface} of `rsc-leaf-sdk`, and this `rsc` speaks interfaces 1 to {LEAF_INTERFACE}. Update `rsc`, or rebuild the leaf against the `rsc-leaf-sdk` of this `rsc`",
+            library_path.display()
+        ));
+    }
+    if interface >= 2 {
+        return Ok(());
+    }
+    let functions = pending
+        .handlers
+        .iter()
+        .any(|handler| matches!(handler.side, NativeSide::Functions { .. }));
+    let capabilities = pending
+        .handlers
+        .iter()
+        .filter(|handler| matches!(handler.side, NativeSide::Capability))
+        .count();
+    let needs = if functions {
+        "declares functions outside a capability"
+    } else if capabilities > 1 {
+        "declares more than one capability"
+    } else {
+        return Ok(());
+    };
+    Err(format!(
+        "leaf `{leaf_name}`: its contract {needs}, which a library reaches through interface {LEAF_INTERFACE} of `rsc-leaf-sdk`, but `{}` was built for interface 1. Export the leaf with `rsc_leaf_sdk::export_leaf! {{ functions: ..., capabilities: ... }}` of the current `rsc-leaf-sdk` and rebuild it (`cargo build --release --manifest-path {}`)",
+        library_path.display(),
+        pending.pkg.dir.join("Cargo.toml").display()
+    ))
+}
+
+/// What the VM calls for one capability name: the methods of a capability
+/// of the leaf, or the plain functions of one of its modules.
+fn native_leaf_handler(
+    handle: Arc<NativeLeafHandle>,
+    interface: u32,
+    side: NativeSide,
+    method_ret_tys: HashMap<String, Ty>,
+    method_returns_result: HashMap<String, bool>,
+    fallback_returns_result: bool,
+) -> HostCapabilityHandler {
+    Arc::new(move |ctx, args| {
+        // How the library is asked, and how a message names the call.
+        let (target, shown) = match &side {
+            NativeSide::Capability if interface < 2 => (
+                ctx.method.to_string(),
+                format!("{}.{}", ctx.cap, ctx.method),
+            ),
+            NativeSide::Capability => {
+                let target = format!("{}.{}", ctx.cap, ctx.method);
+                (target.clone(), target)
+            }
+            NativeSide::Functions { module, qualifier } => (
+                if module.is_empty() {
+                    ctx.method.to_string()
+                } else {
+                    format!("{module}::{}", ctx.method)
+                },
+                format!("{qualifier}::{}", ctx.method),
+            ),
+        };
+
         let mut json_args = String::from("[");
         for (i, arg) in args.iter().enumerate() {
             if i > 0 {
@@ -911,12 +1211,12 @@ fn load_native_leaf_handler(
         }
         json_args.push(']');
 
-        // SAFETY: `ctx.method` and `json_args` remain valid for the duration of the call,
+        // SAFETY: `target` and `json_args` remain valid for the duration of the call,
         // and `buf` is immediately copied and freed via `handle.free`.
         let out_bytes = unsafe {
             let buf = (handle.invoke)(
-                ctx.method.as_ptr(),
-                ctx.method.len(),
+                target.as_ptr(),
+                target.len(),
                 json_args.as_ptr(),
                 json_args.len(),
             );
@@ -929,17 +1229,10 @@ fn load_native_leaf_handler(
             copied
         };
 
-        let envelope: serde_json::Value = serde_json::from_slice(&out_bytes).map_err(|e| {
-            format!(
-                "leaf `{}.{}` returned invalid JSON envelope: {e}",
-                ctx.cap, ctx.method
-            )
-        })?;
+        let envelope: serde_json::Value = serde_json::from_slice(&out_bytes)
+            .map_err(|e| format!("leaf `{shown}` returned invalid JSON envelope: {e}"))?;
         let Some(obj) = envelope.as_object() else {
-            return Err(format!(
-                "leaf `{}.{}` returned non-object JSON envelope",
-                ctx.cap, ctx.method
-            ));
+            return Err(format!("leaf `{shown}` returned non-object JSON envelope"));
         };
 
         let raw_ret_ty = method_ret_tys.get(ctx.method);
@@ -960,12 +1253,8 @@ fn load_native_leaf_handler(
                 Some(other) => other.clone(),
                 None => Ty::Dynamic,
             };
-            let decoded = json_value_to_rsc(ok_json, &target_ty, ctx.program).map_err(|e| {
-                format!(
-                    "failed to decode return value from `{}.{}`: {e}",
-                    ctx.cap, ctx.method
-                )
-            })?;
+            let decoded = json_value_to_rsc(ok_json, &target_ty, ctx.program)
+                .map_err(|e| format!("failed to decode return value from `{shown}`: {e}"))?;
             if is_result_method {
                 Ok(Value::Result {
                     is_ok: true,
@@ -997,15 +1286,14 @@ fn load_native_leaf_handler(
                     val: Box::new(err_val),
                 })
             } else {
-                Err(format!("{}.{}: {msg}", ctx.cap, ctx.method))
+                Err(format!("{shown}: {msg}"))
             }
         } else {
             Err(format!(
-                "leaf `{}.{}` JSON envelope missing `ok` or `err` key",
-                ctx.cap, ctx.method
+                "leaf `{shown}` JSON envelope missing `ok` or `err` key"
             ))
         }
-    }))
+    })
 }
 
 fn substitute_type_arg(ty: &Ty, type_arg: Option<&Ty>) -> Ty {
@@ -1047,11 +1335,6 @@ fn is_error_type_item(item: &Item) -> bool {
         Item::Enum(e) => e.name == "Error",
         _ => false,
     }
-}
-
-fn parse_file(sm: &mut SourceMap, path: &Path) -> Result<(Module, Vec<Diagnostic>), String> {
-    let (_, module, diagnostics) = parse_file_with_id(sm, path)?;
-    Ok((module, diagnostics))
 }
 
 fn parse_file_with_id(
@@ -1115,4 +1398,137 @@ fn collect_rsx_recursive(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), Strin
 
 fn canonical_or_self(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pending(handlers: &[(&str, NativeSide)]) -> PendingLeaf {
+        let manifest =
+            Manifest::parse("[package]\nname = \"slugs\"\nversion = \"0.1.0\"\nkind = \"leaf\"\n")
+                .unwrap();
+        PendingLeaf {
+            pkg: ResolvedPackage {
+                dir: PathBuf::from("/leafs/slugs"),
+                manifest,
+            },
+            contracts: Vec::new(),
+            handlers: handlers
+                .iter()
+                .map(|(name, side)| PendingHandler {
+                    vm_name: name.to_string(),
+                    side: side.clone(),
+                    method_returns_result: HashMap::new(),
+                })
+                .collect(),
+            fallback_returns_result: false,
+        }
+    }
+
+    fn functions() -> NativeSide {
+        NativeSide::Functions {
+            module: String::new(),
+            qualifier: "slugs".to_string(),
+        }
+    }
+
+    fn interface_error(handlers: &[(&str, NativeSide)], interface: u32) -> Option<String> {
+        check_leaf_interface(
+            "slugs",
+            &pending(handlers),
+            Path::new("/leafs/slugs/target/release/libslugs.so"),
+            interface,
+        )
+        .err()
+    }
+
+    #[test]
+    fn library_of_interface_1_answers_one_capability() {
+        assert_eq!(
+            interface_error(&[("Slug", NativeSide::Capability)], 1),
+            None
+        );
+    }
+
+    #[test]
+    fn library_of_interface_1_cannot_answer_a_plain_function() {
+        assert_eq!(
+            interface_error(&[("native", functions())], 1),
+            Some("leaf `slugs`: its contract declares functions outside a capability, which a library reaches through interface 2 of `rsc-leaf-sdk`, but `/leafs/slugs/target/release/libslugs.so` was built for interface 1. Export the leaf with `rsc_leaf_sdk::export_leaf! { functions: ..., capabilities: ... }` of the current `rsc-leaf-sdk` and rebuild it (`cargo build --release --manifest-path /leafs/slugs/Cargo.toml`)".to_string())
+        );
+    }
+
+    #[test]
+    fn library_of_interface_1_cannot_answer_two_capabilities() {
+        let error = interface_error(
+            &[
+                ("Slug", NativeSide::Capability),
+                ("History", NativeSide::Capability),
+            ],
+            1,
+        )
+        .unwrap();
+
+        assert!(
+            error.starts_with("leaf `slugs`: its contract declares more than one capability, which a library reaches through interface 2"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn library_of_the_current_interface_answers_functions_and_capabilities() {
+        assert_eq!(
+            interface_error(
+                &[
+                    ("native", functions()),
+                    ("Slug", NativeSide::Capability),
+                    ("History", NativeSide::Capability)
+                ],
+                LEAF_INTERFACE
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn library_of_a_newer_interface_is_an_error_that_names_both() {
+        assert_eq!(
+            interface_error(&[("Slug", NativeSide::Capability)], 3),
+            Some("leaf `slugs`: its library `/leafs/slugs/target/release/libslugs.so` speaks interface 3 of `rsc-leaf-sdk`, and this `rsc` speaks interfaces 1 to 2. Update `rsc`, or rebuild the leaf against the `rsc-leaf-sdk` of this `rsc`".to_string())
+        );
+    }
+
+    #[test]
+    fn contract_next_to_the_root_contract_is_a_module() {
+        let dir = std::env::temp_dir().join(format!("rsc_leaf_contracts_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("contract/store")).unwrap();
+        for file in [
+            "contract.rsx",
+            "contract/query.rsx",
+            "contract/store/rows.rsx",
+        ] {
+            fs::write(dir.join(file), "").unwrap();
+        }
+
+        let found: Vec<(String, Vec<String>)> = leaf_contracts(&dir, &LeafConfig::default())
+            .unwrap()
+            .into_iter()
+            .map(|contract| (contract.shown, contract.module_path))
+            .collect();
+        let _ = fs::remove_dir_all(&dir);
+
+        assert_eq!(
+            found,
+            vec![
+                ("contract.rsx".to_string(), vec![]),
+                ("contract/query.rsx".to_string(), vec!["query".to_string()]),
+                (
+                    "contract/store/rows.rsx".to_string(),
+                    vec!["store".to_string(), "rows".to_string()]
+                ),
+            ]
+        );
+    }
 }

@@ -126,7 +126,7 @@ sneaky_pkg = { path = "../sneaky_pkg" }
         // First load compiles `slug_leaf` if needed, dlopens `.so`, and runs main() + tests.
         let project = load_project(&app_dir).expect("v02_ecosystem app should load");
         assert_eq!(project.leafs.len(), 1);
-        assert_eq!(project.leafs[0].capability, "Slug");
+        assert_eq!(project.leafs[0].capabilities, ["Slug"]);
         assert!(project.leafs[0].library_path.is_file());
 
         let mut vm = project.new_vm(SqlState::in_memory().unwrap());
@@ -138,13 +138,27 @@ sneaky_pkg = { path = "../sneaky_pkg" }
             ))
         );
 
-        let outcomes = vm.run_tests();
-        assert_eq!(outcomes.len(), 1);
-        assert!(
-            outcomes[0].passed,
-            "inline mock test failed: {:?}",
-            outcomes[0].error
+        // The capability of the leaf has an effect: it counts what it saw.
+        let physics = || vec![Value::String(Arc::new("Physics".to_string()))];
+        let first = vm.call_named("register_degree", &physics()).unwrap();
+        let second = vm.call_named("register_degree", &physics()).unwrap();
+        assert_eq!(
+            (first, second),
+            (
+                Value::String(Arc::new("physics".to_string())),
+                Value::String(Arc::new("physics-2".to_string()))
+            )
         );
+
+        let outcomes = vm.run_tests();
+        assert_eq!(outcomes.len(), 2);
+        for outcome in &outcomes {
+            assert!(
+                outcome.passed,
+                "test `{}` failed: {:?}",
+                outcome.name, outcome.error
+            );
+        }
 
         // Second load must reuse the cached `.so` with zero recompilation in <2ms!
         let first_mtime = fs::metadata(&project.leafs[0].library_path)
@@ -367,6 +381,7 @@ div_leaf = { path = "../div_leaf" }
         fs::write(
             app_dir.join("src/main.rsx"),
             r#"use std/env::Env
+use div_leaf::{Math}
 
 pub fn main() -> String !Math {
     let ok_val = match Math.safe_div(20, 4) {
@@ -473,7 +488,7 @@ pub fn main() -> String !Math {
             import_errors(&app_dir),
             vec![(
                 "`trimmed` is a function: a function is not imported by name".to_string(),
-                "call it through its module: `use tags` and then `tags::trimmed(...)`; the braces of a `use` line hold types only".to_string()
+                "call it through its module: `use tags` and then `tags::trimmed(...)`; the braces of a `use` line hold types and capabilities, never functions".to_string()
             )]
         );
     }

@@ -6,8 +6,6 @@
 //! pipeline (`preamble_for_imports`) to inject deduplicated declarations for
 //! `use std/*::{...}` imports.
 
-use std::collections::HashMap;
-
 use rsc_diagnostics::Diagnostic;
 use rsc_parser::ast::{Item, Module, UseDecl};
 use rsc_parser::{NOT_AN_IMPORT_HELP, not_an_import_message, parse_source};
@@ -484,34 +482,6 @@ pub fn exports_of(items: &[Item]) -> Vec<Export> {
             Item::Fn(decl) => Some((decl.sig.name.clone(), decl.sig.is_pub)),
             Item::FnSig(sig) => Some((sig.name.clone(), sig.is_pub)),
             Item::Use(_) | Item::Impl(_) | Item::Test(_) => None,
-        })
-        .collect()
-}
-
-/// One error for every name that a `use` line of `module` imports from a
-/// package and that the package does not have or does not make `pub`.
-/// `packages` maps the name a package has in this file's `rsc.toml` to what
-/// it declares.
-pub fn check_package_imports(
-    module: &Module,
-    packages: &HashMap<String, Vec<Export>>,
-) -> Vec<Diagnostic> {
-    module
-        .items
-        .iter()
-        .flat_map(|item| {
-            let Item::Use(import) = item else {
-                return Vec::new();
-            };
-            let [name] = import.path.as_slice() else {
-                return Vec::new();
-            };
-            match packages.get(name) {
-                Some(exports) => {
-                    imported_name_errors(import, &format!("package `{name}`"), name, exports)
-                }
-                None => Vec::new(),
-            }
         })
         .collect()
 }

@@ -189,7 +189,8 @@ fn package_rsc_project(
         }
     };
 
-    // Bundle each native Leaf into `deps/<name>/{rsc.toml, contract.rsx, prebuilt/<lib_file>}`
+    // Bundle each native leaf into `deps/<name>/`: its `rsc.toml`, its contracts and
+    // `prebuilt/<lib_file>`.
     for leaf in &loaded.leafs {
         let lib_file = leaf
             .library_path
@@ -203,28 +204,9 @@ fn package_rsc_project(
             )
         })?;
 
-        // Locate original leaf contract file from `loaded.loaded_files` or leaf_dir
-        let leaf_dir = leaf
-            .library_path
-            .parent()
-            .and_then(|p| {
-                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                if name == "prebuilt" {
-                    p.parent()
-                } else {
-                    // `target/release` -> parent.parent
-                    p.parent().and_then(|t| t.parent())
-                }
-            })
-            .ok_or_else(|| format!("cannot determine leaf root for `{}`", leaf.package_name))?;
-
+        let leaf_dir = leaf.dir.as_path();
         let orig_manifest = Manifest::from_dir(leaf_dir)?;
-        let leaf_cfg = orig_manifest
-            .leaf
-            .as_ref()
-            .ok_or_else(|| format!("leaf `{}` missing `[leaf]` section", leaf.package_name))?;
-        let contract_bytes = fs::read(leaf_dir.join(&leaf_cfg.contract))
-            .map_err(|e| format!("failed reading contract for `{}`: {e}", leaf.package_name))?;
+        let leaf_cfg = orig_manifest.leaf_config();
 
         let crate_stem = lib_file
             .strip_prefix("lib")
@@ -232,16 +214,22 @@ fn package_rsc_project(
             .split('.')
             .next()
             .unwrap_or(&leaf.package_name);
+        let capability = leaf_cfg
+            .capability
+            .as_ref()
+            .map(|capability| format!("capability = \"{capability}\"\n"))
+            .unwrap_or_default();
         let returns_res = leaf_cfg
             .returns_result
             .map(|b| format!("returns_result = {b}\n"))
             .unwrap_or_default();
 
         let leaf_toml = format!(
-            "[package]\nname = \"{}\"\nversion = \"{}\"\nkind = \"leaf\"\n\n[leaf]\ncapability = \"{}\"\ncontract = \"contract.rsx\"\ncrate_name = \"{}\"\n{}",
+            "[package]\nname = \"{}\"\nversion = \"{}\"\nkind = \"leaf\"\n\n[leaf]\n{}contract = \"{}\"\ncrate_name = \"{}\"\n{}",
             leaf.package_name,
             orig_manifest.package.version,
-            leaf.capability,
+            capability,
+            leaf_cfg.contract,
             crate_stem,
             returns_res
         );
@@ -254,10 +242,20 @@ fn package_rsc_project(
             rel_path: format!("{dep_prefix}/rsc.toml"),
             data: leaf_toml.into_bytes(),
         });
-        entries.push(ArchiveEntry {
-            rel_path: format!("{dep_prefix}/contract.rsx"),
-            data: contract_bytes,
-        });
+        // Every contract keeps its place: the root contract and one file per
+        // module in the folder next to it.
+        for (contract_path, relative) in &leaf.contracts {
+            let contract_bytes = fs::read(contract_path).map_err(|e| {
+                format!(
+                    "failed reading contract `{relative}` of `{}`: {e}",
+                    leaf.package_name
+                )
+            })?;
+            entries.push(ArchiveEntry {
+                rel_path: format!("{dep_prefix}/{relative}"),
+                data: contract_bytes,
+            });
+        }
         entries.push(ArchiveEntry {
             rel_path: format!("{dep_prefix}/prebuilt/{lib_file}"),
             data: lib_bytes,
@@ -666,7 +664,7 @@ fn execute_extracted_bundle(bundle_root: &Path) -> ExitCode {
             attach_std_leafs(&mut vm, sql_clone.clone());
             if let Ok(guard) = leafs.lock() {
                 for leaf in guard.iter() {
-                    vm.register_capability(leaf.capability.clone(), leaf.handler.clone());
+                    leaf.attach(&mut vm);
                 }
             }
             Ok(vm)

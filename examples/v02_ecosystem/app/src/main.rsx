@@ -1,22 +1,30 @@
 use badge_pkg::{AcademicFormatter, Formatter}
-use slug_leaf::Slug
+use slug_leaf::{Slug}
 
-pub fn format_degree_badge(fmt: Formatter, title: String) -> String !Slug {
-    let slug = Slug.slugify(title)
+pub fn format_degree_badge(fmt: Formatter, title: String) -> String {
+    let slug = slug_leaf::slugify(title)
     badge_pkg::render_badge(fmt, title, slug)
 }
 
-pub fn main() -> String !Slug {
+pub fn register_degree(title: String) -> String !Slug {
+    Slug.unique(title)
+}
+
+pub fn main() -> String {
     let fmt = AcademicFormatter {}
     format_degree_badge(fmt, "Computer Science & AI (Honours)!")
 }
 
-test "mock Slug works cleanly with pure Formatter interface" {
+test "a plain function of the leaf runs as it is" {
+    let fmt = AcademicFormatter {}
+    let badge = format_degree_badge(fmt, "Mathematics")
+    assert_eq(badge, "BSc · Mathematics [mathematics]")
+}
+
+test "a capability of the leaf is replaced in a test" {
     mock Slug {
-        slugify(title) => "mocked-${title.to_lower()}"
+        unique(title) => "mocked-${title.to_lower()}"
     } in {
-        let fmt = AcademicFormatter {}
-        let badge = format_degree_badge(fmt, "Mathematics")
-        assert_eq(badge, "BSc · Mathematics [mocked-mathematics]")
+        assert_eq(register_degree("Mathematics"), "mocked-mathematics")
     }
 }

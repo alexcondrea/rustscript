@@ -1,0 +1,9 @@
+[package]
+name = "legacy_leaf"
+version = "0.1.0"
+kind = "leaf"
+
+[leaf]
+capability = "Legacy"
+contract = "contract.rsx"
+returns_result = false

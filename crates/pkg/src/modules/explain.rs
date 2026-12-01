@@ -158,7 +158,8 @@ impl Resolution {
                     span,
                 )
                 .with_help(format!(
-                    "only `pub` items are visible outside their folder: declare it `pub {} {name}` in `{use_path}`, then {then}",
+                    "only `pub` items are visible outside their {}: declare it `pub {} {name}` in `{use_path}`, then {then}",
+                    project.place_of(*module),
                     declaration.kind.keyword()
                 )),
             );

@@ -93,7 +93,7 @@ fn function_in_the_braces_of_a_use_line_is_called_through_the_module() {
         errors_of_main(&main_with("use billing::{total}", "println(\"ok\")")),
         error(
             "`total` is a function: a function is not imported by name",
-            "call it through its module: `use billing` and then `billing::total(...)`; the braces of a `use` line hold types only"
+            "call it through its module: `use billing` and then `billing::total(...)`; the braces of a `use` line hold types and capabilities, never functions"
         )
     );
 }
@@ -107,7 +107,7 @@ fn function_next_to_a_type_in_the_braces_keeps_the_type_in_the_help() {
         )),
         error(
             "`total` is a function: a function is not imported by name",
-            "call it through its module: `use billing::{Invoice}` and then `billing::total(...)`; the braces of a `use` line hold types only"
+            "call it through its module: `use billing::{Invoice}` and then `billing::total(...)`; the braces of a `use` line hold types and capabilities, never functions"
         )
     );
 }
@@ -345,7 +345,7 @@ fn function_of_a_package_in_the_braces_is_called_through_the_package() {
         errors_of_main_with_package(&main_with("use labels::{Label, shown}", "println(\"ok\")")),
         error(
             "`shown` is a function: a function is not imported by name",
-            "call it through its module: `use labels::{Label}` and then `labels::shown(...)`; the braces of a `use` line hold types only"
+            "call it through its module: `use labels::{Label}` and then `labels::shown(...)`; the braces of a `use` line hold types and capabilities, never functions"
         )
     );
 }
@@ -693,7 +693,7 @@ fn package_cannot_use_a_function_of_the_project_that_depends_on_it() {
 }
 
 #[test]
-fn module_path_into_a_native_leaf_is_an_error() {
+fn module_that_a_native_leaf_does_not_have_is_an_error() {
     assert_eq!(
         errors_of(&[
             (
@@ -714,8 +714,8 @@ fn module_path_into_a_native_leaf_is_an_error() {
             ),
         ]),
         error(
-            "package `slugs` has no modules",
-            "`slugs` is a native leaf: its capability and types are imported by name, as in `use slugs::{...}`"
+            "package `slugs` has no module `text`",
+            "`slugs` is a native leaf with one contract: `use slugs` imports what the contract declares; a module of a leaf is a contract file of its own, such as `contract/text.rsx`"
         )
     );
 }

@@ -23,8 +23,7 @@ pub use dts::emit_typescript_dts;
 pub use server::{serve_http, serve_http_async};
 pub use sql::SqlState;
 pub use std_contracts::{
-    Export, check_imports, check_package_imports, exports_of, leaf_contract, list_std_leafs,
-    preamble_for_imports,
+    Export, check_imports, exports_of, leaf_contract, list_std_leafs, preamble_for_imports,
 };
 
 /// Attaches all standard Capability Leafs (`Sql`, `Http`, `Crypto`, `Fs`,

@@ -1,14 +1,12 @@
 //! The `use` lines of a file: which modules it may call into and which
 //! types it imports by name, and what a line that imports neither is told.
 
-use std::collections::HashMap;
-
 use rsc_diagnostics::{Diagnostic, Span};
-use rsc_leafs::{check_imports, check_package_imports};
+use rsc_leafs::check_imports;
 use rsc_parser::ast::{Item, Module, UseDecl};
 use rsc_parser::not_an_import_message;
 
-use super::{Dependency, FileScope, ModuleInfo, PackageInfo, Project, ROOT_MODULE_HELP, list_of};
+use super::{FileScope, PackageInfo, Project, ROOT_MODULE_HELP, SHARED_ERROR, list_of};
 
 impl Project {
     pub(super) fn file_scope(
@@ -48,25 +46,7 @@ impl Project {
         }
 
         let target = match package.dependencies.get(first) {
-            Some(Dependency::Leaf(exports)) => {
-                if import.path.len() == 1 {
-                    let leafs = HashMap::from([(first.clone(), exports.clone())]);
-                    diagnostics.extend(check_package_imports(&line, &leafs));
-                } else {
-                    diagnostics.push(
-                        Diagnostic::error(
-                            "imports",
-                            format!("package `{first}` has no modules"),
-                            import.span,
-                        )
-                        .with_help(format!(
-                            "`{first}` is a native leaf: its capability and types are imported by name, as in `use {first}::{{...}}`"
-                        )),
-                    );
-                }
-                return;
-            }
-            Some(Dependency::Pure(dependency)) => {
+            Some(dependency) => {
                 let dependency = &self.packages[*dependency];
                 match dependency.modules.get(&import.path[1..]) {
                     Some(&module) => module,
@@ -163,7 +143,7 @@ impl Project {
         }
 
         let info = &self.modules[target];
-        let public_types = ModuleInfo::public_names(&info.types);
+        let public_types = info.importable_names();
         let importable: Vec<&str> = import
             .symbols
             .iter()
@@ -193,7 +173,8 @@ impl Project {
                             import.span,
                         )
                         .with_help(format!(
-                            "only `pub` items are visible outside their folder: declare it `pub {} {symbol}` in `{written}`",
+                            "only `pub` items are visible outside their {}: declare it `pub {} {symbol}` in `{written}`",
+                            self.place_of(target),
                             declaration.kind.keyword()
                         )),
                     );
@@ -239,7 +220,29 @@ impl Project {
                     .entry(target)
                     .or_default()
                     .push(symbol.clone());
-            } else if info.capabilities.contains(symbol) {
+            } else if let Some(&is_pub) = info.shared.get(symbol) {
+                if !is_pub {
+                    let keyword = if symbol == SHARED_ERROR {
+                        "struct"
+                    } else {
+                        "capability"
+                    };
+                    diagnostics.push(
+                        Diagnostic::error(
+                            "imports",
+                            format!("`{symbol}` is private to module `{written}`"),
+                            import.span,
+                        )
+                        .with_help(format!(
+                            "only `pub` items are visible outside their {}: declare it `pub {keyword} {symbol}` in `{written}`",
+                            self.place_of(target)
+                        )),
+                    );
+                    continue;
+                }
+                if symbol != SHARED_ERROR {
+                    scope.imported_capabilities.insert(symbol.clone());
+                }
                 scope
                     .imported_names
                     .entry(target)
@@ -253,11 +256,16 @@ impl Project {
                         import.span,
                     )
                     .with_help(format!(
-                        "call it through its module: `{}` and then `{qualifier}::{symbol}(...)`; the braces of a `use` line hold types only",
+                        "call it through its module: `{}` and then `{qualifier}::{symbol}(...)`; the braces of a `use` line hold types and capabilities, never functions",
                         use_line_without(symbol)
                     )),
                 );
             } else {
+                let what = if info.has_capabilities() {
+                    "type or capability"
+                } else {
+                    "type"
+                };
                 let help = if public_types.is_empty() {
                     format!(
                         "`{written}` has no public types; its functions are called as `{qualifier}::name(...)` after `use {written}`"
@@ -272,7 +280,7 @@ impl Project {
                 diagnostics.push(
                     Diagnostic::error(
                         "imports",
-                        format!("module `{written}` has no type `{symbol}`"),
+                        format!("module `{written}` has no {what} `{symbol}`"),
                         import.span,
                     )
                     .with_help(help),
@@ -305,12 +313,12 @@ impl Project {
 
         if wanted.is_empty() {
             let first = modules.first().cloned().unwrap_or_default();
-            return Diagnostic::error(
-                "imports",
-                format!("package `{name}` has no code directly in its source folder"),
-                import.span,
-            )
-            .with_help(format!(
+            let message = if dependency.is_leaf {
+                format!("package `{name}` has no root contract")
+            } else {
+                format!("package `{name}` has no code directly in its source folder")
+            };
+            return Diagnostic::error("imports", message, import.span).with_help(format!(
                 "its code is in the {} {}: `use {name}/{first}`",
                 if modules.len() == 1 {
                     "module"
@@ -321,6 +329,9 @@ impl Project {
             ));
         }
         let help = match module_names.as_slice() {
+            [] if dependency.is_leaf => format!(
+                "`{name}` is a native leaf with one contract: `use {name}` imports what the contract declares; a module of a leaf is a contract file of its own, such as `contract/{wanted}.rsx`"
+            ),
             [] => format!(
                 "`{name}` has no modules: `use {name}` imports the code directly in its source folder"
             ),

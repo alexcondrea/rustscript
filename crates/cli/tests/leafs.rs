@@ -1,0 +1,140 @@
+//! A project that depends on a native leaf with plain functions, a module and
+//! two capabilities works through `rsc run`, `rsc test` and a binary built by
+//! `rsc build`.
+
+use std::{
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+/// The first command builds the library of the leaf with `cargo`.
+const LIMIT: Duration = Duration::from_secs(600);
+
+const SHOP_OUTPUT: &str = "Ok(\"[pen] left 6 printed 1 gross 119; only 6 of `pen` left; 6\")";
+
+/// The project `shop_app` of the conformance crate, which depends on
+/// `shop_leaf`.
+fn shop_app() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../conformance/leaf_projects/shop_app")
+}
+
+/// An empty directory for what a command writes.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("rsc_leafs_{name}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Ends the process when the test is over, however it ends.
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn rsc(args: &[&str], dir: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_rsc"));
+    command.args(args).current_dir(dir);
+    command
+}
+
+fn output_of(mut command: Command) -> String {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut running = Running(command.spawn().unwrap());
+    let started = Instant::now();
+    while running.0.try_wait().unwrap().is_none() {
+        assert!(
+            started.elapsed() < LIMIT,
+            "the command did not end within {LIMIT:?}"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    let mut printed = String::new();
+    running
+        .0
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut printed)
+        .unwrap();
+    running
+        .0
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut printed)
+        .unwrap();
+    printed
+}
+
+#[test]
+fn rsc_run_calls_the_functions_and_capabilities_of_a_leaf() {
+    let scratch = Scratch::new("run");
+    let app = shop_app();
+
+    let printed = output_of(rsc(&["run", app.to_str().unwrap()], &scratch.0));
+
+    assert_eq!(printed.trim(), SHOP_OUTPUT);
+}
+
+#[test]
+fn rsc_test_mocks_the_capabilities_of_a_leaf() {
+    let scratch = Scratch::new("test");
+    let app = shop_app();
+
+    let printed = output_of(rsc(&["test", app.to_str().unwrap()], &scratch.0));
+
+    assert!(
+        printed.contains("PASS  the capabilities of two modules of a leaf are replaced one by one")
+            && printed.contains("1 passed; 0 failed"),
+        "{printed}"
+    );
+}
+
+#[test]
+fn binary_built_by_rsc_build_carries_every_contract_of_a_leaf() {
+    let scratch = Scratch::new("build");
+    let app = shop_app();
+    let binary = scratch.0.join("shop-bin");
+
+    let built = output_of(rsc(
+        &[
+            "build",
+            app.to_str().unwrap(),
+            "-o",
+            binary.to_str().unwrap(),
+        ],
+        &scratch.0,
+    ));
+    // The binary unpacks itself below the home directory.
+    let mut run = Command::new(&binary);
+    run.current_dir(&scratch.0).env("HOME", &scratch.0);
+    let printed = if binary.is_file() {
+        output_of(run)
+    } else {
+        String::new()
+    };
+
+    assert_eq!(printed.trim(), SHOP_OUTPUT, "build said: {built}");
+}

@@ -19,6 +19,8 @@ pub(super) struct Resolver<'a> {
     type_params: Vec<String>,
     /// A name of the root module is reported once per file.
     reported_root_names: HashSet<String>,
+    /// A capability that is not imported is reported once per file.
+    reported_capabilities: HashSet<String>,
     diagnostics: &'a mut Vec<Diagnostic>,
 }
 
@@ -40,6 +42,7 @@ impl<'a> Resolver<'a> {
             locals: Vec::new(),
             type_params: Vec::new(),
             reported_root_names: HashSet::new(),
+            reported_capabilities: HashSet::new(),
             diagnostics,
         }
     }
@@ -154,6 +157,89 @@ impl<'a> Resolver<'a> {
             self.diagnostics.push(diagnostic);
         }
         Some(root.internal(name))
+    }
+
+    /// A use of the capability `name`. The capability of a leaf is imported
+    /// by name in every file that uses it, like a type: the top of a file
+    /// then says which package an effect comes from.
+    fn capability(&mut self, name: &str, span: Span) {
+        let Some(&module) = self.project.leaf_capabilities.get(name) else {
+            return;
+        };
+        if module == self.scope.module || self.scope.imported_capabilities.contains(name) {
+            return;
+        }
+        // A package that does not depend on the leaf cannot name it; the
+        // type checker says what it makes of the name.
+        if self.project.name_from(self.scope.package, module).is_none() {
+            return;
+        }
+        if !self.reported_capabilities.insert(name.to_string()) {
+            return;
+        }
+        self.diagnostics.push(
+            Diagnostic::error(
+                "modules",
+                format!("capability `{name}` is not imported in this file"),
+                span,
+            )
+            .with_help(format!(
+                "a capability of a package is imported by name, like a type: `{}`",
+                self.project.use_line(self.scope, module, Some(name))
+            )),
+        );
+    }
+
+    /// `mock billing { ... }` or `mock slugify { ... }`: what is named is a
+    /// module or one of its functions, and only a capability can be mocked.
+    fn mock_of_no_capability(&mut self, name: &str, span: Span) -> bool {
+        if self.is_local(name) || self.project.leaf_capabilities.contains_key(name) {
+            return false;
+        }
+        let module = self.scope.qualifiers.get(name).copied().or_else(|| {
+            self.unimported_module(name)
+                .filter(|_| !self.own().shared.contains_key(name))
+        });
+        let (message, module) =
+            match module {
+                Some(module) => (format!("`{name}` is a module, not a capability"), module),
+                None => {
+                    let Some(module) =
+                        self.scope.qualifiers.values().copied().find(|module| {
+                            self.project.modules[*module].functions.contains_key(name)
+                        })
+                    else {
+                        return false;
+                    };
+                    let use_path = self
+                        .project
+                        .name_from(self.scope.package, module)
+                        .map(|module_name| module_name.use_path)
+                        .unwrap_or_default();
+                    (
+                        format!("`{name}` is a function of module `{use_path}`, not a capability"),
+                        module,
+                    )
+                }
+            };
+        let info = &self.project.modules[module];
+        let mut capabilities: Vec<&str> = info
+            .shared
+            .iter()
+            .filter(|(shared, is_pub)| **is_pub && shared.as_str() != super::SHARED_ERROR)
+            .map(|(shared, _)| shared.as_str())
+            .collect();
+        capabilities.sort_unstable();
+        let help = match capabilities.first() {
+            Some(capability) => format!(
+                "only the methods of a capability can be replaced in a test, as in `mock {capability} {{ ... }} in {{ ... }}`; a function of a module is called as it is"
+            ),
+            None if self.project.packages[info.package].is_leaf => "only the methods of a capability can be replaced in a test; a plain function of a leaf is pure, so a test calls it as it is".to_string(),
+            None => "only the methods of a capability can be replaced in a test; a function of a module is called as it is".to_string(),
+        };
+        self.diagnostics
+            .push(Diagnostic::error("modules", message, span).with_help(help));
+        true
     }
 
     fn type_name(&mut self, name: &mut String, span: Span) {
@@ -285,7 +371,8 @@ impl<'a> Resolver<'a> {
                     span,
                 )
                 .with_help(format!(
-                    "only `pub` functions can be called from another folder: declare it `pub fn {name}` in `{use_path}`"
+                    "only `pub` functions can be called from another {}: declare it `pub fn {name}` in `{use_path}`",
+                    self.project.place_of(module)
                 )),
             );
         }
@@ -530,6 +617,8 @@ impl<'a> Resolver<'a> {
                         let (written, span) = (name.clone(), *span);
                         if let Some(internal) = self.root_name(&written, false, span) {
                             *name = internal;
+                        } else {
+                            self.capability(&written, span);
                         }
                     }
                 }
@@ -702,9 +791,13 @@ impl<'a> Resolver<'a> {
             Expr::Closure {
                 params,
                 return_type,
+                capabilities,
                 body,
-                ..
+                span,
             } => {
+                for capability in capabilities.iter() {
+                    self.capability(capability, *span);
+                }
                 self.locals.push(HashSet::new());
                 for param in params {
                     if let Some(ty) = &mut param.ty {
@@ -719,7 +812,17 @@ impl<'a> Resolver<'a> {
                 self.locals.pop();
                 None
             }
-            Expr::Mock { arms, body, .. } => {
+            Expr::Mock {
+                capability,
+                arms,
+                body,
+                span,
+            } => {
+                let (written, span) = (capability.clone(), *span);
+                let no_capability = self.mock_of_no_capability(&written, span);
+                if !no_capability {
+                    self.capability(&written, span);
+                }
                 for arm in arms {
                     self.locals.push(HashSet::new());
                     for param in &arm.params {
@@ -729,7 +832,18 @@ impl<'a> Resolver<'a> {
                     self.locals.pop();
                 }
                 self.block(body);
-                None
+                // Reported above: what is left to check is the code that the
+                // `mock` wraps.
+                no_capability.then(|| {
+                    Expr::Block(std::mem::replace(
+                        body,
+                        Block {
+                            stmts: Vec::new(),
+                            tail: None,
+                            span,
+                        },
+                    ))
+                })
             }
             Expr::Html(element) => {
                 self.html(element);
@@ -760,6 +874,9 @@ impl<'a> Resolver<'a> {
     }
 
     fn signature(&mut self, sig: &mut FnSig) {
+        for capability in &sig.capabilities {
+            self.capability(capability, sig.span);
+        }
         self.type_params.extend(sig.type_params.iter().cloned());
         self.params(&mut sig.params);
         if let Some(return_type) = &mut sig.return_type {

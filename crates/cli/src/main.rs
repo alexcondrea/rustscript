@@ -496,7 +496,7 @@ impl ExecutableBundle {
         let mut vm = Vm::from_arc(self.program.clone());
         attach_std_leafs(&mut vm, sql_state);
         for leaf in &self.leafs {
-            vm.register_capability(leaf.capability.clone(), leaf.handler.clone());
+            leaf.attach(&mut vm);
         }
         vm
     }
@@ -1150,7 +1150,7 @@ fn cmd_dev(args: &[String]) -> ExitCode {
         let mut vm = Vm::from_arc(prog);
         attach_std_leafs(&mut vm, sql_clone.clone());
         for leaf in &leafs {
-            vm.register_capability(leaf.capability.clone(), leaf.handler.clone());
+            leaf.attach(&mut vm);
         }
         Ok(vm)
     });

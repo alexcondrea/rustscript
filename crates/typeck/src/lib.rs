@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use rsc_diagnostics::{Diagnostic, Span};
+use rsc_diagnostics::{Diagnostic, MODULE_SEPARATOR, Span};
 use rsc_parser::ast::*;
 use rsc_parser::rust_names::rustscript_type_for;
 
@@ -1386,7 +1386,10 @@ impl TypeChecker {
             }
             match item {
                 Item::Capability(cap) => {
-                    let any_explicit_caps = cap.methods.iter().any(|m| !m.capabilities.is_empty());
+                    // A capability under an internal name is the native side
+                    // of the plain functions of a leaf module, which are pure.
+                    let any_explicit_caps = cap.name.contains(MODULE_SEPARATOR)
+                        || cap.methods.iter().any(|m| !m.capabilities.is_empty());
                     let mut methods = HashMap::new();
                     for m in &cap.methods {
                         let mut fn_info = self.lower_fn_sig(m, &[]);
