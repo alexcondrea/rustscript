@@ -3,6 +3,7 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use rsc_diagnostics::display_name;
 use rsc_ir::{Decimal, Ty};
 use rsc_vm::{CapabilityCallCtx, CompiledProgram, HostCapabilityHandler, StructVal, Value};
 use rusqlite::types::{Value as SqlVal, ValueRef};
@@ -211,8 +212,9 @@ fn decode_row(
 ) -> Result<Value, String> {
     match ty {
         Ty::Struct { name, .. } => {
+            let shown = display_name(name);
             let Some(struct_def) = program.structs.get(name) else {
-                return Err(format!("unknown struct `{name}` in Sql query"));
+                return Err(format!("unknown struct `{shown}` in Sql query"));
             };
             let mut fields = Vec::with_capacity(struct_def.fields.len());
             for f in &struct_def.fields {
@@ -231,7 +233,7 @@ fn decode_row(
                             Value::Option(None)
                         } else if let Some(def_expr) = &f.default {
                             eval_simple_ir_default(def_expr).ok_or_else(|| {
-                                format!("NULL value for non-optional field `{}.{}`", name, f.name)
+                                format!("NULL value for non-optional field `{}.{}`", shown, f.name)
                             })?
                         } else {
                             return Err(format!(
@@ -246,11 +248,11 @@ fn decode_row(
                     Value::Option(None)
                 } else if let Some(def_expr) = &f.default {
                     eval_simple_ir_default(def_expr).ok_or_else(|| {
-                        format!("SQL result missing column `{}` for `{name}`", f.name)
+                        format!("SQL result missing column `{}` for `{shown}`", f.name)
                     })?
                 } else {
                     return Err(format!(
-                        "SQL result missing column `{}` for `{name}`",
+                        "SQL result missing column `{}` for `{shown}`",
                         f.name
                     ));
                 };

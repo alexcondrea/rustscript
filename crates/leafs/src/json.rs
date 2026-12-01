@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use rsc_diagnostics::display_name;
 use rsc_ir::{Decimal, IrExpr, IrUnaryOp, Ty};
 use rsc_parser::ast::Expr as AstExpr;
 use rsc_typeck::VariantInfo;
@@ -255,12 +256,13 @@ fn decode_struct(
     name: &str,
     program: &CompiledProgram,
 ) -> Result<Value, String> {
+    let shown = display_name(name);
     let Some(struct_def) = program.structs.get(name) else {
-        return Err(format!("unknown struct `{name}`"));
+        return Err(format!("unknown struct `{shown}`"));
     };
     let serde_json::Value::Object(obj) = val else {
         return Err(format!(
-            "expected JSON object for struct `{name}`, got {val}"
+            "expected JSON object for struct `{shown}`, got {val}"
         ));
     };
 
@@ -272,10 +274,10 @@ fn decode_struct(
             Value::Option(None)
         } else if let Some(def_expr) = &f.default {
             eval_simple_ir_default(def_expr)
-                .ok_or_else(|| format!("missing field `{}` on struct `{name}`", f.name))?
+                .ok_or_else(|| format!("missing field `{}` on struct `{shown}`", f.name))?
         } else {
             return Err(format!(
-                "missing required field `{}` on struct `{name}`",
+                "missing required field `{}` on struct `{shown}`",
                 f.name
             ));
         };
@@ -293,34 +295,35 @@ fn decode_enum(
     name: &str,
     program: &CompiledProgram,
 ) -> Result<Value, String> {
+    let shown = display_name(name);
     let Some(enum_def) = program.enums.get(name) else {
-        return Err(format!("unknown enum `{name}`"));
+        return Err(format!("unknown enum `{shown}`"));
     };
     let serde_json::Value::Object(obj) = val else {
         return Err(format!(
-            "expected JSON object with `\"type\"` tag for enum `{name}`, got {val}"
+            "expected JSON object with `\"type\"` tag for enum `{shown}`, got {val}"
         ));
     };
     let variant = obj
         .get("type")
         .and_then(|v| v.as_str())
-        .ok_or_else(|| format!("missing `\"type\"` discriminator for enum `{name}`"))?;
+        .ok_or_else(|| format!("missing `\"type\"` discriminator for enum `{shown}`"))?;
 
     let Some(v_info) = enum_def.variants.get(variant) else {
-        return Err(format!("enum `{name}` has no variant `{variant}`"));
+        return Err(format!("enum `{shown}` has no variant `{variant}`"));
     };
 
     let data = match v_info {
         VariantInfo::Unit => EnumData::Unit,
         VariantInfo::Tuple(tys) => {
             let raw_val = obj.get("value").ok_or_else(|| {
-                format!("missing `\"value\"` field for tuple variant `{name}::{variant}`")
+                format!("missing `\"value\"` field for tuple variant `{shown}::{variant}`")
             })?;
             let items = match raw_val {
                 serde_json::Value::Array(arr) => {
                     if arr.len() != tys.len() {
                         return Err(format!(
-                            "variant `{name}::{variant}` expected {} payload items, got {}",
+                            "variant `{shown}::{variant}` expected {} payload items, got {}",
                             tys.len(),
                             arr.len()
                         ));
@@ -336,7 +339,7 @@ fn decode_enum(
                 }
                 other => {
                     return Err(format!(
-                        "expected array payload for `{name}::{variant}`, got {other}"
+                        "expected array payload for `{shown}::{variant}`, got {other}"
                     ));
                 }
             };
@@ -351,11 +354,14 @@ fn decode_enum(
                     Value::Option(None)
                 } else if let Some(def_ast) = &fi.default_expr {
                     eval_simple_ast_default(def_ast).ok_or_else(|| {
-                        format!("missing field `{}` on variant `{name}::{variant}`", fi.name)
+                        format!(
+                            "missing field `{}` on variant `{shown}::{variant}`",
+                            fi.name
+                        )
                     })?
                 } else {
                     return Err(format!(
-                        "missing required field `{}` on variant `{name}::{variant}`",
+                        "missing required field `{}` on variant `{shown}::{variant}`",
                         fi.name
                     ));
                 };

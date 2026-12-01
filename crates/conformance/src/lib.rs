@@ -119,6 +119,11 @@ impl ProjectFixture {
         fixture
     }
 
+    /// Replaces or adds a file of the fixture.
+    pub fn write(&self, path: &str, content: &str) {
+        write_fixture_file(&self.root.join(path), content);
+    }
+
     /// The directory of the app, the one that `rsc` is pointed at.
     pub fn app_dir(&self) -> PathBuf {
         self.root.join("app")
@@ -286,6 +291,15 @@ fn checked_module(source: &str) -> Result<(Module, rsc_typeck::TypeEnv), Vec<Dia
 /// process, because a runaway toolchain allocates memory until the machine is
 /// out of it. A check that panics fails with the input that caused it.
 pub fn check_all(sources: impl Iterator<Item = String>) -> usize {
+    check_all_by(sources, check_source)
+}
+
+/// `check_all` with another way to check a source, for example as a file of
+/// a project.
+pub fn check_all_by(
+    sources: impl Iterator<Item = String>,
+    check: impl Fn(&str) -> Vec<Diagnostic> + panic::RefUnwindSafe,
+) -> usize {
     let checked = Arc::new(AtomicUsize::new(0));
     let finished = Arc::new(AtomicBool::new(false));
     let current_source = Arc::new(Mutex::new(String::new()));
@@ -313,7 +327,7 @@ pub fn check_all(sources: impl Iterator<Item = String>) -> usize {
     let mut rejected = 0;
     for source in sources {
         *current_source.lock().unwrap() = source.clone();
-        match panic::catch_unwind(|| check_source(&source)) {
+        match panic::catch_unwind(|| check(&source)) {
             Ok(diagnostics) if diagnostics.is_empty() => {}
             Ok(_) => rejected += 1,
             Err(_) => {

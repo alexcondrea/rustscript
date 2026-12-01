@@ -2542,11 +2542,19 @@ pub fn main() -> Int {
     }
 
     #[test]
+    fn keeps_module_imports_and_calls_as_written() {
+        let src = "use billing\nuse billing/tax::{Bracket, Rate}\nuse labels/render\n\npub fn gross(net: Int, bracket: Bracket) -> Int {\n    let invoice = billing::first()\n    let scale = tax::scaled\n    net + tax::rate(bracket) + [1, 2].map(tax::scaled).sum() + scale(invoice.amount)\n}\n";
+
+        assert_eq!(assert_idempotent(src), src);
+    }
+
+    #[test]
     fn round_trips_repo_example_v02_ecosystem_main_rsx() {
         let src = std::fs::read_to_string("../../examples/v02_ecosystem/app/src/main.rsx")
             .expect("examples/v02_ecosystem/app/src/main.rsx should exist");
         let out = assert_idempotent(&src);
-        assert!(out.contains("use badge_pkg::{AcademicFormatter, Formatter, render_badge}"));
+        assert!(out.contains("use badge_pkg::{AcademicFormatter, Formatter}"));
+        assert!(out.contains("    badge_pkg::render_badge(fmt, title, slug)\n"));
         assert!(out.contains("use slug_leaf::Slug"));
     }
 }

@@ -2,10 +2,11 @@
 
 pub mod loader;
 pub mod manifest;
+mod modules;
 
 pub use loader::{
-    CheckedProject, LoadedLeaf, LoadedProject, check_project_structured, find_project_root,
-    load_project,
+    CheckedProject, LoadedLeaf, LoadedProject, PackageLayout, check_project_structured,
+    find_project_root, load_project,
 };
 pub use manifest::{
     DependencySpec, DetailedDependency, LeafConfig, LockedPackage, Lockfile, Manifest, PackageKind,
@@ -254,10 +255,14 @@ kind = "pure"
 
         fs::write(
             app_dir.join("src/main.rsx"),
-            r#"pub fn main() -> String {
-    let g = Greeting { label: shout("hello") }
+            r#"use domain::{Greeting}
+use badge_pkg::{AcademicFormatter}
+use helper_pkg
+
+pub fn main() -> String {
+    let g = Greeting { label: helper_pkg::shout("hello") }
     let fmt = AcademicFormatter {}
-    render_badge(fmt, g.label, "ok")
+    badge_pkg::render_badge(fmt, g.label, "ok")
 }
 "#,
         )
@@ -446,37 +451,37 @@ pub fn main() -> String !Math {
     }
 
     #[test]
-    fn import_of_a_name_the_package_does_not_have_is_an_error() {
+    fn import_of_a_type_the_package_does_not_have_is_an_error() {
         let tmp = TempDir::new("unknown_package_item");
-        let app_dir = project_importing_from_a_package(&tmp, "use tags::{shown, hidden}");
+        let app_dir = project_importing_from_a_package(&tmp, "use tags::{Label, Hidden}");
 
         assert_eq!(
             import_errors(&app_dir),
             vec![(
-                "package `tags` has no item `hidden`".to_string(),
-                "`tags` has `Label` and `shown`: `use tags::{Label, shown}`".to_string()
+                "module `tags` has no type `Hidden`".to_string(),
+                "`tags` has `Label`: `use tags::{Label}`".to_string()
             )]
         );
     }
 
     #[test]
-    fn import_of_a_private_item_of_a_package_is_an_error() {
-        let tmp = TempDir::new("private_package_item");
+    fn import_of_a_function_of_a_package_by_name_is_an_error() {
+        let tmp = TempDir::new("package_function_by_name");
         let app_dir = project_importing_from_a_package(&tmp, "use tags::{trimmed}");
 
         assert_eq!(
             import_errors(&app_dir),
             vec![(
-                "`trimmed` is private to package `tags`".to_string(),
-                "only `pub` items are imported: `tags` has `Label` and `shown`; to import `trimmed`, declare it `pub` in the package".to_string()
+                "`trimmed` is a function: a function is not imported by name".to_string(),
+                "call it through its module: `use tags` and then `tags::trimmed(...)`; the braces of a `use` line hold types only".to_string()
             )]
         );
     }
 
     #[test]
-    fn import_of_the_public_items_of_a_package_is_fine() {
+    fn import_of_the_public_types_of_a_package_is_fine() {
         let tmp = TempDir::new("public_package_items");
-        let app_dir = project_importing_from_a_package(&tmp, "use tags::{Label, shown}");
+        let app_dir = project_importing_from_a_package(&tmp, "use tags::{Label}");
 
         assert_eq!(import_errors(&app_dir), Vec::new());
     }
@@ -487,7 +492,7 @@ pub fn main() -> String !Math {
         let app_dir = project_importing(
             &tmp,
             "badge_pkg = { path = \"BADGE_DIR\" }",
-            "use badge_pkg::{render_badge}\nuse std/json::{Json}",
+            "use badge_pkg::{Formatter}\nuse std/json::{Json}",
         );
 
         assert!(check_project_structured(&app_dir).is_ok());
@@ -496,7 +501,7 @@ pub fn main() -> String !Math {
     #[test]
     fn import_of_a_package_missing_from_the_manifest_is_an_error() {
         let tmp = TempDir::new("undeclared_import");
-        let app_dir = project_importing(&tmp, "", "use badge_pkg::{render_badge}");
+        let app_dir = project_importing(&tmp, "", "use badge_pkg::{Formatter}");
 
         let messages: Vec<String> = match check_project_structured(&app_dir) {
             Err(Ok((_, diagnostics))) => diagnostics.into_iter().map(|d| d.message).collect(),
@@ -505,7 +510,9 @@ pub fn main() -> String !Math {
 
         assert_eq!(
             messages,
-            vec!["`badge_pkg` is neither a standard module nor a package this project declares"]
+            vec![
+                "`badge_pkg` is neither a module of this project, a package it declares nor a standard module"
+            ]
         );
     }
 }

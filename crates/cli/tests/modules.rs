@@ -1,0 +1,356 @@
+//! A project with modules works through every way `rsc` runs a program:
+//! `rsc check`, `rsc run`, `rsc test`, a request to `rsc dev`, the types it
+//! writes for a frontend, and a binary built by `rsc build`.
+
+use std::{
+    fs,
+    io::{Read, Write},
+    net::{TcpListener, TcpStream},
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+const LIMIT: Duration = Duration::from_secs(60);
+
+const MANIFEST: &str = "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nkind = \"app\"\n";
+
+const MAIN: &str = r#"use std/http::{Http, Method, Request, Response, Error}
+use billing::{Invoice}
+use shipping
+
+pub fn main() -> String {
+    let invoice = billing::first()
+    "${invoice} ${billing::total([invoice])} ${shipping::total([2, 3])}"
+}
+
+pub fn routes(req: Request) -> Result<Response, Error> {
+    match (req.method, req.segments) {
+        (Method::Get, ["invoice"]) => Ok(Http.json(billing::first())),
+        (Method::Get, ["deep"]) => Ok(Http.text("${shipping::depth(0)}")),
+        _ => Ok(Http.not_found()),
+    }
+}
+
+test "totals of both modules" {
+    assert_eq(billing::total([billing::first()]) + shipping::total([1]), 15)
+}
+"#;
+
+const BILLING: &str = r#"pub struct Invoice {
+    pub id: Int,
+    pub amount: Int,
+}
+
+pub struct Row {
+    pub position: Int,
+}
+
+pub fn first() -> Invoice {
+    Invoice { id: 1, amount: 12 }
+}
+
+pub fn total(invoices: List<Invoice>) -> Int {
+    invoices.map(fn(invoice) { invoice.amount }).sum() + fee()
+}
+
+fn fee() -> Int {
+    1
+}
+
+test "fee of the billing module" {
+    assert_eq(fee(), 1)
+}
+"#;
+
+const SHIPPING: &str = r#"pub struct Row {
+    pub weight: Int,
+}
+
+pub fn total(weights: List<Int>) -> Int {
+    weights.sum() * 2
+}
+
+pub fn depth(n: Int) -> Int {
+    depth(n + 1)
+}
+"#;
+
+struct Project {
+    dir: PathBuf,
+}
+
+impl Project {
+    /// The shop with the modules `billing` and `shipping`.
+    fn new(name: &str) -> Self {
+        Self::with_files(
+            name,
+            &[
+                ("rsc.toml", MANIFEST),
+                ("src/main.rsx", MAIN),
+                ("src/billing/invoice.rsx", BILLING),
+                ("src/shipping/parcel.rsx", SHIPPING),
+            ],
+        )
+    }
+
+    fn with_files(name: &str, files: &[(&str, &str)]) -> Self {
+        let dir = std::env::temp_dir().join(format!("rsc_modules_{name}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for (path, content) in files {
+            let path = dir.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, content).unwrap();
+        }
+        Self { dir }
+    }
+
+    /// What the binary `name` in the project directory prints. `rsc build`
+    /// unpacks a binary below the home directory, so that is the project.
+    fn run_binary(&self, name: &str) -> String {
+        let binary = self.dir.join(name);
+        if !binary.is_file() {
+            return String::new();
+        }
+        let mut command = Command::new(&binary);
+        command
+            .current_dir(&self.dir)
+            .env("HOME", &self.dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        output_of(command)
+    }
+
+    fn rsc(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_rsc"));
+        command
+            .args(args)
+            .current_dir(&self.dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        command
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Ends the process when the test is over, however it ends.
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// What the command printed, with the directory of the project cut out.
+fn output_of(mut command: Command) -> String {
+    let mut running = Running(command.spawn().unwrap());
+    let started = Instant::now();
+    while running.0.try_wait().unwrap().is_none() {
+        assert!(
+            started.elapsed() < LIMIT,
+            "the command did not end within {LIMIT:?}"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    let mut printed = String::new();
+    running
+        .0
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut printed)
+        .unwrap();
+    running
+        .0
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut printed)
+        .unwrap();
+    printed
+}
+
+fn get(address: &str, path: &str) -> String {
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream.set_read_timeout(Some(LIMIT)).unwrap();
+    write!(
+        stream,
+        "GET {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut response = String::new();
+    let _ = stream.read_to_string(&mut response);
+    response
+}
+
+fn wait_until_listening(address: &str) {
+    let started = Instant::now();
+    while TcpStream::connect(address).is_err() {
+        assert!(
+            started.elapsed() < LIMIT,
+            "`rsc dev` did not listen within {LIMIT:?}"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+#[test]
+fn rsc_run_prints_values_of_module_types_as_written() {
+    let project = Project::new("run");
+
+    let printed = output_of(project.rsc(&["run", "."]));
+
+    assert_eq!(printed.trim(), "Invoice { id: 1, amount: 12 } 13 10");
+}
+
+#[test]
+fn rsc_test_runs_the_tests_of_every_module() {
+    let project = Project::new("test");
+
+    let printed = output_of(project.rsc(&["test", "."]));
+
+    assert!(
+        printed.contains("PASS  totals of both modules")
+            && printed.contains("PASS  fee of the billing module")
+            && printed.contains("2 passed; 0 failed"),
+        "{printed}"
+    );
+}
+
+#[test]
+fn rsc_check_json_names_a_private_function_as_written() {
+    let project = Project::new("check_json");
+    fs::write(
+        project.dir.join("src/main.rsx"),
+        MAIN.replace("shipping::total([2, 3])", "billing::fee()"),
+    )
+    .unwrap();
+
+    let printed = output_of(project.rsc(&["check", ".", "--json"]));
+
+    assert!(
+        printed.contains("\"message\":\"function `fee` is private to module `billing`\""),
+        "{printed}"
+    );
+}
+
+#[test]
+fn rsc_dev_serves_a_type_of_a_module_and_names_functions_as_written() {
+    let project = Project::new("dev");
+    let port = free_port();
+    let address = format!("127.0.0.1:{port}");
+    let database = project.dir.join("dev.sqlite").display().to_string();
+    let _server = Running(
+        project
+            .rsc(&["dev", ".", "--port", &port.to_string(), "--db", &database])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    wait_until_listening(&address);
+
+    let (invoice, deep) = (get(&address, "/invoice"), get(&address, "/deep"));
+
+    assert!(
+        invoice.ends_with("{\"id\":1,\"amount\":12}")
+            && deep.contains("call depth exceeded 1000 nested calls in `depth`"),
+        "invoice: {invoice}\ndeep: {deep}"
+    );
+}
+
+#[test]
+fn rsc_dev_writes_the_types_of_modules_under_the_names_they_are_written_with() {
+    let project = Project::new("dts");
+    let port = free_port();
+    let address = format!("127.0.0.1:{port}");
+    let database = project.dir.join("dev.sqlite").display().to_string();
+    let _server = Running(
+        project
+            .rsc(&["dev", ".", "--port", &port.to_string(), "--db", &database])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    wait_until_listening(&address);
+
+    let types = fs::read_to_string(project.dir.join(".rsc/types.d.ts")).unwrap_or_default();
+
+    assert!(
+        types.contains("export interface Invoice {\n  id: number;\n  amount: number;\n}")
+            && types.matches("export interface Row {").count() == 1
+            && types.is_ascii(),
+        "{types}"
+    );
+}
+
+#[test]
+fn binary_built_by_rsc_build_runs_a_project_with_modules() {
+    let project = Project::new("build");
+
+    let built = output_of(project.rsc(&["build", ".", "-o", "shop-bin"]));
+    let printed = project.run_binary("shop-bin");
+
+    assert_eq!(
+        printed.trim(),
+        "Invoice { id: 1, amount: 12 } 13 10",
+        "build said: {built}"
+    );
+}
+
+#[test]
+fn binary_built_by_rsc_build_keeps_the_modules_of_a_package() {
+    let project = Project::with_files(
+        "build_package",
+        &[
+            (
+                "app/rsc.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nkind = \"app\"\n\n[dependencies]\ntags = { path = \"../labels\" }\n",
+            ),
+            (
+                "app/src/main.rsx",
+                "use tags\nuse tags/render::{Badge}\n\npub fn main() -> String {\n    let badge: Badge = render::badge(\"ok\")\n    \"${tags::shown(\"ok\")} ${badge}\"\n}\n",
+            ),
+            (
+                "labels/rsc.toml",
+                "[package]\nname = \"labels\"\nversion = \"0.1.0\"\nkind = \"pure\"\n",
+            ),
+            (
+                "labels/src/labels.rsx",
+                "pub fn shown(text: String) -> String {\n    \"[${text}]\"\n}\n",
+            ),
+            (
+                "labels/src/render/badge.rsx",
+                "pub struct Badge {\n    pub label: String,\n}\n\npub fn badge(text: String) -> Badge {\n    Badge { label: text }\n}\n",
+            ),
+        ],
+    );
+
+    let built = output_of(project.rsc(&["build", "app", "-o", "tags-bin"]));
+    let printed = project.run_binary("tags-bin");
+
+    assert_eq!(
+        printed.trim(),
+        "[ok] Badge { label: \"ok\" }",
+        "build said: {built}"
+    );
+}

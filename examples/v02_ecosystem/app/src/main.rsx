@@ -1,9 +1,9 @@
-use badge_pkg::{AcademicFormatter, Formatter, render_badge}
+use badge_pkg::{AcademicFormatter, Formatter}
 use slug_leaf::Slug
 
 pub fn format_degree_badge(fmt: Formatter, title: String) -> String !Slug {
     let slug = Slug.slugify(title)
-    render_badge(fmt, title, slug)
+    badge_pkg::render_badge(fmt, title, slug)
 }
 
 pub fn main() -> String !Slug {

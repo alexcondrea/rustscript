@@ -1,7 +1,8 @@
 //! Any input must end in a result or in diagnostics: no hang, no panic.
 
 use rsc_conformance::{
-    check_all, check_source, single_character_mutations, single_token_mutations,
+    ProjectFixture, check_all, check_all_by, check_source, single_character_mutations,
+    single_token_mutations,
 };
 
 const VALID_SOURCES: [&str; 3] = [
@@ -69,6 +70,55 @@ pub fn count(items: List<Int>, n: Int) -> Int {
 }
 "#;
 
+/// The forms that modules add: a module in a `use` line, with and without
+/// names in braces, and a path into a module in a call, as a value and as a
+/// type. In a single file every one of them is an error.
+const MODULE_FORMS: &str = r#"
+use billing
+use billing/tax::{Rate, Bracket}
+use labels/render
+
+pub fn gross(net: Int) -> Int {
+    let rate = tax::rate()
+    let double = maths::double
+    let invoice: billing::Invoice = billing::first()
+    net + billing::total([net]) + [1, 2].map(maths::double).sum() + rate
+}
+"#;
+
+/// A file of a project that uses its modules correctly.
+const MODULE_USER: &str = r#"use billing::{Invoice, Status}
+use billing/tax
+
+fn label(invoice: Invoice) -> String {
+    match invoice.status {
+        Status::Open => "open",
+        Status::Paid => "paid",
+    }
+}
+
+pub fn main() -> String {
+    let invoice = billing::first()
+    let billing = billing::total([invoice], tax::rate())
+    let rates = [1, 2].map(tax::scaled)
+    "${label(invoice)} ${billing} ${rates}"
+}
+"#;
+
+fn project_with_modules() -> ProjectFixture {
+    ProjectFixture::new(&[
+        ("app/src/main.rsx", MODULE_USER),
+        (
+            "app/src/billing/invoice.rsx",
+            "pub enum Status {\n    Open,\n    Paid,\n}\n\npub struct Invoice {\n    pub amount: Int,\n    pub status: Status,\n}\n\npub fn first() -> Invoice {\n    Invoice { amount: 10, status: Status::Open }\n}\n\npub fn total(invoices: List<Invoice>, rate: Int) -> Int {\n    invoices.map(fn(invoice) { invoice.amount }).sum() * rate\n}\n",
+        ),
+        (
+            "app/src/billing/tax/rates.rsx",
+            "pub fn rate() -> Int {\n    2\n}\n\npub fn scaled(n: Int) -> Int {\n    n * rate()\n}\n",
+        ),
+    ])
+}
+
 #[test]
 fn sources_are_valid_before_they_are_mutated() {
     for source in VALID_SOURCES {
@@ -121,6 +171,39 @@ fn check_ends_for_every_single_token_mutation_of_the_rejected_constructs() {
 #[test]
 fn check_ends_for_every_single_character_mutation_of_the_rejected_constructs() {
     let rejected = check_all(single_character_mutations(REJECTED_CONSTRUCTS));
+
+    assert!(rejected > 0);
+}
+
+#[test]
+fn check_ends_for_every_single_token_mutation_of_the_module_forms() {
+    let mutations: Vec<String> = single_token_mutations(MODULE_FORMS).collect();
+
+    let rejected = check_all(mutations.iter().cloned());
+
+    assert_eq!(rejected, mutations.len());
+}
+
+#[test]
+fn check_ends_for_every_single_character_mutation_of_the_module_forms() {
+    let rejected = check_all(single_character_mutations(MODULE_FORMS));
+
+    assert!(rejected > 0);
+}
+
+#[test]
+fn project_with_modules_is_valid_before_it_is_mutated() {
+    assert_eq!(project_with_modules().check(), vec![]);
+}
+
+#[test]
+fn check_of_a_project_ends_for_every_single_token_mutation_of_a_file_that_uses_modules() {
+    let project = project_with_modules();
+
+    let rejected = check_all_by(single_token_mutations(MODULE_USER), |source| {
+        project.write("app/src/main.rsx", source);
+        project.check()
+    });
 
     assert!(rejected > 0);
 }

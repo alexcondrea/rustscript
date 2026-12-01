@@ -22,6 +22,7 @@ use rsc_typeck::{TypeEnv, check_module};
 use rsc_vm::{CompiledProgram, HostCapabilityHandler, StructVal, Value, Vm, compile_program};
 
 use crate::manifest::{Manifest, PackageKind, clone_git_repo, parse_git_spec, resolve_subpath};
+use crate::modules::{Dependency, FileInput, PackageInput, resolve};
 
 static CARGO_BUILD_LOCK: Mutex<()> = Mutex::new(());
 
@@ -59,10 +60,26 @@ impl std::fmt::Debug for LoadedLeaf {
     }
 }
 
+/// A package of a loaded project as it lies on disk: the project itself or
+/// one of the `.rsx` packages it depends on, directly or through another.
+/// The folders of `files` below `source_dir` are the modules of the package.
+#[derive(Debug, Clone)]
+pub struct PackageLayout {
+    pub dir: PathBuf,
+    pub manifest: Manifest,
+    pub source_dir: PathBuf,
+    pub files: Vec<PathBuf>,
+    /// The name of every dependency in the package's `rsc.toml` with the
+    /// directory it resolved to.
+    pub dependencies: Vec<(String, PathBuf)>,
+}
+
 /// Fully checked, compiled, and dynamically linked RustScript v0.2 project.
 pub struct LoadedProject {
     pub root_dir: PathBuf,
     pub manifest: Manifest,
+    /// The project first, then its `.rsx` packages.
+    pub packages: Vec<PackageLayout>,
     pub user_module: Module,
     pub full_module: Module,
     pub env: TypeEnv,
@@ -137,6 +154,8 @@ struct PendingLeaf {
 pub struct CheckedProject {
     pub root_dir: PathBuf,
     pub manifest: Manifest,
+    /// The project first, then its `.rsx` packages.
+    pub packages: Vec<PackageLayout>,
     pub user_module: Module,
     pub full_module: Module,
     pub env: TypeEnv,
@@ -179,57 +198,14 @@ pub fn check_project_structured(
     let mut all_diags: Vec<Diagnostic> = Vec::new();
     let mut import_diags: Vec<Diagnostic> = Vec::new();
     let mut loaded_files: Vec<PathBuf> = Vec::new();
-    // What every package declares, and the `use` lines of every file with the
-    // package it belongs to: the imported names are checked once all are read.
-    let mut exports_by_dir: HashMap<PathBuf, Vec<Export>> = HashMap::new();
-    let mut imports_to_check: Vec<(PathBuf, Manifest, Module)> = Vec::new();
 
-    // 1. Load all `"pure"` dependencies FIRST and verify zero `Item::Capability` declarations.
-    let mut pure_items: Vec<Item> = Vec::new();
-    for pure_pkg in &graph.pure_packages {
-        let files = collect_package_rsx_files(&pure_pkg.dir).map_err(Err)?;
-        if files.is_empty() {
-            return Err(Err(format!(
-                "pure package `{}` in `{}` contains no `.rsx` files",
-                pure_pkg.manifest.package.name,
-                pure_pkg.dir.display()
-            )));
-        }
-        let declared = declared_packages(&pure_pkg.manifest);
-        for file_path in files {
-            loaded_files.push(file_path.clone());
-            let (module, p_diags) = parse_file(&mut sm, &file_path).map_err(Err)?;
-            all_diags.extend(p_diags);
-            import_diags.extend(check_imports(&module, &declared));
-            exports_by_dir
-                .entry(pure_pkg.dir.clone())
-                .or_default()
-                .extend(exports_of(&module.items));
-            imports_to_check.push((
-                pure_pkg.dir.clone(),
-                pure_pkg.manifest.clone(),
-                use_lines(&module),
-            ));
-            for item in module.items {
-                if let Item::Capability(cap) = &item {
-                    return Err(Err(format!(
-                        "security error: pure package `{}` (`{}`) cannot declare capability `{}` — only `kind = \"leaf\"` packages may declare `capability` blocks",
-                        pure_pkg.manifest.package.name,
-                        file_path.display(),
-                        cap.name
-                    )));
-                }
-                if !matches!(item, Item::Test(_)) {
-                    pure_items.push(item);
-                }
-            }
-        }
-    }
-
-    // 2. Load `"leaf"` contracts and inspect method return signatures.
+    // 1. Load `"leaf"` contracts and inspect method return signatures. What a
+    // contract declares is known under its own name in every module.
     let mut leaf_items: Vec<Item> = Vec::new();
     let mut pending_leafs: Vec<PendingLeaf> = Vec::new();
     let mut declared_error_in_leaf = false;
+    let mut leaf_exports: HashMap<PathBuf, Vec<Export>> = HashMap::new();
+    let mut leaf_imports: Vec<(PathBuf, Manifest, Module)> = Vec::new();
 
     for leaf_pkg in &graph.leaf_packages {
         let Some(leaf_cfg) = &leaf_pkg.manifest.leaf else {
@@ -253,11 +229,11 @@ pub fn check_project_structured(
             &contract_mod,
             &declared_packages(&leaf_pkg.manifest),
         ));
-        exports_by_dir
+        leaf_exports
             .entry(leaf_pkg.dir.clone())
             .or_default()
             .extend(exports_of(&contract_mod.items));
-        imports_to_check.push((
+        leaf_imports.push((
             leaf_pkg.dir.clone(),
             leaf_pkg.manifest.clone(),
             use_lines(&contract_mod),
@@ -309,8 +285,13 @@ pub fn check_project_structured(
             method_returns_result,
         });
     }
+    for (package_dir, manifest, imports) in &leaf_imports {
+        let packages = graph.dependency_exports(package_dir, manifest, &leaf_exports);
+        import_diags.extend(check_package_imports(imports, &packages));
+    }
 
-    // 3. Collect root project `.rsx` files (including nested folders under `src/`).
+    // 2. Read the project and every `"pure"` dependency, each file with the
+    // module its folder makes it part of. The project is package 0.
     let root_files = collect_root_rsx_files(&root_dir).map_err(Err)?;
     if root_files.is_empty() {
         return Err(Err(format!(
@@ -318,22 +299,114 @@ pub fn check_project_structured(
             root_dir.display()
         )));
     }
+    let package_index: HashMap<&Path, usize> = graph
+        .pure_packages
+        .iter()
+        .enumerate()
+        .map(|(index, package)| (package.dir.as_path(), index + 1))
+        .collect();
+    let dependencies_of = |package_dir: &Path, manifest: &Manifest| {
+        manifest
+            .dependencies
+            .keys()
+            .filter_map(|name| {
+                let dir = graph
+                    .dependency_dirs
+                    .get(&(package_dir.to_path_buf(), name.clone()))?;
+                let dependency = match package_index.get(dir.as_path()) {
+                    Some(index) => Dependency::Pure(*index),
+                    None => Dependency::Leaf(leaf_exports.get(dir)?.clone()),
+                };
+                Some((name.clone(), dependency))
+            })
+            .collect::<HashMap<String, Dependency>>()
+    };
 
-    let mut user_items: Vec<Item> = Vec::new();
-    let declared = declared_packages(&root_manifest);
+    let layout_of = |package_dir: &Path, manifest: &Manifest, files: &[PathBuf]| PackageLayout {
+        dir: package_dir.to_path_buf(),
+        manifest: manifest.clone(),
+        source_dir: source_dir(package_dir),
+        files: files.to_vec(),
+        dependencies: manifest
+            .dependencies
+            .keys()
+            .filter_map(|name| {
+                let dir = graph
+                    .dependency_dirs
+                    .get(&(package_dir.to_path_buf(), name.clone()))?;
+                Some((name.clone(), dir.clone()))
+            })
+            .collect(),
+    };
+    let mut layouts = vec![layout_of(&root_dir, &root_manifest, &root_files)];
+
+    let mut packages = vec![PackageInput {
+        name: root_manifest.package.name.clone(),
+        is_root: true,
+        dependencies: dependencies_of(&root_dir, &root_manifest),
+        files: Vec::new(),
+    }];
     for file_path in root_files {
         loaded_files.push(file_path.clone());
-        let (module, p_diags) = parse_file(&mut sm, &file_path).map_err(Err)?;
+        let (file_id, ast, p_diags) = parse_file_with_id(&mut sm, &file_path).map_err(Err)?;
         all_diags.extend(p_diags);
-        import_diags.extend(check_imports(&module, &declared));
-        imports_to_check.push((root_dir.clone(), root_manifest.clone(), use_lines(&module)));
-        user_items.extend(module.items);
+        packages[0]
+            .files
+            .push(file_input(file_id, &root_dir, &file_path, ast));
     }
 
-    for (package_dir, manifest, imports) in &imports_to_check {
-        let packages = graph.dependency_exports(package_dir, manifest, &exports_by_dir);
-        import_diags.extend(check_package_imports(imports, &packages));
+    for pure_pkg in &graph.pure_packages {
+        let files = collect_package_rsx_files(&pure_pkg.dir).map_err(Err)?;
+        if files.is_empty() {
+            return Err(Err(format!(
+                "pure package `{}` in `{}` contains no `.rsx` files",
+                pure_pkg.manifest.package.name,
+                pure_pkg.dir.display()
+            )));
+        }
+        layouts.push(layout_of(&pure_pkg.dir, &pure_pkg.manifest, &files));
+        let mut package = PackageInput {
+            name: pure_pkg.manifest.package.name.clone(),
+            is_root: false,
+            dependencies: dependencies_of(&pure_pkg.dir, &pure_pkg.manifest),
+            files: Vec::new(),
+        };
+        for file_path in files {
+            loaded_files.push(file_path.clone());
+            let (file_id, ast, p_diags) = parse_file_with_id(&mut sm, &file_path).map_err(Err)?;
+            all_diags.extend(p_diags);
+            if let Some(Item::Capability(cap)) = ast
+                .items
+                .iter()
+                .find(|item| matches!(item, Item::Capability(_)))
+            {
+                return Err(Err(format!(
+                    "security error: pure package `{}` (`{}`) cannot declare capability `{}` — only `kind = \"leaf\"` packages may declare `capability` blocks",
+                    pure_pkg.manifest.package.name,
+                    file_path.display(),
+                    cap.name
+                )));
+            }
+            package
+                .files
+                .push(file_input(file_id, &pure_pkg.dir, &file_path, ast));
+        }
+        packages.push(package);
     }
+
+    if !all_diags.is_empty() {
+        return Err(Ok((sm, all_diags)));
+    }
+
+    // 3. Give the functions and types of every module their internal names.
+    let mut resolution = resolve(packages).map_err(Err)?;
+    import_diags.append(&mut resolution.diagnostics);
+    let mut resolved = std::mem::take(&mut resolution.items).into_iter();
+    let user_items: Vec<Item> = resolved.next().unwrap_or_default();
+    let pure_items: Vec<Item> = resolved
+        .flatten()
+        .filter(|item| !matches!(item, Item::Test(_)))
+        .collect();
 
     let user_declares_error =
         user_items.iter().any(is_error_type_item) || pure_items.iter().any(is_error_type_item);
@@ -380,20 +453,66 @@ pub fn check_project_structured(
     }
 
     let (env, tc_diags) = check_module(&full_module);
-    import_diags.extend(tc_diags);
+    import_diags.extend(
+        tc_diags
+            .into_iter()
+            .map(|diagnostic| resolution.explain(diagnostic)),
+    );
     if !import_diags.is_empty() {
+        // The module rules and the type checker report into one list: show
+        // it in the order of the files and lines.
+        import_diags.sort_by_key(|diagnostic| (diagnostic.span.file_id, diagnostic.span.start));
         return Err(Ok((sm, import_diags)));
     }
 
     Ok(CheckedProject {
         root_dir,
         manifest: root_manifest,
+        packages: layouts,
         user_module,
         full_module,
         env,
         loaded_files,
         pending_leafs,
     })
+}
+
+/// The directory whose folders are the modules of a package: `src/` when
+/// the package has one, the package directory otherwise.
+fn source_dir(package_dir: &Path) -> PathBuf {
+    let src_dir = package_dir.join("src");
+    if src_dir.is_dir() {
+        src_dir
+    } else {
+        package_dir.to_path_buf()
+    }
+}
+
+/// A parsed file with the module it belongs to: the folders between the
+/// source directory of its package and the file.
+fn file_input(file_id: u32, package_dir: &Path, file_path: &Path, ast: Module) -> FileInput {
+    let source_dir = source_dir(package_dir);
+    let folder = file_path.parent().unwrap_or(&source_dir);
+    let module_path: Vec<String> = folder
+        .strip_prefix(&source_dir)
+        .map(|relative| {
+            relative
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    let shown_folder = folder
+        .strip_prefix(package_dir)
+        .unwrap_or(folder)
+        .to_string_lossy()
+        .replace('\\', "/");
+    FileInput {
+        file_id,
+        module_path,
+        folder: shown_folder,
+        ast,
+    }
 }
 
 /// The `use` lines of `module` as a module of their own.
@@ -477,6 +596,7 @@ pub fn load_project(project_dir: &Path) -> Result<LoadedProject, String> {
     Ok(LoadedProject {
         root_dir: checked.root_dir,
         manifest: checked.manifest,
+        packages: checked.packages,
         user_module: checked.user_module,
         full_module: checked.full_module,
         env: checked.env,
@@ -930,10 +1050,19 @@ fn is_error_type_item(item: &Item) -> bool {
 }
 
 fn parse_file(sm: &mut SourceMap, path: &Path) -> Result<(Module, Vec<Diagnostic>), String> {
+    let (_, module, diagnostics) = parse_file_with_id(sm, path)?;
+    Ok((module, diagnostics))
+}
+
+fn parse_file_with_id(
+    sm: &mut SourceMap,
+    path: &Path,
+) -> Result<(u32, Module, Vec<Diagnostic>), String> {
     let src = fs::read_to_string(path)
         .map_err(|e| format!("failed to read `{}`: {e}", path.display()))?;
     let fid = sm.add_file(path.to_string_lossy().to_string(), &src);
-    Ok(parse_source(fid, &src))
+    let (module, diagnostics) = parse_source(fid, &src);
+    Ok((fid, module, diagnostics))
 }
 
 fn render_diagnostics(sm: &SourceMap, diags: &[Diagnostic]) -> String {
@@ -946,27 +1075,15 @@ fn render_diagnostics(sm: &SourceMap, diags: &[Diagnostic]) -> String {
 }
 
 fn collect_package_rsx_files(pkg_dir: &Path) -> Result<Vec<PathBuf>, String> {
-    let src_dir = pkg_dir.join("src");
-    let root = if src_dir.is_dir() {
-        src_dir
-    } else {
-        pkg_dir.to_path_buf()
-    };
     let mut out = Vec::new();
-    collect_rsx_recursive(&root, &mut out)?;
+    collect_rsx_recursive(&source_dir(pkg_dir), &mut out)?;
     out.sort();
     Ok(out)
 }
 
 fn collect_root_rsx_files(root_dir: &Path) -> Result<Vec<PathBuf>, String> {
-    let src_dir = root_dir.join("src");
-    let search_dir = if src_dir.is_dir() {
-        src_dir
-    } else {
-        root_dir.to_path_buf()
-    };
     let mut out = Vec::new();
-    collect_rsx_recursive(&search_dir, &mut out)?;
+    collect_rsx_recursive(&source_dir(root_dir), &mut out)?;
     out.sort();
     Ok(out)
 }

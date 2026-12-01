@@ -2057,7 +2057,7 @@ fn import_of_a_package_the_project_does_not_declare_is_one_error() {
 }
 
 #[test]
-fn import_of_a_folder_of_the_project_is_an_error() {
+fn import_of_a_folder_from_a_file_outside_a_project_is_an_error() {
     let source = program_with_import("use app/billing");
 
     assert_eq!(
@@ -2330,7 +2330,7 @@ fn unknown_identifier_help_shows_what_an_import_looks_like() {
         expression("Sql.execute(\"DELETE FROM nothing\")"),
         (
             vec!["unknown identifier `Sql`".to_string()],
-            "check the spelling; a capability or a package item is imported as in `use std/sql::{Sql}`, built-in types and functions need no import".to_string()
+            "check the spelling; a capability is imported as in `use std/sql::{Sql}`, a function of another module is called as `module::name(...)` after `use module`, built-in types and functions need no import".to_string()
         )
     );
 }
