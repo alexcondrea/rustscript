@@ -270,7 +270,7 @@ impl<'a> Parser<'a> {
                 Some(Item::Impl(self.parse_impl(start)))
             }
             TokenKind::Capability => Some(Item::Capability(self.parse_capability(is_pub, start))),
-            TokenKind::Fn => Some(Item::Fn(self.parse_fn(is_pub, start, false))),
+            TokenKind::Fn => Some(self.parse_fn_item(is_pub, start)),
             TokenKind::Test => {
                 if is_pub {
                     self.diagnostics.push(Diagnostic::error(
@@ -582,6 +582,35 @@ impl<'a> Parser<'a> {
             methods,
             span: start.merge(self.prev_span()),
         }
+    }
+
+    /// A function, or its signature alone where the next item or the end of
+    /// the file follows it: the contract of a native leaf declares the
+    /// functions of its library that way. Anything else after a signature is
+    /// a body that lost its `{`, and is reported as one.
+    fn parse_fn_item(&mut self, is_pub: bool, start: Span) -> Item {
+        let sig = self.parse_fn_sig(is_pub, start, false);
+        let ends_here = matches!(
+            self.kind(),
+            TokenKind::Semi
+                | TokenKind::Eof
+                | TokenKind::Pub
+                | TokenKind::Use
+                | TokenKind::Struct
+                | TokenKind::Enum
+                | TokenKind::Interface
+                | TokenKind::Impl
+                | TokenKind::Capability
+                | TokenKind::Fn
+                | TokenKind::Test
+        );
+        if ends_here {
+            self.eat(&TokenKind::Semi);
+            return Item::FnSig(sig);
+        }
+        let body = self.parse_block();
+        let span = start.merge(body.span);
+        Item::Fn(FnDecl { sig, body, span })
     }
 
     fn parse_fn(&mut self, is_pub: bool, start: Span, allow_self: bool) -> FnDecl {

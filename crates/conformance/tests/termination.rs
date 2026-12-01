@@ -89,6 +89,27 @@ pub fn gross(net: Int) -> Int {
 }
 "#;
 
+/// The contract of a native leaf: functions without a body next to types and
+/// a capability. Checked as a program, each function without a body is an
+/// error.
+const LEAF_CONTRACT: &str = r#"
+use places::{Point}
+
+pub struct Label {
+    pub text: String,
+}
+
+pub fn slugify(title: String) -> String
+
+pub fn words<T>(title: String, limit: Int = 3) -> List<T>;
+
+pub capability Slug {
+    fn unique(title: String) -> String !Slug
+}
+
+fn hidden() -> Label
+"#;
+
 /// A file of a project that uses its modules correctly.
 const MODULE_USER: &str = r#"use billing::{Invoice, Status}
 use billing/tax
@@ -225,6 +246,22 @@ fn check_ends_for_every_single_token_mutation_of_the_module_forms() {
 #[test]
 fn check_ends_for_every_single_character_mutation_of_the_module_forms() {
     let rejected = check_all(single_character_mutations(MODULE_FORMS));
+
+    assert!(rejected > 0);
+}
+
+#[test]
+fn check_ends_for_every_single_token_mutation_of_a_leaf_contract() {
+    let mutations: Vec<String> = single_token_mutations(LEAF_CONTRACT).collect();
+
+    let rejected = check_all(mutations.iter().cloned());
+
+    assert_eq!(rejected, mutations.len());
+}
+
+#[test]
+fn check_ends_for_every_single_character_mutation_of_a_leaf_contract() {
+    let rejected = check_all(single_character_mutations(LEAF_CONTRACT));
 
     assert!(rejected > 0);
 }

@@ -17,6 +17,9 @@ pub enum Item {
     Impl(ImplDecl),
     Capability(CapabilityDecl),
     Fn(FnDecl),
+    /// A function without a body: what the contract of a native leaf declares
+    /// for a function that the leaf's library implements.
+    FnSig(FnSig),
     Test(TestDecl),
 }
 

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use rsc_diagnostics::{SourceMap, Span};
 use rsc_leafs::preamble_for_imports;
-use rsc_parser::ast::{FnSig, Item, Module, Receiver, TypeExpr, VariantKind};
+use rsc_parser::ast::{FnDecl, FnSig, Item, Module, Receiver, TypeExpr, VariantKind};
 use rsc_parser::parse_source;
 use rsc_pkg::{Manifest, find_project_root};
 use serde::Serialize;
@@ -416,14 +416,14 @@ pub fn extract_symbols_json(target: &Path) -> String {
                     },
                 );
             }
-            Item::Fn(f) => {
-                let (file, line, col) = loc_for(&sm, f.sig.span);
-                let sig = format_fn_sig(&f.sig, true);
+            Item::Fn(FnDecl { sig: declared, .. }) | Item::FnSig(declared) => {
+                let (file, line, col) = loc_for(&sm, declared.span);
+                let sig = format_fn_sig(declared, true);
                 symbols_by_name.insert(
-                    (f.sig.name.clone(), module_of(f.sig.span)),
+                    (declared.name.clone(), module_of(declared.span)),
                     SymbolEntry {
-                        name: f.sig.name.clone(),
-                        module: module_of(f.sig.span),
+                        name: declared.name.clone(),
+                        module: module_of(declared.span),
                         kind: "fn",
                         detail: sig.clone(),
                         signature: sig,

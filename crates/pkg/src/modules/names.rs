@@ -844,6 +844,9 @@ impl<'a> Resolver<'a> {
                 self.function(function);
                 function.sig.name = self.own().internal(&function.sig.name);
             }
+            // Reported by the type checker: only a leaf contract declares one,
+            // and the loader has given those a body by now.
+            Item::FnSig(sig) => self.signatures(std::slice::from_mut(sig)),
             Item::Test(test) => self.block(&mut test.body),
         }
     }

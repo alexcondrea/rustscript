@@ -482,6 +482,7 @@ pub fn exports_of(items: &[Item]) -> Vec<Export> {
             Item::Interface(decl) => Some((decl.name.clone(), decl.is_pub)),
             Item::Capability(decl) => Some((decl.name.clone(), decl.is_pub)),
             Item::Fn(decl) => Some((decl.sig.name.clone(), decl.sig.is_pub)),
+            Item::FnSig(sig) => Some((sig.name.clone(), sig.is_pub)),
             Item::Use(_) | Item::Impl(_) | Item::Test(_) => None,
         })
         .collect()

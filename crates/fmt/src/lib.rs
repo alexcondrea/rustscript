@@ -502,6 +502,7 @@ impl<'a> Formatter<'a> {
             Item::Impl(im) => self.format_impl(im),
             Item::Capability(c) => self.format_capability(c),
             Item::Fn(f) => self.format_fn_decl(f),
+            Item::FnSig(sig) => self.format_fn_sig(sig, true),
             Item::Test(t) => self.format_test(t),
         }
     }
@@ -2079,6 +2080,7 @@ fn item_span(item: &Item) -> Span {
         Item::Impl(im) => im.span,
         Item::Capability(c) => c.span,
         Item::Fn(f) => f.span,
+        Item::FnSig(sig) => sig.span,
         Item::Test(t) => t.span,
     }
 }
@@ -2223,6 +2225,18 @@ mod tests {
             "formatter is not idempotent!\n--- FIRST ---\n{formatted}\n--- SECOND ---\n{formatted_twice}"
         );
         formatted
+    }
+
+    #[test]
+    fn keeps_functions_without_a_body_in_a_leaf_contract() {
+        let messy = "pub   fn slugify( title:String )->String\n\n\n// counts per process\npub capability Slug {\n fn unique(title: String) -> String !Slug\n}\npub fn words(title: String, limit: Int = 3) -> List<String>\n";
+
+        let out = assert_idempotent(messy);
+
+        assert_eq!(
+            out,
+            "pub fn slugify(title: String) -> String\n\n// counts per process\npub capability Slug {\n    fn unique(title: String) -> String !Slug\n}\n\npub fn words(title: String, limit: Int = 3) -> List<String>\n"
+        );
     }
 
     #[test]

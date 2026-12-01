@@ -1225,7 +1225,7 @@ impl TypeChecker {
                 Item::Enum(e) => ("type", &e.name, e.span, &mut types),
                 Item::Interface(i) => ("interface", &i.name, i.span, &mut types),
                 Item::Capability(c) => ("capability", &c.name, c.span, &mut types),
-                Item::Use(_) | Item::Impl(_) | Item::Test(_) => continue,
+                Item::Use(_) | Item::Impl(_) | Item::FnSig(_) | Item::Test(_) => continue,
             };
             match seen.get(name.as_str()) {
                 Some(first) => {
@@ -1254,13 +1254,34 @@ impl TypeChecker {
             Item::Enum(e) => e.span,
             Item::Interface(i) => i.span,
             Item::Capability(c) => c.span,
-            Item::Use(_) | Item::Impl(_) | Item::Test(_) => return false,
+            Item::Use(_) | Item::Impl(_) | Item::FnSig(_) | Item::Test(_) => return false,
         };
         self.duplicate_definitions.contains(&span)
     }
 
+    /// A function without a body is what the contract of a native leaf
+    /// declares; the loader gives each one its call into the library before
+    /// the program is checked. One that is still here is part of a program.
+    fn report_functions_without_body(&mut self, module: &Module) {
+        for item in &module.items {
+            if let Item::FnSig(sig) = item {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        format!("function `{}` has no body", sig.name),
+                        sig.span,
+                    )
+                    .with_help(
+                        "write the body in `{ ... }` after the signature; only the contract of a native leaf declares a function without one",
+                    ),
+                );
+            }
+        }
+    }
+
     fn collect_declarations(&mut self, module: &Module) {
         self.report_duplicate_definitions(module);
+        self.report_functions_without_body(module);
 
         // First register struct & enum names so recursive/cross-referencing fields resolve cleanly
         for item in &module.items {
@@ -1389,6 +1410,12 @@ impl TypeChecker {
                 Item::Fn(f) => {
                     let info = self.lower_fn_sig(&f.sig, &[]);
                     self.env.functions.insert(f.sig.name.clone(), info);
+                }
+                // Reported as a function without a body; its calls are still
+                // checked against the signature, so that is the only error.
+                Item::FnSig(sig) => {
+                    let info = self.lower_fn_sig(sig, &[]);
+                    self.env.functions.entry(sig.name.clone()).or_insert(info);
                 }
                 Item::Impl(imp) => {
                     if let Some(iface_name) = &imp.interface {

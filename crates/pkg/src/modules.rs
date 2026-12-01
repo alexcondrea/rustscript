@@ -270,7 +270,7 @@ impl Project {
                             modules[module].capabilities.insert(c.name.clone());
                             continue;
                         }
-                        Item::Use(_) | Item::Impl(_) | Item::Test(_) => continue,
+                        Item::Use(_) | Item::Impl(_) | Item::FnSig(_) | Item::Test(_) => continue,
                     };
                     // A second definition is reported by the type checker;
                     // the first one stays the meaning of the name.
