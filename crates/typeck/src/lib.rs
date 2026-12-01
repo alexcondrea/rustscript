@@ -596,6 +596,8 @@ fn expected_arguments(min: usize, max: usize) -> String {
     }
 }
 
+const DUPLICATE_DEFINITION_HELP: &str = "give one of the two another name";
+
 pub fn check_module(module: &Module) -> (TypeEnv, Vec<Diagnostic>) {
     let mut checker = TypeChecker::new();
     checker.collect_declarations(module);
@@ -627,6 +629,10 @@ struct TypeChecker {
     /// Spans of `map.keys()` and `map.values()` calls, so that a `for` header
     /// can tell them from a `keys()` method that the program declares.
     map_side_list_spans: BTreeSet<Span>,
+    /// Spans of the definitions that repeat the name of an earlier one. They
+    /// are reported once and then left out, so the first definition stays
+    /// the meaning of the name.
+    duplicate_definitions: BTreeSet<Span>,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -675,6 +681,7 @@ impl TypeChecker {
             loop_depth: 0,
             closure_scope_floors: Vec::new(),
             map_side_list_spans: BTreeSet::new(),
+            duplicate_definitions: BTreeSet::new(),
             diagnostics: Vec::new(),
         }
     }
@@ -1202,9 +1209,62 @@ impl TypeChecker {
 
     // --- Pass 1: Collect All Top-Level Type, Capability, Function & Method Signatures ---
 
+    /// One error for every function or type that has the name of an earlier
+    /// one. Functions are one namespace; structs, enums, interfaces and
+    /// capabilities share another. Without this the later definition would
+    /// silently replace the earlier one.
+    fn report_duplicate_definitions(&mut self, module: &Module) {
+        let mut functions: HashMap<&str, Span> = HashMap::new();
+        let mut types: HashMap<&str, Span> = HashMap::new();
+        for item in &module.items {
+            let (kind, name, span, seen) = match item {
+                Item::Fn(f) => ("function", &f.sig.name, f.sig.span, &mut functions),
+                Item::Struct(s) => ("type", &s.name, s.span, &mut types),
+                Item::Enum(e) => ("type", &e.name, e.span, &mut types),
+                Item::Interface(i) => ("interface", &i.name, i.span, &mut types),
+                Item::Capability(c) => ("capability", &c.name, c.span, &mut types),
+                Item::Use(_) | Item::Impl(_) | Item::Test(_) => continue,
+            };
+            match seen.get(name.as_str()) {
+                Some(first) => {
+                    self.duplicate_definitions.insert(span);
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "typeck",
+                            format!("{kind} `{name}` is defined twice"),
+                            span,
+                        )
+                        .with_related("first defined", *first)
+                        .with_help(DUPLICATE_DEFINITION_HELP),
+                    );
+                }
+                None => {
+                    seen.insert(name, span);
+                }
+            }
+        }
+    }
+
+    fn is_duplicate_definition(&self, item: &Item) -> bool {
+        let span = match item {
+            Item::Fn(f) => f.sig.span,
+            Item::Struct(s) => s.span,
+            Item::Enum(e) => e.span,
+            Item::Interface(i) => i.span,
+            Item::Capability(c) => c.span,
+            Item::Use(_) | Item::Impl(_) | Item::Test(_) => return false,
+        };
+        self.duplicate_definitions.contains(&span)
+    }
+
     fn collect_declarations(&mut self, module: &Module) {
+        self.report_duplicate_definitions(module);
+
         // First register struct & enum names so recursive/cross-referencing fields resolve cleanly
         for item in &module.items {
+            if self.is_duplicate_definition(item) {
+                continue;
+            }
             match item {
                 Item::Struct(s) => {
                     self.env.structs.insert(
@@ -1243,6 +1303,9 @@ impl TypeChecker {
 
         // Populate struct fields & enum variants
         for item in &module.items {
+            if self.is_duplicate_definition(item) {
+                continue;
+            }
             match item {
                 Item::Struct(s) => {
                     let fields: Vec<FieldInfo> = s
@@ -1295,6 +1358,9 @@ impl TypeChecker {
 
         // Populate capabilities, functions, and impl methods
         for item in &module.items {
+            if self.is_duplicate_definition(item) {
+                continue;
+            }
             match item {
                 Item::Capability(cap) => {
                     let any_explicit_caps = cap.methods.iter().any(|m| !m.capabilities.is_empty());
@@ -1406,6 +1472,9 @@ impl TypeChecker {
         }
 
         for item in &module.items {
+            if self.is_duplicate_definition(item) {
+                continue;
+            }
             match item {
                 Item::Fn(f) => {
                     if let Some(info) = self.env.functions.get(&f.sig.name).cloned() {

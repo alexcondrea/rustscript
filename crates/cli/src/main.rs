@@ -649,8 +649,21 @@ fn cmd_check(args: &[String]) -> ExitCode {
                     } else {
                         "null".to_string()
                     };
+                    let related_json = d
+                        .related
+                        .as_ref()
+                        .and_then(|related| {
+                            let f = fail.sm.get(related.span.file_id)?;
+                            let (line, col) = f.line_col(related.span.start);
+                            Some(format!(
+                                "{{\"label\":{},\"file\":{},\"line\":{line},\"col\":{col}}}",
+                                json_escape(&related.label),
+                                json_escape(&f.name)
+                            ))
+                        })
+                        .unwrap_or_else(|| "null".to_string());
                     format!(
-                        "{{\"severity\":{},\"phase\":{},\"message\":{},\"file\":{},\"start_line\":{sl},\"start_col\":{sc},\"end_line\":{el},\"end_col\":{ec},\"expected\":{},\"found\":{},\"help\":{},\"fix\":{fix_json}}}",
+                        "{{\"severity\":{},\"phase\":{},\"message\":{},\"file\":{},\"start_line\":{sl},\"start_col\":{sc},\"end_line\":{el},\"end_col\":{ec},\"expected\":{},\"found\":{},\"help\":{},\"fix\":{fix_json},\"related\":{related_json}}}",
                         json_escape(sev),
                         json_escape(d.phase),
                         json_escape(&d.message),

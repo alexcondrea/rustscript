@@ -1,7 +1,8 @@
 //! Helpers for tests that run whole RustScript sources through the toolchain.
 
 use std::{
-    panic,
+    fs, panic,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -11,11 +12,12 @@ use std::{
     time::Duration,
 };
 
-use rsc_diagnostics::{Diagnostic, Span};
+use rsc_diagnostics::{Diagnostic, SourceMap, Span};
 use rsc_ir::lower_module;
 use rsc_leafs::{SqlState, attach_std_leafs, check_imports, preamble_for_imports};
 use rsc_lexer::tokenize;
 use rsc_parser::{Module, parse_source};
+use rsc_pkg::{check_project_structured, load_project};
 use rsc_typeck::check_module;
 use rsc_vm::{VM_STACK_SIZE, Value, Vm, compile_program};
 
@@ -74,6 +76,179 @@ pub fn run_source(source: &str) -> Result<String, String> {
         }
         Value::Unit => Ok(String::new()),
         value => Ok(value.to_string()),
+    }
+}
+
+/// A project in a temporary directory, removed again when the value is
+/// dropped. What `rsc check <dir>` and `rsc run <dir>` do for it.
+pub struct ProjectFixture {
+    root: PathBuf,
+}
+
+impl ProjectFixture {
+    /// Writes `files` (path relative to the fixture, content) to a new
+    /// directory. A file may sit in a package next to the app
+    /// (`labels/src/labels.rsx`); the app itself is the directory `app`.
+    /// An `app/rsc.toml` without dependencies is added unless one is given.
+    pub fn new(files: &[(&str, &str)]) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "rsc_conformance_{}_{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = fs::remove_dir_all(&root);
+        for (path, content) in files {
+            write_fixture_file(&root.join(path), content);
+        }
+        if !files.iter().any(|(path, _)| *path == "app/rsc.toml") {
+            write_fixture_file(
+                &root.join("app/rsc.toml"),
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nkind = \"app\"\n",
+            );
+        }
+        Self { root }
+    }
+
+    /// Copies the project directory `source` (with `app/` and any packages
+    /// next to it) into a temporary directory.
+    pub fn copy_of(source: &Path) -> Self {
+        let fixture = Self::new(&[]);
+        let _ = fs::remove_dir_all(&fixture.root);
+        copy_directory(source, &fixture.root);
+        fixture
+    }
+
+    /// The directory of the app, the one that `rsc` is pointed at.
+    pub fn app_dir(&self) -> PathBuf {
+        self.root.join("app")
+    }
+
+    fn checked(&self) -> Result<(), (Option<SourceMap>, Vec<Diagnostic>)> {
+        match check_project_structured(&self.app_dir()) {
+            Ok(_) => Ok(()),
+            Err(Ok((source_map, diagnostics))) => Err((Some(source_map), diagnostics)),
+            Err(Err(message)) => Err((
+                None,
+                vec![Diagnostic::error("project", message, Span::new(0, 0, 0))],
+            )),
+        }
+    }
+
+    /// The diagnostics of `rsc check`, none for a project that checks.
+    pub fn check(&self) -> Vec<Diagnostic> {
+        self.checked()
+            .err()
+            .map(|(_, diagnostics)| diagnostics)
+            .unwrap_or_default()
+    }
+
+    /// What `rsc check` prints for the project, with the temporary directory
+    /// cut out of the file names.
+    pub fn rendered(&self) -> String {
+        let Err((source_map, diagnostics)) = self.checked() else {
+            return String::new();
+        };
+        let rendered: String = diagnostics
+            .iter()
+            .map(|diagnostic| match &source_map {
+                Some(source_map) => source_map.render(diagnostic),
+                None => format!("{}\n", diagnostic.message),
+            })
+            .collect();
+        let canonical = fs::canonicalize(&self.root).unwrap_or_else(|_| self.root.clone());
+        rendered
+            .replace(&format!("{}/", canonical.display()), "")
+            .replace(&format!("{}/", self.root.display()), "")
+    }
+
+    /// What `rsc run` does: `Ok` holds what it prints for the value of
+    /// `main()`, `Err` the first diagnostic or the runtime error.
+    pub fn run(&self) -> Result<String, String> {
+        if let Err((_, diagnostics)) = self.checked() {
+            return Err(diagnostics[0].message.clone());
+        }
+        let app_dir = self.app_dir();
+        let outcome = on_vm_thread(move || {
+            let project = load_project(&app_dir)?;
+            let mut vm = project.new_vm(SqlState::in_memory()?);
+            vm.run_main()
+        });
+        match outcome? {
+            Value::Result { is_ok: false, val } => {
+                Err(format!("main() returned Err({})", val.debug_str()))
+            }
+            Value::Unit => Ok(String::new()),
+            value => Ok(value.to_string()),
+        }
+    }
+
+    /// The outcome of every test of the project, as `rsc test` lists them:
+    /// its name and `None`, or the error it failed with.
+    pub fn run_tests(&self) -> Result<Vec<(String, Option<String>)>, String> {
+        if let Err((_, diagnostics)) = self.checked() {
+            return Err(diagnostics[0].message.clone());
+        }
+        let app_dir = self.app_dir();
+        on_vm_thread(move || {
+            let project = load_project(&app_dir)?;
+            let mut vm = project.new_vm(SqlState::in_memory()?);
+            Ok(vm
+                .run_tests()
+                .into_iter()
+                .map(|outcome| (outcome.name, outcome.error))
+                .collect())
+        })
+    }
+}
+
+impl Drop for ProjectFixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn write_fixture_file(path: &Path, content: &str) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).expect("failed to create a fixture directory");
+    }
+    fs::write(path, content).expect("failed to write a fixture file");
+}
+
+fn copy_directory(from: &Path, to: &Path) {
+    fs::create_dir_all(to).expect("failed to create a fixture directory");
+    for entry in fs::read_dir(from).expect("failed to read a fixture directory") {
+        let entry = entry.expect("failed to read a fixture entry");
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_directory(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), &target).expect("failed to copy a fixture file");
+        }
+    }
+}
+
+/// Runs `work` on a thread with the stack of the VM. A run that takes longer
+/// than `RUN_LIMIT` ends the whole test process, as in `run_source`.
+fn on_vm_thread<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let (sender, receiver) = mpsc::channel();
+    thread::Builder::new()
+        .stack_size(VM_STACK_SIZE)
+        .spawn(move || {
+            let _ = sender.send(work());
+        })
+        .expect("failed to spawn a VM thread");
+    match receiver.recv_timeout(RUN_LIMIT) {
+        Ok(outcome) => outcome,
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            Err("the toolchain panicked while running the project".to_string())
+        }
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            eprintln!("the project did not finish within {RUN_LIMIT:?}");
+            std::process::exit(101);
+        }
     }
 }
 

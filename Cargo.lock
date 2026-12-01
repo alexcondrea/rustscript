@@ -715,6 +715,7 @@ dependencies = [
  "rsc-leafs",
  "rsc-lexer",
  "rsc-parser",
+ "rsc-pkg",
  "rsc-typeck",
  "rsc-vm",
 ]

@@ -41,6 +41,14 @@ pub struct TextEdit {
     pub replacement: String,
 }
 
+/// A second place in the source that a diagnostic refers to, with what it
+/// is: `first defined` renders as `note: first defined at file:line:col`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Related {
+    pub label: String,
+    pub span: Span,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
     pub severity: Severity,
@@ -51,6 +59,7 @@ pub struct Diagnostic {
     pub found: Option<String>,
     pub help: Option<String>,
     pub fix: Option<TextEdit>,
+    pub related: Option<Related>,
 }
 
 impl Diagnostic {
@@ -64,7 +73,16 @@ impl Diagnostic {
             found: None,
             help: None,
             fix: None,
+            related: None,
         }
+    }
+
+    pub fn with_related(mut self, label: impl Into<String>, span: Span) -> Self {
+        self.related = Some(Related {
+            label: label.into(),
+            span,
+        });
+        self
     }
 
     pub fn with_fix(mut self, span: Span, replacement: impl Into<String>) -> Self {
@@ -202,6 +220,18 @@ impl SourceMap {
             let _ = fmt::write(
                 &mut out,
                 format_args!("  = expected `{exp}`, found `{fnd}`\n"),
+            );
+        }
+        if let Some(related) = &diag.related
+            && let Some(file) = self.get(related.span.file_id)
+        {
+            let (line, col) = file.line_col(related.span.start);
+            let _ = fmt::write(
+                &mut out,
+                format_args!(
+                    "  = note: {} at {}:{line}:{col}\n",
+                    related.label, file.name
+                ),
             );
         }
         if let Some(help) = &diag.help {
