@@ -38,6 +38,12 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     };
 
+    // Only directly after the command: later arguments of `rsc run` belong to the program.
+    if matches!(args.get(1).map(|s| s.as_str()), Some("-h" | "--help")) {
+        print_usage();
+        return ExitCode::SUCCESS;
+    }
+
     match cmd {
         "init" => cmd_init(&args[1..]),
         "add" => cmd_add(&args[1..]),
@@ -142,7 +148,12 @@ fn cmd_fmt(args: &[String]) -> ExitCode {
             "--check" => check_only = true,
             "--stdin" => stdin_mode = true,
             other if !other.starts_with('-') => target_str = other,
-            _ => {}
+            other => {
+                eprintln!(
+                    "error: `rsc fmt` has no flag `{other}`; it takes `--check` or `--stdin` and a file or folder"
+                );
+                return ExitCode::FAILURE;
+            }
         }
     }
 
