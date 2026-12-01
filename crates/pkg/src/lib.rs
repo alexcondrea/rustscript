@@ -406,6 +406,81 @@ pub fn main() -> String !Math {
         app_dir
     }
 
+    fn project_importing_from_a_package(tmp: &TempDir, import: &str) -> PathBuf {
+        let package_dir = tmp.path().join("labels");
+        fs::create_dir_all(package_dir.join("src")).unwrap();
+        fs::write(
+            package_dir.join("rsc.toml"),
+            "[package]\nname = \"labels\"\nversion = \"0.1.0\"\nkind = \"pure\"\n",
+        )
+        .unwrap();
+        fs::write(
+            package_dir.join("src/labels.rsx"),
+            "pub struct Label { pub text: String }\n\npub fn shown(text: String) -> Label {\n    Label { text: trimmed(text) }\n}\n\nfn trimmed(text: String) -> String {\n    text.trim()\n}\n",
+        )
+        .unwrap();
+        let app_dir = tmp.path().join("app");
+        fs::create_dir_all(app_dir.join("src")).unwrap();
+        fs::write(
+            app_dir.join("rsc.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nkind = \"app\"\n\n[dependencies]\ntags = { path = \"../labels\" }\n",
+        )
+        .unwrap();
+        fs::write(
+            app_dir.join("src/main.rsx"),
+            format!("{import}\n\npub fn main() -> String {{\n    \"ok\"\n}}\n"),
+        )
+        .unwrap();
+        app_dir
+    }
+
+    fn import_errors(app_dir: &Path) -> Vec<(String, String)> {
+        match check_project_structured(app_dir) {
+            Err(Ok((_, diagnostics))) => diagnostics
+                .into_iter()
+                .map(|d| (d.message, d.help.unwrap_or_default()))
+                .collect(),
+            Err(Err(message)) => vec![(message, String::new())],
+            Ok(_) => Vec::new(),
+        }
+    }
+
+    #[test]
+    fn import_of_a_name_the_package_does_not_have_is_an_error() {
+        let tmp = TempDir::new("unknown_package_item");
+        let app_dir = project_importing_from_a_package(&tmp, "use tags::{shown, hidden}");
+
+        assert_eq!(
+            import_errors(&app_dir),
+            vec![(
+                "package `tags` has no item `hidden`".to_string(),
+                "`tags` has `Label` and `shown`: `use tags::{Label, shown}`".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn import_of_a_private_item_of_a_package_is_an_error() {
+        let tmp = TempDir::new("private_package_item");
+        let app_dir = project_importing_from_a_package(&tmp, "use tags::{trimmed}");
+
+        assert_eq!(
+            import_errors(&app_dir),
+            vec![(
+                "`trimmed` is private to package `tags`".to_string(),
+                "only `pub` items are imported: `tags` has `Label` and `shown`; to import `trimmed`, declare it `pub` in the package".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn import_of_the_public_items_of_a_package_is_fine() {
+        let tmp = TempDir::new("public_package_items");
+        let app_dir = project_importing_from_a_package(&tmp, "use tags::{Label, shown}");
+
+        assert_eq!(import_errors(&app_dir), Vec::new());
+    }
+
     #[test]
     fn import_of_a_declared_package_is_fine() {
         let tmp = TempDir::new("declared_import");

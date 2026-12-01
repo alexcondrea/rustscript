@@ -6,9 +6,11 @@
 //! pipeline (`preamble_for_imports`) to inject deduplicated declarations for
 //! `use std/*::{...}` imports.
 
+use std::collections::HashMap;
+
 use rsc_diagnostics::Diagnostic;
-use rsc_parser::ast::{Item, Module};
-use rsc_parser::{NOT_AN_IMPORT_HELP, not_an_import_message};
+use rsc_parser::ast::{Item, Module, UseDecl};
+use rsc_parser::{NOT_AN_IMPORT_HELP, not_an_import_message, parse_source};
 
 const ERROR_DECL: &str = r#"pub struct Error {
     pub message: String,
@@ -421,14 +423,23 @@ pub fn check_imports(module: &Module, packages: &[String]) -> Vec<Diagnostic> {
     module
         .items
         .iter()
-        .filter_map(|item| {
+        .flat_map(|item| {
             let Item::Use(import) = item else {
-                return None;
+                return Vec::new();
             };
             let path = import.path.join("/");
+            if let Some(contract) = leaf_contract(&path) {
+                let (contract_module, _) = parse_source(0, contract);
+                return imported_name_errors(
+                    import,
+                    &format!("`{path}`"),
+                    &path,
+                    &exports_of(&contract_module.items),
+                );
+            }
             let is_package = matches!(import.path.as_slice(), [name] if packages.contains(name));
-            if leaf_contract(&path).is_some() || is_package {
-                return None;
+            if is_package {
+                return Vec::new();
             }
 
             let imported_name = import.symbols.last().map(String::as_str);
@@ -452,7 +463,115 @@ pub fn check_imports(module: &Module, packages: &[String]) -> Vec<Diagnostic> {
                     ),
                 )
             };
-            Some(Diagnostic::error("imports", message, import.span).with_help(help))
+            vec![Diagnostic::error("imports", message, import.span).with_help(help)]
+        })
+        .collect()
+}
+
+/// A top-level name of a module or package, and whether it is `pub`.
+pub type Export = (String, bool);
+
+/// What `items` declare at the top level: types, interfaces, capabilities
+/// and functions.
+pub fn exports_of(items: &[Item]) -> Vec<Export> {
+    items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Struct(decl) => Some((decl.name.clone(), decl.is_pub)),
+            Item::Enum(decl) => Some((decl.name.clone(), decl.is_pub)),
+            Item::Interface(decl) => Some((decl.name.clone(), decl.is_pub)),
+            Item::Capability(decl) => Some((decl.name.clone(), decl.is_pub)),
+            Item::Fn(decl) => Some((decl.sig.name.clone(), decl.sig.is_pub)),
+            Item::Use(_) | Item::Impl(_) | Item::Test(_) => None,
+        })
+        .collect()
+}
+
+/// One error for every name that a `use` line of `module` imports from a
+/// package and that the package does not have or does not make `pub`.
+/// `packages` maps the name a package has in this file's `rsc.toml` to what
+/// it declares.
+pub fn check_package_imports(
+    module: &Module,
+    packages: &HashMap<String, Vec<Export>>,
+) -> Vec<Diagnostic> {
+    module
+        .items
+        .iter()
+        .flat_map(|item| {
+            let Item::Use(import) = item else {
+                return Vec::new();
+            };
+            let [name] = import.path.as_slice() else {
+                return Vec::new();
+            };
+            match packages.get(name) {
+                Some(exports) => {
+                    imported_name_errors(import, &format!("package `{name}`"), name, exports)
+                }
+                None => Vec::new(),
+            }
+        })
+        .collect()
+}
+
+/// `owner` is how a message names the source of the import (`` `std/sql` ``,
+/// ``package `tags` ``), `path` how a `use` line writes it.
+fn imported_name_errors(
+    import: &UseDecl,
+    owner: &str,
+    path: &str,
+    exports: &[Export],
+) -> Vec<Diagnostic> {
+    let mut public: Vec<&str> = exports
+        .iter()
+        .filter(|(_, is_pub)| *is_pub)
+        .map(|(name, _)| name.as_str())
+        .collect();
+    public.sort_unstable();
+    public.dedup();
+    let has = match public.as_slice() {
+        [] => format!("`{path}` has no public items"),
+        [only] => format!("`{path}` has `{only}`"),
+        [rest @ .., last] => format!(
+            "`{path}` has {} and `{last}`",
+            rest.iter()
+                .map(|name| format!("`{name}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
+
+    import
+        .symbols
+        .iter()
+        .filter(|symbol| !public.contains(&symbol.as_str()))
+        .map(|symbol| {
+            let is_private = exports.iter().any(|(name, _)| name == symbol);
+            let built_in_message = not_an_import_message(Some(symbol));
+            let (message, help) = if is_private {
+                (
+                    format!("`{symbol}` is private to {owner}"),
+                    format!(
+                        "only `pub` items are imported: {has}; to import `{symbol}`, declare it `pub` in the package"
+                    ),
+                )
+            } else if built_in_message != not_an_import_message(None) {
+                (
+                    built_in_message,
+                    format!(
+                        "remove `{symbol}` from the `use` line: built-in types are always available"
+                    ),
+                )
+            } else if public.is_empty() {
+                (format!("{owner} has no item `{symbol}`"), has.clone())
+            } else {
+                (
+                    format!("{owner} has no item `{symbol}`"),
+                    format!("{has}: `use {path}::{{{}}}`", public.join(", ")),
+                )
+            };
+            Diagnostic::error("imports", message, import.span).with_help(help)
         })
         .collect()
 }

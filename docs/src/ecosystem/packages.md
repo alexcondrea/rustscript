@@ -22,7 +22,7 @@ slug_leaf = { path = "../slug_leaf" }
 # utils = { git = "https://github.com/org/repo.git", subpath = "packages/utils" }
 ```
 
-Import a package by the name it has under `[dependencies]`: `use badge_pkg::{render_badge}`. Every `use` line is checked: one that names neither a standard module (`std/sql`, ...) nor a package of the manifest is a compile error, and so is `use std::fmt;` or `use decimal::Decimal`. Built-in types and the project's own files need no import.
+Import a package by the name it has under `[dependencies]`: `use badge_pkg::{render_badge}`. Every `use` line is checked: one that names neither a standard module (`std/sql`, ...) nor a package of the manifest is a compile error, and so is `use std::fmt;` or `use decimal::Decimal`. Built-in types and the project's own files need no import. The names in the braces are checked as well: a name the package does not declare, or declares without `pub`, is a compile error that lists the public items of the package.
 
 Add dependencies from the CLI:
 

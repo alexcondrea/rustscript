@@ -2384,3 +2384,52 @@ fn handled_result_as_the_last_expression_of_a_test_is_fine() {
 
     assert_eq!(endings, [Vec::<String>::new(), Vec::new(), Vec::new()]);
 }
+
+#[test]
+fn import_of_a_name_the_standard_module_does_not_have_is_an_error() {
+    let source = program_with_import("use std/sql::{Sql, Query}");
+
+    assert_eq!(
+        (messages(&source), only_help(&source)),
+        (
+            vec!["`std/sql` has no item `Query`".to_string()],
+            "`std/sql` has `Error` and `Sql`: `use std/sql::{Error, Sql}`".to_string()
+        )
+    );
+}
+
+#[test]
+fn every_unknown_name_of_an_import_is_reported() {
+    let source = program_with_import("use std/http::{Http, Reply, Router}");
+
+    assert_eq!(
+        messages(&source),
+        vec![
+            "`std/http` has no item `Reply`",
+            "`std/http` has no item `Router`"
+        ]
+    );
+}
+
+#[test]
+fn built_in_type_in_a_standard_import_is_told_to_go() {
+    let source = program_with_import("use std/clock::{Clock, DateTime}");
+
+    assert_eq!(
+        (messages(&source), only_help(&source)),
+        (
+            vec!["`DateTime` is a built-in type and needs no import".to_string()],
+            "remove `DateTime` from the `use` line: built-in types are always available"
+                .to_string()
+        )
+    );
+}
+
+#[test]
+fn imports_of_what_the_standard_modules_have_are_fine() {
+    let source = program_with_import(
+        "use std/sql::{Sql, Error}\nuse std/http::{Http, Method, Request, Response, SseEvent, MultipartPart}\nuse std/json::{Json}\nuse std/crypto::{Crypto}\nuse std/fs::{Fs}\nuse std/env::{Env}\nuse std/clock::{Clock}\nuse std/proc::{Proc, ProcOutput}\nuse std/log::{Log}",
+    );
+
+    assert_eq!(messages(&source), Vec::<String>::new());
+}

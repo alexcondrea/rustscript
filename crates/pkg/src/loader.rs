@@ -13,7 +13,9 @@ use rsc_diagnostics::{Diagnostic, SourceMap, Span};
 use rsc_ir::{Ty, lower_module};
 use rsc_leaf_sdk::RscBuf;
 use rsc_leafs::json::json_value_to_rsc;
-use rsc_leafs::{SqlState, check_imports, preamble_for_imports};
+use rsc_leafs::{
+    Export, SqlState, check_imports, check_package_imports, exports_of, preamble_for_imports,
+};
 use rsc_parser::ast::{FnSig, Item, Module, TypeExpr};
 use rsc_parser::parse_source;
 use rsc_typeck::{TypeEnv, check_module};
@@ -97,6 +99,31 @@ struct ResolvedGraph {
     pure_packages: Vec<ResolvedPackage>,
     leaf_packages: Vec<ResolvedPackage>,
     visited: BTreeSet<PathBuf>,
+    /// Where the dependency that a package calls `name` lives:
+    /// `(package directory, name) -> dependency directory`.
+    dependency_dirs: HashMap<(PathBuf, String), PathBuf>,
+}
+
+impl ResolvedGraph {
+    /// What each dependency of the package in `package_dir` declares, under
+    /// the name the package gives it in its `rsc.toml`.
+    fn dependency_exports(
+        &self,
+        package_dir: &Path,
+        manifest: &Manifest,
+        exports_by_dir: &HashMap<PathBuf, Vec<Export>>,
+    ) -> HashMap<String, Vec<Export>> {
+        manifest
+            .dependencies
+            .keys()
+            .filter_map(|name| {
+                let dir = self
+                    .dependency_dirs
+                    .get(&(package_dir.to_path_buf(), name.clone()))?;
+                Some((name.clone(), exports_by_dir.get(dir)?.clone()))
+            })
+            .collect()
+    }
 }
 
 struct PendingLeaf {
@@ -152,6 +179,10 @@ pub fn check_project_structured(
     let mut all_diags: Vec<Diagnostic> = Vec::new();
     let mut import_diags: Vec<Diagnostic> = Vec::new();
     let mut loaded_files: Vec<PathBuf> = Vec::new();
+    // What every package declares, and the `use` lines of every file with the
+    // package it belongs to: the imported names are checked once all are read.
+    let mut exports_by_dir: HashMap<PathBuf, Vec<Export>> = HashMap::new();
+    let mut imports_to_check: Vec<(PathBuf, Manifest, Module)> = Vec::new();
 
     // 1. Load all `"pure"` dependencies FIRST and verify zero `Item::Capability` declarations.
     let mut pure_items: Vec<Item> = Vec::new();
@@ -170,6 +201,15 @@ pub fn check_project_structured(
             let (module, p_diags) = parse_file(&mut sm, &file_path).map_err(Err)?;
             all_diags.extend(p_diags);
             import_diags.extend(check_imports(&module, &declared));
+            exports_by_dir
+                .entry(pure_pkg.dir.clone())
+                .or_default()
+                .extend(exports_of(&module.items));
+            imports_to_check.push((
+                pure_pkg.dir.clone(),
+                pure_pkg.manifest.clone(),
+                use_lines(&module),
+            ));
             for item in module.items {
                 if let Item::Capability(cap) = &item {
                     return Err(Err(format!(
@@ -212,6 +252,15 @@ pub fn check_project_structured(
         import_diags.extend(check_imports(
             &contract_mod,
             &declared_packages(&leaf_pkg.manifest),
+        ));
+        exports_by_dir
+            .entry(leaf_pkg.dir.clone())
+            .or_default()
+            .extend(exports_of(&contract_mod.items));
+        imports_to_check.push((
+            leaf_pkg.dir.clone(),
+            leaf_pkg.manifest.clone(),
+            use_lines(&contract_mod),
         ));
 
         let mut method_returns_result = HashMap::new();
@@ -277,7 +326,13 @@ pub fn check_project_structured(
         let (module, p_diags) = parse_file(&mut sm, &file_path).map_err(Err)?;
         all_diags.extend(p_diags);
         import_diags.extend(check_imports(&module, &declared));
+        imports_to_check.push((root_dir.clone(), root_manifest.clone(), use_lines(&module)));
         user_items.extend(module.items);
+    }
+
+    for (package_dir, manifest, imports) in &imports_to_check {
+        let packages = graph.dependency_exports(package_dir, manifest, &exports_by_dir);
+        import_diags.extend(check_package_imports(imports, &packages));
     }
 
     let user_declares_error =
@@ -339,6 +394,19 @@ pub fn check_project_structured(
         loaded_files,
         pending_leafs,
     })
+}
+
+/// The `use` lines of `module` as a module of their own.
+fn use_lines(module: &Module) -> Module {
+    Module {
+        items: module
+            .items
+            .iter()
+            .filter(|item| matches!(item, Item::Use(_)))
+            .cloned()
+            .collect(),
+        span: module.span,
+    }
 }
 
 /// The names a file of the package may import with `use`: the keys under
@@ -458,6 +526,9 @@ fn resolve_deps_recursive(
         };
 
         let canon_dep = canonical_or_self(&dep_dir);
+        graph
+            .dependency_dirs
+            .insert((pkg_dir.to_path_buf(), dep_name.clone()), canon_dep.clone());
         if stack.contains(&canon_dep) {
             return Err(format!(
                 "dependency cycle detected involving `{}`",
