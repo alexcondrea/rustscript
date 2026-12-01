@@ -7,7 +7,7 @@
 - Null-coalescing: `user?.name ?? "Anonymous"`
 - `T?` and `Result` have **no methods**. Test for a value with `value != None` (or `value == None`); every other case is `??`, `let Some(x) = value else { ... }`, `?` or `match`. For a `Result`: `match result { Ok(x) => x, Err(_) => fallback }`. Calling `unwrap_or`, `ok_or`, `is_some`, `is_ok`, `map`, ... is a compile error whose help shows what to write.
 - Early-return error propagation: `?` unwraps `Ok(v)` or returns `Err(e)` from the enclosing function (or fails the test inside `test "..."`).
-- A `Result` used as a statement must not be dropped silently: `Sql.execute(...)` on its own line is a compile error. Write `Sql.execute(...)?`, `match` on it, or `let _ = Sql.execute(...)` to discard it on purpose.
+- A `Result` used as a statement must not be dropped silently: `Sql.execute(...)` on its own line is a compile error. Write `Sql.execute(...)?`, `match` on it, or `let _ = Sql.execute(...)` to discard it on purpose. The same holds for the last expression of a `test`: a test that ends in `risky()` is a compile error, `risky()?` fails the test on an `Err`.
 
 ## `let ... else`
 

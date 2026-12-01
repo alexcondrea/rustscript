@@ -1455,7 +1455,12 @@ impl TypeChecker {
                     self.allowed_caps.clear();
                     self.in_test = true;
                     self.push_scope();
-                    let _ = self.check_block(&t.body, None);
+                    let body_ty = self.check_block(&t.body, None);
+                    // A test has no caller: the value of its last expression
+                    // is dropped like that of a statement.
+                    if let Some(tail) = &t.body.tail {
+                        self.report_ignored_result(&body_ty, tail.span());
+                    }
                     self.pop_scope();
                     self.in_test = false;
                 }

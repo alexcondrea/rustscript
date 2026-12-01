@@ -2334,3 +2334,53 @@ fn unknown_identifier_help_shows_what_an_import_looks_like() {
         )
     );
 }
+
+fn test_ending_in(last_line: &str) -> Vec<String> {
+    let source = format!(
+        "fn risky() -> Result<Int, String> {{ Err(\"boom\") }}\n\ntest \"t\" {{\n    assert(true)\n    {last_line}\n}}\n"
+    );
+    messages(&source)
+}
+
+#[test]
+fn result_as_the_last_expression_of_a_test_is_an_error() {
+    assert_eq!(
+        test_ending_in("risky()"),
+        vec!["the `Result<Int, String>` of this expression is ignored"]
+    );
+}
+
+#[test]
+fn result_of_a_mock_block_as_the_last_expression_of_a_test_is_an_error() {
+    let source = r#"
+use std/sql::{Sql, Error}
+
+fn purge() -> Result<Int, Error> !Sql {
+    Sql.execute("DELETE FROM a")
+}
+
+test "t" {
+    mock Sql {
+        execute(_sql, _params) => Err(Error { message: "refused" })
+    } in {
+        purge()
+    }
+}
+"#;
+
+    assert_eq!(
+        messages(source),
+        vec!["the `Result<Int, Error>` of this expression is ignored"]
+    );
+}
+
+#[test]
+fn handled_result_as_the_last_expression_of_a_test_is_fine() {
+    let endings = [
+        test_ending_in("risky()?"),
+        test_ending_in("let _ = risky()"),
+        test_ending_in("assert_eq(risky(), Err(\"boom\"))"),
+    ];
+
+    assert_eq!(endings, [Vec::<String>::new(), Vec::new(), Vec::new()]);
+}
