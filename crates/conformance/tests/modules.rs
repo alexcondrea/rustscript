@@ -793,6 +793,23 @@ fn use_line_of_one_file_does_not_count_for_another_file_of_the_folder() {
 }
 
 #[test]
+fn help_that_repeats_an_expression_names_a_type_of_a_module_as_written() {
+    assert_eq!(
+        errors_of(&[
+            ("app/src/main.rsx", "fn main() {\n    println(\"ok\")\n}\n"),
+            (
+                "app/src/billing/invoice.rsx",
+                "struct Invoice {\n    id: Int,\n}\n\nimpl Invoice {\n    fn count() -> Int {\n        2\n    }\n}\n\npub fn gross(price: Decimal) -> Decimal {\n    price * Invoice.count()\n}\n"
+            ),
+        ]),
+        error(
+            "type mismatch: expected `Decimal`, found `Int`",
+            "`Int` and `Decimal` do not mix: `Invoice.count()` is an `Int`, convert it with `Decimal.from_int(Invoice.count())`"
+        )
+    );
+}
+
+#[test]
 fn same_function_in_two_modules_is_fine() {
     assert_eq!(
         errors_of_main(&main_with(

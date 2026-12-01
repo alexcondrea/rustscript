@@ -918,9 +918,10 @@ impl TypeChecker {
         let unified = self.unify(expected, actual, span);
         if !unified
             && int_for_decimal
-            && let Some(mismatch) = self.diagnostics.last_mut()
+            && let Some(mismatch) = self.diagnostics.pop()
         {
-            mismatch.help = Some(int_to_decimal_help(value));
+            self.diagnostics
+                .push(mismatch.with_help(int_to_decimal_help(value)));
         }
         unified
     }
