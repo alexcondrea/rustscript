@@ -2,6 +2,8 @@
 // Demonstrates structs, defaults, spread, CoW `var` + `mut self`, `Decimal`,
 // `for` list comprehensions, `let ... else`, `?`, `<Html>`, and `mock Sql`.
 
+use std/json
+
 pub capability Sql {
     fn query<T>(sql: String, params: List<Int> = []) -> Result<List<T>, String>
     fn query_optional<T>(sql: String, params: List<Int> = []) -> Result<T?, String>
@@ -180,9 +182,9 @@ test "joins degrees & labels in code and preserves CoW value semantics" {
         assert_eq(upgraded.tuition, 1000.30d)
 
         let status = find_degree("bad")?
-        assert_eq(Json.encode(status), "{\"type\":\"InvalidId\",\"raw\":\"bad\"}")
+        assert_eq(json::encode(status), "{\"type\":\"InvalidId\",\"raw\":\"bad\"}")
 
         let missing = find_degree("99")?
-        assert_eq(Json.encode(missing), "{\"type\":\"Missing\",\"id\":99}")
+        assert_eq(json::encode(missing), "{\"type\":\"Missing\",\"id\":99}")
     }
 }

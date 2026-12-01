@@ -16,7 +16,7 @@ const LIMIT: Duration = Duration::from_secs(60);
 
 const MANIFEST: &str = "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nkind = \"app\"\n";
 
-const MAIN: &str = r#"use std/http::{Http, Method, Request, Response, Error}
+const MAIN: &str = r#"use std/http::{Method, Request, Response, Error}
 use billing::{Invoice}
 use shipping
 
@@ -27,9 +27,9 @@ pub fn main() -> String {
 
 pub fn routes(req: Request) -> Result<Response, Error> {
     match (req.method, req.segments) {
-        (Method::Get, ["invoice"]) => Ok(Http.json(billing::first())),
-        (Method::Get, ["deep"]) => Ok(Http.text("${shipping::depth(0)}")),
-        _ => Ok(Http.not_found()),
+        (Method::Get, ["invoice"]) => Ok(http::json(billing::first())),
+        (Method::Get, ["deep"]) => Ok(http::text("${shipping::depth(0)}")),
+        _ => Ok(http::not_found()),
     }
 }
 
@@ -314,6 +314,71 @@ fn binary_built_by_rsc_build_runs_a_project_with_modules() {
         printed.trim(),
         "Invoice { id: 1, amount: 12 } 13 10",
         "build said: {built}"
+    );
+}
+
+#[test]
+fn binary_built_by_rsc_build_serves_routes_that_call_functions_of_standard_modules() {
+    let project = Project::with_files(
+        "serve",
+        &[
+            ("rsc.toml", MANIFEST),
+            (
+                "src/main.rsx",
+                r#"use std/http::{Method, Request, Response, Error}
+use std/json
+use std/crypto
+
+struct Degree {
+    id: Int,
+    title: String,
+}
+
+pub fn routes(req: Request) -> Result<Response, Error> {
+    match (req.method, req.segments) {
+        (Method::Get, ["degree"]) => {
+            let raw = json::encode(Degree { id: 7, title: req.query["title"] ?? "none" })
+            match json::decode<Degree>(raw) {
+                Ok(degree) => Ok(http::json(degree, 201)),
+                Err(message) => Ok(http::bad_request(message)),
+            }
+        }
+        (Method::Get, ["digest"]) => Ok(http::text("${crypto::sha256("a").len()}")),
+        _ => Ok(http::not_found()),
+    }
+}
+"#,
+            ),
+        ],
+    );
+    let built = output_of(project.rsc(&["build", ".", "-o", "shop-bin"]));
+    let port = free_port();
+    let address = format!("127.0.0.1:{port}");
+    let _server = Running(
+        Command::new(project.dir.join("shop-bin"))
+            .args(["--port", &port.to_string(), "--db", ":memory:"])
+            .current_dir(&project.dir)
+            .env("HOME", &project.dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    wait_until_listening(&address);
+
+    let (degree, digest, missing) = (
+        get(&address, "/degree?title=Law"),
+        get(&address, "/digest"),
+        get(&address, "/nothing"),
+    );
+
+    assert!(
+        degree.starts_with("HTTP/1.1 201")
+            && degree.ends_with("{\"id\":7,\"title\":\"Law\"}")
+            && digest.ends_with("64")
+            && missing.starts_with("HTTP/1.1 404"),
+        "build said: {built}\ndegree: {degree}\ndigest: {digest}\nmissing: {missing}"
     );
 }
 

@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use rsc_diagnostics::{Diagnostic, MODULE_SEPARATOR, Span};
+use rsc_diagnostics::{Diagnostic, JSON_FUNCTIONS, MODULE_SEPARATOR, REPORTED_EXPR, Span};
 use rsc_parser::ast::*;
 use rsc_parser::rust_names::rustscript_type_for;
 
@@ -235,7 +235,7 @@ const BUILTIN_STATIC_METHODS: &[(&str, &[&str])] = &[
     ("Float", &["from_decimal", "from_int", "parse"]),
     ("Html", &[]),
     ("Int", &["from_decimal", "from_float", "parse"]),
-    ("Json", &["decode", "encode", "parse"]),
+    ("Json", &[]),
     ("List", &[]),
     ("Map", &[]),
     ("String", &[]),
@@ -274,7 +274,17 @@ fn builtin_methods(ty: &Ty) -> Option<&'static [&'static str]> {
     }
 }
 
+/// The standard modules that have functions: `http::json(...)`,
+/// `crypto::sha256(...)`, `json::encode(...)`.
+const STD_FUNCTION_MODULES: &[&str] = &["crypto", "http", "json"];
+
+/// The functions of `std/json`, which the compiler has built in.
+const JSON_FUNCTION_NAMES: &[&str] = &["decode", "encode", "parse"];
+
 fn builtin_static_methods(type_name: &str) -> Option<&'static [&'static str]> {
+    if type_name == JSON_FUNCTIONS {
+        return Some(JSON_FUNCTION_NAMES);
+    }
     BUILTIN_STATIC_METHODS
         .iter()
         .find(|(name, _)| *name == type_name)
@@ -1396,6 +1406,12 @@ impl TypeChecker {
                         if !any_explicit_caps {
                             fn_info.caps.insert(cap.name.clone());
                         }
+                        // The functions of a standard module are called
+                        // through it, and a message names them that way.
+                        if cap.name.starts_with("std/") && cap.name.contains(MODULE_SEPARATOR) {
+                            fn_info.name =
+                                format!("{}::{}", rsc_diagnostics::display_name(&cap.name), m.name);
+                        }
                         methods.insert(m.name.clone(), fn_info);
                     }
                     self.env.capabilities.insert(cap.name.clone(), methods);
@@ -2012,6 +2028,7 @@ impl TypeChecker {
                     Ty::Error
                 }
             }
+            Expr::Ident(name, _) if name == REPORTED_EXPR => Ty::Error,
             Expr::Ident(name, span) => {
                 if name == "None" {
                     let inner = if let Some(exp) = expected {
@@ -2046,6 +2063,19 @@ impl TypeChecker {
                     };
                 }
 
+                if STD_FUNCTION_MODULES.contains(&name.as_str()) {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "typeck",
+                            format!("`{name}` is a module: its functions are called with `::`"),
+                            *span,
+                        )
+                        .with_help(format!(
+                            "write `{name}::name(...)` for a function of the standard module `std/{name}`, which a file imports with `use std/{name}`"
+                        )),
+                    );
+                    return Ty::Error;
+                }
                 let help = rust_type_help(name).unwrap_or_else(|| {
                     "check the spelling; a capability is imported as in `use std/sql::{Sql}`, a function of another module is called as `module::name(...)` after `use module`, built-in types and functions need no import".to_string()
                 });
@@ -3364,6 +3394,24 @@ impl TypeChecker {
             {
                 return self.report_no_static_method(type_or_cap, method, span);
             }
+            if STD_FUNCTION_MODULES.contains(&type_or_cap.as_str())
+                && !self.env.functions.contains_key(type_or_cap)
+            {
+                for arg in args {
+                    self.check_expr(&arg.value, None);
+                }
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        format!("`{type_or_cap}` is a module: its functions are called with `::`"),
+                        span,
+                    )
+                    .with_help(format!(
+                        "write `{type_or_cap}::{method}(...)`; `use std/{type_or_cap}` imports the module"
+                    )),
+                );
+                return Ty::Error;
+            }
         }
 
         // 2. Instance Methods (with `?.` optional chaining support!)
@@ -3464,11 +3512,11 @@ impl TypeChecker {
                 self.expect_arg_types("DateTime.from_unix", args, &[Ty::Int], span);
                 Some(Ty::DateTime)
             }
-            ("Json", "encode") => {
+            (JSON_FUNCTIONS, "encode") => {
                 if args.len() != 1 {
                     self.diagnostics.push(Diagnostic::error(
                         "typeck",
-                        "`Json.encode(value)` expects 1 argument",
+                        "`json::encode(value)` expects 1 argument",
                         span,
                     ));
                 } else {
@@ -3476,16 +3524,16 @@ impl TypeChecker {
                 }
                 Some(Ty::String)
             }
-            ("Json", "decode") => {
-                self.expect_arg_types("Json.decode", args, &[Ty::String], span);
+            (JSON_FUNCTIONS, "decode") => {
+                self.expect_arg_types("json::decode", args, &[Ty::String], span);
                 let target_ty = type_args
                     .first()
                     .map(|te| self.lower_type_expr(te, &[]))
                     .unwrap_or_else(|| self.fresh_var());
                 Some(Ty::Result(Box::new(target_ty), Box::new(Ty::String)))
             }
-            ("Json", "parse") => {
-                self.expect_arg_types("Json.parse", args, &[Ty::String], span);
+            (JSON_FUNCTIONS, "parse") => {
+                self.expect_arg_types("json::parse", args, &[Ty::String], span);
                 Some(Ty::Result(Box::new(Ty::Json), Box::new(Ty::String)))
             }
             _ => None,

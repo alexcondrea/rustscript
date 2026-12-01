@@ -9,6 +9,23 @@ use std::fmt;
 /// contain it: see [`display_name`] and [`strip_module_prefixes`].
 pub const MODULE_SEPARATOR: char = '\u{1F}';
 
+/// The name behind the parser of what carries the functions of the standard
+/// module `json` (`json::encode`, `json::decode<T>`, `json::parse`), which
+/// are built into the compiler. Written as `json::name(...)` in source.
+pub const JSON_FUNCTIONS: &str = "std/json\u{1F}json";
+
+/// The name behind the parser of what carries the functions of the standard
+/// module `std/<qualifier>`: a call `http::json(...)` reaches the standard
+/// library through it. A message shows it as `qualifier`.
+pub fn std_functions_name(qualifier: &str) -> String {
+    format!("std/{qualifier}{MODULE_SEPARATOR}{qualifier}")
+}
+
+/// Stands where a pass before the type checker took out an expression it
+/// has reported. The type checker takes it for a mistake that needs no second
+/// message.
+pub const REPORTED_EXPR: &str = "\u{1F}reported";
+
 /// The name as it is written in source: `total` for `billing<SEP>total`.
 pub fn display_name(name: &str) -> &str {
     match name.rfind(MODULE_SEPARATOR) {

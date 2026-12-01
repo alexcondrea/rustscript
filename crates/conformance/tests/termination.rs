@@ -45,7 +45,7 @@ pub fn Card(price: Price) -> Html {
 }
 
 pub fn page(price: Price) -> Response {
-    Http.html(Card(price))
+    http::html(Card(price))
 }
 "#;
 

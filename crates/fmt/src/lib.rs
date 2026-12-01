@@ -2551,13 +2551,20 @@ pub fn main() -> Int {
             .expect("examples/degrees/app.rsx should exist");
         let out = assert_idempotent(&src);
         assert!(out.starts_with(
-            "use std/sql::Sql\nuse std/http::{Error, Http, Method, Request, Response}\n"
+            "use std/sql::Sql\nuse std/http::{Error, Method, Request, Response}\nuse std/json\n"
         ));
     }
 
     #[test]
     fn keeps_module_imports_and_calls_as_written() {
         let src = "use billing\nuse billing/tax::{Bracket, Rate}\nuse labels/render\n\npub fn gross(net: Int, bracket: Bracket) -> Int {\n    let invoice = billing::first()\n    let scale = tax::scaled\n    net + tax::rate(bracket) + [1, 2].map(tax::scaled).sum() + scale(invoice.amount)\n}\n";
+
+        assert_eq!(assert_idempotent(src), src);
+    }
+
+    #[test]
+    fn keeps_calls_into_standard_modules_as_written() {
+        let src = "use std/http::{Request, Response}\nuse std/json\nuse std/crypto\n\npub fn page(req: Request) -> Response {\n    let raw = json::encode(req.path)\n    let digests = [raw].map(crypto::sha256)\n    match json::decode<String>(raw) {\n        Ok(path) => http::json(path, 201),\n        Err(message) => http::bad_request(\"${message} ${digests.len()}\"),\n    }\n}\n";
 
         assert_eq!(assert_idempotent(src), src);
     }

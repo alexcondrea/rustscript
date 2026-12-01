@@ -14,7 +14,10 @@ use std::{
 
 use rsc_diagnostics::{Diagnostic, SourceMap, Span};
 use rsc_ir::lower_module;
-use rsc_leafs::{SqlState, attach_std_leafs, check_imports, preamble_for_imports};
+use rsc_leafs::{
+    SqlState, attach_std_leafs, check_imports, parse_std_preamble, preamble_for_imports,
+    resolve_std_calls,
+};
 use rsc_lexer::tokenize;
 use rsc_parser::{Module, parse_source};
 use rsc_pkg::{check_project_structured, load_project};
@@ -329,16 +332,18 @@ fn on_vm_thread<T: Send + 'static>(
 }
 
 fn checked_module(source: &str) -> Result<(Module, rsc_typeck::TypeEnv), Vec<Diagnostic>> {
-    let (user_module, mut diagnostics) = parse_source(0, source);
+    let (mut user_module, mut diagnostics) = parse_source(0, source);
+    let std_call_diagnostics = resolve_std_calls(&mut user_module, &|_| false);
 
     let standard_contracts = preamble_for_imports(&user_module);
-    let (standard_module, standard_diagnostics) = parse_source(1, &standard_contracts);
+    let (standard_module, standard_diagnostics) = parse_std_preamble(1, &standard_contracts);
     diagnostics.extend(standard_diagnostics);
 
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }
     let mut diagnostics = check_imports(&user_module, &[]);
+    diagnostics.extend(std_call_diagnostics);
     let full_module = Module {
         items: standard_module
             .items

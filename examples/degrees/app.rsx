@@ -1,5 +1,6 @@
 use std/sql::{Sql}
-use std/http::{Http, Method, Request, Response, Error}
+use std/http::{Method, Request, Response, Error}
+use std/json
 
 pub struct DegreeRow {
     pub id: Int,
@@ -152,36 +153,36 @@ pub fn routes(req: Request) -> Result<Response, Error> !Sql {
             let lang = req.query["lang"] ?? "en"
 
             if req.accepts_html() {
-                Ok(Http.html(DegreeList(degrees, lang)))
+                Ok(http::html(DegreeList(degrees, lang)))
             } else {
-                Ok(Http.json(degrees))
+                Ok(http::json(degrees))
             }
         }
 
         (Method::Get, ["degrees", raw_id]) => {
             let Some(id) = Int.parse(raw_id) else {
-                return Ok(Http.bad_request("Invalid degree id: ${raw_id}"))
+                return Ok(http::bad_request("Invalid degree id: ${raw_id}"))
             }
 
             let Some(degree) = load_degree_by_id(id)? else {
-                return Ok(Http.not_found("Degree ${id} not found"))
+                return Ok(http::not_found("Degree ${id} not found"))
             }
 
-            Ok(Http.json(degree))
+            Ok(http::json(degree))
         }
 
         (Method::Post, ["degrees"]) => {
-            let Ok(new_deg) = Json.decode<DegreeRow>(req.body) else {
-                return Ok(Http.bad_request("Invalid degree JSON payload"))
+            let Ok(new_deg) = json::decode<DegreeRow>(req.body) else {
+                return Ok(http::bad_request("Invalid degree JSON payload"))
             }
             Sql.execute(
                 "INSERT INTO degree (code, years) VALUES (?, ?)",
                 [new_deg.code, new_deg.years],
             )?
-            Ok(Http.json(new_deg, status: 201))
+            Ok(http::json(new_deg, status: 201))
         }
 
-        _ => Ok(Http.not_found("Not found")),
+        _ => Ok(http::not_found("Not found")),
     }
 }
 

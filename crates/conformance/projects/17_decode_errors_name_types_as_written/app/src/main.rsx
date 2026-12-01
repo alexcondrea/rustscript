@@ -4,7 +4,7 @@ use std/sql::{Sql, Error}
 use billing::{Invoice}
 
 fn from_json(raw: String) -> String {
-    match Json.decode<Invoice>(raw) {
+    match json::decode<Invoice>(raw) {
         Ok(invoice) => "${invoice}",
         Err(problem) => problem,
     }

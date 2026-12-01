@@ -26,6 +26,7 @@ mod names;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rsc_diagnostics::{Diagnostic, MODULE_SEPARATOR};
+use rsc_leafs::resolve_std_calls;
 use rsc_parser::ast::{Item, Module};
 use rsc_parser::parse_source;
 
@@ -182,6 +183,8 @@ struct FileScope {
     module: usize,
     /// `tax` -> the module that `tax::rate()` calls into.
     qualifiers: HashMap<String, usize>,
+    /// `http` -> `std/http`: the standard modules the file imports.
+    standard_qualifiers: HashMap<String, String>,
     /// A type imported by name -> the module it comes from.
     imported_types: HashMap<String, usize>,
     /// The names in the braces of the `use` line of each imported module.
@@ -204,8 +207,26 @@ pub(crate) fn resolve(packages: Vec<PackageInput>) -> Result<Resolution, String>
         for file in package.files {
             let module = project.packages[package_index].modules[&file.module_path];
             let scope = project.file_scope(package_index, module, &file.ast, &mut diagnostics);
-            let mut resolver = Resolver::new(&project, &scope, &mut diagnostics);
             let mut ast = file.ast;
+            // The standard modules come first: `http::json(...)` is a call
+            // into `std/http`, unless the file imports a module of the
+            // project under that name, or the project has one and the file
+            // does not import `std/http`. A `Crypto` that the project or a
+            // leaf declares is not the capability of `std/crypto` either.
+            diagnostics.extend(resolve_std_calls(&mut ast, &|name| {
+                let own = &project.modules[module];
+                scope.qualifiers.contains_key(name)
+                    || scope.imported_types.contains_key(name)
+                    || scope.imported_capabilities.contains(name)
+                    || own.types.contains_key(name)
+                    || (name != SHARED_ERROR && own.shared.contains_key(name))
+                    || project.leaf_capabilities.contains_key(name)
+                    || (!scope.standard_qualifiers.contains_key(name)
+                        && project
+                            .module_called(package_index, name, Some(module))
+                            .is_some())
+            }));
+            let mut resolver = Resolver::new(&project, &scope, &mut diagnostics);
             for item in &mut ast.items {
                 resolver.item(item);
             }

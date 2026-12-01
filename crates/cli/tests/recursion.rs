@@ -26,8 +26,8 @@ pub fn main() -> Int {
 
 pub fn routes(req: Request) -> Result<Response, Error> {
     match (req.method, req.segments) {
-        (Method::Get, ["deep"]) => Ok(Http.text("${depth(1000000)}")),
-        _ => Ok(Http.text("fine")),
+        (Method::Get, ["deep"]) => Ok(http::text("${depth(1000000)}")),
+        _ => Ok(http::text("fine")),
     }
 }
 

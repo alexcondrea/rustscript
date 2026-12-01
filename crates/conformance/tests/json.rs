@@ -19,8 +19,8 @@ fn load() -> Result<List<Degree>, Error> !Sql {
 }
 
 pub fn main() -> Result<String, Error> !Sql {
-    let encoded = Json.encode(load()?)
-    let decoded = match Json.decode<List<Degree>>(encoded) {
+    let encoded = json::encode(load()?)
+    let decoded = match json::decode<List<Degree>>(encoded) {
         Ok(rows) => rows.map(fn(row) { "${row.isActive}" }).join(","),
         Err(message) => message,
     }

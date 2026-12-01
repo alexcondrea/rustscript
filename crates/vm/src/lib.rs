@@ -3153,9 +3153,49 @@ mod tests {
     use rsc_parser::parse_source;
     use rsc_typeck::check_module;
 
+    /// What the pass over the standard modules does with `json::name(...)`
+    /// before the type checker sees a program.
+    fn call_json_functions(module: &mut rsc_parser::ast::Module) {
+        use rsc_parser::ast::Expr;
+        for item in &mut module.items {
+            rsc_parser::visit::for_each_expr_mut(item, &mut |expr| {
+                let Expr::Call {
+                    callee,
+                    type_args,
+                    args,
+                    span,
+                } = expr
+                else {
+                    return;
+                };
+                let Expr::Path(segments, _) = callee.as_ref() else {
+                    return;
+                };
+                let [module, function] = segments.as_slice() else {
+                    return;
+                };
+                if module != "json" {
+                    return;
+                }
+                *expr = Expr::MethodCall {
+                    receiver: Box::new(Expr::Ident(
+                        rsc_diagnostics::JSON_FUNCTIONS.to_string(),
+                        *span,
+                    )),
+                    method: function.clone(),
+                    optional: false,
+                    type_args: std::mem::take(type_args),
+                    args: std::mem::take(args),
+                    span: *span,
+                };
+            });
+        }
+    }
+
     fn run_rsx_tests(src: &str) -> Vec<TestOutcome> {
-        let (module, p_diags) = parse_source(0, src);
+        let (mut module, p_diags) = parse_source(0, src);
         assert!(p_diags.is_empty(), "parse errors: {p_diags:#?}");
+        call_json_functions(&mut module);
         let (env, t_diags) = check_module(&module);
         assert!(t_diags.is_empty(), "type errors: {t_diags:#?}");
         let ir = lower_module(&module, &env);
@@ -3382,7 +3422,7 @@ test "Decimal exact money math and flat TS discriminated union JSON" {
     assert_eq(total, 0.90d)
 
     let st = OrderStatus::Paid { receipt_id: "rcpt_42" }
-    assert_eq(Json.encode(st), "{\"type\":\"Paid\",\"receipt_id\":\"rcpt_42\"}")
+    assert_eq(json::encode(st), "{\"type\":\"Paid\",\"receipt_id\":\"rcpt_42\"}")
 }
 
 test "in-code SQL join, mut self, and XSS-safe <Html> rendering" {

@@ -59,7 +59,7 @@ use std/http::{Http, Request, Response, Error}
 
 pub fn main() -> String {
     mock Http {
-        get(_url, _headers) => Ok(Http.text("mocked"))
+        get(_url, _headers) => Ok(http::text("mocked"))
     } in {
         Request.get("/x?q=a+b").query["q"] ?? "<missing>"
     }

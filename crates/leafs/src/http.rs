@@ -17,7 +17,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
     match ctx.method {
         "json" => {
             let Some(data) = args.first() else {
-                return Err("`Http.json` expects data argument".into());
+                return Err("`http::json` expects data argument".into());
             };
             let status = match args.get(1) {
                 Some(Value::Int(s)) => *s,
@@ -31,7 +31,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
         }
         "html" => {
             let Some(markup) = args.first() else {
-                return Err("`Http.html` expects markup argument".into());
+                return Err("`http::html` expects markup argument".into());
             };
             let status = match args.get(1) {
                 Some(Value::Int(s)) => *s,
@@ -49,7 +49,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
         }
         "text" => {
             let Some(Value::String(body)) = args.first() else {
-                return Err("`Http.text` expects String body".into());
+                return Err("`http::text` expects String body".into());
             };
             let status = match args.get(1) {
                 Some(Value::Int(s)) => *s,
@@ -63,7 +63,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
         }
         "bytes" => {
             let Some(Value::Bytes(data)) = args.first() else {
-                return Err("`Http.bytes` expects `data: Bytes`".into());
+                return Err("`http::bytes` expects `data: Bytes`".into());
             };
             let content_type = match args.get(1) {
                 Some(Value::String(ct)) => ct.as_str(),
@@ -82,7 +82,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
         }
         "sse" => {
             let Some(Value::List(events)) = args.first() else {
-                return Err("`Http.sse` expects `events: List<SseEvent>`".into());
+                return Err("`http::sse` expects `events: List<SseEvent>`".into());
             };
             let mut body = String::new();
             for ev in events.iter() {
@@ -100,7 +100,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
         }
         "sse_stream" => {
             let Some(Value::Closure(cl)) = args.first() else {
-                return Err("`Http.sse_stream` expects `producer: fn(Int) -> SseEvent?`".into());
+                return Err("`http::sse_stream` expects `producer: fn(Int) -> SseEvent?`".into());
             };
             let hdr_entries = vec![
                 (
@@ -129,13 +129,13 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
         }
         "parse_query" => {
             let Some(Value::String(raw)) = args.first() else {
-                return Err("`Http.parse_query` expects `query: String`".into());
+                return Err("`http::parse_query` expects `query: String`".into());
             };
             Ok(query_map(raw))
         }
         "parse_multipart" => {
             let Some(Value::Struct(req)) = args.first() else {
-                return Err("`Http.parse_multipart` expects `req: Request`".into());
+                return Err("`http::parse_multipart` expects `req: Request`".into());
             };
             match parse_multipart_request(req) {
                 Ok(parts) => Ok(make_http_ok(Value::List(Arc::new(parts)))),
@@ -144,7 +144,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
         }
         "bad_request" => {
             let Some(Value::String(msg)) = args.first() else {
-                return Err("`Http.bad_request` expects String message".into());
+                return Err("`http::bad_request` expects String message".into());
             };
             let body = serde_json::json!({ "error": msg.as_str() }).to_string();
             Ok(make_response(
@@ -167,7 +167,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
         }
         "redirect" => {
             let Some(Value::String(location)) = args.first() else {
-                return Err("`Http.redirect` expects location String".into());
+                return Err("`http::redirect` expects location String".into());
             };
             let status = match args.get(1) {
                 Some(Value::Int(s)) => *s,

@@ -234,6 +234,15 @@ fn gather_project_files(proj_root: &Path) -> Vec<(PathBuf, String)> {
     files
 }
 
+/// `std/http` for `json`: the standard module that declares the function.
+fn std_module_of_function(name: &str) -> String {
+    rsc_leafs::std_modules::std_modules()
+        .iter()
+        .find(|module| module.functions.iter().any(|sig| sig.name == name))
+        .map(|module| module.path.to_string())
+        .unwrap_or_default()
+}
+
 pub fn extract_symbols_json(target: &Path) -> String {
     let files = if let Some(proj_root) = find_project_root(target) {
         gather_project_files(&proj_root)
@@ -269,8 +278,10 @@ pub fn extract_symbols_json(target: &Path) -> String {
     };
     let preamble = preamble_for_imports(&probe);
     let mut all_items = Vec::new();
+    let mut std_file = None;
     if !preamble.is_empty() {
         let std_fid = sm.add_file("<std>", &preamble);
+        std_file = Some(std_fid);
         let (std_m, _) = parse_source(std_fid, &preamble);
         all_items.extend(std_m.items);
     }
@@ -443,11 +454,18 @@ pub fn extract_symbols_json(target: &Path) -> String {
             Item::Fn(FnDecl { sig: declared, .. }) | Item::FnSig(declared) => {
                 let (file, line, col) = loc_for(&sm, declared.span);
                 let sig = format_fn_sig(declared, true);
+                // A function of a standard module is called through it.
+                let module = match item {
+                    Item::FnSig(_) if Some(declared.span.file_id) == std_file => {
+                        std_module_of_function(&declared.name)
+                    }
+                    _ => module_of(declared.span),
+                };
                 symbols_by_name.insert(
-                    (declared.name.clone(), module_of(declared.span)),
+                    (declared.name.clone(), module.clone()),
                     SymbolEntry {
                         name: declared.name.clone(),
-                        module: module_of(declared.span),
+                        module,
                         kind: "fn",
                         detail: sig.clone(),
                         signature: sig,

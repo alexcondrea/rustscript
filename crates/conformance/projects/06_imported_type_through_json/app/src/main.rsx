@@ -4,8 +4,8 @@ use billing::{Invoice, Status}
 
 pub fn main() -> Result<String, String> {
     let invoice = Invoice { id: 1, amount: 19.90d, status: Status::Paid }
-    let encoded = Json.encode(invoice)
-    let decoded = Json.decode<Invoice>("{\"id\":2,\"amount\":\"5.00\",\"status\":{\"type\":\"Refused\",\"reason\":\"late\"}}")?
-    let again = Json.decode<Invoice>(encoded)?
+    let encoded = json::encode(invoice)
+    let decoded = json::decode<Invoice>("{\"id\":2,\"amount\":\"5.00\",\"status\":{\"type\":\"Refused\",\"reason\":\"late\"}}")?
+    let again = json::decode<Invoice>(encoded)?
     Ok("${encoded} ${decoded} ${again == invoice}")
 }

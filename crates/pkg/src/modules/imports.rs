@@ -8,6 +8,19 @@ use rsc_parser::not_an_import_message;
 
 use super::{FileScope, PackageInfo, Project, ROOT_MODULE_HELP, SHARED_ERROR, list_of};
 
+/// A folder or package and a standard module that one file would both call
+/// by `qualifier`.
+fn standard_clash(qualifier: &str, earlier: &str, written: &str, import: &UseDecl) -> Diagnostic {
+    Diagnostic::error(
+        "imports",
+        format!("`{qualifier}` names two modules in this file: `{earlier}` and `{written}`"),
+        import.span,
+    )
+    .with_help(format!(
+        "a module is called by the last part of its path (`{qualifier}::name(...)`), so a module with the name of a standard module cannot be used in one file together with it: rename the folder or the package"
+    ))
+}
+
 impl Project {
     pub(super) fn file_scope(
         &self,
@@ -41,7 +54,24 @@ impl Project {
         let written = import.path.join("/");
 
         if first == "std" {
-            diagnostics.extend(check_imports(&line, &[]));
+            let errors = check_imports(&line, &[]);
+            if let ([_, qualifier], true) = (import.path.as_slice(), errors.is_empty()) {
+                match scope.qualifiers.get(qualifier) {
+                    Some(&earlier) => {
+                        let earlier = self
+                            .name_from(scope.package, earlier)
+                            .map(|name| name.use_path)
+                            .unwrap_or_default();
+                        diagnostics.push(standard_clash(qualifier, &earlier, &written, import));
+                    }
+                    None => {
+                        scope
+                            .standard_qualifiers
+                            .insert(qualifier.clone(), written.clone());
+                    }
+                }
+            }
+            diagnostics.extend(errors);
             return;
         }
 
@@ -89,6 +119,11 @@ impl Project {
         }
 
         let qualifier = import.path.last().unwrap_or(first).clone();
+        // The folder keeps the name after the report, so that the calls of
+        // the file are not reported a second time.
+        if let Some(standard) = scope.standard_qualifiers.remove(&qualifier) {
+            diagnostics.push(standard_clash(&qualifier, &standard, &written, import));
+        }
         match scope.qualifiers.get(&qualifier) {
             Some(&earlier) if earlier == target => {
                 let mut names: Vec<&str> = scope

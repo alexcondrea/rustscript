@@ -13,7 +13,7 @@ use rsc_diagnostics::{Diagnostic, MODULE_SEPARATOR, SourceMap, Span};
 use rsc_ir::{Ty, lower_module};
 use rsc_leaf_sdk::{LEAF_INTERFACE, RscBuf};
 use rsc_leafs::json::json_value_to_rsc;
-use rsc_leafs::{SqlState, preamble_for_imports};
+use rsc_leafs::{SqlState, parse_std_preamble, preamble_for_imports};
 use rsc_parser::ast::{
     Block, CallArg, CapabilityDecl, Expr, FnDecl, FnSig, Item, Module, TypeExpr,
 };
@@ -627,7 +627,7 @@ pub fn check_project_structured(
     let mut full_items = Vec::new();
     if !preamble_src.is_empty() {
         let std_fid = sm.add_file("<std>", &preamble_src);
-        let (std_mod, std_diags) = parse_source(std_fid, &preamble_src);
+        let (std_mod, std_diags) = parse_std_preamble(std_fid, &preamble_src);
         all_diags.extend(std_diags);
         full_items.extend(std_mod.items);
     }

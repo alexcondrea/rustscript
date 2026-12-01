@@ -22,7 +22,7 @@ fn handle_crypto(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, S
     match ctx.method {
         "sha256" => {
             let Some(Value::String(input)) = args.first() else {
-                return Err("`Crypto.sha256` expects `input: String`".into());
+                return Err("`crypto::sha256` expects `input: String`".into());
             };
             let digest = Sha256::digest(input.as_bytes());
             Ok(Value::String(Arc::new(to_hex(&digest))))
@@ -31,7 +31,9 @@ fn handle_crypto(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, S
             let (Some(Value::String(key)), Some(Value::String(message))) =
                 (args.first(), args.get(1))
             else {
-                return Err("`Crypto.hmac_sha256` expects `(key: String, message: String)`".into());
+                return Err(
+                    "`crypto::hmac_sha256` expects `(key: String, message: String)`".into(),
+                );
             };
             let mut mac = HmacSha256::new_from_slice(key.as_bytes())
                 .map_err(|e| format!("invalid HMAC key: {e}"))?;
@@ -57,7 +59,7 @@ fn handle_crypto(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, S
                 (args.first(), args.get(1))
             else {
                 return Err(
-                    "`Crypto.verify_password` expects `(password: String, hash: String)`".into(),
+                    "`crypto::verify_password` expects `(password: String, hash: String)`".into(),
                 );
             };
             let ok = PasswordHash::new(hash)

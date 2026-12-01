@@ -9,6 +9,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 
+use rsc_diagnostics::JSON_FUNCTIONS;
 pub use rsc_parser::ast::UnaryOp as IrUnaryOp;
 use rsc_parser::ast::{self, AssignOp, BinOp, Receiver};
 pub use rsc_typeck::{FieldInfo, Ty, TypeEnv, VariantInfo};
@@ -1574,18 +1575,21 @@ impl<'a> Lowerer<'a> {
     ) -> IrExpr {
         let first_type_arg = type_args.first().map(|te| self.lower_simple_type(te));
 
-        // 1. Static / Capability calls: `Int.parse`, `Decimal.from_int`, `Json.encode`, `Sql.query`
+        // 1. Static / Capability calls: `Int.parse`, `Decimal.from_int`, `json::encode`, `Sql.query`
         if !optional
             && let ast::Expr::Ident(target, _) = receiver
             && !self.is_local(target)
         {
-            if matches!(
-                target.as_str(),
-                "Int" | "Float" | "Decimal" | "Bytes" | "DateTime" | "Json"
-            ) {
+            // The functions of `std/json` are the built-in group `Json`.
+            let builtin_group = match target.as_str() {
+                "Int" | "Float" | "Decimal" | "Bytes" | "DateTime" => Some(target.as_str()),
+                JSON_FUNCTIONS => Some("Json"),
+                _ => None,
+            };
+            if let Some(group) = builtin_group {
                 let ir_args = args.iter().map(|a| self.lower_expr(&a.value)).collect();
                 return IrExpr::CallBuiltin {
-                    group: target.clone(),
+                    group: group.to_string(),
                     method: method.to_string(),
                     type_arg: first_type_arg,
                     args: ir_args,

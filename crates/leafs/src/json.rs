@@ -1,4 +1,4 @@
-//! Typed JSON decoder (`Json.decode<T>`) & dynamic JSON parser (`Json.parse`).
+//! Typed JSON decoder (`json::decode<T>`) & dynamic JSON parser (`json::parse`).
 
 use std::sync::Arc;
 
@@ -8,12 +8,12 @@ use rsc_parser::ast::Expr as AstExpr;
 use rsc_typeck::VariantInfo;
 use rsc_vm::{CapabilityCallCtx, CompiledProgram, EnumData, EnumVal, StructVal, Value};
 
-/// Handles `Json.decode<T>` and `Json.parse` VM builtin extension calls.
+/// Handles `json::decode<T>` and `json::parse` VM builtin extension calls.
 pub fn handle_json_builtin(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, String> {
     match (ctx.cap, ctx.method) {
         ("Json", "decode") => {
             let Some(Value::String(raw)) = args.first() else {
-                return Err("Json.decode expects a String argument".into());
+                return Err("json::decode expects a String argument".into());
             };
             let parsed: serde_json::Value = match serde_json::from_str(raw) {
                 Ok(v) => v,
@@ -29,7 +29,7 @@ pub fn handle_json_builtin(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Resul
         }
         ("Json", "parse") => {
             let Some(Value::String(raw)) = args.first() else {
-                return Err("Json.parse expects a String argument".into());
+                return Err("json::parse expects a String argument".into());
             };
             match serde_json::from_str::<serde_json::Value>(raw) {
                 Ok(v) => Ok(ok_val(json_to_dynamic_value(&v))),

@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use rsc_diagnostics::std_functions_name;
 use rsc_vm::{CapabilityCallCtx, StructVal, Value, Vm};
 
 pub mod clock;
@@ -18,6 +19,7 @@ pub mod proc;
 pub mod server;
 pub mod sql;
 pub mod std_contracts;
+pub mod std_modules;
 
 pub use dts::emit_typescript_dts;
 pub use server::{serve_http, serve_http_async};
@@ -25,14 +27,17 @@ pub use sql::SqlState;
 pub use std_contracts::{
     Export, check_imports, exports_of, leaf_contract, list_std_leafs, preamble_for_imports,
 };
+pub use std_modules::{parse_std_preamble, resolve_std_calls, std_function_qualifiers};
 
 /// Attaches all standard Capability Leafs (`Sql`, `Http`, `Crypto`, `Fs`,
 /// `Env`, `Clock`, `Proc`, `Log`) and the `Json` builtin extension
-/// (`Json.decode<T>`, `Json.parse`) onto a `Vm`.
+/// (`json::decode<T>`, `json::parse`) onto a `Vm`.
 pub fn attach_std_leafs(vm: &mut Vm, sql_state: SqlState) {
     vm.register_capability("Sql", sql::make_sql_handler(sql_state));
     vm.register_capability("Http", http::make_http_handler());
+    vm.register_capability(std_functions_name("http"), http::make_http_handler());
     vm.register_capability("Crypto", crypto::make_crypto_handler());
+    vm.register_capability(std_functions_name("crypto"), crypto::make_crypto_handler());
     vm.register_capability("Fs", fs::make_fs_handler());
     vm.register_capability("Env", env::make_env_handler());
     vm.register_capability("Clock", clock::make_clock_handler());
@@ -71,22 +76,26 @@ mod tests {
     use rsc_typeck::check_module;
     use rsc_vm::{EnumData, EnumVal, StructVal, Value, compile_program};
 
-    fn compile_with_preamble(src: &str, sql_state: SqlState) -> Vm {
-        let (user_mod, p_diags) = parse_source(0, src);
+    /// `src` with the standard declarations it imports, type-checked.
+    fn checked_with_preamble(src: &str) -> (rsc_parser::ast::Module, rsc_typeck::TypeEnv) {
+        let (mut user_mod, p_diags) = parse_source(0, src);
         assert!(p_diags.is_empty(), "parse errors on source: {p_diags:#?}");
+        let call_diags = resolve_std_calls(&mut user_mod, &|_| false);
+        assert!(call_diags.is_empty(), "module call errors: {call_diags:#?}");
         let preamble = preamble_for_imports(&user_mod);
-        let full_src = if preamble.is_empty() {
-            src.to_string()
-        } else {
-            format!("{preamble}\n{src}")
-        };
-        let (module, p_diags2) = parse_source(0, &full_src);
+        let (mut module, p_diags2) = parse_std_preamble(1, &preamble);
         assert!(
             p_diags2.is_empty(),
-            "parse errors with preamble: {p_diags2:#?}"
+            "parse errors in the preamble: {p_diags2:#?}"
         );
+        module.items.extend(user_mod.items);
         let (env, t_diags) = check_module(&module);
         assert!(t_diags.is_empty(), "type errors: {t_diags:#?}");
+        (module, env)
+    }
+
+    fn compile_with_preamble(src: &str, sql_state: SqlState) -> Vm {
+        let (module, env) = checked_with_preamble(src);
         let ir = lower_module(&module, &env);
         let compiled = compile_program(&ir);
         let mut vm = Vm::new(compiled);
@@ -112,7 +121,7 @@ mod tests {
         );
         for path in list_std_leafs() {
             let contract = leaf_contract(path).expect("contract exists");
-            let (m, pd) = parse_source(0, contract);
+            let (m, pd) = parse_std_preamble(0, contract);
             assert!(pd.is_empty(), "parse errors in {path}: {pd:#?}");
             let (_, td) = check_module(&m);
             assert!(td.is_empty(), "type errors in {path}: {td:#?}");
@@ -135,7 +144,7 @@ use std/log::{Log}
         let preamble = preamble_for_imports(&m);
         assert_eq!(preamble.matches("pub struct Error").count(), 1);
 
-        let (pm, pd2) = parse_source(0, &preamble);
+        let (pm, pd2) = parse_std_preamble(0, &preamble);
         assert!(pd2.is_empty(), "preamble parse errors: {pd2:#?}");
         let (_, td2) = check_module(&pm);
         assert!(td2.is_empty(), "preamble type errors: {td2:#?}");
@@ -248,25 +257,25 @@ pub fn routes(req: Request) -> Result<Response, Error> !Sql {
             let lang = req.query["lang"] ?? "en"
 
             if req.accepts_html() {
-                Ok(Http.html(DegreeList(degrees, lang)))
+                Ok(http::html(DegreeList(degrees, lang)))
             } else {
-                Ok(Http.json(degrees))
+                Ok(http::json(degrees))
             }
         }
 
         (Method::Get, ["degrees", raw_id]) => {
             let Some(id) = Int.parse(raw_id) else {
-                return Ok(Http.bad_request("Invalid degree id: ${raw_id}"))
+                return Ok(http::bad_request("Invalid degree id: ${raw_id}"))
             }
 
             let Some(degree) = load_degree_by_id(id)? else {
-                return Ok(Http.not_found("Degree ${id} not found"))
+                return Ok(http::not_found("Degree ${id} not found"))
             }
 
-            Ok(Http.json(degree))
+            Ok(http::json(degree))
         }
 
-        _ => Ok(Http.not_found("Not found")),
+        _ => Ok(http::not_found("Not found")),
     }
 }
 
@@ -373,27 +382,27 @@ pub struct Order {
 }
 
 pub fn parse_sample() -> Result<Json, String> {
-    Json.parse("{\"ok\":true,\"items\":[1,2]}")
+    json::parse("{\"ok\":true,\"items\":[1,2]}")
 }
 
-test "Json.decode<OrderStatus> and Json.decode<Order>" {
-    let paid = Json.decode<OrderStatus>("{\"type\":\"Paid\",\"receipt_id\":\"rcpt_99\"}")?
+test "json::decode<OrderStatus> and json::decode<Order>" {
+    let paid = json::decode<OrderStatus>("{\"type\":\"Paid\",\"receipt_id\":\"rcpt_99\"}")?
     match paid {
         OrderStatus::Paid { receipt_id } => assert_eq(receipt_id, "rcpt_99"),
         _ => assert(false),
     }
 
-    let pending = Json.decode<OrderStatus>("{\"type\":\"Pending\"}")?
+    let pending = json::decode<OrderStatus>("{\"type\":\"Pending\"}")?
     assert_eq(pending, OrderStatus::Pending)
 
     let raw = "{\"id\":42,\"total\":\"19.95\",\"status\":{\"type\":\"Paid\",\"receipt_id\":\"r1\"}}"
-    let order = Json.decode<Order>(raw)?
+    let order = json::decode<Order>(raw)?
     assert_eq(order.id, 42)
     assert_eq(order.total, 19.95d)
     assert_eq(order.currency, "USD")
     assert(order.note == None)
 
-    let bad = Json.decode<OrderStatus>("{\"type\":\"Unknown\"}")
+    let bad = json::decode<OrderStatus>("{\"type\":\"Unknown\"}")
     assert(match bad { Ok(_) => false, Err(_) => true })
 }
 "#;
@@ -422,16 +431,16 @@ test "Json.decode<OrderStatus> and Json.decode<Order>" {
 use std/crypto::{Crypto}
 
 pub fn verify_crypto() -> Result<Bool, Error> !Crypto {
-    let digest = Crypto.sha256("abc")
+    let digest = crypto::sha256("abc")
     assert_eq(digest, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
 
-    let mac = Crypto.hmac_sha256("key", "The quick brown fox jumps over the lazy dog")
+    let mac = crypto::hmac_sha256("key", "The quick brown fox jumps over the lazy dog")
     assert_eq(mac, "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8")
 
     let pw_hash = Crypto.hash_password("hunter2")?
-    assert(Crypto.verify_password("hunter2", pw_hash))
-    assert(!Crypto.verify_password("wrong", pw_hash))
-    assert(!Crypto.verify_password("hunter2", "not-a-phc-hash"))
+    assert(crypto::verify_password("hunter2", pw_hash))
+    assert(!crypto::verify_password("wrong", pw_hash))
+    assert(!crypto::verify_password("hunter2", "not-a-phc-hash"))
 
     let t1 = Crypto.random_token(16)
     let t2 = Crypto.random_token(16)
@@ -469,12 +478,12 @@ pub fn verify_crypto() -> Result<Bool, Error> !Crypto {
 use std/http::{{Http, Method, Request, Response, Error}}
 
 test "Http helpers, Request/Response builders, and static_file traversal protection" {{
-    let txt = Http.text("hello", 201).with_header("x-custom", "yes")
+    let txt = http::text("hello", 201).with_header("x-custom", "yes")
     assert_eq(txt.status, 201)
     assert_eq(txt.body_text(), "hello")
     assert_eq(txt.headers["x-custom"] ?? "", "yes")
 
-    let redir = Http.redirect("/login")
+    let redir = http::redirect("/login")
     assert_eq(redir.status, 302)
     assert_eq(redir.headers["location"] ?? "", "/login")
 
@@ -484,7 +493,7 @@ test "Http helpers, Request/Response builders, and static_file traversal protect
 
     let js = Http.static_file("{dir_str}", Request.get("/assets/app.js"))
     assert(js != None)
-    let js_res = js ?? Http.not_found()
+    let js_res = js ?? http::not_found()
     assert_eq(js_res.body_text(), "console.log(1);")
 
     let traversal = Http.static_file("{dir_str}", Request.get("/../../etc/passwd"))
@@ -694,8 +703,8 @@ test "mock Clock, Env, and Fs provide deterministic execution" {
         let src = r#"
 use std/http::{Http, SseEvent}
 
-test "Http.sse formats events with multi-line data, event, and id" {
-    let resp = Http.sse([
+test "http::sse formats events with multi-line data, event, and id" {
+    let resp = http::sse([
         SseEvent { data: "hello" },
         SseEvent { event: "tick", data: "line1\nline2", id: "42" },
     ])
@@ -720,7 +729,7 @@ test "Http.sse formats events with multi-line data, event, and id" {
 use std/http::{Http, Method, Request, Response, MultipartPart, Error}
 
 pub fn handle_upload(req: Request) -> Result<Response, Error> {
-    let parts = Http.parse_multipart(req)?
+    let parts = http::parse_multipart(req)?
     assert_eq(parts.len(), 2)
 
     let field_part = parts[0] ?? MultipartPart { name: "", data: Bytes.from_utf8("") }
@@ -734,12 +743,12 @@ pub fn handle_upload(req: Request) -> Result<Response, Error> {
     assert_eq(file_part.content_type, "image/png")
     assert_eq(file_part.data.len(), 8)
 
-    Ok(Http.bytes(file_part.data, "image/png", 201))
+    Ok(http::bytes(file_part.data, "image/png", 201))
 }
 
-test "Http.parse_multipart rejects missing or invalid content-type" {
+test "http::parse_multipart rejects missing or invalid content-type" {
     let bad_req = Request.post("/upload", "plain")
-    let res = Http.parse_multipart(bad_req)
+    let res = http::parse_multipart(bad_req)
     assert(match res { Ok(_) => false, Err(_) => true })
 }
 "#;
@@ -812,7 +821,7 @@ test "Http.parse_multipart rejects missing or invalid content-type" {
 use std/http::{{Http, Request, Response}}
 
 pub fn load_logo() -> Response {{
-    Http.static_file("{dir_str}", Request.get("/logo.png")) ?? Http.not_found()
+    Http.static_file("{dir_str}", Request.get("/logo.png")) ?? http::not_found()
 }}
 "#
         );
@@ -836,7 +845,7 @@ pub fn routes(req: Request) -> Result<Response, Error> !Clock {
     match (req.method, req.segments) {
         (Method::Get, ["events"]) => {
             let prefix = req.query["prefix"] ?? "n"
-            Ok(Http.sse_stream(fn(tick) {
+            Ok(http::sse_stream(fn(tick) {
                 if tick >= 3 {
                     None
                 } else {
@@ -849,23 +858,16 @@ pub fn routes(req: Request) -> Result<Response, Error> !Clock {
             }))
         }
         (Method::Post, ["echo-bin"]) => {
-            let parts = Http.parse_multipart(req)?
+            let parts = http::parse_multipart(req)?
             let file_part = parts[0] ?? MultipartPart { name: "", data: Bytes.from_utf8("") }
-            Ok(Http.bytes(file_part.data, file_part.content_type, 200))
+            Ok(http::bytes(file_part.data, file_part.content_type, 200))
         }
-        _ => Ok(Http.not_found("Not found")),
+        _ => Ok(http::not_found("Not found")),
     }
 }
 "#;
 
-        let (user_mod, p_diags) = parse_source(0, src);
-        assert!(p_diags.is_empty(), "parse errors: {p_diags:#?}");
-        let preamble = preamble_for_imports(&user_mod);
-        let full_src = format!("{preamble}\n{src}");
-        let (module, p_diags2) = parse_source(0, &full_src);
-        assert!(p_diags2.is_empty(), "preamble parse errors: {p_diags2:#?}");
-        let (env, t_diags) = check_module(&module);
-        assert!(t_diags.is_empty(), "type errors: {t_diags:#?}");
+        let (module, env) = checked_with_preamble(src);
         let ir = lower_module(&module, &env);
         let compiled = Arc::new(compile_program(&ir));
 

@@ -54,7 +54,7 @@ impl Request {
             method: Method::Get,
             path: path,
             segments: segments,
-            query: Http.parse_query(parts[1] ?? ""),
+            query: http::parse_query(parts[1] ?? ""),
             headers: {},
             body: "",
         }
@@ -110,27 +110,29 @@ pub struct MultipartPart {
     pub data: Bytes,
 }
 
+pub fn json<T>(data: T, status: Int = 200) -> Response
+pub fn html(markup: Html, status: Int = 200) -> Response
+pub fn text(body: String, status: Int = 200) -> Response
+pub fn bytes(data: Bytes, content_type: String = "application/octet-stream", status: Int = 200) -> Response
+pub fn sse(events: List<SseEvent>) -> Response
+pub fn sse_stream(producer: fn(Int) -> SseEvent?) -> Response
+pub fn parse_query(query: String) -> Map<String, String>
+pub fn parse_multipart(req: Request) -> Result<List<MultipartPart>, Error>
+pub fn bad_request(message: String) -> Response
+pub fn not_found(message: String = "Not found") -> Response
+pub fn redirect(location: String, status: Int = 302) -> Response
+
 pub capability Http {
-    fn json<T>(data: T, status: Int = 200) -> Response
-    fn html(markup: Html, status: Int = 200) -> Response
-    fn text(body: String, status: Int = 200) -> Response
-    fn bytes(data: Bytes, content_type: String = "application/octet-stream", status: Int = 200) -> Response
-    fn sse(events: List<SseEvent>) -> Response
-    fn sse_stream(producer: fn(Int) -> SseEvent?) -> Response
-    fn parse_query(query: String) -> Map<String, String>
-    fn parse_multipart(req: Request) -> Result<List<MultipartPart>, Error>
-    fn bad_request(message: String) -> Response
-    fn not_found(message: String = "Not found") -> Response
-    fn redirect(location: String, status: Int = 302) -> Response
     fn static_file(dir: String, req: Request) -> Response?
     fn get(url: String, headers: Map<String, String> = {}) -> Result<Response, Error> !Http
     fn post_json<T, R>(url: String, body: T) -> Result<R, Error> !Http
 }"#;
 
-const CRYPTO_CONTRACT_BODY: &str = r#"pub capability Crypto {
-    fn sha256(input: String) -> String
-    fn hmac_sha256(key: String, message: String) -> String
-    fn verify_password(password: String, hash: String) -> Bool
+const CRYPTO_CONTRACT_BODY: &str = r#"pub fn sha256(input: String) -> String
+pub fn hmac_sha256(key: String, message: String) -> String
+pub fn verify_password(password: String, hash: String) -> Bool
+
+pub capability Crypto {
     fn hash_password(password: String) -> Result<String, Error> !Crypto
     fn random_token(bytes: Int = 32) -> String !Crypto
 }"#;
@@ -226,7 +228,7 @@ impl Request {
             method: Method::Get,
             path: path,
             segments: segments,
-            query: Http.parse_query(parts[1] ?? ""),
+            query: http::parse_query(parts[1] ?? ""),
             headers: {},
             body: "",
         }
@@ -282,18 +284,19 @@ pub struct MultipartPart {
     pub data: Bytes,
 }
 
+pub fn json<T>(data: T, status: Int = 200) -> Response
+pub fn html(markup: Html, status: Int = 200) -> Response
+pub fn text(body: String, status: Int = 200) -> Response
+pub fn bytes(data: Bytes, content_type: String = "application/octet-stream", status: Int = 200) -> Response
+pub fn sse(events: List<SseEvent>) -> Response
+pub fn sse_stream(producer: fn(Int) -> SseEvent?) -> Response
+pub fn parse_query(query: String) -> Map<String, String>
+pub fn parse_multipart(req: Request) -> Result<List<MultipartPart>, Error>
+pub fn bad_request(message: String) -> Response
+pub fn not_found(message: String = "Not found") -> Response
+pub fn redirect(location: String, status: Int = 302) -> Response
+
 pub capability Http {
-    fn json<T>(data: T, status: Int = 200) -> Response
-    fn html(markup: Html, status: Int = 200) -> Response
-    fn text(body: String, status: Int = 200) -> Response
-    fn bytes(data: Bytes, content_type: String = "application/octet-stream", status: Int = 200) -> Response
-    fn sse(events: List<SseEvent>) -> Response
-    fn sse_stream(producer: fn(Int) -> SseEvent?) -> Response
-    fn parse_query(query: String) -> Map<String, String>
-    fn parse_multipart(req: Request) -> Result<List<MultipartPart>, Error>
-    fn bad_request(message: String) -> Response
-    fn not_found(message: String = "Not found") -> Response
-    fn redirect(location: String, status: Int = 302) -> Response
     fn static_file(dir: String, req: Request) -> Response?
     fn get(url: String, headers: Map<String, String> = {}) -> Result<Response, Error> !Http
     fn post_json<T, R>(url: String, body: T) -> Result<R, Error> !Http
@@ -304,21 +307,21 @@ const CRYPTO_FULL_CONTRACT: &str = r#"pub struct Error {
     pub message: String,
 }
 
+pub fn sha256(input: String) -> String
+pub fn hmac_sha256(key: String, message: String) -> String
+pub fn verify_password(password: String, hash: String) -> Bool
+
 pub capability Crypto {
-    fn sha256(input: String) -> String
-    fn hmac_sha256(key: String, message: String) -> String
-    fn verify_password(password: String, hash: String) -> Bool
     fn hash_password(password: String) -> Result<String, Error> !Crypto
     fn random_token(bytes: Int = 32) -> String !Crypto
 }
 "#;
 
-const JSON_FULL_CONTRACT: &str = r#"// Built-in JSON codec (`Json.encode`, `Json.decode<T>`, `Json.parse`)
-pub capability Json {
-    fn encode<T>(val: T) -> String
-    fn decode<T>(raw: String) -> Result<T, String>
-    fn parse(raw: String) -> Result<Json, String>
-}
+const JSON_FULL_CONTRACT: &str = r#"// The JSON codec, built into the compiler. `Json` is the type of a JSON
+// value whose shape is not known in advance; it needs no import.
+pub fn encode<T>(val: T) -> String
+pub fn decode<T>(raw: String) -> Result<T, String>
+pub fn parse(raw: String) -> Result<Json, String>
 "#;
 
 const FS_FULL_CONTRACT: &str = r#"pub struct Error {
@@ -428,11 +431,28 @@ pub fn check_imports(module: &Module, packages: &[String]) -> Vec<Diagnostic> {
             let path = import.path.join("/");
             if let Some(contract) = leaf_contract(&path) {
                 let (contract_module, _) = parse_source(0, contract);
+                let functions: Vec<&str> = contract_module
+                    .items
+                    .iter()
+                    .filter_map(|item| match item {
+                        Item::FnSig(sig) => Some(sig.name.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                let mut exports: Vec<Export> = exports_of(&contract_module.items)
+                    .into_iter()
+                    .filter(|(name, _)| !functions.contains(&name.as_str()))
+                    .collect();
+                if path == "std/json" {
+                    // The type of a JSON value is built in and belongs to this module.
+                    exports.push(("Json".to_string(), true));
+                }
                 return imported_name_errors(
                     import,
                     &format!("`{path}`"),
                     &path,
-                    &exports_of(&contract_module.items),
+                    &exports,
+                    &functions,
                 );
             }
             let is_package = matches!(import.path.as_slice(), [name] if packages.contains(name));
@@ -493,6 +513,7 @@ fn imported_name_errors(
     owner: &str,
     path: &str,
     exports: &[Export],
+    functions: &[&str],
 ) -> Vec<Diagnostic> {
     let mut public: Vec<&str> = exports
         .iter()
@@ -502,7 +523,7 @@ fn imported_name_errors(
     public.sort_unstable();
     public.dedup();
     let has = match public.as_slice() {
-        [] => format!("`{path}` has no public items"),
+        [] => format!("`{path}` has no types or capabilities to import by name"),
         [only] => format!("`{path}` has `{only}`"),
         [rest @ .., last] => format!(
             "`{path}` has {} and `{last}`",
@@ -520,7 +541,26 @@ fn imported_name_errors(
         .map(|symbol| {
             let is_private = exports.iter().any(|(name, _)| name == symbol);
             let built_in_message = not_an_import_message(Some(symbol));
-            let (message, help) = if is_private {
+            let (message, help) = if functions.contains(&symbol.as_str()) {
+                let qualifier = path.rsplit('/').next().unwrap_or(path);
+                let kept: Vec<&str> = import
+                    .symbols
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|name| !functions.contains(name))
+                    .collect();
+                let use_line = if kept.is_empty() {
+                    format!("use {path}")
+                } else {
+                    format!("use {path}::{{{}}}", kept.join(", "))
+                };
+                (
+                    format!("`{symbol}` is a function: a function is not imported by name"),
+                    format!(
+                        "call it through its module: `{use_line}` and then `{qualifier}::{symbol}(...)`; the braces of a `use` line hold types and capabilities, never functions"
+                    ),
+                )
+            } else if is_private {
                 (
                     format!("`{symbol}` is private to {owner}"),
                     format!(
@@ -576,7 +616,7 @@ pub fn preamble_for_imports(module: &Module) -> String {
                 "std/clock" => need_clock = true,
                 "std/proc" => need_proc = true,
                 "std/log" => need_log = true,
-                // `Json` (`Json.encode`, `Json.decode`, `Json.parse`) is built directly into
+                // `json::encode`, `json::decode` and `json::parse` are built directly into
                 // the typechecker, IR, and VM, so no preamble declarations are needed.
                 "std/json" => {}
                 _ => {}
