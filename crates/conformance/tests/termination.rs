@@ -1,9 +1,12 @@
 //! Any input must end in a result or in diagnostics: no hang, no panic.
 
+use std::sync::Mutex;
+
 use rsc_conformance::{
     ProjectFixture, check_all, check_all_by, check_source, single_character_mutations,
     single_token_mutations,
 };
+use rsc_diagnostics::MODULE_SEPARATOR;
 
 const VALID_SOURCES: [&str; 3] = [
     include_str!("../../../examples/degrees/app.rsx"),
@@ -105,13 +108,48 @@ pub fn main() -> String {
 }
 "#;
 
+/// The module `billing` that `MODULE_USER` uses.
+const MODULE_BILLING: &str = r#"use billing/tax
+
+pub enum Status {
+    Open,
+    Paid,
+}
+
+pub struct Invoice {
+    pub amount: Int,
+    pub status: Status,
+}
+
+impl Invoice {
+    pub fn is_open(self) -> Bool {
+        self.status == Status::Open
+    }
+}
+
+pub fn first() -> Invoice {
+    Invoice { amount: 10, status: Status::Open }
+}
+
+pub fn total(invoices: List<Invoice>, rate: Int) -> Int {
+    let open = invoices.filter(fn(invoice) { invoice.is_open() })
+    open.map(fn(invoice) { invoice.amount }).sum() * rate + tax::scaled(fee())
+}
+
+fn fee() -> Int {
+    1
+}
+"#;
+
+const MODULE_FILES: [(&str, &str); 2] = [
+    ("app/src/main.rsx", MODULE_USER),
+    ("app/src/billing/invoice.rsx", MODULE_BILLING),
+];
+
 fn project_with_modules() -> ProjectFixture {
     ProjectFixture::new(&[
-        ("app/src/main.rsx", MODULE_USER),
-        (
-            "app/src/billing/invoice.rsx",
-            "pub enum Status {\n    Open,\n    Paid,\n}\n\npub struct Invoice {\n    pub amount: Int,\n    pub status: Status,\n}\n\npub fn first() -> Invoice {\n    Invoice { amount: 10, status: Status::Open }\n}\n\npub fn total(invoices: List<Invoice>, rate: Int) -> Int {\n    invoices.map(fn(invoice) { invoice.amount }).sum() * rate\n}\n",
-        ),
+        MODULE_FILES[0],
+        MODULE_FILES[1],
         (
             "app/src/billing/tax/rates.rsx",
             "pub fn rate() -> Int {\n    2\n}\n\npub fn scaled(n: Int) -> Int {\n    n * rate()\n}\n",
@@ -197,13 +235,40 @@ fn project_with_modules_is_valid_before_it_is_mutated() {
 }
 
 #[test]
-fn check_of_a_project_ends_for_every_single_token_mutation_of_a_file_that_uses_modules() {
+fn check_of_a_project_ends_for_every_single_token_mutation_of_its_files() {
     let project = project_with_modules();
 
-    let rejected = check_all_by(single_token_mutations(MODULE_USER), |source| {
-        project.write("app/src/main.rsx", source);
-        project.check()
-    });
+    let rejected: usize = MODULE_FILES
+        .iter()
+        .map(|(path, source)| {
+            let rejected = check_all_by(single_token_mutations(source), |mutated| {
+                project.write(path, mutated);
+                project.check()
+            });
+            project.write(path, source);
+            rejected
+        })
+        .sum();
 
     assert!(rejected > 0);
+}
+
+#[test]
+fn no_diagnostic_for_a_mutated_file_of_a_project_shows_an_internal_name() {
+    let project = project_with_modules();
+    let leaks = Mutex::new(Vec::new());
+
+    for (path, source) in MODULE_FILES {
+        check_all_by(single_token_mutations(source), |mutated| {
+            project.write(path, mutated);
+            let rendered = project.rendered();
+            if rendered.contains(MODULE_SEPARATOR) {
+                leaks.lock().unwrap().push(rendered);
+            }
+            project.check()
+        });
+        project.write(path, source);
+    }
+
+    assert_eq!(leaks.into_inner().unwrap(), Vec::<String>::new());
 }
