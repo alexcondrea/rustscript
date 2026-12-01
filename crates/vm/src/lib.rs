@@ -1472,11 +1472,19 @@ pub const MAX_RANGE_LIST_LEN: i64 = 10_000_000;
 /// 2 MiB of a default spawned thread would overflow after about 60 calls.
 pub const VM_STACK_SIZE: usize = 64 * 1024 * 1024;
 
+thread_local! {
+    /// Whether this thread was started with `VM_STACK_SIZE` of native stack.
+    static ON_VM_STACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Runs `work` on a fresh thread with `VM_STACK_SIZE` of native stack.
 pub fn on_vm_stack<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
     std::thread::Builder::new()
         .stack_size(VM_STACK_SIZE)
-        .spawn(work)
+        .spawn(|| {
+            ON_VM_STACK.set(true);
+            work()
+        })
         .expect("failed to spawn a VM thread")
         .join()
         .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
@@ -1543,25 +1551,54 @@ impl Vm {
         self.program.fn_by_name.contains_key(name)
     }
 
+    /// Runs `work` where `MAX_CALL_DEPTH` nested calls fit on the native
+    /// stack: here when this thread was started for a VM, otherwise on a
+    /// thread of its own. Every way into the VM from outside goes through
+    /// this, so the call depth limit is reached before the stack ends no
+    /// matter which thread the caller is on.
+    fn on_a_stack_for_the_call_depth<T: Send>(
+        &mut self,
+        work: impl FnOnce(&mut Self) -> T + Send,
+    ) -> T {
+        if ON_VM_STACK.get() {
+            return work(self);
+        }
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(VM_STACK_SIZE)
+                .spawn_scoped(scope, || {
+                    ON_VM_STACK.set(true);
+                    work(self)
+                })
+                .expect("failed to spawn a VM thread")
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        })
+    }
+
     pub fn call_named(&mut self, name: &str, args: &[Value]) -> Result<Value, String> {
         let Some(&fid) = self.program.fn_by_name.get(name) else {
             return Err(format!("function `{name}` is not defined"));
         };
-        self.call_func(fid, args, &[])
+        self.on_a_stack_for_the_call_depth(|vm| vm.call_func(fid, args, &[]))
     }
 
     pub fn call_closure(&mut self, cl: &ClosureVal, args: &[Value]) -> Result<Value, String> {
-        self.call_func(cl.func_id, args, &cl.captures)
+        self.on_a_stack_for_the_call_depth(|vm| vm.call_func(cl.func_id, args, &cl.captures))
     }
 
     pub fn run_main(&mut self) -> Result<Value, String> {
         let Some(entry) = self.program.entry_fn else {
             return Ok(Value::Unit);
         };
-        self.call_func(entry, &[], &[])
+        self.on_a_stack_for_the_call_depth(|vm| vm.call_func(entry, &[], &[]))
     }
 
     pub fn run_tests(&mut self) -> Vec<TestOutcome> {
+        self.on_a_stack_for_the_call_depth(Self::run_tests_here)
+    }
+
+    fn run_tests_here(&mut self) -> Vec<TestOutcome> {
         let tests = self.program.tests.clone();
         let mut results = Vec::with_capacity(tests.len());
         for (name, fid) in tests {
@@ -2238,6 +2275,9 @@ impl Vm {
                 let shared_vars = self.shared_vars.clone();
                 let shared_handler_lock = self.shared_handler_lock.clone();
                 let in_shared_handler = self.in_shared_handler;
+                // A task continues the call chain of its parent, so recursion
+                // through `concurrent` reaches the limit like any other.
+                let call_depth = self.call_depth;
                 let caps = self.host_caps.clone();
                 let ext = self.builtin_ext.clone();
 
@@ -2262,9 +2302,10 @@ impl Vm {
                                         in_shared_handler,
                                         host_caps: caps,
                                         builtin_ext: ext,
-                                        call_depth: 0,
+                                        call_depth,
                                         stdout: Vec::new(),
                                     };
+                                    ON_VM_STACK.set(true);
                                     sub_vm.call_func(cl.func_id, &[], &cl.captures)
                                 })
                                 .expect("failed to spawn a concurrent VM thread")
@@ -3157,6 +3198,72 @@ mod tests {
         assert!(
             first_error(&outcomes).contains("call depth exceeded"),
             "{outcomes:?}"
+        );
+    }
+
+    const RUNAWAY: &str = "fn depth(n: Int) -> Int { if n == 0 { 0 } else { 1 + depth(n - 1) } }\npub fn main() -> Int { depth(1000000) }\npub fn routes(n: Int) -> Int { depth(n) }\ntest \"t\" { assert_eq(depth(1000000), 0) }";
+
+    /// What a caller that knows nothing about the VM gives it: the stack of
+    /// an ordinary spawned thread, far too small for 1000 nested calls.
+    fn on_a_small_stack<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(work)
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    fn compiled(src: &str) -> CompiledProgram {
+        let (module, _) = parse_source(0, src);
+        let (env, _) = check_module(&module);
+        compile_program(&lower_module(&module, &env))
+    }
+
+    #[test]
+    fn runaway_recursion_in_main_ends_with_an_error_on_a_small_stack() {
+        let outcome = on_a_small_stack(|| Vm::new(compiled(RUNAWAY)).run_main());
+
+        assert!(
+            outcome.clone().unwrap_err().contains("call depth exceeded"),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn runaway_recursion_in_a_test_ends_with_an_error_on_a_small_stack() {
+        let outcomes = on_a_small_stack(|| Vm::new(compiled(RUNAWAY)).run_tests());
+
+        assert!(
+            first_error(&outcomes).contains("call depth exceeded"),
+            "{outcomes:?}"
+        );
+    }
+
+    #[test]
+    fn runaway_recursion_in_a_called_function_ends_with_an_error_on_a_small_stack() {
+        let outcome = on_a_small_stack(|| {
+            Vm::new(compiled(RUNAWAY)).call_named("routes", &[Value::Int(1_000_000)])
+        });
+
+        assert!(
+            outcome.clone().unwrap_err().contains("call depth exceeded"),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn recursion_through_concurrent_tasks_reaches_the_limit() {
+        let outcome = on_a_small_stack(|| {
+            Vm::new(compiled(
+                "fn idle() -> Int { 0 }\nfn chain(n: Int) -> Int { let pair = concurrent(chain(n + 1), idle())\n n }\npub fn main() -> Int { chain(0) }",
+            ))
+            .run_main()
+        });
+
+        assert!(
+            outcome.clone().unwrap_err().contains("call depth exceeded"),
+            "{outcome:?}"
         );
     }
 

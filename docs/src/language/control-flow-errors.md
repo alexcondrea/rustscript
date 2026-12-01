@@ -82,7 +82,7 @@ count = next(count)
 
 ## Recursion Depth
 
-Calls nest at most 1000 deep; recursion through closures and methods counts too. A deeper recursion stops with the runtime error `call depth exceeded 1000 nested calls in ...` instead of crashing the process. Write deep iterations as `for` loops or `.fold(...)`.
+Calls nest at most 1000 deep; recursion through closures, methods and `concurrent` tasks counts too, and the limit holds in `rsc run`, `rsc test` and for every request to `rsc dev`. A deeper recursion stops with the runtime error `call depth exceeded 1000 nested calls in ...` instead of crashing the process. Write deep iterations as `for` loops or `.fold(...)`.
 
 ## Structured Concurrency (`concurrent`)
 
