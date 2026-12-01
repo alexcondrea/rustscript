@@ -171,3 +171,82 @@ pub fn main() -> String {
 
     assert_eq!(messages(source), Vec::<String>::new());
 }
+
+fn with_a_map_and_a_list(expression: &str) -> (Vec<String>, String) {
+    let source = format!(
+        r#"
+pub fn main() -> Int {{
+    var totals: Map<String, Int> = {{}}
+    totals["a"] = 1
+    let scores = [1, 2, 3]
+    let name = "a"
+    let value = {expression}
+    1
+}}
+"#
+    );
+    message_and_help(&source)
+}
+
+#[test]
+fn get_on_a_map_points_to_the_index() {
+    assert_eq!(
+        with_a_map_and_a_list("totals.get(name)"),
+        (
+            vec!["type `Map<String, Int>` has no method `get`".to_string()],
+            "a map is read with an index: `totals[name]` is a `V?`, `None` when the key is missing (`totals[name] ?? fallback`, or `let Some(value) = totals[name] else { return ... }`)".to_string()
+        )
+    );
+}
+
+#[test]
+fn get_on_a_list_points_to_the_index() {
+    assert_eq!(
+        with_a_map_and_a_list("scores.get(0)"),
+        (
+            vec!["type `List<Int>` has no method `get`".to_string()],
+            "a list is read with an index: `scores[0]` is a `T?`, `None` when the index is out of range (`scores[0] ?? fallback`, or `let Some(item) = scores[0] else { return ... }`)".to_string()
+        )
+    );
+}
+
+#[test]
+fn indexes_named_in_the_get_helps_compile() {
+    let source = r#"
+pub fn main() -> Int {
+    var totals: Map<String, Int> = {}
+    totals["a"] = 1
+    let scores = [1, 2, 3]
+    let Some(first) = scores[0] else { return 0 }
+    let Some(total) = totals["a"] else { return 0 }
+    first + total + (totals["b"] ?? 0) + (scores[9] ?? 0)
+}
+"#;
+
+    assert_eq!(messages(source), Vec::<String>::new());
+}
+
+#[test]
+fn get_and_insert_methods_of_a_struct_are_still_legal() {
+    let source = r#"
+pub struct Shelf { pub books: List<String> }
+
+impl Shelf {
+    pub fn get(self, position: Int) -> String {
+        self.books[position] ?? ""
+    }
+
+    pub fn insert(mut self, title: String) {
+        self.books.push(title)
+    }
+}
+
+pub fn main() -> String {
+    var shelf = Shelf { books: [] }
+    shelf.insert("Dune")
+    shelf.get(0)
+}
+"#;
+
+    assert_eq!(messages(source), Vec::<String>::new());
+}

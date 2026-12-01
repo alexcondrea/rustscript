@@ -2495,13 +2495,6 @@ impl Vm {
             // Map<K, V>
             (Value::Map(entries), "len") => Ok((false, Value::Int(entries.len() as i64))),
             (Value::Map(entries), "is_empty") => Ok((false, Value::Bool(entries.is_empty()))),
-            (Value::Map(entries), "get") => {
-                let found = entries
-                    .iter()
-                    .find(|(k, _)| k == &args[0])
-                    .map(|(_, v)| Box::new(v.clone()));
-                Ok((false, Value::Option(found)))
-            }
             (Value::Map(entries), "contains_key") => Ok((
                 false,
                 Value::Bool(entries.iter().any(|(k, _)| k == &args[0])),

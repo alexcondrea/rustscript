@@ -213,7 +213,6 @@ const LIST_METHODS: &[&str] = &[
 ];
 const MAP_METHODS: &[&str] = &[
     "contains_key",
-    "get",
     "insert",
     "is_empty",
     "keys",
@@ -3603,10 +3602,6 @@ impl TypeChecker {
                 self.expect_arg_types("is_empty", args, &[], span);
                 Ty::Bool
             }
-            (Ty::Map(k, v), "get") => {
-                self.expect_arg_types("get", args, &[*k.clone()], span);
-                Ty::Option(v.clone())
-            }
             (Ty::Map(k, _), "contains_key") => {
                 self.expect_arg_types("contains_key", args, &[*k.clone()], span);
                 Ty::Bool
@@ -3903,6 +3898,25 @@ impl TypeChecker {
                         "a `Result` has no methods: pass the error on with `{value}?` (in a function that returns a `Result`, or in a `test`), or handle both cases with `match {value} {{ Ok(x) => ..., Err(error) => ... }}` or `let Ok(x) = {value} else {{ return ... }}`"
                     ),
                 })
+            }
+            Ty::Map(_, _)
+                if matches!(
+                    method,
+                    "get" | "get_or" | "get_or_default" | "get_or_else" | "lookup" | "fetch"
+                ) =>
+            {
+                let map = receiver.unwrap_or_else(|| "map".to_string());
+                let key = first_argument.unwrap_or_else(|| "key".to_string());
+                Some(format!(
+                    "a map is read with an index: `{map}[{key}]` is a `V?`, `None` when the key is missing (`{map}[{key}] ?? fallback`, or `let Some(value) = {map}[{key}] else {{ return ... }}`)"
+                ))
+            }
+            Ty::List(_) if matches!(method, "get" | "at" | "nth" | "get_or" | "fetch") => {
+                let items = receiver.unwrap_or_else(|| "items".to_string());
+                let index = first_argument.unwrap_or_else(|| "i".to_string());
+                Some(format!(
+                    "a list is read with an index: `{items}[{index}]` is a `T?`, `None` when the index is out of range (`{items}[{index}] ?? fallback`, or `let Some(item) = {items}[{index}] else {{ return ... }}`)"
+                ))
             }
             Ty::List(_) if method == "step_by" => Some(
                 "a range counts up by one from `start` to `end`: compute other values inside the loop, `for i in 0..n { let value = first + i * step ... }`"
