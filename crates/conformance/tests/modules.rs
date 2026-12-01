@@ -752,6 +752,47 @@ fn capability_of_a_function_of_another_module_is_required_from_its_caller() {
 }
 
 #[test]
+fn capability_of_a_module_may_be_named_in_the_braces() {
+    assert_eq!(
+        errors_of(&[
+            (
+                "app/src/main.rsx",
+                "use audit::{Audit, Entry}\n\nfn main() {\n    let noted = mock Audit {\n        record(_what) => 1\n    } in {\n        audit::note(Entry { what: \"paid\" })\n    }\n    println(\"${noted}\")\n}\n"
+            ),
+            (
+                "app/src/audit/audit.rsx",
+                "pub capability Audit {\n    fn record(what: String) -> Int !Audit\n}\n\npub struct Entry {\n    pub what: String,\n}\n\npub fn note(entry: Entry) -> Int !Audit {\n    Audit.record(entry.what)\n}\n"
+            ),
+        ]),
+        Vec::new()
+    );
+}
+
+#[test]
+fn use_line_of_one_file_does_not_count_for_another_file_of_the_folder() {
+    assert_eq!(
+        errors_of(&[
+            (
+                "app/src/main.rsx",
+                &main_with(
+                    "use shipping",
+                    "println(\"${shipping::total([1])} ${other()}\")"
+                )
+            ),
+            (
+                "app/src/other.rsx",
+                "fn other() -> Int {\n    shipping::total([2])\n}\n"
+            ),
+            ("app/src/shipping/parcel.rsx", PARCEL),
+        ]),
+        error(
+            "module `shipping` is not imported in this file",
+            "add `use shipping` at the top of the file; `shipping::total(...)` then calls the function"
+        )
+    );
+}
+
+#[test]
 fn same_function_in_two_modules_is_fine() {
     assert_eq!(
         errors_of_main(&main_with(

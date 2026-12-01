@@ -1,0 +1,401 @@
+//! The `use` lines of a file: which modules it may call into and which
+//! types it imports by name, and what a line that imports neither is told.
+
+use std::collections::HashMap;
+
+use rsc_diagnostics::{Diagnostic, Span};
+use rsc_leafs::{check_imports, check_package_imports};
+use rsc_parser::ast::{Item, Module, UseDecl};
+use rsc_parser::not_an_import_message;
+
+use super::{Dependency, FileScope, ModuleInfo, PackageInfo, Project, ROOT_MODULE_HELP, list_of};
+
+impl Project {
+    pub(super) fn file_scope(
+        &self,
+        package: usize,
+        module: usize,
+        ast: &Module,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> FileScope {
+        let mut scope = FileScope {
+            package,
+            module,
+            ..FileScope::default()
+        };
+        for item in &ast.items {
+            if let Item::Use(import) = item {
+                self.import(&mut scope, import, diagnostics);
+            }
+        }
+        scope
+    }
+
+    fn import(&self, scope: &mut FileScope, import: &UseDecl, diagnostics: &mut Vec<Diagnostic>) {
+        let package = &self.packages[scope.package];
+        let Some(first) = import.path.first() else {
+            return;
+        };
+        let line = Module {
+            items: vec![Item::Use(import.clone())],
+            span: import.span,
+        };
+        let written = import.path.join("/");
+
+        if first == "std" {
+            diagnostics.extend(check_imports(&line, &[]));
+            return;
+        }
+
+        let target = match package.dependencies.get(first) {
+            Some(Dependency::Leaf(exports)) => {
+                if import.path.len() == 1 {
+                    let leafs = HashMap::from([(first.clone(), exports.clone())]);
+                    diagnostics.extend(check_package_imports(&line, &leafs));
+                } else {
+                    diagnostics.push(
+                        Diagnostic::error(
+                            "imports",
+                            format!("package `{first}` has no modules"),
+                            import.span,
+                        )
+                        .with_help(format!(
+                            "`{first}` is a native leaf: its capability and types are imported by name, as in `use {first}::{{...}}`"
+                        )),
+                    );
+                }
+                return;
+            }
+            Some(Dependency::Pure(dependency)) => {
+                let dependency = &self.packages[*dependency];
+                match dependency.modules.get(&import.path[1..]) {
+                    Some(&module) => module,
+                    None => {
+                        diagnostics.push(self.missing_package_module(first, dependency, import));
+                        return;
+                    }
+                }
+            }
+            None => match package.modules.get(&import.path) {
+                Some(&module) if !import.path.is_empty() => module,
+                _ => {
+                    diagnostics.push(self.missing_own_module(scope.package, import, &line));
+                    return;
+                }
+            },
+        };
+
+        if target == scope.module {
+            diagnostics.push(
+                Diagnostic::error(
+                    "imports",
+                    format!("`{written}` is the module of this file"),
+                    import.span,
+                )
+                .with_help(
+                    "the files of one folder see each other without `use`: remove this line and write the names without the module in front",
+                ),
+            );
+            return;
+        }
+
+        if let Some(symbol) = import
+            .symbols
+            .iter()
+            .find(|symbol| self.is_submodule(target, symbol))
+        {
+            diagnostics.push(submodule_error(&written, symbol, import.span));
+            return;
+        }
+
+        let qualifier = import.path.last().unwrap_or(first).clone();
+        match scope.qualifiers.get(&qualifier) {
+            Some(&earlier) if earlier == target => {
+                let mut names: Vec<&str> = scope
+                    .imported_names
+                    .get(&target)
+                    .map(|names| names.iter().map(String::as_str).collect())
+                    .unwrap_or_default();
+                for symbol in &import.symbols {
+                    if !names.contains(&symbol.as_str()) {
+                        names.push(symbol);
+                    }
+                }
+                let merged = if names.is_empty() {
+                    format!("use {written}")
+                } else {
+                    format!("use {written}::{{{}}}", names.join(", "))
+                };
+                diagnostics.push(
+                    Diagnostic::error(
+                        "imports",
+                        format!("module `{written}` is imported twice in this file"),
+                        import.span,
+                    )
+                    .with_help(format!(
+                        "a module has one `use` line per file: merge the two into `{merged}`"
+                    )),
+                );
+                return;
+            }
+            Some(&earlier) => {
+                let earlier = self
+                    .name_from(scope.package, earlier)
+                    .map(|name| name.use_path)
+                    .unwrap_or_default();
+                diagnostics.push(
+                    Diagnostic::error(
+                        "imports",
+                        format!(
+                            "`{qualifier}` names two modules in this file: `{earlier}` and `{written}`"
+                        ),
+                        import.span,
+                    )
+                    .with_help(format!(
+                        "a module is called by the last part of its path (`{qualifier}::name(...)`), so two modules with the same folder name cannot be used in one file: rename one of the folders"
+                    )),
+                );
+                return;
+            }
+            None => {
+                scope.qualifiers.insert(qualifier.clone(), target);
+            }
+        }
+
+        let info = &self.modules[target];
+        let public_types = ModuleInfo::public_names(&info.types);
+        let importable: Vec<&str> = import
+            .symbols
+            .iter()
+            .map(String::as_str)
+            .filter(|symbol| public_types.contains(symbol))
+            .collect();
+        let use_line_without = |skipped: &str| {
+            let kept: Vec<&str> = importable
+                .iter()
+                .copied()
+                .filter(|name| *name != skipped)
+                .collect();
+            if kept.is_empty() {
+                format!("use {written}")
+            } else {
+                format!("use {written}::{{{}}}", kept.join(", "))
+            }
+        };
+
+        for symbol in &import.symbols {
+            if let Some(declaration) = info.types.get(symbol) {
+                if !declaration.is_pub {
+                    diagnostics.push(
+                        Diagnostic::error(
+                            "imports",
+                            format!("`{symbol}` is private to module `{written}`"),
+                            import.span,
+                        )
+                        .with_help(format!(
+                            "only `pub` items are visible outside their folder: declare it `pub {} {symbol}` in `{written}`",
+                            declaration.kind.keyword()
+                        )),
+                    );
+                    continue;
+                }
+                if self.modules[scope.module].types.contains_key(symbol) {
+                    diagnostics.push(
+                        Diagnostic::error(
+                            "imports",
+                            format!(
+                                "`{symbol}` is imported from `{written}` and also defined in this module"
+                            ),
+                            import.span,
+                        )
+                        .with_help(
+                            "two types with one name cannot be used in one file: give one of them another name",
+                        ),
+                    );
+                    continue;
+                }
+                if let Some(&other) = scope.imported_types.get(symbol)
+                    && other != target
+                {
+                    let other = self
+                        .name_from(scope.package, other)
+                        .map(|name| name.use_path)
+                        .unwrap_or_default();
+                    diagnostics.push(
+                        Diagnostic::error(
+                            "imports",
+                            format!("`{symbol}` is imported from both `{other}` and `{written}`"),
+                            import.span,
+                        )
+                        .with_help(
+                            "two types with one name cannot be used in one file: give one of them another name",
+                        ),
+                    );
+                    continue;
+                }
+                scope.imported_types.insert(symbol.clone(), target);
+                scope
+                    .imported_names
+                    .entry(target)
+                    .or_default()
+                    .push(symbol.clone());
+            } else if info.capabilities.contains(symbol) {
+                scope
+                    .imported_names
+                    .entry(target)
+                    .or_default()
+                    .push(symbol.clone());
+            } else if info.functions.contains_key(symbol) {
+                diagnostics.push(
+                    Diagnostic::error(
+                        "imports",
+                        format!("`{symbol}` is a function: a function is not imported by name"),
+                        import.span,
+                    )
+                    .with_help(format!(
+                        "call it through its module: `{}` and then `{qualifier}::{symbol}(...)`; the braces of a `use` line hold types only",
+                        use_line_without(symbol)
+                    )),
+                );
+            } else {
+                let help = if public_types.is_empty() {
+                    format!(
+                        "`{written}` has no public types; its functions are called as `{qualifier}::name(...)` after `use {written}`"
+                    )
+                } else {
+                    format!(
+                        "`{written}` has {}: `use {written}::{{{}}}`",
+                        list_of(&public_types),
+                        public_types.join(", ")
+                    )
+                };
+                diagnostics.push(
+                    Diagnostic::error(
+                        "imports",
+                        format!("module `{written}` has no type `{symbol}`"),
+                        import.span,
+                    )
+                    .with_help(help),
+                );
+            }
+        }
+    }
+
+    fn is_submodule(&self, module: usize, name: &str) -> bool {
+        let info = &self.modules[module];
+        let mut path = info.path.clone();
+        path.push(name.to_string());
+        self.packages[info.package].modules.contains_key(&path)
+    }
+
+    fn missing_package_module(
+        &self,
+        name: &str,
+        dependency: &PackageInfo,
+        import: &UseDecl,
+    ) -> Diagnostic {
+        let modules: Vec<String> = dependency
+            .modules
+            .keys()
+            .filter(|path| !path.is_empty())
+            .map(|path| path.join("/"))
+            .collect();
+        let module_names: Vec<&str> = modules.iter().map(String::as_str).collect();
+        let wanted = import.path[1..].join("/");
+
+        if wanted.is_empty() {
+            let first = modules.first().cloned().unwrap_or_default();
+            return Diagnostic::error(
+                "imports",
+                format!("package `{name}` has no code directly in its source folder"),
+                import.span,
+            )
+            .with_help(format!(
+                "its code is in the {} {}: `use {name}/{first}`",
+                if modules.len() == 1 {
+                    "module"
+                } else {
+                    "modules"
+                },
+                list_of(&module_names)
+            ));
+        }
+        let help = match module_names.as_slice() {
+            [] => format!(
+                "`{name}` has no modules: `use {name}` imports the code directly in its source folder"
+            ),
+            [first, ..] => format!(
+                "`{name}` has the {} {}: `use {name}/{first}`",
+                if modules.len() == 1 {
+                    "module"
+                } else {
+                    "modules"
+                },
+                list_of(&module_names)
+            ),
+        };
+        Diagnostic::error(
+            "imports",
+            format!("package `{name}` has no module `{wanted}`"),
+            import.span,
+        )
+        .with_help(help)
+    }
+
+    fn missing_own_module(&self, package: usize, import: &UseDecl, line: &Module) -> Diagnostic {
+        let info = &self.packages[package];
+        let written = import.path.join("/");
+
+        if let [symbol] = import.symbols.as_slice() {
+            let mut path = import.path.clone();
+            path.push(symbol.clone());
+            if info.modules.contains_key(&path) {
+                return submodule_error(&written, symbol, import.span);
+            }
+        }
+
+        let names_root = matches!(
+            import.path.as_slice(),
+            [only] if only == &info.name || matches!(only.as_str(), "crate" | "self" | "super" | "src" | "main")
+        );
+        if names_root {
+            return Diagnostic::error("imports", "the root module cannot be imported", import.span)
+                .with_help(ROOT_MODULE_HELP);
+        }
+
+        let is_built_in = not_an_import_message(import.symbols.last().map(String::as_str))
+            != not_an_import_message(None);
+        if is_built_in && let Some(diagnostic) = check_imports(line, &[]).into_iter().next() {
+            return diagnostic;
+        }
+
+        let whose = if info.is_root {
+            "this project"
+        } else {
+            "this package"
+        };
+        Diagnostic::error(
+            "imports",
+            format!(
+                "`{written}` is neither a module of {whose}, a package it declares nor a standard module"
+            ),
+            import.span,
+        )
+        .with_help(format!(
+            "a module is a folder with `.rsx` files in the source folder ({}); a package is imported by the name it has under `[dependencies]` in `rsc.toml`; built-in types and functions need no import",
+            self.own_modules_help(package)
+        ))
+    }
+}
+
+/// `use billing::tax` for the module in the folder `billing/tax`.
+fn submodule_error(written: &str, symbol: &str, span: Span) -> Diagnostic {
+    Diagnostic::error(
+        "imports",
+        format!("`{symbol}` is a module inside `{written}`, not an item of it"),
+        span,
+    )
+    .with_help(format!(
+        "a module path is written with `/`: `use {written}/{symbol}`, then `{symbol}::name(...)`"
+    ))
+}
