@@ -880,28 +880,44 @@ pub fn routes(req: Request) -> Result<Response, Error> !Clock {
             })
         };
 
-        // Allocate an ephemeral local TCP port
-        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = probe.local_addr().unwrap().port();
-        drop(probe);
-        let addr = format!("127.0.0.1:{port}");
+        // The probed port is free only until someone else takes it, so a failed start gets a new one.
+        let mut started = None;
+        let mut failure = String::new();
+        for _ in 0..3 {
+            let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = probe.local_addr().unwrap().port();
+            drop(probe);
+            let addr = format!("127.0.0.1:{port}");
 
-        let server_task = tokio::spawn({
-            let addr = addr.clone();
-            let make_vm = Arc::clone(&make_vm);
-            async move { serve_http_async(&addr, None, make_vm).await }
-        });
+            let server_task = tokio::spawn({
+                let addr = addr.clone();
+                let make_vm = Arc::clone(&make_vm);
+                async move { serve_http_async(&addr, None, make_vm).await }
+            });
 
-        // Wait for the listener to come up
-        let mut connected = false;
-        for _ in 0..40 {
-            if tokio::net::TcpStream::connect(&addr).await.is_ok() {
-                connected = true;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let mut connected = false;
+            while std::time::Instant::now() < deadline && !server_task.is_finished() {
+                if tokio::net::TcpStream::connect(&addr).await.is_ok() {
+                    connected = true;
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+            }
+            if connected {
+                started = Some((addr, server_task));
                 break;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+            failure = if server_task.is_finished() {
+                format!("server on {addr} ended: {:?}", server_task.await)
+            } else {
+                server_task.abort();
+                format!("no connection to {addr} within 5 s")
+            };
         }
-        assert!(connected, "server did not start listening on {addr}");
+        let Some((addr, server_task)) = started else {
+            panic!("server did not start: {failure}");
+        };
 
         // 1. Stream live SSE events over TCP
         let url_sse = format!("http://{addr}/events?prefix=item");
