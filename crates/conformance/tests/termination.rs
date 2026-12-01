@@ -309,3 +309,104 @@ fn no_diagnostic_for_a_mutated_file_of_a_project_shows_an_internal_name() {
 
     assert_eq!(leaks.into_inner().unwrap(), Vec::<String>::new());
 }
+
+/// A project that uses a native leaf: the root contract with a type, plain
+/// functions and a capability, and a program that uses all of them.
+const LEAF_ROOT_CONTRACT: &str = r#"pub struct Error {
+    pub message: String,
+}
+
+pub struct Stats {
+    pub words: Int,
+}
+
+pub fn shout(text: String) -> String
+
+pub fn stats(text: String, limit: Int = 3) -> Result<Stats, Error>
+
+pub capability Clipboard {
+    fn copy(text: String) -> Int !Clipboard
+}
+"#;
+
+const LEAF_USER: &str = r#"use text::{Stats, Clipboard, Error}
+use text/words::{Word}
+
+fn count(input: String) -> Result<Stats, Error> {
+    text::stats(input)
+}
+
+fn paste(input: String) -> Int !Clipboard {
+    Clipboard.copy(text::shout(input))
+}
+
+pub fn main() -> String {
+    let found: List<Word> = words::split("a bb")
+    "${found.len()} ${["a"].map(text::shout).join("")}"
+}
+
+test "the capability is replaced" {
+    let copied = mock Clipboard {
+        copy(text) => text.len()
+    } in {
+        paste("abc")
+    }
+    assert_eq(copied, 3)
+}
+"#;
+
+const LEAF_FILES: [(&str, &str); 2] = [
+    ("app/src/main.rsx", LEAF_USER),
+    ("text/contract.rsx", LEAF_ROOT_CONTRACT),
+];
+
+fn project_with_a_leaf() -> ProjectFixture {
+    ProjectFixture::new(&[
+        (
+            "app/rsc.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nkind = \"app\"\n\n[dependencies]\ntext = { path = \"../text\" }\n",
+        ),
+        LEAF_FILES[0],
+        (
+            "text/rsc.toml",
+            "[package]\nname = \"text\"\nversion = \"0.1.0\"\nkind = \"leaf\"\n",
+        ),
+        LEAF_FILES[1],
+        (
+            "text/contract/words.rsx",
+            "pub struct Word {\n    pub text: String,\n}\n\npub fn split(text: String) -> List<Word>\n",
+        ),
+    ])
+}
+
+#[test]
+fn project_with_a_leaf_is_valid_before_it_is_mutated() {
+    assert_eq!(project_with_a_leaf().check(), vec![]);
+}
+
+#[test]
+fn check_ends_for_every_single_token_mutation_of_a_leaf_contract_and_its_user() {
+    let project = project_with_a_leaf();
+    let leaks = Mutex::new(Vec::new());
+
+    let rejected: usize = LEAF_FILES
+        .iter()
+        .map(|(path, source)| {
+            let rejected = check_all_by(single_token_mutations(source), |mutated| {
+                project.write(path, mutated);
+                let rendered = project.rendered();
+                if rendered.contains(MODULE_SEPARATOR) {
+                    leaks.lock().unwrap().push(rendered);
+                }
+                project.check()
+            });
+            project.write(path, source);
+            rejected
+        })
+        .sum();
+
+    assert_eq!(
+        (rejected > 0, leaks.into_inner().unwrap()),
+        (true, Vec::<String>::new())
+    );
+}

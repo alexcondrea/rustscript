@@ -7,6 +7,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::Once,
     thread,
     time::{Duration, Instant},
 };
@@ -17,9 +18,15 @@ const LIMIT: Duration = Duration::from_secs(600);
 const SHOP_OUTPUT: &str = "Ok(\"[pen] left 6 printed 1 gross 119; only 6 of `pen` left; 6\")";
 
 /// The project `shop_app` of the conformance crate, which depends on
-/// `shop_leaf`.
+/// `shop_leaf`. The library of the leaf is built by the first test that asks,
+/// so that the tests, which run side by side, do not build it at once.
 fn shop_app() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../conformance/leaf_projects/shop_app")
+    static BUILT: Once = Once::new();
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../conformance/leaf_projects/shop_app");
+    BUILT.call_once(|| {
+        output_of(rsc(&["run", app.to_str().unwrap()], &std::env::temp_dir()));
+    });
+    app
 }
 
 /// An empty directory for what a command writes.
