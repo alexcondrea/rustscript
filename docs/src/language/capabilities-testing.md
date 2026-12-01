@@ -13,6 +13,24 @@ pub fn sync_user(id: Int) -> Result<User, Error> !Sql, Http, Log {
 }
 ```
 
+### A Call Says Whether It Has an Effect
+
+A method of a capability touches the outside world: `Sql.execute(...)`, `Http.get(...)`, `Log.info(...)`. What a standard module does without an effect is a function of the module instead, called through it with `::` and without any `!`:
+
+```rust
+use std/http::{Request, Response}
+use std/json
+
+pub fn echo(req: Request) -> Response {
+    match json::decode<Task>(req.body) {
+        Ok(task) => http::json(task, 201),
+        Err(message) => http::bad_request(message),
+    }
+}
+```
+
+`Capability.method(...)` always has an effect, `module::function(...)` never does. Only a capability method is replaced with `mock`; a function is called as it is.
+
 ### Compiler Enforcement & `rsc fix`
 
 - A function with **no `!` clause** is guaranteed **100% pure** (no DB, no network, no filesystem, no clock, no env, no randomness).

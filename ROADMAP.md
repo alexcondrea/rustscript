@@ -85,8 +85,8 @@ RustScript is built pragmatically—proving fast bytecode execution first, wirin
   - Automatic closure `!Capability` inference.
   - `concurrent(...)` structured concurrency fan-out for parallel I/O tasks.
 - **Advanced HTTP Streaming & Multipart:**
-  - `Http.sse` & `Http.sse_stream` for Server-Sent Events.
-  - `Http.bytes` & `Http.parse_multipart` for file uploads and binary payloads.
+  - `http::sse` & `http::sse_stream` for Server-Sent Events.
+  - `http::bytes` & `http::parse_multipart` for file uploads and binary payloads.
 - **Standalone Artifacts:**
   - `rsc build` compiling self-contained standalone application binaries.
 

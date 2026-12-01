@@ -38,16 +38,16 @@ pub fn CartPage(title: String, items: List<Item>) -> Html {
 
 ## Returning `<Html>` from HTTP Routes
 
-Pass any `Html` value to `Http.html(...)` (which sets `Content-Type: text/html; charset=utf-8`):
+Pass any `Html` value to `http::html(...)` (which sets `Content-Type: text/html; charset=utf-8`):
 
 ```rust
-use std/http::{Http, Request, Response, Error}
+use std/http::{Request, Response, Error}
 
 pub fn routes(req: Request) -> Result<Response, Error> {
     if req.accepts_html() {
-        Ok(Http.html(CartPage("Your Cart", [])))
+        Ok(http::html(CartPage("Your Cart", [])))
     } else {
-        Ok(Http.json([]))
+        Ok(http::json([]))
     }
 }
 ```

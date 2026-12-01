@@ -110,7 +110,27 @@ pub fn new_url(title: String) -> String !Slug {
 - **A capability of a leaf** is imported by name in every file that uses it: in a call, in a `!Slug` and in a `mock`. The top of a file then says which package an effect comes from.
 - **Only a capability is mocked.** A plain function is pure, so a test calls it as it is.
 
-The standard modules are imported the same way: `use std/sql::{Sql}`.
+## Standard Modules
+
+A standard module is imported and called like every other module, `std/` in front:
+
+```rust
+use std/http::{Http, Request, Response, Error}    // types and the capability, by name
+use std/json                                      // only its functions are used
+
+pub fn mirror(req: Request) -> Result<Response, Error> !Http {
+    let upstream = Http.get("https://api.internal${req.path}")?    // a capability method: an effect
+    match json::decode<Degree>(upstream.body) {                    // a function: no effect
+        Ok(degree) => Ok(http::json(degree)),
+        Err(message) => Ok(http::bad_request(message)),
+    }
+}
+```
+
+- **What has no effect is a function of the module:** the response builders and parsers of `std/http` (`http::json`, `http::html`, `http::not_found`, `http::parse_query`, ...), the hashes of `std/crypto` (`crypto::sha256`, ...) and all of `std/json` (`json::encode`, `json::decode<T>`, `json::parse`).
+- **What touches the outside world is a method of the capability:** `Http.get`, `Sql.query`, `Crypto.random_token`, `Fs.read_text`, and so on. The capability goes into the braces of the files that call it.
+- **So a call says whether it has an effect:** `Capability.method(...)` always does, `module::function(...)` never does.
+- **A folder may be named like a standard module** (`src/http/`). A file then uses one of the two: `use http` or `use std/http`.
 
 ## Rules for Names
 
@@ -138,3 +158,8 @@ Each of these mistakes is one error, and its help shows what to write:
 | `use payments` for a folder that does not exist | the modules the project has |
 | `Slug.unique(...)` or `!Slug` without importing the capability of a leaf | import it by name: `use slug_leaf::{Slug}` |
 | `mock slug_leaf { ... }` or `mock slugify { ... }` | only the methods of a capability are replaced in a test |
+| `Http.json(body)`, `Crypto.sha256(text)`, `Json.encode(value)` | a function without an effect is called through its module: `http::json(body)` |
+| `http::get(url)` | what touches the outside world is called on its capability: `Http.get(url)` |
+| `http::json(body)` without a `use` line | add `use std/http` at the top of the file |
+| `use std/http::{json}` | a function is not imported by name: `use std/http` and `http::json(...)` |
+| `mock Http { json(...) => ... }` | a function of a module is called as it is |

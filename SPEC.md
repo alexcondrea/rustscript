@@ -28,7 +28,7 @@ RustScript makes application primitives first-class citizens from day one:
 | `Bytes` | Immutable byte buffer for files, hashes, and binary payloads | `Bytes.from_utf8("abc")` |
 | `DateTime` | Immutable UTC timestamp with native ISO-8601 JSON codec | `DateTime.parse("2026-11-28T12:00:00Z")` |
 | `Html` | Structured, auto-escaped HTML fragment (XSS-safe by construction) | `<p class="lead">${title}</p>` |
-| `Json` | Explicit dynamic JSON value (`Null`, `Bool`, `Number`, `Str`, `Arr`, `Obj`) | `Json.parse(raw_payload)?` |
+| `Json` | Explicit dynamic JSON value (`Null`, `Bool`, `Number`, `Str`, `Arr`, `Obj`) | `json::parse(raw_payload)?` |
 
 `Decimal` addition, subtraction and multiplication are exact. Division keeps six fractional digits and truncates the rest toward zero, it does not round: `10d / 3d` is `3.333333`, `2d / 3d` is `0.666666`, `-2d / 3d` is `-0.666666`, `1d / 3000000d` is `0`. Trailing zeros are dropped, but never below the larger scale of the two operands (`1.10d / 1d` is `1.10`). Division by zero is a runtime error. So is a result that does not fit: the digits of a `Decimal` are a 128-bit integer (about 38 digits) and it has at most 255 fractional digits, and an operation that would need more stops the program with `Decimal overflow in ...` instead of returning a wrong number. Comparisons never overflow.
 
@@ -68,7 +68,7 @@ There is no `as` cast and no `.to_int()`, `.to_float()`, `.to_decimal()` or `.to
 Every plain `struct` and `enum` composed of value types automatically supports:
 - Structural equality (`==`, `!=`)
 - Readable debug formatting (`"${degree}"`)
-- Deterministic JSON encoding & strict JSON decoding (`Json.encode(v)`, `Json.decode<Degree>(raw)`)
+- Deterministic JSON encoding & strict JSON decoding (`json::encode(v)`, `json::decode<Degree>(raw)`)
 - Positional & named SQL row decoding (`Sql.query<DegreeRow>(...)`)
 
 ---
@@ -241,7 +241,7 @@ Keep the happy path flat on the left margin without pyramid-of-doom indentation:
 
 ```rust
 let Some(id) = Int.parse(raw_id) else {
-    return Ok(Http.bad_request("Invalid ID: ${raw_id}"))
+    return Ok(http::bad_request("Invalid ID: ${raw_id}"))
 }
 ```
 
@@ -263,7 +263,7 @@ List segment patterns make HTTP routing concise and type-safe without regex magi
 match (req.method, req.segments) {
     (Method::Get, ["degrees"]) => list_degrees(req),
     (Method::Get, ["degrees", raw_id]) => get_degree(raw_id),
-    _ => Ok(Http.not_found("Route not found")),
+    _ => Ok(http::not_found("Route not found")),
 }
 ```
 
@@ -401,21 +401,45 @@ pub fn count_degrees() -> Result<Int, Error> !Sql {
 }
 ```
 
-#### The 9 Standard Capability Leafs
+#### A Call Says Whether It Has an Effect
 
-RustScript v0.1 ships with 9 standard library capability leafs covering core data, networking, file I/O, OS integration, and system utilities:
+A standard module declares two kinds of things:
 
-| Leaf Module | Capability | Description & Key Functions |
+- **What touches the outside world is a method of its capability:** `Http.get(url)`, `Sql.query<T>(...)`, `Crypto.random_token()`. The function that calls it says `!Http`, and a test replaces it with `mock`.
+- **What only computes is a function of the module,** called through it like a function of any other module: `http::json(body, 201)`, `crypto::sha256(text)`, `json::decode<Degree>(raw)`. It needs no `!`, and a test calls it as it is.
+
+So `Capability.method(...)` at a call always means an effect, and `module::function(...)` never does.
+
+```rust
+use std/http::{Http, Request, Response, Error}
+use std/json
+
+pub fn mirror(req: Request) -> Result<Response, Error> !Http {
+    let upstream = Http.get("https://api.internal${req.path}")?     // effect: `!Http`
+    match json::decode<Degree>(upstream.body) {                     // no effect
+        Ok(degree) => Ok(http::json(degree)),                       // no effect
+        Err(message) => Ok(http::bad_request(message)),
+    }
+}
+```
+
+`use std/http` makes `http::` usable; the braces hold the types and the capability a file names (`use std/http::{Request, Response}`), never a function. Each other spelling is one error whose help shows the call to write: a function on the capability (`Http.json(body)` → "write `http::json(body)`"), a capability method through the module (`http::get(url)` → "write `Http.get(url)`"), a dot after the module (`http.json(body)`), a call without the `use` line, and a `mock` of a function.
+
+#### The 9 Standard Modules
+
+RustScript ships with 9 standard modules covering core data, networking, file I/O, OS integration, and system utilities:
+
+| Module | Functions (no effect) | Capability (effect) |
 | :--- | :--- | :--- |
-| **`std/sql`** | `!Sql` | Parameterized SQLite queries (`query<T>`, `query_optional<T>`, `execute`) with zero-boilerplate struct row decoding. |
-| **`std/http`** | `!Http` | Pure response builders (`json`, `html`, `text`, `bad_request`, `not_found`, `redirect`, `static_file`), pure `parse_query` (URL-decoding, as used for `Request.query`) + `!Http` client (`get`, `post_json`). |
-| **`std/json`** | — | Zero-`#[derive]` JSON codecs (`Json.encode<T>`, `Json.decode<T>`) and dynamic `Json.parse`. |
-| **`std/crypto`** | `!Crypto` | Cryptographic utilities: deterministic `sha256`, `hmac_sha256`, `verify_password`, plus `!Crypto` Argon2id `hash_password` and CSPRNG `random_token`. |
-| **`std/fs`** | `!Fs` | Filesystem operations (`read_text`, `read_bytes`, `write_text`, `write_bytes`, `exists`, `list_dir`, `create_dir_all`, `remove`, `temp_dir`). |
-| **`std/env`** | `!Env` | Process configuration (`get`, `require`, `args`, `cwd`), mockable in tests without mutating global env state. |
-| **`std/clock`** | `!Clock` | Wall clock & timers (`now`, `unix_ms`, `sleep_ms`), allowing deterministic time travel via `mock Clock`. |
-| **`std/proc`** | `!Proc` | External subprocess execution (`Proc.run(program, args) -> Result<ProcOutput, Error>`). |
-| **`std/log`** | `!Log` | Structured logging (`info`, `warn`, `error`, `debug` with `Map<String, String>` fields). |
+| **`std/sql`** | — | `!Sql`: parameterized SQLite queries (`Sql.query<T>`, `Sql.query_optional<T>`, `Sql.execute`) with zero-boilerplate struct row decoding. |
+| **`std/http`** | Response builders `http::json`, `html`, `text`, `bytes`, `bad_request`, `not_found`, `redirect`, `sse`, `sse_stream`; `http::parse_query` (URL-decoding, as used for `Request.query`) and `http::parse_multipart`. | `!Http`: the client (`Http.get`, `Http.post_json`). `Http.static_file(dir, req)` reads a file and is a method of the capability too. |
+| **`std/json`** | Zero-`#[derive]` JSON codecs (`json::encode(value)`, `json::decode<T>(raw)`) and dynamic `json::parse(raw)`. `Json` is the type of a value of unknown shape. | — |
+| **`std/crypto`** | Deterministic `crypto::sha256`, `hmac_sha256`, `verify_password`. | `!Crypto`: Argon2id `Crypto.hash_password` and CSPRNG `Crypto.random_token`. |
+| **`std/fs`** | — | `!Fs`: filesystem operations (`read_text`, `read_bytes`, `write_text`, `write_bytes`, `exists`, `list_dir`, `create_dir_all`, `remove`, `temp_dir`). |
+| **`std/env`** | — | `!Env`: process configuration (`get`, `require`, `args`, `cwd`), mockable in tests without mutating global env state. |
+| **`std/clock`** | — | `!Clock`: wall clock & timers (`now`, `unix_ms`, `sleep_ms`), allowing deterministic time travel via `mock Clock`. |
+| **`std/proc`** | — | `!Proc`: external subprocess execution (`Proc.run(program, args) -> Result<ProcOutput, Error>`). |
+| **`std/log`** | — | `!Log`: structured logging (`info`, `warn`, `error`, `debug` with `Map<String, String>` fields). |
 
 ### Colorless Concurrency + `concurrent(...)`
 
@@ -472,7 +496,7 @@ Below is a complete, runnable single-module web service (`src/degrees.rsx`) demo
 
 ```rust
 use std/sql::{Sql}
-use std/http::{Http, Method, Request, Response, Error}
+use std/http::{Method, Request, Response, Error}
 
 // 1. Database Row Shapes & Domain API Types (Zero #[derive] needed)
 pub struct DegreeRow {
@@ -579,25 +603,25 @@ pub fn routes(req: Request) -> Result<Response, Error> !Sql {
             let lang = req.query["lang"] ?? "en"
 
             if req.accepts_html() {
-                Ok(Http.html(DegreeList(degrees, lang)))
+                Ok(http::html(DegreeList(degrees, lang)))
             } else {
-                Ok(Http.json(degrees))
+                Ok(http::json(degrees))
             }
         }
 
         (Method::Get, ["degrees", raw_id]) => {
             let Some(id) = Int.parse(raw_id) else {
-                return Ok(Http.bad_request("Invalid degree id: ${raw_id}"))
+                return Ok(http::bad_request("Invalid degree id: ${raw_id}"))
             }
 
             let Some(degree) = load_degree_by_id(id)? else {
-                return Ok(Http.not_found("Degree ${id} not found"))
+                return Ok(http::not_found("Degree ${id} not found"))
             }
 
-            Ok(Http.json(degree))
+            Ok(http::json(degree))
         }
 
-        _ => Ok(Http.not_found("Not found")),
+        _ => Ok(http::not_found("Not found")),
     }
 }
 

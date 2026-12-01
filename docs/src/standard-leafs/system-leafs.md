@@ -1,18 +1,21 @@
 # System Leafs (`crypto`, `fs`, `env`, `clock`, `proc`, `log`)
 
-All system Leafs can be discharged deterministically in `test` blocks via `mock <Leaf> { ... } in { ... }`.
+Every capability of a system Leaf can be discharged deterministically in `test` blocks via `mock <Capability> { ... } in { ... }`.
 
 ## `std/crypto`
 
-Pure deterministic hashing needs **no `!Crypto`**; Argon2 password hashing and CSPRNG tokens require `!Crypto`.
+Deterministic hashing has no effect and is a **function of the module**, called as `crypto::sha256(text)`. Argon2 password hashing and CSPRNG tokens draw on the system's randomness: they are methods of the capability `Crypto` and require `!Crypto`.
 
 ```rust
 use std/crypto::{Crypto, Error}
 
+// Functions of the module: no effect, called as `crypto::sha256(...)`
+pub fn sha256(input: String) -> String
+pub fn hmac_sha256(key: String, message: String) -> String
+pub fn verify_password(password: String, hash: String) -> Bool
+
+// Methods of the capability: called as `Crypto.random_token()`
 pub capability Crypto {
-    fn sha256(input: String) -> String
-    fn hmac_sha256(key: String, message: String) -> String
-    fn verify_password(password: String, hash: String) -> Bool
     fn hash_password(password: String) -> Result<String, Error> !Crypto
     fn random_token(bytes: Int = 32) -> String !Crypto
 }

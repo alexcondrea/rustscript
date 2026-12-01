@@ -15,7 +15,7 @@ Keep the happy path flat by unwrapping patterns early. The `else` block must div
 
 ```rust
 let Some(id) = Int.parse(raw_id) else {
-    return Ok(Http.bad_request("invalid id"))
+    return Ok(http::bad_request("invalid id"))
 }
 ```
 
@@ -28,7 +28,7 @@ match (req.method, req.segments) {
     (Method::Get, ["items"]) => list_items(),
     (Method::Get, ["items", raw_id]) => get_item(raw_id),
     (Method::Post, ["items"]) => create_item(req.body),
-    _ => Ok(Http.not_found()),
+    _ => Ok(http::not_found()),
 }
 ```
 

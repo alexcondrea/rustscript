@@ -9,9 +9,9 @@ Copy-paste this compact reference into any LLM system prompt or `AGENTS.md` to g
 
 ## 1. Imports (ONLY these `std/...` modules, `rsc.toml` packages or folders of the project; any other `use` line is an error), Types & Literals (No Semicolons Needed)
 use std/sql::{Sql}
-use std/http::{Http, Method, Request, Response, SseEvent, MultipartPart, Error}
-use std/json::{Json}
-use std/crypto::{Crypto}
+use std/http::{Method, Request, Response, SseEvent, MultipartPart, Error}
+use std/json
+use std/crypto
 use std/fs::{Fs}
 use std/env::{Env}
 use std/clock::{Clock}
@@ -44,7 +44,7 @@ let lines: List<String> = for it in cart {
     if it.qty <= 0 { continue }
     "${it.sku}: ${it.subtotal()}"
 }
-let Some(id) = Int.parse(raw_id) else { return Ok(Http.bad_request("invalid id")) }
+let Some(id) = Int.parse(raw_id) else { return Ok(http::bad_request("invalid id")) }
 
 pub fn CartView(items: List<Item>) -> Html {
     <section class="cart">
@@ -53,12 +53,12 @@ pub fn CartView(items: List<Item>) -> Html {
     </section>
 }
 
-## 4. Standard Capability Leafs (`!Cap` Required on Callers Unless Discharged by `mock`)
+## 4. Standard Modules: `Cap.method(...)` = Effect (`!Cap` on Callers Unless Discharged by `mock`), `module::function(...)` = NO Effect (NEVER `Http.json`, `Json.encode`)
 - `Error`: `pub struct Error { pub message: String }` (shared across `Sql`, `Http`, `Crypto`, `Fs`, `Env`, `Proc`).
 - `Sql` (`!Sql`): `query<T>(sql, params = [])`, `query_optional<T>(sql, params = [])`, `execute(sql, params = [])`.
-- `Http`: pure builders `json`, `html`, `text`, `bytes`, `sse`, `sse_stream`, `parse_multipart`, `bad_request`, `not_found`, `redirect`, `static_file`, `parse_query`; `!Http`: `get`, `post_json<T, R>`.
-- `Json` (pure): `encode(val)`, `decode<T>(raw)`, `parse(raw)`.
-- `Crypto`: pure `sha256`, `hmac_sha256`, `verify_password`; `!Crypto`: `hash_password`, `random_token(bytes = 32)`.
+- `std/http`: `http::json`, `html`, `text`, `bytes`, `sse`, `sse_stream`, `parse_multipart`, `bad_request`, `not_found`, `redirect`, `parse_query`; `!Http`: `Http.get`, `Http.post_json<T, R>`; `Http.static_file`.
+- `std/json`: `json::encode(val)`, `json::decode<T>(raw)`, `json::parse(raw)`.
+- `std/crypto`: `crypto::sha256`, `hmac_sha256`, `verify_password`; `!Crypto`: `Crypto.hash_password`, `Crypto.random_token(bytes = 32)`.
 - `Fs` (`!Fs`): `read_text`, `read_bytes`, `write_text`, `write_bytes`, `exists`, `list_dir`, `create_dir_all`, `remove`, `temp_dir`.
 - `Env` (`!Env`): `get`, `require`, `args`, `cwd`. `Clock` (`!Clock`): `now`, `unix_ms`, `sleep_ms`.
 - `Proc` (`!Proc`): `run(prog, args = [])`. `Log` (`!Log`): `info`, `warn`, `error`, `debug`.
@@ -67,13 +67,13 @@ pub fn CartView(items: List<Item>) -> Html {
 pub fn routes(req: Request) -> Result<Response, Error> !Sql {
     match (req.method, req.segments) {
         (Method::Get, ["items", raw]) => {
-            let Some(id) = Int.parse(raw) else { return Ok(Http.bad_request("bad id")) }
+            let Some(id) = Int.parse(raw) else { return Ok(http::bad_request("bad id")) }
             let Some(row) = Sql.query_optional<Item>("SELECT sku, price, qty FROM item WHERE id = ?", [id])? else {
-                return Ok(Http.not_found())
+                return Ok(http::not_found())
             }
-            Ok(Http.json(row))
+            Ok(http::json(row))
         }
-        _ => Ok(Http.not_found()),
+        _ => Ok(http::not_found()),
     }
 }
 test "GET /items/:id" {

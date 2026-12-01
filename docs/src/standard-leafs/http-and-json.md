@@ -2,7 +2,9 @@
 
 ## `std/http`
 
-Response builders (`Http.json`, `Http.html`, `Http.text`, `Http.bytes`, `Http.bad_request`, `Http.not_found`, `Http.redirect`, `Http.static_file`, `Http.parse_query`, `Http.parse_multipart`, `Http.sse`, `Http.sse_stream`) are **pure** and do **not** require `!Http`. Outbound network requests (`Http.get`, `Http.post_json`) require `!Http`.
+What builds a response or reads a request has no effect and is a **function of the module**, called as `http::name(...)`: `http::json`, `http::html`, `http::text`, `http::bytes`, `http::bad_request`, `http::not_found`, `http::redirect`, `http::sse`, `http::sse_stream`, `http::parse_query`, `http::parse_multipart`. What touches the outside world is a **method of the capability `Http`**: the client (`Http.get`, `Http.post_json`) requires `!Http`, and `Http.static_file` reads a file.
+
+`use std/http` makes `http::` usable. The braces list the types and the capability a file names, never a function: `use std/http::{Request, Response, Error}`, and `Http` only in a file that calls `Http.get`, `Http.post_json` or `Http.static_file`. `Http.json(body)` is one error whose help says to write `http::json(body)`.
 
 ### Contract
 
@@ -22,7 +24,7 @@ pub struct Request {
 }
 // Helpers: Request.get(url), Request.post(url, body = ""), req.with_header(k, v), req.accepts_html()
 // `query` is URL-decoded in tests and in `rsc dev` alike: `?q=a+b&l=Sci%20ence` gives "a b" and "Sci ence".
-// `Http.parse_query(raw)` decodes a form body (`application/x-www-form-urlencoded`) the same way.
+// `http::parse_query(raw)` decodes a form body (`application/x-www-form-urlencoded`) the same way.
 
 pub struct Response {
     pub status: Int = 200,
@@ -46,19 +48,21 @@ pub struct MultipartPart {
     pub data: Bytes,
 }
 
+// Functions of the module: no effect, called as `http::json(...)`
+pub fn json<T>(data: T, status: Int = 200) -> Response
+pub fn html(markup: Html, status: Int = 200) -> Response
+pub fn text(body: String, status: Int = 200) -> Response
+pub fn bytes(data: Bytes, content_type: String = "application/octet-stream", status: Int = 200) -> Response
+pub fn sse(events: List<SseEvent>) -> Response
+pub fn sse_stream(producer: fn(Int) -> SseEvent?) -> Response
+pub fn parse_query(query: String) -> Map<String, String>
+pub fn parse_multipart(req: Request) -> Result<List<MultipartPart>, Error>
+pub fn bad_request(message: String) -> Response
+pub fn not_found(message: String = "Not found") -> Response
+pub fn redirect(location: String, status: Int = 302) -> Response
+
+// Methods of the capability: called as `Http.get(...)`
 pub capability Http {
-    // Pure builders
-    fn json<T>(data: T, status: Int = 200) -> Response
-    fn html(markup: Html, status: Int = 200) -> Response
-    fn text(body: String, status: Int = 200) -> Response
-    fn bytes(data: Bytes, content_type: String = "application/octet-stream", status: Int = 200) -> Response
-    fn sse(events: List<SseEvent>) -> Response
-    fn sse_stream(producer: fn(Int) -> SseEvent?) -> Response
-    fn parse_query(query: String) -> Map<String, String>
-    fn parse_multipart(req: Request) -> Result<List<MultipartPart>, Error>
-    fn bad_request(message: String) -> Response
-    fn not_found(message: String = "Not found") -> Response
-    fn redirect(location: String, status: Int = 302) -> Response
     fn static_file(dir: String, req: Request) -> Response?
 
     // Outbound network (!Http required)
@@ -72,7 +76,7 @@ pub capability Http {
 ```rust
 // Streaming SSE endpoint
 (Method::Get, ["events"]) => {
-    Ok(Http.sse_stream(fn(tick: Int) -> SseEvent? {
+    Ok(http::sse_stream(fn(tick: Int) -> SseEvent? {
         if tick >= 5 { return None }
         Some(SseEvent { event: "tick", data: "event #${tick}", id: "${tick}" })
     }))
@@ -80,25 +84,31 @@ pub capability Http {
 
 // Multipart file upload
 (Method::Post, ["upload"]) => {
-    let parts = Http.parse_multipart(req)?
-    Ok(Http.json({ "uploaded": parts.len() }))
+    let parts = http::parse_multipart(req)?
+    Ok(http::json({ "uploaded": parts.len() }))
 }
 ```
 
 ---
 
-## `std/json` (Pure)
+## `std/json`
 
 Zero-boilerplate JSON serialization for any `struct`, `enum` (flat `{ "type": "Variant", ... }`), `List`, `Map`, and `Decimal`:
 
 JSON keys are the field names exactly as written. For a camelCase API, name the field in camelCase (`pub isActive: Bool`); it is encoded and decoded as `isActive`, `rsc types` exports it as `isActive`, and SQL rows fill it from a column alias (`SELECT is_active AS isActive ...`).
 
 ```rust
-use std/json::{Json}
+use std/json
 
-pub capability Json {
-    fn encode<T>(val: T) -> String
-    fn decode<T>(raw: String) -> Result<T, String>
-    fn parse(raw: String) -> Result<Json, String>
-}
+// Functions of the module: no effect, called as `json::encode(...)`
+pub fn encode<T>(val: T) -> String
+pub fn decode<T>(raw: String) -> Result<T, String>
+pub fn parse(raw: String) -> Result<Json, String>
+```
+
+`std/json` has no capability. `Json` is the built-in type of a JSON value whose shape is not known in advance; it needs no import and may be named in the braces (`use std/json::{Json}`).
+
+```rust
+let raw = json::encode(degree)
+let back = json::decode<Degree>(raw)?
 ```

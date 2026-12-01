@@ -3,9 +3,9 @@
 ## 1. Imports (ONLY these `std/...` modules, `rsc.toml` packages or folders of the project; any other `use` line is an error), Types & Literals (No Semicolons Needed)
 ```rust
 use std/sql::{Sql}
-use std/http::{Http, Method, Request, Response, Error}
-use std/json::{Json}
-use std/crypto::{Crypto}
+use std/http::{Method, Request, Response, Error}
+use std/json
+use std/crypto
 use std/fs::{Fs}
 use std/env::{Env}
 use std/clock::{Clock}
@@ -46,7 +46,7 @@ let lines: List<String> = for it in cart {
     "${it.sku}: ${it.subtotal()}"
 }
 // `let ... else` keeps happy path flat (`else` MUST diverge with `return`, `break`, or `continue`):
-let Some(id) = Int.parse(raw_id) else { return Ok(Http.bad_request("invalid id")) }
+let Some(id) = Int.parse(raw_id) else { return Ok(http::bad_request("invalid id")) }
 
 // `<Html>` auto-escapes Strings and splices Html / List<Html>. Static text inside tags MUST be `"..."` or `${expr}`.
 // `view.render() -> String` is the only Html method (tests: `assert(CartView(items).render().contains("Your Cart"))`):
@@ -58,16 +58,15 @@ pub fn CartView(items: List<Item>) -> Html {
 }
 ```
 
-## 4. Standard Capability Leafs (`!Cap` Required on Callers Unless Discharged by `mock`)
+## 4. Standard Modules: `Cap.method(...)` = Effect (`!Cap` on Callers Unless Discharged by `mock`), `module::function(...)` = NO Effect (NEVER `Http.json`, `Json.encode`)
 - `Error`: `pub struct Error { pub message: String }` (shared across `Sql`, `Http`, `Crypto`, `Fs`, `Env`, `Proc`).
 - `Sql` (`!Sql`): `Sql.query<T>(sql, params = []) -> Result<List<T>, Error>`, `Sql.query_optional<T>(sql, params = []) -> Result<T?, Error>`, `Sql.execute(sql, params = []) -> Result<Int, Error>`. (`params` accepts mixed scalars `[1, "abc", 9.99d, None]`; rows decode into any `struct` by column name).
-- `Http`:
-  - Pure builders (NO `!Http` needed): `Http.json(val, status: 200)`, `Http.html(h, status: 200)`, `Http.text(s, status: 200)`, `Http.bad_request(msg)`, `Http.not_found(msg = "Not found")`, `Http.redirect(loc, status: 302)`, `Http.static_file(dir, req) -> Response?`, `Http.bytes(...)`, `Http.parse_query(form_body) -> Map<String, String>`, `Http.parse_multipart(...)`.
-  - Network (`!Http`): `Http.get(url, headers = {}) -> Result<Response, Error>`, `Http.post_json<T, R>(url, body) -> Result<R, Error>`, `Http.sse(...)`, `Http.sse_stream(...)`.
+- `std/http`: functions (NO `!`, ALWAYS `http::`): `http::json(val, status: 200)`, `http::html(h, status: 200)`, `http::text(s, status: 200)`, `http::bad_request(msg)`, `http::not_found(msg = "Not found")`, `http::redirect(loc, status: 302)`, `http::bytes(...)`, `http::parse_query(form_body) -> Map<String, String>`, `http::parse_multipart(...)`, `http::sse(...)`, `http::sse_stream(...)`.
+  - Capability (`!Http`): `Http.get(url, headers = {}) -> Result<Response, Error>`, `Http.post_json<T, R>(url, body) -> Result<R, Error>`; `Http.static_file(dir, req) -> Response?`.
   - Types: `SseEvent`, `MultipartPart`.
   - `Request`: fields `method` (`Method::Get|Post|Put|Patch|Delete`), `path: String`, `segments: List<String>`, `query: Map<String, String>` (URL-decoded), `headers: Map<String, String>`, `body: String`; helpers `Request.get("/a?k=v")`, `Request.post("/a", body)`, `req.with_header(k, v)`, `req.accepts_html()`. `Response`: `status`, `headers`, `body`, `res.body_text()`.
-- `Json` (pure): `Json.encode(val) -> String`, `Json.decode<T>(raw) -> Result<T, String>`.
-- `Crypto`: pure `Crypto.sha256(s)`, `Crypto.hmac_sha256(k, m)`, `Crypto.verify_password(pw, hash)`; `!Crypto`: `Crypto.hash_password(pw) -> Result<String, Error>`, `Crypto.random_token(bytes = 32) -> String`.
+- `std/json`: `json::encode(val) -> String`, `json::decode<T>(raw) -> Result<T, String>`.
+- `std/crypto`: `crypto::sha256(s)`, `crypto::hmac_sha256(k, m)`, `crypto::verify_password(pw, hash)`; `!Crypto`: `Crypto.hash_password(pw) -> Result<String, Error>`, `Crypto.random_token(bytes = 32) -> String`.
 - `Fs` (`!Fs`): `read_text(p)`, `write_text(p, s)`, `exists(p) -> Bool`, `list_dir(p)`, `create_dir_all(p)`, `remove(p)`, `temp_dir() -> String`.
 - `Env` (`!Env`): `Env.get(k) -> String?`, `Env.require(k) -> Result<String, Error>`, `Env.args() -> List<String>`.
 - `Clock` (`!Clock`): `Clock.now() -> DateTime`, `Clock.unix_ms() -> Int`, `Clock.sleep_ms(ms)`.
@@ -78,13 +77,13 @@ pub fn CartView(items: List<Item>) -> Html {
 pub fn routes(req: Request) -> Result<Response, Error> !Sql {
     match (req.method, req.segments) {
         (Method::Get, ["items", raw]) => {
-            let Some(id) = Int.parse(raw) else { return Ok(Http.bad_request("bad id")) }
+            let Some(id) = Int.parse(raw) else { return Ok(http::bad_request("bad id")) }
             let Some(row) = Sql.query_optional<Item>("SELECT sku, price, qty FROM item WHERE id = ?", [id])? else {
-                return Ok(Http.not_found())
+                return Ok(http::not_found())
             }
-            Ok(Http.json(row))
+            Ok(http::json(row))
         }
-        _ => Ok(Http.not_found()),
+        _ => Ok(http::not_found()),
     }
 }
 

@@ -1,18 +1,27 @@
-# Standard Capability Leafs
+# Standard Leafs
 
-RustScript ships with **9 built-in Capability Leafs** compiled directly into the `rsc` binary and backed by battle-tested Rust crates (`rusqlite`, `axum`/`tokio`, `ureq`, `argon2`, `sha2`, `serde_json`).
+RustScript ships with **9 standard modules** compiled directly into the `rsc` binary and backed by battle-tested Rust crates (`rusqlite`, `axum`/`tokio`, `ureq`, `argon2`, `sha2`, `serde_json`).
 
-| Import Path | Capability | Purpose |
-| :--- | :--- | :--- |
-| `std/sql::{Sql}` | `!Sql` | SQLite queries, parameterized statements, struct row decoding |
-| `std/http::{Http, Method, Request, Response, SseEvent, MultipartPart, Error}` | Pure builders + `!Http` client | HTTP server routing, SSE streaming, multipart uploads, static files, HTTP client |
-| `std/json::{Json}` | Pure | Zero-boilerplate struct/enum JSON codecs + dynamic `Json` |
-| `std/crypto::{Crypto}` | Pure hashing + `!Crypto` CSPRNG/Argon2 | SHA-256, HMAC-SHA256, Argon2 password hashing, CSPRNG tokens |
-| `std/fs::{Fs}` | `!Fs` | Text & binary file I/O, directory listing, temp paths |
-| `std/env::{Env}` | `!Env` | Environment variables, CLI args, current working directory |
-| `std/clock::{Clock}` | `!Clock` | Wall clock (`DateTime`), Unix ms timestamps, timers |
-| `std/proc::{Proc, ProcOutput}` | `!Proc` | External subprocess execution |
-| `std/log::{Log}` | `!Log` | Structured logging (`info`, `warn`, `error`, `debug`) |
+| Module | Functions (no effect) | Capability (effect) | Purpose |
+| :--- | :--- | :--- | :--- |
+| `std/sql` | — | `Sql` (`!Sql`) | SQLite queries, parameterized statements, struct row decoding |
+| `std/http` | `http::json`, `html`, `text`, `bytes`, `sse`, `sse_stream`, `bad_request`, `not_found`, `redirect`, `parse_query`, `parse_multipart` | `Http` (`!Http` client, `static_file`) | HTTP server routing, SSE streaming, multipart uploads, static files, HTTP client |
+| `std/json` | `json::encode`, `decode<T>`, `parse` | — | Zero-boilerplate struct/enum JSON codecs + dynamic `Json` |
+| `std/crypto` | `crypto::sha256`, `hmac_sha256`, `verify_password` | `Crypto` (`!Crypto` CSPRNG/Argon2) | SHA-256, HMAC-SHA256, Argon2 password hashing, CSPRNG tokens |
+| `std/fs` | — | `Fs` (`!Fs`) | Text & binary file I/O, directory listing, temp paths |
+| `std/env` | — | `Env` (`!Env`) | Environment variables, CLI args, current working directory |
+| `std/clock` | — | `Clock` (`!Clock`) | Wall clock (`DateTime`), Unix ms timestamps, timers |
+| `std/proc` | — | `Proc` (`!Proc`) | External subprocess execution |
+| `std/log` | — | `Log` (`!Log`) | Structured logging (`info`, `warn`, `error`, `debug`) |
+
+## Functions and Capabilities
+
+A call says whether it has an effect:
+
+- **`Capability.method(...)` touches the outside world.** `Sql.query(...)`, `Http.get(...)`, `Crypto.random_token()`: the function that calls it says `!Sql`, and a test replaces it with `mock`.
+- **`module::function(...)` only computes.** `http::json(...)`, `crypto::sha256(...)`, `json::decode<T>(...)`: no `!`, nothing to mock.
+
+A file imports a module once: `use std/http` makes `http::` usable, and the braces list the types and the capability the file names (`use std/http::{Http, Request, Response, Error}`). A function never goes into the braces.
 
 ## Shared `Error` Type
 
