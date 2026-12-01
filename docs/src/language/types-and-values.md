@@ -63,10 +63,10 @@ let ct: String? = headers["content-type"]
 
 var counts: Map<String, Int> = {}
 counts["apples"] = 3
-counts.insert("pears", 5)
+counts["pears"] = 5
 ```
 
-Common methods: `.len()`, `.is_empty()`, `.contains_key(k)`, `.remove(k)`, `.keys()`, `.values()`. Reading is the index, `counts[k]`, which returns a `V?`; there is no `.get(k)`.
+Common methods: `.len()`, `.is_empty()`, `.contains_key(k)`, `.remove(k)`, `.keys()`, `.values()`. Reading is the index, `counts[k]`, which returns a `V?`; there is no `.get(k)`. Writing is the index assignment, `counts[k] = v`, on a `var`; there is no `.insert(k, v)`.
 
 Walk a map with `for (key, value) in counts { ... }`: every key with its value, in insertion order. Lists and maps have no `.iter()` and no `.collect()`.
 

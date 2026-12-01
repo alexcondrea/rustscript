@@ -2507,17 +2507,6 @@ impl Vm {
                 let vs = entries.iter().map(|(_, v)| v.clone()).collect();
                 Ok((false, Value::List(Arc::new(vs))))
             }
-            (Value::Map(entries), "insert") => {
-                let vec_mut = Arc::make_mut(entries);
-                let k = args[0].clone();
-                let v = args[1].clone();
-                if let Some(existing) = vec_mut.iter_mut().find(|(ek, _)| ek == &k) {
-                    existing.1 = v;
-                } else {
-                    vec_mut.push((k, v));
-                }
-                Ok((true, Value::Unit))
-            }
             (Value::Map(entries), "remove") => {
                 let vec_mut = Arc::make_mut(entries);
                 if let Some(pos) = vec_mut.iter().position(|(k, _)| k == &args[0]) {

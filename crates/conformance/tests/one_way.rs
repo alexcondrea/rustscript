@@ -250,3 +250,39 @@ pub fn main() -> String {
 
     assert_eq!(messages(source), Vec::<String>::new());
 }
+
+#[test]
+fn insert_on_a_map_points_to_the_index_assignment() {
+    let source = r#"
+pub fn main() -> Int {
+    var totals: Map<String, Int> = {}
+    let name = "a"
+    let count = 2
+    totals.insert(name, count)
+    totals.len()
+}
+"#;
+
+    assert_eq!(
+        message_and_help(source),
+        (
+            vec!["type `Map<String, Int>` has no method `insert`".to_string()],
+            "a map is written with an index: `totals[name] = count` adds the key or replaces its value (`totals` must be a `var`)".to_string()
+        )
+    );
+}
+
+#[test]
+fn index_assignment_named_in_the_insert_help_compiles() {
+    let source = r#"
+pub fn main() -> Int {
+    var totals: Map<String, Int> = {}
+    let name = "a"
+    let count = 2
+    totals[name] = count
+    totals.len()
+}
+"#;
+
+    assert_eq!(messages(source), Vec::<String>::new());
+}

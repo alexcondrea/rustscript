@@ -1363,7 +1363,7 @@ pub fn main() -> Int {
 }
 
 #[test]
-fn set_on_a_map_is_not_answered_with_get() {
+fn set_on_a_map_points_to_the_index_assignment() {
     let source = r#"
 pub fn main() -> Int {
     var counts: Map<String, Int> = {}
@@ -1372,10 +1372,9 @@ pub fn main() -> Int {
 }
 "#;
 
-    assert!(
-        only_help(source).starts_with("`Map<String, Int>` has these methods: "),
-        "{}",
-        only_help(source)
+    assert_eq!(
+        only_help(source),
+        "a map is written with an index: `counts[\"k\"] = 1` adds the key or replaces its value (`counts` must be a `var`)"
     );
 }
 

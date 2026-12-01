@@ -57,7 +57,7 @@ There is no `as` cast and no `.to_int()`, `.to_float()`, `.to_decimal()` or `.to
 - **`List<T>`** — Dynamic, value-semantic array: `[1, 2, 3]`.
   - Indexing **never panics**: `items[0]` returns `T?` (`Some(1)` or `None`).
 - **`Map<K, V>`** — Deterministic insertion-ordered hash map: `{"en": "Bachelor", "ro": "Licență"}`.
-  - Lookup returns `V?`: `labels["en"] ?? "Untitled"`. The index is the one way to read: there is no `.get(k)` on a map or a list.
+  - Lookup returns `V?`: `labels["en"] ?? "Untitled"`. The index is the one way to read and to write: `labels["de"] = "Bachelor"` on a `var`. There is no `.get(k)` and no `.insert(k, v)`.
 - **`T?`** — The **only** empty concept in RustScript (`Some(v)` or `None`), and the only way to write the type: Rust's `Option<T>` is a compile error that says to write `T?`.
   - Supports optional chaining (`user?.profile?.avatar`) and nullish fallback (`lang ?? "en"`).
   - **`T?` and `Result<T, E>` have no methods.** Each thing is written one way: a fallback is `value ?? fallback`, leaving early is `let Some(x) = value else { return ... }`, passing `None` or an `Err` on is `value?`, both cases are a `match`, and "is there a value" is `value != None` (`value == None` for the opposite). For a `Result`, a fallback is `match result { Ok(x) => x, Err(_) => fallback }` and "did it succeed" is `match result { Ok(_) => true, Err(_) => false }`. Rust's `unwrap_or`, `ok_or`, `is_some`, `is_none`, `is_ok`, `is_err`, `map` and the like are compile errors whose help shows the form above.

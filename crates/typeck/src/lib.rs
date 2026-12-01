@@ -213,7 +213,6 @@ const LIST_METHODS: &[&str] = &[
 ];
 const MAP_METHODS: &[&str] = &[
     "contains_key",
-    "insert",
     "is_empty",
     "keys",
     "len",
@@ -379,6 +378,22 @@ fn rust_type_help(name: &str) -> Option<String> {
 
 /// `rust_type_help` for a type annotation: with the type arguments the
 /// author wrote, the help shows the whole RustScript type.
+/// Like `expr_text`, and a short plain string literal as it was written,
+/// for a help that shows a map key (`totals["pears"]`).
+fn key_text(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::String(text, _)
+            if text.len() <= 24
+                && text
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || " _-./:".contains(c)) =>
+        {
+            Some(format!("\"{text}\""))
+        }
+        other => expr_text(other),
+    }
+}
+
 /// What other languages call the method that turns a value into text.
 fn is_to_text_method(method: &str) -> bool {
     matches!(
@@ -3614,11 +3629,6 @@ impl TypeChecker {
                 self.expect_arg_types("values", args, &[], span);
                 Ty::List(v.clone())
             }
-            (Ty::Map(k, v), "insert") => {
-                self.check_mutable_lvalue(receiver_expr);
-                self.expect_arg_types("insert", args, &[*k.clone(), *v.clone()], span);
-                Ty::Unit
-            }
             (Ty::Map(k, v), "remove") => {
                 self.check_mutable_lvalue(receiver_expr);
                 self.expect_arg_types("remove", args, &[*k.clone()], span);
@@ -3906,9 +3916,26 @@ impl TypeChecker {
                 ) =>
             {
                 let map = receiver.unwrap_or_else(|| "map".to_string());
-                let key = first_argument.unwrap_or_else(|| "key".to_string());
+                let key = args
+                    .first()
+                    .and_then(|argument| key_text(&argument.value))
+                    .unwrap_or_else(|| "key".to_string());
                 Some(format!(
                     "a map is read with an index: `{map}[{key}]` is a `V?`, `None` when the key is missing (`{map}[{key}] ?? fallback`, or `let Some(value) = {map}[{key}] else {{ return ... }}`)"
+                ))
+            }
+            Ty::Map(_, _) if matches!(method, "insert" | "set" | "put" | "add" | "entry") => {
+                let map = receiver.unwrap_or_else(|| "map".to_string());
+                let key = args
+                    .first()
+                    .and_then(|argument| key_text(&argument.value))
+                    .unwrap_or_else(|| "key".to_string());
+                let value = args
+                    .get(1)
+                    .and_then(|argument| key_text(&argument.value))
+                    .unwrap_or_else(|| "value".to_string());
+                Some(format!(
+                    "a map is written with an index: `{map}[{key}] = {value}` adds the key or replaces its value (`{map}` must be a `var`)"
                 ))
             }
             Ty::List(_) if matches!(method, "get" | "at" | "nth" | "get_or" | "fetch") => {
