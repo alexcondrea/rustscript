@@ -624,6 +624,9 @@ struct TypeChecker {
     in_test: bool,
     loop_depth: usize,
     closure_scope_floors: Vec<usize>,
+    /// Spans of `map.keys()` and `map.values()` calls, so that a `for` header
+    /// can tell them from a `keys()` method that the program declares.
+    map_side_list_spans: BTreeSet<Span>,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -671,6 +674,7 @@ impl TypeChecker {
             in_test: false,
             loop_depth: 0,
             closure_scope_floors: Vec::new(),
+            map_side_list_spans: BTreeSet::new(),
             diagnostics: Vec::new(),
         }
     }
@@ -1028,6 +1032,43 @@ impl TypeChecker {
             )
             .with_help(format!(
                 "return the new value from the closure and assign it outside: `let next = fn(value) {{ value + 1 }}` then `{name} = next({name})`"
+            )),
+        );
+    }
+
+    /// `for key in totals.keys()` and `for value in totals.values()` are a
+    /// second way to walk a map; `for (key, value) in totals` is the one way.
+    fn reject_loop_over_one_side_of_a_map(&mut self, binding: &Pattern, iter: &Expr) {
+        let Expr::MethodCall {
+            receiver,
+            method,
+            span,
+            ..
+        } = iter
+        else {
+            return;
+        };
+        if !self.map_side_list_spans.contains(span) {
+            return;
+        }
+        let map = expr_text(receiver).unwrap_or_else(|| "map".to_string());
+        let bound = match binding {
+            Pattern::Ident(name, _) => Some(name.as_str()),
+            _ => None,
+        };
+        let (pair, other_side) = if method == "keys" {
+            (format!("({}, _)", bound.unwrap_or("key")), "values")
+        } else {
+            (format!("(_, {})", bound.unwrap_or("value")), "keys")
+        };
+        self.diagnostics.push(
+            Diagnostic::error(
+                "typeck",
+                format!("a map is walked directly, not through `{method}()`"),
+                *span,
+            )
+            .with_help(format!(
+                "`for (key, value) in {map} {{ ... }}` visits every key with its value, in insertion order; here that is `for {pair} in {map} {{ ... }}`, where `_` leaves the {other_side} unnamed"
             )),
         );
     }
@@ -2174,6 +2215,7 @@ impl TypeChecker {
                 span,
             } => {
                 let iter_ty = self.check_expr(iter, None);
+                self.reject_loop_over_one_side_of_a_map(binding, iter);
                 let elem_ty = match self.resolve(&iter_ty) {
                     Ty::List(t) => *t,
                     Ty::Map(k, v) => Ty::Tuple(vec![*k, *v]),
@@ -3623,10 +3665,12 @@ impl TypeChecker {
             }
             (Ty::Map(k, _), "keys") => {
                 self.expect_arg_types("keys", args, &[], span);
+                self.map_side_list_spans.insert(span);
                 Ty::List(k.clone())
             }
             (Ty::Map(_, v), "values") => {
                 self.expect_arg_types("values", args, &[], span);
+                self.map_side_list_spans.insert(span);
                 Ty::List(v.clone())
             }
             (Ty::Map(k, v), "remove") => {

@@ -286,3 +286,100 @@ pub fn main() -> Int {
 
     assert_eq!(messages(source), Vec::<String>::new());
 }
+
+fn walk(header: &str) -> (Vec<String>, String) {
+    let source = format!(
+        r#"
+pub fn main() -> Int {{
+    var totals: Map<String, Int> = {{}}
+    totals["a"] = 1
+    var count = 0
+    {header} {{
+        count += 1
+    }}
+    count
+}}
+"#
+    );
+    message_and_help(&source)
+}
+
+#[test]
+fn loop_over_the_keys_of_a_map_points_to_the_pair_loop() {
+    assert_eq!(
+        walk("for name in totals.keys()"),
+        (
+            vec!["a map is walked directly, not through `keys()`".to_string()],
+            "`for (key, value) in totals { ... }` visits every key with its value, in insertion order; here that is `for (name, _) in totals { ... }`, where `_` leaves the values unnamed".to_string()
+        )
+    );
+}
+
+#[test]
+fn loop_over_the_values_of_a_map_points_to_the_pair_loop() {
+    assert_eq!(
+        walk("for total in totals.values()"),
+        (
+            vec!["a map is walked directly, not through `values()`".to_string()],
+            "`for (key, value) in totals { ... }` visits every key with its value, in insertion order; here that is `for (_, total) in totals { ... }`, where `_` leaves the keys unnamed".to_string()
+        )
+    );
+}
+
+#[test]
+fn list_built_by_a_loop_over_the_keys_is_rejected_too() {
+    let source = r#"
+pub fn main() -> List<String> {
+    var totals: Map<String, Int> = {}
+    totals["a"] = 1
+    for name in totals.keys() { "${name}!" }
+}
+"#;
+
+    assert_eq!(
+        messages(source),
+        vec!["a map is walked directly, not through `keys()`"]
+    );
+}
+
+#[test]
+fn keys_and_values_outside_a_loop_header_are_lists() {
+    let source = r#"
+pub fn main() -> String {
+    var totals: Map<String, Int> = {}
+    totals["a"] = 1
+    let names = totals.keys()
+    var seen = 0
+    for name in names {
+        seen += name.len()
+    }
+    "${totals.keys().join(",")} ${totals.values().sum()} ${seen}"
+}
+"#;
+
+    assert_eq!(messages(source), Vec::<String>::new());
+}
+
+#[test]
+fn keys_method_of_a_struct_can_be_looped_over() {
+    let source = r#"
+pub struct Ring { pub labels: List<String> }
+
+impl Ring {
+    pub fn keys(self) -> List<String> {
+        self.labels
+    }
+}
+
+pub fn main() -> Int {
+    let ring = Ring { labels: ["a", "b"] }
+    var count = 0
+    for label in ring.keys() {
+        count += label.len()
+    }
+    count
+}
+"#;
+
+    assert_eq!(messages(source), Vec::<String>::new());
+}

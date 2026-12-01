@@ -214,6 +214,8 @@ for (name, total) in totals {
 }
 ```
 
+When only one side is needed, the other is `_`: `for (name, _) in totals`. `totals.keys()` and `totals.values()` are lists for other uses (`.len()`, `.join(",")`, `.sum()`); a loop over one of them, `for name in totals.keys()`, is a compile error that shows the pair loop.
+
 `for` is the **only loop** in RustScript: there is no `while` and no `loop`. To repeat something n times, loop over a range: `for i in 0..n { ... }`. Writing `while ... { }` or `loop { }` is a compile error that names `for`; because the compiler reads the two words that way where an expression starts, do not use them as names.
 
 ### Ranges (`start..end`): the One Way to Repeat
