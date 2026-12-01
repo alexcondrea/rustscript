@@ -26,12 +26,12 @@ use std/fs::{Fs, Error}
 pub capability Fs {
     fn read_text(path: String) -> Result<String, Error>
     fn read_bytes(path: String) -> Result<Bytes, Error>
-    fn write_text(path: String, content: String) -> Result<Unit, Error>
-    fn write_bytes(path: String, data: Bytes) -> Result<Unit, Error>
+    fn write_text(path: String, content: String) -> Result<(), Error>
+    fn write_bytes(path: String, data: Bytes) -> Result<(), Error>
     fn exists(path: String) -> Bool
     fn list_dir(path: String) -> Result<List<String>, Error>
-    fn create_dir_all(path: String) -> Result<Unit, Error>
-    fn remove(path: String) -> Result<Unit, Error>
+    fn create_dir_all(path: String) -> Result<(), Error>
+    fn remove(path: String) -> Result<(), Error>
     fn temp_dir() -> String
 }
 ```
@@ -57,7 +57,7 @@ use std/clock::{Clock}
 pub capability Clock {
     fn now() -> DateTime
     fn unix_ms() -> Int
-    fn sleep_ms(ms: Int) -> Unit
+    fn sleep_ms(ms: Int)
 }
 ```
 
@@ -83,9 +83,9 @@ pub capability Proc {
 use std/log::{Log}
 
 pub capability Log {
-    fn info(message: String, fields: Map<String, String> = {}) -> Unit
-    fn warn(message: String, fields: Map<String, String> = {}) -> Unit
-    fn error(message: String, fields: Map<String, String> = {}) -> Unit
-    fn debug(message: String, fields: Map<String, String> = {}) -> Unit
+    fn info(message: String, fields: Map<String, String> = {})
+    fn warn(message: String, fields: Map<String, String> = {})
+    fn error(message: String, fields: Map<String, String> = {})
+    fn debug(message: String, fields: Map<String, String> = {})
 }
 ```

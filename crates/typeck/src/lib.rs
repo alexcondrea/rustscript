@@ -381,6 +381,14 @@ fn rust_type_help(name: &str) -> Option<String> {
 
 /// `rust_type_help` for a type annotation: with the type arguments the
 /// author wrote, the help shows the whole RustScript type.
+/// `Unit`, `void` and the like name "no value", which has one spelling.
+fn no_value_type_help(name: &str) -> Option<String> {
+    matches!(name, "Unit" | "Void" | "void" | "Nothing" | "Null").then(|| {
+        "the type of \"no value\" is written `()`: `-> Result<(), Error>`; a function that returns nothing needs no `->` at all"
+            .to_string()
+    })
+}
+
 fn rust_type_annotation_help(name: &str, args: &[Ty]) -> Option<String> {
     let rustscript = rustscript_type_for(name)?;
     let complete = !args.iter().any(|arg| arg.display().contains("<error>"));
@@ -1012,7 +1020,6 @@ impl TypeChecker {
                     .collect();
 
                 match name.as_str() {
-                    "Unit" => Ty::Unit,
                     "Bool" => Ty::Bool,
                     "Int" => Ty::Int,
                     "Float" => Ty::Float,
@@ -1084,6 +1091,7 @@ impl TypeChecker {
                             }
                         } else {
                             let help = rust_type_annotation_help(other, &lowered_args)
+                                .or_else(|| no_value_type_help(other))
                                 .unwrap_or_else(|| {
                                     "check spelling or declare `struct` / `enum` before using it"
                                         .to_string()

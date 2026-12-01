@@ -24,7 +24,7 @@ pub struct CountRow {
     pub count: Int?,
 }
 
-pub fn boot() -> Result<Unit, Error> !Sql {
+pub fn boot() -> Result<(), Error> !Sql {
     Sql.execute(
         """
         CREATE TABLE IF NOT EXISTS degree (

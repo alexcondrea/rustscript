@@ -15,7 +15,7 @@ RustScript is **statically typed** with local type inference, **no implicit coer
 | `DateTime` | `DateTime.parse("2026-11-28T12:00:00Z") -> DateTime?`, `DateTime.from_unix(sec)` | UTC timestamps |
 | `Html` | `<div>"Hello"</div>` | XSS-safe HTML value (auto-escapes interpolated strings) |
 | `Json` | `Json.parse(raw)` | Dynamic JSON escape hatch |
-| `Unit` | `()` | Empty return type |
+| `()` | `()` | "No value": `-> Result<(), Error>`. A function that returns nothing needs no `->`. There is no `Unit` or `void` name |
 
 `Int.parse`, `Float.parse` and `Decimal.parse` read plain numbers only: an optional `-`, digits and (not for `Int`) an optional `.digits`. Spaces, `+`, `_`, a `d` suffix, `"1."`, `".5"`, exponents, `"inf"` and `"NaN"` give `None`; call `.trim()` first when the text may carry spaces.
 

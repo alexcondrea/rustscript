@@ -138,12 +138,12 @@ const CRYPTO_CONTRACT_BODY: &str = r#"pub capability Crypto {
 const FS_CONTRACT_BODY: &str = r#"pub capability Fs {
     fn read_text(path: String) -> Result<String, Error>
     fn read_bytes(path: String) -> Result<Bytes, Error>
-    fn write_text(path: String, content: String) -> Result<Unit, Error>
-    fn write_bytes(path: String, data: Bytes) -> Result<Unit, Error>
+    fn write_text(path: String, content: String) -> Result<(), Error>
+    fn write_bytes(path: String, data: Bytes) -> Result<(), Error>
     fn exists(path: String) -> Bool
     fn list_dir(path: String) -> Result<List<String>, Error>
-    fn create_dir_all(path: String) -> Result<Unit, Error>
-    fn remove(path: String) -> Result<Unit, Error>
+    fn create_dir_all(path: String) -> Result<(), Error>
+    fn remove(path: String) -> Result<(), Error>
     fn temp_dir() -> String
 }"#;
 
@@ -157,7 +157,7 @@ const ENV_CONTRACT_BODY: &str = r#"pub capability Env {
 const CLOCK_CONTRACT_BODY: &str = r#"pub capability Clock {
     fn now() -> DateTime
     fn unix_ms() -> Int
-    fn sleep_ms(ms: Int) -> Unit
+    fn sleep_ms(ms: Int)
 }"#;
 
 const PROC_CONTRACT_BODY: &str = r#"pub struct ProcOutput {
@@ -171,10 +171,10 @@ pub capability Proc {
 }"#;
 
 const LOG_CONTRACT_BODY: &str = r#"pub capability Log {
-    fn info(message: String, fields: Map<String, String> = {}) -> Unit
-    fn warn(message: String, fields: Map<String, String> = {}) -> Unit
-    fn error(message: String, fields: Map<String, String> = {}) -> Unit
-    fn debug(message: String, fields: Map<String, String> = {}) -> Unit
+    fn info(message: String, fields: Map<String, String> = {})
+    fn warn(message: String, fields: Map<String, String> = {})
+    fn error(message: String, fields: Map<String, String> = {})
+    fn debug(message: String, fields: Map<String, String> = {})
 }"#;
 
 const SQL_FULL_CONTRACT: &str = r#"pub struct Error {
@@ -328,12 +328,12 @@ const FS_FULL_CONTRACT: &str = r#"pub struct Error {
 pub capability Fs {
     fn read_text(path: String) -> Result<String, Error>
     fn read_bytes(path: String) -> Result<Bytes, Error>
-    fn write_text(path: String, content: String) -> Result<Unit, Error>
-    fn write_bytes(path: String, data: Bytes) -> Result<Unit, Error>
+    fn write_text(path: String, content: String) -> Result<(), Error>
+    fn write_bytes(path: String, data: Bytes) -> Result<(), Error>
     fn exists(path: String) -> Bool
     fn list_dir(path: String) -> Result<List<String>, Error>
-    fn create_dir_all(path: String) -> Result<Unit, Error>
-    fn remove(path: String) -> Result<Unit, Error>
+    fn create_dir_all(path: String) -> Result<(), Error>
+    fn remove(path: String) -> Result<(), Error>
     fn temp_dir() -> String
 }
 "#;
@@ -353,7 +353,7 @@ pub capability Env {
 const CLOCK_FULL_CONTRACT: &str = r#"pub capability Clock {
     fn now() -> DateTime
     fn unix_ms() -> Int
-    fn sleep_ms(ms: Int) -> Unit
+    fn sleep_ms(ms: Int)
 }
 "#;
 
@@ -373,10 +373,10 @@ pub capability Proc {
 "#;
 
 const LOG_FULL_CONTRACT: &str = r#"pub capability Log {
-    fn info(message: String, fields: Map<String, String> = {}) -> Unit
-    fn warn(message: String, fields: Map<String, String> = {}) -> Unit
-    fn error(message: String, fields: Map<String, String> = {}) -> Unit
-    fn debug(message: String, fields: Map<String, String> = {}) -> Unit
+    fn info(message: String, fields: Map<String, String> = {})
+    fn warn(message: String, fields: Map<String, String> = {})
+    fn error(message: String, fields: Map<String, String> = {})
+    fn debug(message: String, fields: Map<String, String> = {})
 }
 "#;
 

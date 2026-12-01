@@ -125,7 +125,7 @@ RustScript v0.2 introduces structural interfaces and explicit implementations. I
 
 ```rust
 pub interface Mailer {
-    pub fn send(self, to: String, body: String) -> Result<Unit, Error> !Http;
+    pub fn send(self, to: String, body: String) -> Result<(), Error> !Http;
 }
 
 pub struct SmtpMailer {
@@ -133,7 +133,7 @@ pub struct SmtpMailer {
 }
 
 impl Mailer for SmtpMailer {
-    pub fn send(self, to: String, body: String) -> Result<Unit, Error> !Http {
+    pub fn send(self, to: String, body: String) -> Result<(), Error> !Http {
         // Sends email via HTTP POST to smtp service
         let res = Http.post_json("${self.endpoint}/send", {"to": to, "body": body})?
         Ok(())
@@ -146,7 +146,7 @@ pub struct FakeMailer {
 }
 
 impl Mailer for FakeMailer {
-    pub fn send(self, to: String, body: String) -> Result<Unit, Error> {
+    pub fn send(self, to: String, body: String) -> Result<(), Error> {
         Ok(())
     }
 }
