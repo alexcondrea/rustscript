@@ -2138,8 +2138,19 @@ impl<'a> Parser<'a> {
                     let mut args = Vec::new();
                     while self.kind() != &TokenKind::RParen && self.kind() != &TokenKind::Eof {
                         let before = self.pos;
-                        if self.eat(&TokenKind::DotDot) {
-                            args.push(Pattern::Wildcard(self.prev_span()));
+                        if self.eat(&TokenKind::DotDot) || self.eat(&TokenKind::DotDotDot) {
+                            let dots = self.prev_span();
+                            self.report(
+                                Diagnostic::error(
+                                    "parser",
+                                    "`..` cannot stand for the other parts of a variant",
+                                    dots,
+                                )
+                                .with_help(
+                                    "write one `_` for every part that is not used, as in `Three(first, _, _)`",
+                                ),
+                            );
+                            args.push(Pattern::Wildcard(dots));
                         } else {
                             args.push(self.parse_pattern());
                         }

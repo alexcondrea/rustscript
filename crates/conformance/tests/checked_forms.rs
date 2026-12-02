@@ -96,3 +96,59 @@ fn struct_built_by_a_call_with_a_value_of_the_wrong_type_is_an_error() {
         1
     );
 }
+
+const SHAPE: &str = "enum Shape {\n    Dot,\n    Pair(Int, Int),\n    Three(Int, Int, Int),\n}\n\n";
+
+fn matching(arm: &str) -> String {
+    format!(
+        "{SHAPE}fn first(shape: Shape) -> Int {{\n    match shape {{\n        {arm} => first,\n        _ => 0,\n    }}\n}}\n"
+    )
+}
+
+#[test]
+fn variant_pattern_with_every_part_is_fine() {
+    assert_eq!(
+        messages(&matching("Shape::Pair(first, _)")),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn variant_pattern_with_too_few_parts_is_an_error() {
+    assert_eq!(
+        messages(&matching("Shape::Pair(first)")),
+        vec!["`Shape::Pair` has 2 parts, the pattern names 1".to_string()]
+    );
+}
+
+#[test]
+fn variant_pattern_with_too_few_parts_shows_the_pattern_to_write() {
+    assert_eq!(
+        only_help(&matching("Shape::Pair(first)")),
+        "name every part, with `_` for one that is not used: `Shape::Pair(first, _)`"
+    );
+}
+
+#[test]
+fn variant_pattern_with_too_many_parts_is_an_error() {
+    assert_eq!(
+        messages(&matching("Shape::Pair(first, _, _)")),
+        vec!["`Shape::Pair` has 2 parts, the pattern names 3".to_string()]
+    );
+}
+
+#[test]
+fn two_dots_in_a_variant_pattern_are_an_error() {
+    assert_eq!(
+        messages(&matching("Shape::Three(first, ..)")),
+        vec!["`..` cannot stand for the other parts of a variant".to_string()]
+    );
+}
+
+#[test]
+fn two_dots_in_a_variant_pattern_say_to_write_an_underscore_per_part() {
+    assert_eq!(
+        only_help(&matching("Shape::Three(first, ..)")),
+        "write one `_` for every part that is not used, as in `Three(first, _, _)`"
+    );
+}

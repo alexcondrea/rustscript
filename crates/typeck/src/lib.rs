@@ -4719,9 +4719,39 @@ impl TypeChecker {
                 match (v_info, kind) {
                     (VariantInfo::Unit, VariantPatternKind::Unit) => {}
                     (VariantInfo::Tuple(tys), VariantPatternKind::Tuple(pats)) => {
-                        for (p, t) in pats.iter().zip(tys.iter()) {
-                            let inst = self.instantiate(t, &mapping);
-                            self.bind_pattern_parts(p, &inst, mutable);
+                        if pats.len() != tys.len() {
+                            let mut parts: Vec<String> = pats
+                                .iter()
+                                .take(tys.len())
+                                .map(|part| match part {
+                                    Pattern::Ident(name, _) => name.clone(),
+                                    Pattern::Wildcard(_) => "_".to_string(),
+                                    _ => "...".to_string(),
+                                })
+                                .collect();
+                            parts.resize(tys.len(), "_".to_string());
+                            self.diagnostics.push(
+                                Diagnostic::error(
+                                    "typeck",
+                                    format!(
+                                        "`{enum_name}::{var_name}` has {} part{}, the pattern names {}",
+                                        tys.len(),
+                                        if tys.len() == 1 { "" } else { "s" },
+                                        pats.len()
+                                    ),
+                                    *span,
+                                )
+                                .with_help(format!(
+                                    "name every part, with `_` for one that is not used: `{enum_name}::{var_name}({})`",
+                                    parts.join(", ")
+                                )),
+                            );
+                        }
+                        for (index, p) in pats.iter().enumerate() {
+                            let part_ty = tys
+                                .get(index)
+                                .map_or(Ty::Error, |t| self.instantiate(t, &mapping));
+                            self.bind_pattern_parts(p, &part_ty, mutable);
                         }
                     }
                     (VariantInfo::Struct(v_fields), VariantPatternKind::Struct { fields, .. }) => {
