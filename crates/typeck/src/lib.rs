@@ -296,6 +296,16 @@ pub fn builtin_surface() -> BuiltinSurface {
     }
 }
 
+/// "the fields `x`, `y` and `label`", for a help that lists what a struct has.
+fn fields_in_words(fields: &[FieldInfo]) -> String {
+    let names: Vec<String> = fields.iter().map(|f| format!("`{}`", f.name)).collect();
+    match names.as_slice() {
+        [] => "no fields".to_string(),
+        [one] => format!("the field {one}"),
+        [first @ .., last] => format!("the fields {} and {last}", first.join(", ")),
+    }
+}
+
 /// How many method names a "no method" help lists before it says how many
 /// more there are.
 const MAX_LISTED_METHODS: usize = 16;
@@ -3180,6 +3190,29 @@ impl TypeChecker {
                     mapping.insert(tp.clone(), t.clone());
                     resolved_args.push(t);
                 }
+                if args.len() > s_info.fields.len() {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "typeck",
+                            format!(
+                                "`{name}` has {} field{}, found {} arguments",
+                                s_info.fields.len(),
+                                if s_info.fields.len() == 1 { "" } else { "s" },
+                                args.len()
+                            ),
+                            span,
+                        )
+                        .with_help(format!("`{name}` has {}", fields_in_words(&s_info.fields))),
+                    );
+                    for arg in args {
+                        self.check_expr(&arg.value, None);
+                    }
+                    return Ty::Struct {
+                        name: name.clone(),
+                        args: resolved_args,
+                    };
+                }
+                let mut provided: Vec<String> = Vec::new();
                 for (i, arg) in args.iter().enumerate() {
                     let target_field = if let Some(lbl) = &arg.label {
                         s_info.fields.iter().find(|f| &f.name == lbl)
@@ -3187,10 +3220,77 @@ impl TypeChecker {
                         s_info.fields.get(i)
                     };
                     if let Some(f) = target_field {
+                        if provided.contains(&f.name) {
+                            self.diagnostics.push(Diagnostic::error(
+                                "typeck",
+                                format!("field `{}` of `{name}` is given twice", f.name),
+                                arg.span,
+                            ));
+                        }
+                        provided.push(f.name.clone());
                         let exp_t = self.instantiate(&f.ty, &mapping);
                         let act_t = self.check_expr(&arg.value, Some(&exp_t));
                         self.unify_value(&exp_t, &act_t, &arg.value, arg.span);
+                    } else {
+                        if let Some(lbl) = &arg.label {
+                            self.diagnostics.push(
+                                Diagnostic::error(
+                                    "typeck",
+                                    format!("struct `{name}` has no field `{lbl}`"),
+                                    arg.span,
+                                )
+                                .with_help(format!(
+                                    "`{name}` has {}",
+                                    fields_in_words(&s_info.fields)
+                                )),
+                            );
+                        }
+                        self.check_expr(&arg.value, None);
                     }
+                }
+                let missing: Vec<&FieldInfo> = s_info
+                    .fields
+                    .iter()
+                    .filter(|f| !f.has_default && !provided.contains(&f.name))
+                    .collect();
+                if !missing.is_empty() {
+                    let given: Vec<String> = args
+                        .iter()
+                        .map(|arg| {
+                            let value = expr_text(&arg.value).unwrap_or_else(|| "...".to_string());
+                            match &arg.label {
+                                Some(label) => format!("{label}: {value}"),
+                                None => value,
+                            }
+                        })
+                        .chain(missing.iter().map(|f| format!("{}: ...", f.name)))
+                        .collect();
+                    let required: Vec<String> = s_info
+                        .fields
+                        .iter()
+                        .filter(|f| !f.has_default)
+                        .map(|f| format!("{}: ...", f.name))
+                        .collect();
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "typeck",
+                            format!(
+                                "missing required field(s) in `{name}`: {}",
+                                missing
+                                    .iter()
+                                    .map(|f| format!("`{}`", f.name))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            ),
+                            span,
+                        )
+                        .with_help(format!(
+                            "`{name}` has {}: write `{name}({})`, or `{name} {{ {} }}`",
+                            fields_in_words(&s_info.fields),
+                            given.join(", "),
+                            required.join(", ")
+                        )),
+                    );
                 }
                 return Ty::Struct {
                     name: name.clone(),

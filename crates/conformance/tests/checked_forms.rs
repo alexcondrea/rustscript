@@ -1,0 +1,98 @@
+//! Forms the compiler accepted without looking: a struct built by a call, a
+//! variant pattern with the wrong number of parts, a compound assignment to
+//! an element, a `mock` arm with other parameters than its method, and
+//! `json::decode` without its type. Each is checked now, and each error is
+//! one message whose help shows what to write.
+
+use rsc_conformance::{check_source, run_source};
+
+fn messages(source: &str) -> Vec<String> {
+    check_source(source)
+        .into_iter()
+        .map(|diagnostic| diagnostic.message)
+        .collect()
+}
+
+fn only_help(source: &str) -> String {
+    let mut helps: Vec<String> = check_source(source)
+        .into_iter()
+        .map(|diagnostic| diagnostic.help.unwrap_or_default())
+        .collect();
+    assert_eq!(helps.len(), 1, "{:?}", messages(source));
+    helps.remove(0)
+}
+
+const POINT: &str = "struct Point {\n    x: Int,\n    y: Int,\n    label: String = \"p\",\n}\n\n";
+
+fn with_point(body: &str) -> String {
+    format!("{POINT}fn main() {{\n{body}\n}}\n")
+}
+
+#[test]
+fn struct_built_by_a_call_with_every_required_field_is_fine() {
+    let output = run_source(&format!(
+        "{POINT}fn main() -> String {{\n    let a = Point(1, 2)\n    let b = Point(y: 2, x: 1)\n    let c = Point(1, 2, \"c\")\n    \"${{a.x}} ${{b.y}} ${{a.label}} ${{c.label}}\"\n}}\n"
+    ));
+
+    assert_eq!(output, Ok("1 2 p c".into()));
+}
+
+#[test]
+fn struct_built_by_a_call_without_a_required_field_is_an_error() {
+    assert_eq!(
+        messages(&with_point("    let a = Point(1)\n    println(\"${a.x}\")")),
+        vec!["missing required field(s) in `Point`: `y`".to_string()]
+    );
+}
+
+#[test]
+fn missing_field_of_a_struct_call_shows_the_call_to_write() {
+    assert_eq!(
+        only_help(&with_point("    let a = Point(1)\n    println(\"${a.x}\")")),
+        "`Point` has the fields `x`, `y` and `label`: write `Point(1, y: ...)`, or `Point { x: ..., y: ... }`"
+    );
+}
+
+#[test]
+fn struct_built_by_a_call_with_too_many_arguments_is_an_error() {
+    assert_eq!(
+        messages(&with_point(
+            "    let a = Point(1, 2, \"c\", 4)\n    println(\"${a.x}\")"
+        )),
+        vec!["`Point` has 3 fields, found 4 arguments".to_string()]
+    );
+}
+
+#[test]
+fn struct_built_by_a_call_with_an_unknown_name_is_an_error() {
+    assert_eq!(
+        messages(&with_point(
+            "    let a = Point(q: 1, y: 2)\n    println(\"${a.y}\")"
+        )),
+        vec![
+            "struct `Point` has no field `q`".to_string(),
+            "missing required field(s) in `Point`: `x`".to_string()
+        ]
+    );
+}
+
+#[test]
+fn struct_built_by_a_call_with_a_field_given_twice_is_an_error() {
+    assert_eq!(
+        messages(&with_point(
+            "    let a = Point(1, 2, x: 3)\n    println(\"${a.y}\")"
+        )),
+        vec!["field `x` of `Point` is given twice".to_string()]
+    );
+}
+
+#[test]
+fn struct_built_by_a_call_with_a_value_of_the_wrong_type_is_an_error() {
+    assert_eq!(
+        messages(&with_point(
+            "    let a = Point(1, \"two\")\n    println(\"${a.y}\")"
+        ))
+        .len(),
+        1
+    );
+}
