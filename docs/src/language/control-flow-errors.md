@@ -89,7 +89,7 @@ Calls nest at most 1000 deep; recursion through closures, methods and `concurren
 The VM runs on a Tokio-backed cooperative fiber scheduler—there is **no `async`/`await` function coloring**. Use `concurrent(...)` to fan out independent I/O calls in parallel and collect their results as a tuple:
 
 ```rust
-pub fn load_dashboard(user_id: Int) -> Result<Dashboard, Error> !Sql, Http {
+pub fn load_dashboard(user_id: Int) -> Result<Dashboard, Error> !Sql, !Http {
     let (profile, notifications) = concurrent(
         fn() { Sql.query_optional<User>("SELECT * FROM users WHERE id = ?", [user_id]) },
         fn() { Http.get("https://api.internal/notifications/${user_id}") },

@@ -14,7 +14,7 @@
 | **2** | **Applications-First** | Value semantics + automatic memory management. Zero lifetimes (`'a`), zero borrow-checker fights, built-in `Decimal`, `DateTime`, and `<Html>`. |
 | **3** | **Instant Ecosystem** | Pure community packages (zero ambient I/O) + **Capability Leafs** (`!Sql`, `!Http`) wrapping battle-tested Rust crates today and Wasm plugins tomorrow. |
 | **4** | **Interpreted Feel, Static Safety** | `rsc run` lexes, parses, typechecks, and runs bytecode in memory in `<10ms`. No 45-second compile-link cycles. |
-| **5** | **Human + LLM Local Reasoning** | Every mutation (`var`), early exit (`?`, `let ... else`), and side effect (`!Sql, Http`) is visible right in the function signature and left margin. |
+| **5** | **Human + LLM Local Reasoning** | Every mutation (`var`), early exit (`?`, `let ... else`), and side effect (`!Sql, !Http`) is visible right in the function signature and left margin. |
 
 ---
 
@@ -31,7 +31,7 @@ pub enum OrderStatus {
     Declined { reason: String },
 }
 
-pub fn checkout(cart: List<OrderItem>, user_id: Int) -> Result<OrderStatus, Error> !Sql, Http {
+pub fn checkout(cart: List<OrderItem>, user_id: Int) -> Result<OrderStatus, Error> !Sql, !Http {
     let Some(user) = Sql.query_optional("SELECT id, email FROM users WHERE id = ?", [user_id])? else {
         return Ok(OrderStatus::Declined { reason: "Unknown user" })
     }

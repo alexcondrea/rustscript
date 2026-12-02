@@ -5,7 +5,7 @@
 In RustScript, **every side effect is declared in the function signature** after the return type:
 
 ```rust
-pub fn sync_user(id: Int) -> Result<User, Error> !Sql, Http, Log {
+pub fn sync_user(id: Int) -> Result<User, Error> !Sql, !Http, !Log {
     Log.info("syncing user", { "id": "${id}" })
     let remote = Http.get("https://api.example.com/users/${id}")?
     Sql.execute("UPDATE users SET raw = ? WHERE id = ?", [remote.body_text(), id])?
@@ -47,7 +47,7 @@ Tests live right alongside your code and run in milliseconds via `rsc test`. Ins
 use std/clock::{Clock}
 use std/env::{Env}
 
-pub fn build_banner() -> String !Clock, Env {
+pub fn build_banner() -> String !Clock, !Env {
     let env = Env.get("APP_ENV") ?? "dev"
     let ts = Clock.unix_ms()
     "[${env}] started at ${ts}"

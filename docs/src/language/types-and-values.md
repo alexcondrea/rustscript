@@ -1,6 +1,6 @@
 # Types, Values & Copy-on-Write
 
-RustScript is **statically typed** with local type inference, **no implicit coercions**, and **no `null` or `undefined`**. Semicolons are optional (newline-delimited statements).
+RustScript is **statically typed** with local type inference, **no implicit coercions**, and **no `null` or `undefined`**. A statement ends with its line: a `;` at the end of a line is an error, one between two statements of a line separates them.
 
 ## Built-in Primitives
 

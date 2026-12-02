@@ -1,6 +1,6 @@
 # RustScript (`.rsx`) — 100-Line Rosetta Stone
 
-## 1. Imports (ONLY these `std/...` modules, `rsc.toml` packages or folders of the project; any other `use` line is an error), Types & Literals (No Semicolons Needed)
+## 1. Imports (ONLY these `std/...` modules, `rsc.toml` packages or folders of the project; any other `use` line is an error), Types & Literals (NO `;` at the end of a line)
 ```rust
 use std/sql::{Sql}
 use std/http::{Method, Request, Response, Error}
@@ -32,6 +32,7 @@ impl Item {
     pub fn subtotal(self) -> Decimal { self.price * Decimal.from_int(self.qty) }
     pub fn add_qty(mut self, extra: Int) { self.qty += extra }
 }
+- **One spelling:** others are errors: `use x::{Name}` (braces), `!A, !B` (a `!` each), commas between fields, variants and `match` arms, NO `,` right before `)`/`]`/`}`, `if n > 1 {` and `for x in xs {` (no parentheses), `Point { x: x }` (no shorthand), `1000`/`1.5` (no `_`, no `1.50`), `fn(Int) -> ()`, `impl<T> Box {` (no `<T>` on the type).
 - **NOT Rust:** NO `&` references/borrows, NO `let mut` (always use `var`), NO `|x|` closures (always use `fn(x) { ... }`), NO `assert_eq!` `!` macros (call `assert_eq(a, b)`), NO `::new()` on `List`/`Map`/`String` (use `[]`, `{}`, `""` with the type on the binding: `var m: Map<String, Int> = {}`), NO Rust type names (`Vec<T>`/`HashMap<K, V>`/`Option<T>`/`i64`/`bool` are `List<T>`/`Map<K, V>`/`T?`/`Int`/`Bool`), NO changing an outer `var` inside a closure (closures capture values: return the new value or use `.fold`).
 let base = Item { sku: "A1", price: 9.50d }
 var draft = Item { ...base, qty: 2 }

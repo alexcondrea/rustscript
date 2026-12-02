@@ -7,6 +7,15 @@ This document defines the concrete v0.3 syntax, type system, capability model, a
 
 > **The complete list.** Every keyword, form, operator, built-in type, method and function of the core language is on one page, [The Language Surface](docs/src/language/surface.md), with what each is for. That page is generated from a list that is checked against the compiler in both directions.
 
+> **One spelling.** Where `rsc fmt` writes one form, the compiler reads only that form. Each of these is one error whose help shows what to write, and `rsc fmt` rewrites all of them:
+> - a `;` at the end of a line (a `;` between two statements of one line stays)
+> - `use std/http::Response` for `use std/http::{Response}`, and `!Sql, Http` for `!Sql, !Http`
+> - struct fields, enum variants and `match` arms that are not separated by commas, and a `,` directly before `)`, `]` or `}` on the same line
+> - `pub` on a method of an interface or a capability, `capability Store` without `{}`, a type in parentheses (`(Int)`), a function type without its result (`fn(Int)` for `fn(Int) -> ()`), type arguments on the type of an `impl` (`impl<T> Box<T>` for `impl<T> Box`)
+> - parentheses around the condition of `if` or the list of `for`, `value.method::<T>()`, a spread behind a field (`Point { x: 1, ...base }`), a field without its value (`Point { x }`), `[first, ...]` in a pattern
+> - `1_000`, `007`, `1.50` (a `Decimal` keeps its digits: `1.50d`), `"\$5"`
+> - `<br></br>` for `<br />`, and `class=${"x"}` for `class="x"`
+
 ---
 
 ## 1. Built-in Types (Applications-First)
@@ -22,7 +31,7 @@ RustScript makes application primitives first-class citizens from day one:
 
 | Type | Representation & Guarantees | Example Literal / Construction |
 | :--- | :--- | :--- |
-| `Int` | 64-bit signed integer (`i64`), checked overflow | `42`, `1_000_000` |
+| `Int` | 64-bit signed integer (`i64`), checked overflow | `42`, `1000000` |
 | `Float` | 64-bit IEEE-754 float (`f64`) for scientific/layout math | `3.14159` |
 | `Decimal` | Exact 128-bit base-10 fixed-point for money (`0.10d + 0.20d == 0.30d`) | `19.99d`, `Decimal.parse("19.99")` |
 | `Bool` | Strict boolean (`true` / `false` — zero truthy/falsy coercion) | `true`, `false` |
@@ -128,7 +137,7 @@ RustScript v0.2 introduces structural interfaces and explicit implementations. I
 
 ```rust
 pub interface Mailer {
-    pub fn send(self, to: String, body: String) -> Result<(), Error> !Http;
+    fn send(self, to: String, body: String) -> Result<(), Error> !Http
 }
 
 pub struct SmtpMailer {

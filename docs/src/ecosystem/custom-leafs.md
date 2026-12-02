@@ -117,7 +117,7 @@ test "a new post gets the slug the capability answers" {
 }
 ```
 
-- **`use slug_leaf`** (with or without braces) makes `slug_leaf::` usable. A function is never imported by name.
+- **`use slug_leaf`** (alone or with the names of its types in braces) makes `slug_leaf::` usable. A function is never imported by name.
 - **A capability is imported by name in every file that uses it,** like a type: in a call, in a `!Slug` and in a `mock`.
 - **A plain function is not mocked:** it is pure, so a test calls it as it is.
 
