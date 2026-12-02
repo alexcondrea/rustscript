@@ -22,7 +22,7 @@ pub mod std_contracts;
 pub mod std_modules;
 
 pub use dts::emit_typescript_dts;
-pub use server::{serve_http, serve_http_async};
+pub use server::{serve_http, serve_http_async, serve_http_on};
 pub use sql::SqlState;
 pub use std_contracts::{
     Export, check_imports, exports_of, leaf_contract, list_std_leafs, preamble_for_imports,
@@ -888,44 +888,14 @@ pub fn routes(req: Request) -> Result<Response, Error> !Clock {
             })
         };
 
-        // The probed port is free only until someone else takes it, so a failed start gets a new one.
-        let mut started = None;
-        let mut failure = String::new();
-        for _ in 0..3 {
-            let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let port = probe.local_addr().unwrap().port();
-            drop(probe);
-            let addr = format!("127.0.0.1:{port}");
-
-            let server_task = tokio::spawn({
-                let addr = addr.clone();
-                let make_vm = Arc::clone(&make_vm);
-                async move { serve_http_async(&addr, None, make_vm).await }
-            });
-
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            let mut connected = false;
-            while std::time::Instant::now() < deadline && !server_task.is_finished() {
-                if tokio::net::TcpStream::connect(&addr).await.is_ok() {
-                    connected = true;
-                    break;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(15)).await;
-            }
-            if connected {
-                started = Some((addr, server_task));
-                break;
-            }
-            failure = if server_task.is_finished() {
-                format!("server on {addr} ended: {:?}", server_task.await)
-            } else {
-                server_task.abort();
-                format!("no connection to {addr} within 5 s")
-            };
-        }
-        let Some((addr, server_task)) = started else {
-            panic!("server did not start: {failure}");
-        };
+        // Bound here and handed over: a port that is probed and released can
+        // be taken by another test before the server binds it.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let server_task = tokio::spawn({
+            let make_vm = Arc::clone(&make_vm);
+            async move { serve_http_on(listener, None, make_vm).await }
+        });
 
         // 1. Stream live SSE events over TCP
         let url_sse = format!("http://{addr}/events?prefix=item");

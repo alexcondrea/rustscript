@@ -39,15 +39,24 @@ pub async fn serve_http_async(
     static_dir: Option<PathBuf>,
     make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>,
 ) -> Result<(), String> {
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .map_err(|e| format!("failed to bind HTTP listener on `{addr}`: {e}"))?;
+    serve_http_on(listener, static_dir, make_vm).await
+}
+
+/// Serves on a listener the caller has bound, for a caller that needs the
+/// address before the server runs (port 0 picks a free one).
+pub async fn serve_http_on(
+    listener: tokio::net::TcpListener,
+    static_dir: Option<PathBuf>,
+    make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>,
+) -> Result<(), String> {
     let state = Arc::new(ServerState {
         static_dir,
         make_vm,
     });
     let app = Router::new().fallback(handle_request).with_state(state);
-
-    let listener = tokio::net::TcpListener::bind(addr)
-        .await
-        .map_err(|e| format!("failed to bind HTTP listener on `{addr}`: {e}"))?;
 
     axum::serve(listener, app)
         .await
