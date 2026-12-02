@@ -582,9 +582,15 @@ pub fn check_project_structured(
     let pure_count = graph.pure_packages.len();
     packages.extend(leaf_inputs);
 
-    if !all_diags.is_empty() {
+    // An error about a spelling does not stop the later checks: it joins
+    // what they report.
+    if all_diags
+        .iter()
+        .any(|diagnostic| diagnostic.phase != rsc_diagnostics::SPELLING)
+    {
         return Err(Ok((sm, all_diags)));
     }
+    let spelling = std::mem::take(&mut all_diags);
 
     // 3. Give the functions and types of every module their internal names.
     let mut resolution = resolve(packages).map_err(Err)?;
@@ -650,11 +656,12 @@ pub fn check_project_structured(
             .into_iter()
             .map(|diagnostic| resolution.explain(diagnostic)),
     );
-    if !import_diags.is_empty() {
+    if !import_diags.is_empty() || !spelling.is_empty() {
         // The module rules and the type checker report into one list: show
         // it in the order of the files and lines.
         import_diags.sort_by_key(|diagnostic| (diagnostic.span.file_id, diagnostic.span.start));
-        return Err(Ok((sm, import_diags)));
+        let all = rsc_diagnostics::with_spelling_errors(import_diags, spelling);
+        return Err(Ok((sm, all)));
     }
 
     Ok(CheckedProject {

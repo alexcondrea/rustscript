@@ -11,7 +11,10 @@ const INDENT_SPACES: usize = 4;
 /// Returns `Err(diags)` immediately if `src` fails to lex or parse so invalid
 /// files are never clobbered.
 pub fn format_source(src: &str) -> Result<String, Vec<Diagnostic>> {
-    let (module, diags) = rsc_parser::parse_source(0, src);
+    let (module, mut diags) = rsc_parser::parse_source(0, src);
+    // A spelling the compiler rejects is still read here: writing the one
+    // spelling in its place is what formatting is for.
+    diags.retain(|diagnostic| diagnostic.phase != rsc_diagnostics::SPELLING);
     if !diags.is_empty() {
         return Err(diags);
     }

@@ -103,6 +103,38 @@ pub struct Related {
     pub span: Span,
 }
 
+/// The phase of an error about a spelling the language has only one of
+/// (`use x::Name` for `use x::{Name}`, a `;` at the end of a line). The
+/// program is still understood, so the later checks run and report with it,
+/// and `rsc fmt` reads the file and writes the one spelling.
+pub const SPELLING: &str = "spelling";
+
+/// Puts the errors about spellings among the others, in the order of the
+/// source. One that lies inside the code another error is about is left out:
+/// `"42".parse::<Int>()` is told to become `Int.parse("42")`, and the `::`
+/// goes with it.
+pub fn with_spelling_errors(
+    mut errors: Vec<Diagnostic>,
+    spelling: Vec<Diagnostic>,
+) -> Vec<Diagnostic> {
+    if spelling.is_empty() {
+        return errors;
+    }
+    let kept: Vec<Diagnostic> = spelling
+        .into_iter()
+        .filter(|about_spelling| {
+            !errors.iter().any(|error| {
+                error.span.file_id == about_spelling.span.file_id
+                    && error.span.start <= about_spelling.span.start
+                    && about_spelling.span.end <= error.span.end
+            })
+        })
+        .collect();
+    errors.extend(kept);
+    errors.sort_by_key(|diagnostic| (diagnostic.span.file_id, diagnostic.span.start));
+    errors
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
     pub severity: Severity,

@@ -339,9 +339,14 @@ fn checked_module(source: &str) -> Result<(Module, rsc_typeck::TypeEnv), Vec<Dia
     let (standard_module, standard_diagnostics) = parse_std_preamble(1, &standard_contracts);
     diagnostics.extend(standard_diagnostics);
 
-    if !diagnostics.is_empty() {
+    // An error about a spelling does not stop the later checks.
+    if diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.phase != rsc_diagnostics::SPELLING)
+    {
         return Err(diagnostics);
     }
+    let spelling = diagnostics;
     let mut diagnostics = check_imports(&user_module, &[]);
     diagnostics.extend(std_call_diagnostics);
     let full_module = Module {
@@ -354,6 +359,7 @@ fn checked_module(source: &str) -> Result<(Module, rsc_typeck::TypeEnv), Vec<Dia
     };
     let (env, type_diagnostics) = check_module(&full_module);
     diagnostics.extend(type_diagnostics);
+    let diagnostics = rsc_diagnostics::with_spelling_errors(diagnostics, spelling);
     if diagnostics.is_empty() {
         Ok((full_module, env))
     } else {
