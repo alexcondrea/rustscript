@@ -2,7 +2,7 @@
 
 ## `std/http`
 
-What builds a response or reads a request has no effect and is a **function of the module**, called as `http::name(...)`: `http::json`, `http::html`, `http::text`, `http::bytes`, `http::bad_request`, `http::not_found`, `http::redirect`, `http::sse`, `http::sse_stream`, `http::parse_query`, `http::parse_multipart`. What touches the outside world is a **method of the capability `Http`**: the client (`Http.get`, `Http.post_json`) requires `!Http`, and `Http.static_file` reads a file.
+What builds a response or reads a request has no effect and is a **function of the module**, called as `http::name(...)`: `http::json`, `http::html`, `http::text`, `http::bytes`, `http::bad_request`, `http::not_found`, `http::redirect`, `http::sse`, `http::sse_stream`, `http::parse_query`, `http::parse_multipart`. What touches the outside world is a **method of the capability `Http`**: the client (`Http.get`, `Http.post_json`) and `Http.static_file`, which reads a file. Each of them requires `!Http`.
 
 `use std/http` makes `http::` usable. The braces list the types and the capability a file names, never a function: `use std/http::{Request, Response, Error}`, and `Http` only in a file that calls `Http.get`, `Http.post_json` or `Http.static_file`. `Http.json(body)` is one error whose help says to write `http::json(body)`.
 
@@ -63,7 +63,7 @@ pub fn redirect(location: String, status: Int = 302) -> Response
 
 // Methods of the capability: called as `Http.get(...)`
 pub capability Http {
-    fn static_file(dir: String, req: Request) -> Response?
+    fn static_file(dir: String, req: Request) -> Response? !Http
 
     // Outbound network (!Http required)
     fn get(url: String, headers: Map<String, String> = {}) -> Result<Response, Error> !Http

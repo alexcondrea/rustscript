@@ -173,6 +173,70 @@ pub fn page() -> Response {
 }
 
 #[test]
+fn capability_method_declared_without_an_effect_still_requires_its_capability() {
+    let source = r#"
+capability Store {
+    fn size() -> Int
+    fn put(key: String) -> Int !Store
+}
+
+fn count() -> Int {
+    Store.size()
+}
+"#;
+
+    assert_eq!(
+        messages(source),
+        vec![
+            "function `count` uses capability `Store`, which requires `!Store` in its signature"
+                .to_string()
+        ]
+    );
+}
+
+#[test]
+fn static_file_reads_from_disk_and_requires_the_http_effect() {
+    let source = r#"
+use std/http::{Http, Request, Response}
+
+pub fn logo() -> Response {
+    Http.static_file("./web", Request.get("/logo.png")) ?? http::not_found()
+}
+"#;
+
+    assert_eq!(
+        messages(source),
+        vec![
+            "function `logo` uses capability `Http`, which requires `!Http` in its signature"
+                .to_string()
+        ]
+    );
+}
+
+#[test]
+fn static_file_is_replaced_by_a_mock_of_http() {
+    let output = run_source(
+        r#"
+use std/http::{Http, Request, Response}
+
+fn logo() -> Response !Http {
+    Http.static_file("./web", Request.get("/logo.png")) ?? http::not_found()
+}
+
+pub fn main() -> String {
+    mock Http {
+        static_file(_dir, _req) => Some(http::text("mocked"))
+    } in {
+        logo().body_text()
+    }
+}
+"#,
+    );
+
+    assert_eq!(output, Ok("mocked".into()));
+}
+
+#[test]
 fn effect_of_a_capability_method_is_still_required() {
     let source = r#"
 use std/http::{Http, Response, Error}

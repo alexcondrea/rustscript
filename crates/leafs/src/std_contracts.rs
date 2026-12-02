@@ -123,7 +123,7 @@ pub fn not_found(message: String = "Not found") -> Response
 pub fn redirect(location: String, status: Int = 302) -> Response
 
 pub capability Http {
-    fn static_file(dir: String, req: Request) -> Response?
+    fn static_file(dir: String, req: Request) -> Response? !Http
     fn get(url: String, headers: Map<String, String> = {}) -> Result<Response, Error> !Http
     fn post_json<T, R>(url: String, body: T) -> Result<R, Error> !Http
 }"#;
@@ -297,7 +297,7 @@ pub fn not_found(message: String = "Not found") -> Response
 pub fn redirect(location: String, status: Int = 302) -> Response
 
 pub capability Http {
-    fn static_file(dir: String, req: Request) -> Response?
+    fn static_file(dir: String, req: Request) -> Response? !Http
     fn get(url: String, headers: Map<String, String> = {}) -> Result<Response, Error> !Http
     fn post_json<T, R>(url: String, body: T) -> Result<R, Error> !Http
 }

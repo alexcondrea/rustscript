@@ -432,7 +432,7 @@ RustScript ships with 9 standard modules covering core data, networking, file I/
 | Module | Functions (no effect) | Capability (effect) |
 | :--- | :--- | :--- |
 | **`std/sql`** | — | `!Sql`: parameterized SQLite queries (`Sql.query<T>`, `Sql.query_optional<T>`, `Sql.execute`) with zero-boilerplate struct row decoding. |
-| **`std/http`** | Response builders `http::json`, `html`, `text`, `bytes`, `bad_request`, `not_found`, `redirect`, `sse`, `sse_stream`; `http::parse_query` (URL-decoding, as used for `Request.query`) and `http::parse_multipart`. | `!Http`: the client (`Http.get`, `Http.post_json`). `Http.static_file(dir, req)` reads a file and is a method of the capability too. |
+| **`std/http`** | Response builders `http::json`, `html`, `text`, `bytes`, `bad_request`, `not_found`, `redirect`, `sse`, `sse_stream`; `http::parse_query` (URL-decoding, as used for `Request.query`) and `http::parse_multipart`. | `!Http`: the client (`Http.get`, `Http.post_json`) and `Http.static_file(dir, req)`, which reads a file. |
 | **`std/json`** | Zero-`#[derive]` JSON codecs (`json::encode(value)`, `json::decode<T>(raw)`) and dynamic `json::parse(raw)`. `Json` is the type of a value of unknown shape. | — |
 | **`std/crypto`** | Deterministic `crypto::sha256`, `hmac_sha256`, `verify_password`. | `!Crypto`: Argon2id `Crypto.hash_password` and CSPRNG `Crypto.random_token`. |
 | **`std/fs`** | — | `!Fs`: filesystem operations (`read_text`, `read_bytes`, `write_text`, `write_bytes`, `exists`, `list_dir`, `create_dir_all`, `remove`, `temp_dir`). |

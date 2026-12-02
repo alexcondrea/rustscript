@@ -43,6 +43,7 @@ pub capability Slug {
 ```
 
 - **A function outside a capability cannot have an effect** (`!Slug`) and cannot have a type parameter. Both belong to a capability.
+- **Every method of a capability has its effect,** whether or not the declaration repeats `!Slug`: a caller of `Slug.unique(...)` says `!Slug`. What only computes is declared outside the capability.
 - **Types** (`pub struct`, `pub enum`) are declared in the contract and imported by name where they are used.
 - **`pub`** decides what leaves the contract, as for a folder of a `.rsx` package.
 - **`Error`** (`pub struct Error { pub message: String }`) is the one type that leafs and the standard modules share. An `Err(...)` of the library arrives as it.

@@ -1398,12 +1398,13 @@ impl TypeChecker {
                 Item::Capability(cap) => {
                     // A capability under an internal name is the native side
                     // of the plain functions of a leaf module, which are pure.
-                    let any_explicit_caps = cap.name.contains(MODULE_SEPARATOR)
-                        || cap.methods.iter().any(|m| !m.capabilities.is_empty());
+                    // Every method of a capability a program can name has its
+                    // effect, whether or not the declaration repeats it.
+                    let is_function_table = cap.name.contains(MODULE_SEPARATOR);
                     let mut methods = HashMap::new();
                     for m in &cap.methods {
                         let mut fn_info = self.lower_fn_sig(m, &[]);
-                        if !any_explicit_caps {
+                        if !is_function_table {
                             fn_info.caps.insert(cap.name.clone());
                         }
                         // The functions of a standard module are called

@@ -56,7 +56,7 @@ pub fn CartView(items: List<Item>) -> Html {
 ## 4. Standard Modules: `Cap.method(...)` = Effect (`!Cap` on Callers Unless Discharged by `mock`), `module::function(...)` = NO Effect (NEVER `Http.json`, `Json.encode`)
 - `Error`: `pub struct Error { pub message: String }` (shared across `Sql`, `Http`, `Crypto`, `Fs`, `Env`, `Proc`).
 - `Sql` (`!Sql`): `query<T>(sql, params = [])`, `query_optional<T>(sql, params = [])`, `execute(sql, params = [])`.
-- `std/http`: `http::json`, `html`, `text`, `bytes`, `sse`, `sse_stream`, `parse_multipart`, `bad_request`, `not_found`, `redirect`, `parse_query`; `!Http`: `Http.get`, `Http.post_json<T, R>`; `Http.static_file`.
+- `std/http`: `http::json`, `html`, `text`, `bytes`, `sse`, `sse_stream`, `parse_multipart`, `bad_request`, `not_found`, `redirect`, `parse_query`; `!Http`: `Http.get`, `Http.post_json<T, R>`, `Http.static_file`.
 - `std/json`: `json::encode(val)`, `json::decode<T>(raw)`, `json::parse(raw)`.
 - `std/crypto`: `crypto::sha256`, `hmac_sha256`, `verify_password`; `!Crypto`: `Crypto.hash_password`, `Crypto.random_token(bytes = 32)`.
 - `Fs` (`!Fs`): `read_text`, `read_bytes`, `write_text`, `write_bytes`, `exists`, `list_dir`, `create_dir_all`, `remove`, `temp_dir`.

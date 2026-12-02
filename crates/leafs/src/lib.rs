@@ -477,7 +477,7 @@ pub fn verify_crypto() -> Result<Bool, Error> !Crypto {
             r#"
 use std/http::{{Http, Method, Request, Response, Error}}
 
-test "Http helpers, Request/Response builders, and static_file traversal protection" {{
+test "Http helpers and Request/Response builders" {{
     let txt = http::text("hello", 201).with_header("x-custom", "yes")
     assert_eq(txt.status, 201)
     assert_eq(txt.body_text(), "hello")
@@ -490,14 +490,16 @@ test "Http helpers, Request/Response builders, and static_file traversal protect
     let post_req = Request.post("/submit", "payload")
     assert_eq(post_req.method, Method::Post)
     assert_eq(post_req.body, "payload")
+}}
 
+pub fn static_files_are_served_safely() -> Bool !Http {{
     let js = Http.static_file("{dir_str}", Request.get("/assets/app.js"))
     assert(js != None)
     let js_res = js ?? http::not_found()
     assert_eq(js_res.body_text(), "console.log(1);")
 
     let traversal = Http.static_file("{dir_str}", Request.get("/../../etc/passwd"))
-    assert(traversal == None)
+    traversal == None
 }}
 "#
         );
@@ -505,9 +507,14 @@ test "Http helpers, Request/Response builders, and static_file traversal protect
         let sql_state = SqlState::in_memory().expect("in-memory sqlite");
         let mut vm = compile_with_preamble(&src, sql_state);
         let outcomes = vm.run_tests();
+        let served = vm.call_named("static_files_are_served_safely", &[]);
         let _ = std::fs::remove_dir_all(&temp_dir);
         assert_eq!(outcomes.len(), 1);
         assert!(outcomes[0].passed, "failed: {:?}", outcomes[0].error);
+        assert!(
+            matches!(served, Ok(Value::Bool(true))),
+            "served: {served:?}"
+        );
     }
 
     #[test]
@@ -820,7 +827,7 @@ test "http::parse_multipart rejects missing or invalid content-type" {
             r#"
 use std/http::{{Http, Request, Response}}
 
-pub fn load_logo() -> Response {{
+pub fn load_logo() -> Response !Http {{
     Http.static_file("{dir_str}", Request.get("/logo.png")) ?? http::not_found()
 }}
 "#
