@@ -3,7 +3,9 @@
 //! equal in both directions: a keyword, node of the syntax tree, operator,
 //! built-in type, method or function cannot be added without a line that says
 //! what it is for, and a line cannot stay when its entry is gone. The page
-//! `docs/src/language/surface.md` is generated from the same list.
+//! `docs/src/language/surface.md` is generated from the same list. The tests
+//! see names, the kinds of nodes of the syntax tree and the fields of those
+//! nodes.
 //!
 //! What the list cannot see is two spellings of one entry; those and the
 //! entries that do the job of another are in `surface_overlaps.txt`.
@@ -11,7 +13,13 @@
 use std::{collections::BTreeSet, fs, path::PathBuf};
 
 use rsc_conformance::check_source;
-use rsc_parser::{AssignOp, BinOp, Expr, Item, Pattern, Stmt, TypeExpr, UnaryOp, VariantKind};
+use rsc_parser::{
+    AssignOp, BinOp, Block, CallArg, CapabilityDecl, ClosureParam, EnumDecl, Expr, FieldDecl,
+    FieldPattern, FnDecl, FnSig, HtmlAttr, HtmlChild, HtmlElement, ImplDecl, InterfaceDecl,
+    InterpPart, Item, MatchArm, MockArm, Param, Pattern, Receiver, Stmt, StructDecl,
+    StructInitField, TestDecl, TypeExpr, UnaryOp, UseDecl, VariantDecl, VariantKind,
+    VariantPatternKind,
+};
 
 const INVENTORY: &str = include_str!("../surface.txt");
 const OVERLAPS: &str = include_str!("../surface_overlaps.txt");
@@ -50,9 +58,25 @@ node_kinds!(VARIANTS, variant_key, VariantKind {
 });
 
 node_kinds!(STATEMENTS, statement_key, Stmt {
-    Stmt::Let { .. } => "stmt:let",
-    Stmt::Var { .. } => "stmt:var",
-    Stmt::Assign { .. } => "stmt:assign",
+    Stmt::Let {
+        pattern: _,
+        ty: _,
+        value: _,
+        else_block: _,
+        span: _,
+    } => "stmt:let",
+    Stmt::Var {
+        name: _,
+        ty: _,
+        value: _,
+        span: _,
+    } => "stmt:var",
+    Stmt::Assign {
+        target: _,
+        op: _,
+        value: _,
+        span: _,
+    } => "stmt:assign",
     Stmt::Expr(..) => "stmt:expr",
 });
 
@@ -70,21 +94,86 @@ node_kinds!(EXPRESSIONS, expression_key, Expr {
     Expr::Tuple(..) => "expr:tuple",
     Expr::List(..) => "expr:list",
     Expr::Map(..) => "expr:map",
-    Expr::StructLit { .. } => "expr:struct",
-    Expr::Unary { .. } => "expr:unary",
-    Expr::Binary { .. } => "expr:binary",
-    Expr::Range { .. } => "expr:range",
-    Expr::Field { .. } => "expr:field",
-    Expr::Index { .. } => "expr:index",
-    Expr::Call { .. } => "expr:call",
-    Expr::MethodCall { .. } => "expr:method-call",
+    Expr::StructLit {
+        path: _,
+        type_args: _,
+        spread: _,
+        fields: _,
+        span: _,
+    } => "expr:struct",
+    Expr::Unary {
+        op: _,
+        expr: _,
+        span: _,
+    } => "expr:unary",
+    Expr::Binary {
+        op: _,
+        lhs: _,
+        rhs: _,
+        span: _,
+    } => "expr:binary",
+    Expr::Range {
+        start: _,
+        end: _,
+        span: _,
+    } => "expr:range",
+    Expr::Field {
+        base: _,
+        field: _,
+        optional: _,
+        span: _,
+    } => "expr:field",
+    Expr::Index {
+        base: _,
+        index: _,
+        span: _,
+    } => "expr:index",
+    Expr::Call {
+        callee: _,
+        type_args: _,
+        args: _,
+        span: _,
+    } => "expr:call",
+    Expr::MethodCall {
+        receiver: _,
+        method: _,
+        optional: _,
+        type_args: _,
+        args: _,
+        span: _,
+    } => "expr:method-call",
     Expr::Try(..) => "expr:try",
     Expr::Block(..) => "expr:block",
-    Expr::If { .. } => "expr:if",
-    Expr::For { .. } => "expr:for",
-    Expr::Match { .. } => "expr:match",
-    Expr::Closure { .. } => "expr:closure",
-    Expr::Mock { .. } => "expr:mock",
+    Expr::If {
+        cond: _,
+        then_branch: _,
+        else_branch: _,
+        span: _,
+    } => "expr:if",
+    Expr::For {
+        binding: _,
+        iter: _,
+        body: _,
+        span: _,
+    } => "expr:for",
+    Expr::Match {
+        scrutinee: _,
+        arms: _,
+        span: _,
+    } => "expr:match",
+    Expr::Closure {
+        params: _,
+        return_type: _,
+        capabilities: _,
+        body: _,
+        span: _,
+    } => "expr:closure",
+    Expr::Mock {
+        capability: _,
+        arms: _,
+        body: _,
+        span: _,
+    } => "expr:mock",
     Expr::Html(..) => "expr:html",
     Expr::Return(..) => "expr:return",
     Expr::Break(..) => "expr:break",
@@ -96,16 +185,33 @@ node_kinds!(PATTERNS, pattern_key, Pattern {
     Pattern::Ident(..) => "pattern:ident",
     Pattern::Literal(..) => "pattern:literal",
     Pattern::Tuple(..) => "pattern:tuple",
-    Pattern::List { .. } => "pattern:list",
-    Pattern::Variant { .. } => "pattern:variant",
+    Pattern::List {
+        elements: _,
+        has_rest: _,
+        span: _,
+    } => "pattern:list",
+    Pattern::Variant {
+        path: _,
+        kind: _,
+        span: _,
+    } => "pattern:variant",
 });
 
 node_kinds!(TYPE_FORMS, type_form_key, TypeExpr {
     TypeExpr::Unit(..) => "typeform:unit",
-    TypeExpr::Named { .. } => "typeform:named",
+    TypeExpr::Named {
+        name: _,
+        args: _,
+        span: _,
+    } => "typeform:named",
     TypeExpr::Optional(..) => "typeform:optional",
     TypeExpr::Tuple(..) => "typeform:tuple",
-    TypeExpr::Fn { .. } => "typeform:fn",
+    TypeExpr::Fn {
+        params: _,
+        ret: _,
+        capabilities: _,
+        span: _,
+    } => "typeform:fn",
 });
 
 node_kinds!(BINARY_OPERATORS, binary_operator_key, BinOp {
@@ -138,6 +244,179 @@ node_kinds!(ASSIGNMENTS, assignment_key, AssignOp {
     AssignOp::DivAssign => "assign:/=",
 });
 
+node_kinds!(RECEIVERS, receiver_key, Receiver {
+    Receiver::None => "item:fn",
+    Receiver::SelfVal => "part:receiver",
+    Receiver::MutSelf => "keyword:mut",
+});
+
+node_kinds!(TEXT_PARTS, text_part_key, InterpPart {
+    InterpPart::Literal(..) => "expr:interpolated",
+    InterpPart::Expr(..) => "expr:interpolated",
+});
+
+node_kinds!(HTML_CHILDREN, html_child_key, HtmlChild {
+    HtmlChild::Text(..) => "expr:html",
+    HtmlChild::Element(..) => "expr:html",
+    HtmlChild::Expr(..) => "expr:html",
+});
+
+node_kinds!(VARIANT_PATTERNS, variant_pattern_key, VariantPatternKind {
+    VariantPatternKind::Unit => "pattern:variant",
+    VariantPatternKind::Tuple(..) => "pattern:variant",
+    VariantPatternKind::Struct {
+        fields: _,
+        has_rest: _,
+    } => "pattern:variant",
+});
+
+/// The fields of a node, each with the keys of what it adds to the language.
+/// A feature often arrives as a new field of an existing node (`guard` on a
+/// match arm, `label` on an argument); naming every field here means that
+/// such a field does not compile until someone has decided which line of the
+/// inventory describes it.
+macro_rules! node_parts {
+    ($keys:ident, $fields_of:ident, $node:ident { $($field:ident => [$($key:literal),*],)+ }) => {
+        const $keys: &[&str] = &[$($($key,)*)+];
+
+        #[allow(dead_code)]
+        fn $fields_of(node: &$node) {
+            let $node { $($field: _,)+ } = node;
+        }
+    };
+}
+
+node_parts!(USE_PARTS, use_fields, UseDecl {
+    path => [],
+    symbols => [],
+    span => [],
+});
+node_parts!(STRUCT_PARTS, struct_fields, StructDecl {
+    is_pub => [],
+    name => [],
+    type_params => ["part:type-parameters"],
+    fields => [],
+    span => [],
+});
+node_parts!(FIELD_PARTS, field_fields, FieldDecl {
+    is_pub => [],
+    name => [],
+    ty => [],
+    default => ["part:field-default"],
+    span => [],
+});
+node_parts!(ENUM_PARTS, enum_fields, EnumDecl {
+    is_pub => [],
+    name => [],
+    type_params => ["part:type-parameters"],
+    variants => [],
+    span => [],
+});
+node_parts!(VARIANT_PARTS, variant_fields, VariantDecl {
+    name => [],
+    kind => [],
+    span => [],
+});
+node_parts!(INTERFACE_PARTS, interface_fields, InterfaceDecl {
+    is_pub => [],
+    name => [],
+    type_params => ["part:type-parameters"],
+    methods => [],
+    span => [],
+});
+node_parts!(IMPL_PARTS, impl_fields, ImplDecl {
+    type_params => ["part:type-parameters"],
+    interface => [],
+    interface_type_args => [],
+    target => [],
+    methods => [],
+    span => [],
+});
+node_parts!(CAPABILITY_PARTS, capability_fields, CapabilityDecl {
+    is_pub => [],
+    name => [],
+    methods => [],
+    span => [],
+});
+node_parts!(PARAMETER_PARTS, parameter_fields, Param {
+    name => [],
+    ty => [],
+    default => ["part:default-argument"],
+    span => [],
+});
+node_parts!(SIGNATURE_PARTS, signature_fields, FnSig {
+    is_pub => [],
+    name => [],
+    type_params => ["part:type-parameters"],
+    receiver => [],
+    params => [],
+    return_type => ["part:return-type"],
+    capabilities => ["part:effects"],
+    span => [],
+});
+node_parts!(FUNCTION_PARTS, function_fields, FnDecl {
+    sig => [],
+    body => [],
+    span => [],
+});
+node_parts!(TEST_PARTS, test_fields, TestDecl {
+    name => [],
+    body => [],
+    span => [],
+});
+node_parts!(BLOCK_PARTS, block_fields, Block {
+    stmts => [],
+    tail => ["part:tail-expression"],
+    span => [],
+});
+node_parts!(ARGUMENT_PARTS, argument_fields, CallArg {
+    label => ["part:named-argument"],
+    value => [],
+    span => [],
+});
+node_parts!(STRUCT_VALUE_PARTS, struct_value_fields, StructInitField {
+    name => [],
+    value => [],
+    span => [],
+});
+node_parts!(CLOSURE_PARAMETER_PARTS, closure_parameter_fields, ClosureParam {
+    name => [],
+    ty => [],
+    span => [],
+});
+node_parts!(MATCH_ARM_PARTS, match_arm_fields, MatchArm {
+    pattern => [],
+    guard => ["part:match-guard"],
+    body => [],
+    span => [],
+});
+node_parts!(MOCK_ARM_PARTS, mock_arm_fields, MockArm {
+    method => [],
+    params => [],
+    body => [],
+    span => [],
+});
+node_parts!(HTML_ATTRIBUTE_PARTS, html_attribute_fields, HtmlAttr {
+    name => [],
+    value => [],
+    span => [],
+});
+node_parts!(HTML_ELEMENT_PARTS, html_element_fields, HtmlElement {
+    tag => [],
+    attrs => [],
+    children => [],
+    span => [],
+});
+node_parts!(FIELD_PATTERN_PARTS, field_pattern_fields, FieldPattern {
+    name => [],
+    pattern => [],
+    span => [],
+});
+
+/// What the lexer drops and no table lists. These two keys are written here
+/// by hand: the test cannot notice a third kind of comment.
+const COMMENTS: &[&str] = &["comment:line", "comment:block"];
+
 /// Everything the compiler has, as inventory keys.
 fn keys_of_the_compiler() -> BTreeSet<String> {
     let mut keys = BTreeSet::new();
@@ -151,6 +430,32 @@ fn keys_of_the_compiler() -> BTreeSet<String> {
         BINARY_OPERATORS,
         UNARY_OPERATORS,
         ASSIGNMENTS,
+        RECEIVERS,
+        TEXT_PARTS,
+        HTML_CHILDREN,
+        VARIANT_PATTERNS,
+        USE_PARTS,
+        STRUCT_PARTS,
+        FIELD_PARTS,
+        ENUM_PARTS,
+        VARIANT_PARTS,
+        INTERFACE_PARTS,
+        IMPL_PARTS,
+        CAPABILITY_PARTS,
+        PARAMETER_PARTS,
+        SIGNATURE_PARTS,
+        FUNCTION_PARTS,
+        TEST_PARTS,
+        BLOCK_PARTS,
+        ARGUMENT_PARTS,
+        STRUCT_VALUE_PARTS,
+        CLOSURE_PARAMETER_PARTS,
+        MATCH_ARM_PARTS,
+        MOCK_ARM_PARTS,
+        HTML_ATTRIBUTE_PARTS,
+        HTML_ELEMENT_PARTS,
+        FIELD_PATTERN_PARTS,
+        COMMENTS,
     ] {
         keys.extend(kinds.iter().map(|key| key.to_string()));
     }
@@ -286,11 +591,11 @@ fn cell(text: &str) -> String {
 fn page() -> String {
     let mut page = String::from(
         "# The Language Surface\n\n\
-         <!-- Generated from crates/conformance/surface.txt and surface_overlaps.txt. Do not edit: \
-         change those files and run `UPDATE_SURFACE=1 cargo test -p rsc-conformance --test surface`. -->\n\n\
+         <!-- Generated from crates/conformance/surface.txt. Do not edit: \
+         change that file and run `UPDATE_SURFACE=1 cargo test -p rsc-conformance --test surface`. -->\n\n\
          Everything a program can write without an import, with what each entry is for. \
-         The list is checked against the compiler in both directions, so it is complete: \
-         a name or a form that is not here is not part of the core language. \
+         The list is checked against the compiler in both directions: its keywords, \
+         the nodes of its syntax tree with their fields, and the built-in names it accepts. \
          Standard modules, leafs and capabilities are described on their own pages.\n",
     );
     for line in inventory() {
@@ -314,30 +619,6 @@ fn page() -> String {
         }
     }
 
-    let overlaps = overlaps();
-    page.push_str(
-        "\n## Overlaps\n\n\
-         RustScript aims at one way to do a thing. These are the places where there are two today: \
-         an entry above whose job another form also does, or one entry with two spellings. \
-         Each is listed until it is removed or kept on purpose.\n",
-    );
-    for (class, title) in OVERLAP_CLASSES {
-        let of_class: Vec<&Overlap> = overlaps.iter().filter(|o| o.class == *class).collect();
-        if of_class.is_empty() {
-            continue;
-        }
-        page.push_str(&format!(
-            "\n### {title}\n\n| One way | The other way | Note |\n| :--- | :--- | :--- |\n"
-        ));
-        for overlap in of_class {
-            page.push_str(&format!(
-                "| {} | {} | {} |\n",
-                cell(overlap.one_way),
-                cell(overlap.other_way),
-                cell(overlap.note)
-            ));
-        }
-    }
     page
 }
 

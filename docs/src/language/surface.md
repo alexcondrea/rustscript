@@ -1,8 +1,8 @@
 # The Language Surface
 
-<!-- Generated from crates/conformance/surface.txt and surface_overlaps.txt. Do not edit: change those files and run `UPDATE_SURFACE=1 cargo test -p rsc-conformance --test surface`. -->
+<!-- Generated from crates/conformance/surface.txt. Do not edit: change that file and run `UPDATE_SURFACE=1 cargo test -p rsc-conformance --test surface`. -->
 
-Everything a program can write without an import, with what each entry is for. The list is checked against the compiler in both directions, so it is complete: a name or a form that is not here is not part of the core language. Standard modules, leafs and capabilities are described on their own pages.
+Everything a program can write without an import, with what each entry is for. The list is checked against the compiler in both directions: its keywords, the nodes of its syntax tree with their fields, and the built-in names it accepts. Standard modules, leafs and capabilities are described on their own pages.
 
 ## Declarations
 
@@ -20,6 +20,20 @@ Everything a program can write without an import, with what each entry is for. T
 | `Dot` | a variant without data |
 | `Circle(Float)` | a variant with positional data |
 | `Rect { w: Float, h: Float }` | a variant with named data |
+
+## Parts of a declaration or a call
+
+| Written | What it is for |
+| :--- | :--- |
+| `fn first<T>(items: List<T>) -> T?`, `struct Box<T> { value: T }` | a function or a type that works for any type put in its place |
+| `fn area(self) -> Float` | the value a method is called on |
+| `-> Int` | the type of what a function gives back; without it, nothing |
+| `fn load() -> Int !Sql` | the capabilities a function uses, which its callers must name too |
+| `fn area(w: Int, h: Int = 1)` | the value of a parameter when a call leaves it out |
+| `area(w: 2, h: 3)` | say at the call which parameter an argument is for |
+| `y: Int = 0` | the value of a field when a struct value leaves it out |
+| `n if n > 5 => "many"` | a further condition on an arm of `match` |
+| `{ let a = 1; a + 1 }` | the last expression of a block is its value |
 
 ## Statements
 
@@ -226,6 +240,13 @@ Everything a program can write without an import, with what each entry is for. T
 | `totals.keys()` | the keys as a list |
 | `totals.values()` | the values as a list |
 
+## Comments
+
+| Written | What it is for |
+| :--- | :--- |
+| `// note` | a note to the end of the line |
+| `/* note */` | a note between two marks |
+
 ## Reserved words
 
 | Written | What it is for |
@@ -254,113 +275,3 @@ Everything a program can write without an import, with what each entry is for. T
 | `false` | the other truth value |
 | `self` | the receiver of a method |
 | `mut self` | marks a method that changes its receiver |
-
-## Overlaps
-
-RustScript aims at one way to do a thing. These are the places where there are two today: an entry above whose job another form also does, or one entry with two spellings. Each is listed until it is removed or kept on purpose.
-
-### Two spellings of exactly the same thing
-
-| One way | The other way | Note |
-| :--- | :--- | :--- |
-| `fn save() -> () { }` | `fn save() { }` | open |
-| `!Clock, Log` | `!Clock, !Log` | open; the formatter writes the first, the docs teach the second |
-| `use std/http::Response` | `use std/http::{Response}` | open; the formatter writes the first, the docs teach the second |
-| two `use` lines for one standard module | one line that names both | open; an error for the modules of a project |
-| `use std/json;` | `use std/json` | open; the formatter removes the semicolon |
-| fields separated by line breaks | fields separated by commas | open; the formatter writes commas |
-| variants separated by line breaks | variants separated by commas | open; the formatter writes commas |
-| `capability Store` | `capability Store {}` | open; the formatter writes the braces |
-| `Open()` | `Open` | open |
-| `(Int)` | `Int` | open; the formatter removes the parentheses |
-| `fn(Int)` | `fn(Int) -> ()` | open; the formatter writes `-> ()` |
-| `save(x);` | `save(x)` | open; the formatter removes the semicolon |
-| `return total` as the last line | `total` as the last line | open |
-| `Point(1, 2)`, `Point(x: 1, y: 2)` | `Point { x: 1, y: 2 }` | open |
-| `Point { x: 9, ...base }` | `Point { ...base, x: 9 }` | open; the formatter puts the spread first |
-| `area(w: 2, h: 3)`, `area(h: 3, w: 2)` | `area(2, 3)` | open |
-| `box.pick::<Int>(2)` | `box.pick<Int>(2)` | open; the formatter removes the `::` |
-| `if (n > 1) { ... }` | `if n > 1 { ... }` | open; the formatter removes the parentheses |
-| arms without commas | arms with commas | open; the formatter writes commas |
-| `[1, 2,]`, `add(a, b,)` | `[1, 2]`, `add(a, b)` | open; the formatter removes the trailing comma |
-| `1_000`, `007` | `1000`, `7` | open; the formatter writes plain digits |
-| `1.50` | `1.5` | open; the formatter removes the zero |
-| `"a\nb"` | a `"""` block with a line break | open; the formatter writes the block |
-| `"\$5"` | `"$5"` | open; the formatter removes the backslash |
-| `mock Sql { ... }, Log { ... } in { ... }` | one `mock` inside the other | open |
-| `class=${"x"}`, `${"hi"}`, `<br></br>`, `disabled=${true}` | `class="x"`, `"hi"`, `<br />`, `disabled` | open; the formatter rewrites the first and the third |
-| `done == false`, `done == true` | `!done`, `done` | open |
-| `println(count)` | `println("${count}")` | open |
-| `Open` in a pattern | `Status::Open` | open; outside a pattern only the second is accepted |
-| `Some(unused)` | `Some(_)` | open |
-| `[first, ...]` | `[first, ..]` | open; the formatter writes two dots |
-
-### Accepted and ignored
-
-| One way | The other way | Note |
-| :--- | :--- | :--- |
-| `x.clone()` | `x` | open |
-| `pub` on a field | the field without it | open; fields are visible everywhere |
-| `pub` on a method, type arguments on the type (`impl<T> Box<T>`) | without them | open |
-| `pub` and `;` on a method | without them | open; the formatter removes both |
-| `!Store` on a method of `capability Store` | without it | open; every method of a capability has its effect |
-| an effect in the signature that the body does not use | without it | open |
-| the braces of a `use` line for a standard module | `use std/http` alone | open; its types are usable either way |
-| `var` for a binding that is never changed | `let` | open |
-| `return` or `()` as the last line of a function without a result | nothing | open |
-| `else { }` | no `else` | open; the formatter removes it |
-| a type parameter on an arm, more or fewer parameters than the method has | the parameters of the method | open |
-| `Point { x, .. }` | `Point { x }` | open; a struct pattern need not name every field |
-
-### A short form of one case of a more general form
-
-| One way | The other way | Note |
-| :--- | :--- | :--- |
-| `text.is_empty()` | `text.len() == 0` | open |
-| `items.is_empty()` | `items.len() == 0` | open |
-| `totals.is_empty()` | `totals.len() == 0` | open |
-| `totals.contains_key(k)` | `totals[k] != None` | open |
-| `items.contains(value)` | `items.any(fn(x) { x == value })` | open |
-| `prices.sum()` | `prices.fold(0, fn(sum, x) { sum + x })` | open |
-| `items.any(fn(x) { ... })` | `items.find(fn(x) { ... }) != None` | open |
-| `items.all(fn(x) { ... })` | `!items.any(fn(x) { !... })` | open |
-| `items.sort_by_key(fn(x) { x.n })` | `items.sort_by(fn(a, b) { a.n - b.n })` | open; only for a number as the key, a text key has no other way |
-| `totals.keys()` | `for (key, _) in totals { key }` | open |
-| `totals.values()` | `for (_, value) in totals { value }` | open |
-| `Decimal.from_int(1)` for a number written in the program | `1d` | open |
-| `x += y` | `x = x + y` | open |
-| `x -= y` | `x = x - y` | open |
-| `x *= y` | `x = x * y` | open |
-| `x /= y` | `x = x / y` | open |
-| `println(x)` | `print("${x}\n")` | open |
-| `assert_eq(found, expected)` | `assert(found == expected)` | open; `assert_eq` shows both values when it fails, `assert` cannot |
-| a default value for a parameter, `area(2)` | every argument written out, `area(2, 3)` | open |
-| `let x = 1` | `let x: Int = 1` | open; the type is needed where it cannot be found out, as for `[]` and `{}` |
-| `pick(2)` | `pick<Int>(2)` | open; the type is needed where it cannot be found out |
-| `Point { x, y }` | `Point { x: x, y: y }` | open; the formatter writes the long form |
-| `Box { v: 1 }` | `Box<Int> { v: 1 }` | open |
-| `fn(x) { x + 1 }` | `fn(x: Int) -> Int { x + 1 }` | open |
-| `items.map(double)` | `items.map(fn(x) { double(x) })` | open |
-| `else if done { ... }` | `else { if done { ... } }` | open |
-| `user?.name` | `match user { Some(u) => Some(u.name), None => None }` | open |
-| `load()?.name` on a `Result` | `(load()?).name` | open; the formatter writes the first |
-| `Point { x }` | `Point { x: x }` | open |
-| `found ?? fallback` | `match found { Some(x) => x, None => fallback }` | kept: the one way to give an optional a fallback |
-| `load()?` | `match load() { Ok(x) => x, Err(e) => return Err(e) }` | kept: the one way to pass an error on |
-| `let Some(x) = found else { return 0 }` | `match found { Some(x) => ..., None => return 0 }` | kept: the one way to unwrap and leave early |
-
-### Two general features that can each do the job
-
-| One way | The other way | Note |
-| :--- | :--- | :--- |
-| `for x in items { if x < 0 { continue } x * 10 }` | `items.filter(fn(x) { x >= 0 }).map(fn(x) { x * 10 })` | open |
-| `items.fold(0, fn(sum, x) { sum + x })` | a `for` loop that changes a `var` | open |
-| `if done { a } else { b }` | `match done { true => a, false => b }`, and `match n { x if x > 5 => a, _ => b }` for `if n > 5` | open |
-| `point.label()` | a function that takes the value, `label(point)` | open; an interface needs methods |
-| `fn main() -> Int { 7 }`, whose result is printed | `println(7)` in `main` | open |
-| `a + b` on two texts | `"${a}${b}"` | open |
-| `items + [x]` | `items.push(x)` on a `var` | open |
-| `println("a", 1, true)` with several arguments | `println("a ${1} ${true}")` | open |
-| `found != None` | `match found { Some(_) => true, None => false }` | kept: the one way to ask whether an optional has a value |
-| `point.x = 2` | `point = Point { ...point, x: 2 }` | open |
-| `let Point { x, .. } = point` | `point.x` | open |

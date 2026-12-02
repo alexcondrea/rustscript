@@ -2,6 +2,7 @@
 # One line per entry: key | how it is written | what it is for.
 # The keys come from the compiler (crates/conformance/tests/surface.rs compares both ways),
 # so an entry cannot be added to the language without a line here, and a line cannot outlive its entry.
+# Two ways to do one thing are listed in surface_overlaps.txt, not here.
 # The page docs/src/language/surface.md is generated from this file: UPDATE_SURFACE=1 cargo test -p rsc-conformance --test surface
 # Standard modules, leafs and capabilities are not part of this list.
 
@@ -19,6 +20,17 @@ item:test | `test "adds" { ... }` | a test next to the code it checks
 variant:unit | `Dot` | a variant without data
 variant:tuple | `Circle(Float)` | a variant with positional data
 variant:struct | `Rect { w: Float, h: Float }` | a variant with named data
+
+# ---- parts of a declaration or a call ----
+part:type-parameters | `fn first<T>(items: List<T>) -> T?`, `struct Box<T> { value: T }` | a function or a type that works for any type put in its place
+part:receiver | `fn area(self) -> Float` | the value a method is called on
+part:return-type | `-> Int` | the type of what a function gives back; without it, nothing
+part:effects | `fn load() -> Int !Sql` | the capabilities a function uses, which its callers must name too
+part:default-argument | `fn area(w: Int, h: Int = 1)` | the value of a parameter when a call leaves it out
+part:named-argument | `area(w: 2, h: 3)` | say at the call which parameter an argument is for
+part:field-default | `y: Int = 0` | the value of a field when a struct value leaves it out
+part:match-guard | `n if n > 5 => "many"` | a further condition on an arm of `match`
+part:tail-expression | `{ let a = 1; a + 1 }` | the last expression of a block is its value
 
 # ---- statements ----
 stmt:let | `let x = 1`, `let Some(x) = found else { return 0 }` | bind a value that does not change; with `else`, leave when the pattern does not match
@@ -189,6 +201,10 @@ method:Map.contains_key | `totals.contains_key(k)` | whether a key is present
 method:Map.remove | `totals.remove(k)` | take a key and its value out of a `var` map
 method:Map.keys | `totals.keys()` | the keys as a list
 method:Map.values | `totals.values()` | the values as a list
+
+# ---- comments ----
+comment:line | `// note` | a note to the end of the line
+comment:block | `/* note */` | a note between two marks
 
 # ---- reserved words ----
 keyword:pub | `pub` | make a declaration visible outside its module

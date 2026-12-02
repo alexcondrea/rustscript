@@ -5,7 +5,7 @@ This document defines the concrete v0.3 syntax, type system, capability model, a
 > [!IMPORTANT]
 > **Design Rule:** Every feature earns its place by eliminating boilerplate or whole bug classes in real web/application code while keeping grammar rules small enough to fit in a single LLM prompt. v0.3 introduces closure capability inference, `concurrent` async execution, streaming SSE & multipart HTTP helpers, standalone `rsc build`, `rsc fmt` formatting, and IDE symbol/hover/definition support.
 
-> **The complete list.** Every keyword, form, operator, built-in type, method and function of the core language is on one page, [The Language Surface](docs/src/language/surface.md), with what each is for. That page is generated from a list that is checked against the compiler in both directions, and it names the places where the language still has two ways to do one thing.
+> **The complete list.** Every keyword, form, operator, built-in type, method and function of the core language is on one page, [The Language Surface](docs/src/language/surface.md), with what each is for. That page is generated from a list that is checked against the compiler in both directions.
 
 ---
 
