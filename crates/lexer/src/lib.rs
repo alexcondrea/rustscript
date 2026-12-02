@@ -597,8 +597,12 @@ impl<'a> Lexer<'a> {
             }
         }
 
+        let is_decimal =
+            self.peek() == Some(b'd') && !self.peek_at(1).is_some_and(is_ident_continue);
+        self.report_other_spelling_of_number(start, is_float, is_decimal);
+
         // Check `d` suffix for exact Decimal literals (`19.99d`, `0d`)
-        if self.peek() == Some(b'd') && !self.peek_at(1).is_some_and(is_ident_continue) {
+        if is_decimal {
             let num_raw: String = self.src[start..self.pos]
                 .chars()
                 .filter(|&c| c != '_')
@@ -638,6 +642,53 @@ impl<'a> Lexer<'a> {
                 ),
             }
         }
+    }
+
+    /// A number has one spelling: no `_` between digits, no zeros in front,
+    /// and for a `Float` no zero at the end of the fraction (`1.5`, not
+    /// `1.50`). A `Decimal` keeps the digits of its fraction, they are part of
+    /// its value. The token is still produced, so the line is parsed.
+    fn report_other_spelling_of_number(&mut self, start: usize, is_float: bool, is_decimal: bool) {
+        let written = &self.src[start..self.pos];
+        let suffix = if is_decimal { "d" } else { "" };
+        let end = self.pos + suffix.len();
+        let plain: String = written.chars().filter(|&c| c != '_').collect();
+        let (whole, fraction) = match plain.split_once('.') {
+            Some((whole, fraction)) => (whole, Some(fraction)),
+            None => (plain.as_str(), None),
+        };
+        let whole_without_zeros = match whole.trim_start_matches('0') {
+            "" => "0",
+            rest => rest,
+        };
+        let fraction_without_zeros = fraction.map(|fraction| {
+            if is_float && !is_decimal {
+                match fraction.trim_end_matches('0') {
+                    "" => "0",
+                    rest => rest,
+                }
+            } else {
+                fraction
+            }
+        });
+        let one_way = match fraction_without_zeros {
+            Some(fraction) => format!("{whole_without_zeros}.{fraction}{suffix}"),
+            None => format!("{whole_without_zeros}{suffix}"),
+        };
+
+        let message = if written.contains('_') {
+            format!("`{written}{suffix}` is written without `_`")
+        } else if whole != whole_without_zeros {
+            format!("`{written}{suffix}` is written without zeros in front")
+        } else if fraction != fraction_without_zeros {
+            format!("`{written}{suffix}` is written without the zero at the end")
+        } else {
+            return;
+        };
+        self.diagnostics.push(
+            Diagnostic::error("spelling", message, self.span(start, end))
+                .with_help(format!("write `{one_way}`")),
+        );
     }
 
     fn lex_double_string(&mut self) {
@@ -686,7 +737,21 @@ impl<'a> Lexer<'a> {
                             b't' => buf.push('\t'),
                             b'"' => buf.push('"'),
                             b'\\' => buf.push('\\'),
-                            b'$' => buf.push('$'),
+                            b'$' => {
+                                if self.peek() != Some(b'{') {
+                                    self.diagnostics.push(
+                                        Diagnostic::error(
+                                            "spelling",
+                                            "`\\$` is written `$`",
+                                            self.span(self.pos - 2, self.pos),
+                                        )
+                                        .with_help(
+                                            "remove the `\\`: a `$` needs it only before `{`, as in `\\${name}`",
+                                        ),
+                                    );
+                                }
+                                buf.push('$');
+                            }
                             _ => {
                                 self.diagnostics.push(
                                     Diagnostic::error(
@@ -773,6 +838,18 @@ impl<'a> Lexer<'a> {
 
         // If no unescaped `${`, emit a single StringLit; otherwise re-lex as an interpolated string!
         if !contains_unescaped_interp(&dedented) {
+            if has_needless_dollar_escape(&dedented) {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "spelling",
+                        "`\\$` is written `$`",
+                        self.span(str_start, self.pos),
+                    )
+                    .with_help(
+                        "remove the `\\`: a `$` needs it only before `{`, as in `\\${name}`",
+                    ),
+                );
+            }
             self.push(
                 TokenKind::StringLit(unescape_multiline(&dedented)),
                 str_start,
@@ -863,6 +940,23 @@ fn contains_unescaped_interp(s: &str) -> bool {
     false
 }
 
+/// Whether a text has a `\\$` that is not followed by `{`.
+fn has_needless_dollar_escape(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            if bytes.get(i + 1) == Some(&b'$') && bytes.get(i + 2) != Some(&b'{') {
+                return true;
+            }
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    false
+}
+
 fn unescape_multiline(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars();
@@ -903,7 +997,7 @@ mod tests {
 
     #[test]
     fn lexes_decimals_ints_and_floats() {
-        let (tokens, diags) = tokenize(0, "42 1_000 2.5 19.99d 0d");
+        let (tokens, diags) = tokenize(0, "42 1000 2.5 19.99d 0d");
         assert!(diags.is_empty(), "{diags:?}");
         let kinds: Vec<_> = tokens.into_iter().map(|t| t.kind).collect();
         assert_eq!(

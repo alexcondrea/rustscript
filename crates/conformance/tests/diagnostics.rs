@@ -1334,10 +1334,10 @@ fn item_behind_a_rejected_import_is_still_checked() {
 }
 
 #[test]
-fn rustscript_imports_with_and_without_braces_are_fine() {
+fn rustscript_imports_of_a_module_and_of_its_names_are_fine() {
     let source = r#"
 use std/sql::{Sql, Error}
-use std/json::Json
+use std/json
 
 pub fn count() -> Result<Int, Error> !Sql {
     Sql.execute("DELETE FROM nothing")
@@ -2073,6 +2073,19 @@ fn mistake_behind_a_rejected_import_is_still_reported() {
     assert_eq!(messages(source).len(), 2);
 }
 
+#[test]
+fn line_in_the_shape_of_rust_gets_its_semicolon_and_its_mistake_reported_together() {
+    let source = "pub fn main() -> Int {\n    var totals: Map<String, Int> = Map::new();\n    totals.len()\n}\n";
+
+    assert_eq!(
+        messages(source),
+        vec![
+            "`Map::new()` is not used in RustScript",
+            "a line does not end with `;`"
+        ]
+    );
+}
+
 const EMPTY_MAP_HELP: &str = "an empty map is written `{}`, with the type on the binding: `var totals: Map<String, Int> = {}`";
 const EMPTY_LIST_HELP: &str =
     "an empty list is written `[]`, with the type on the binding: `var items: List<String> = []`";
@@ -2080,7 +2093,7 @@ const EMPTY_STRING_HELP: &str = "an empty string is written `\"\"`: `var text = 
 
 fn constructor(annotation: &str, call: &str) -> (Vec<String>, String) {
     let source = format!(
-        "pub fn main() -> Int {{\n    var value: {annotation} = {call};\n    let _ = value\n    1\n}}\n"
+        "pub fn main() -> Int {{\n    var value: {annotation} = {call}\n    let _ = value\n    1\n}}\n"
     );
     (messages(&source), only_help(&source))
 }

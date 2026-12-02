@@ -4,52 +4,37 @@
 # Classes: synonym (two spellings of exactly the same thing), no effect (accepted and ignored),
 # shorthand (a short form of one case of a more general form), two mechanisms (two general features that can each do the job).
 # The note says `open` until the overlap is removed (delete the line) or kept on purpose (`kept: why`).
-# "the formatter writes ..." means `rsc fmt` already turns one way into the other; both are still accepted.
+# Where `rsc fmt` writes one spelling, the compiler rejects the other (tests/one_spelling.rs), and the pair is not listed here.
+# A note that still names the formatter says why that pair is an exception.
 
 # ---- synonym ----
 synonym | item:fn | `fn save() -> () { }` | `fn save() { }` | open
-synonym | item:fn | `!Clock, Log` | `!Clock, !Log` | open; the formatter writes the second
-synonym | item:use | `use std/http::Response` | `use std/http::{Response}` | open; the formatter writes the braces
 synonym | item:use | two `use` lines for one standard module | one line that names both | open; an error for the modules of a project
-synonym | item:use | `use std/json;` | `use std/json` | open; the formatter removes the semicolon
-synonym | item:struct | fields separated by line breaks | fields separated by commas | open; the formatter writes commas
-synonym | item:enum | variants separated by line breaks | variants separated by commas | open; the formatter writes commas
-synonym | item:capability | `capability Store` | `capability Store {}` | open; the formatter writes the braces
 synonym | variant:unit | `Open()` | `Open` | open
-synonym | typeform:tuple | `(Int)` | `Int` | open; the formatter removes the parentheses
-synonym | typeform:fn | `fn(Int)` | `fn(Int) -> ()` | open; the formatter writes `-> ()`
-synonym | stmt:expr | `save(x);` | `save(x)` | open; the formatter removes the semicolon
+synonym | stmt:expr | `let a = 1; a + 1` on one line | one statement per line | open; a `;` at the end of a line is an error, the formatter breaks the line
 synonym | expr:return | `return total` as the last line | `total` as the last line | open
 synonym | expr:struct | `Point(1, 2)`, `Point(x: 1, y: 2)` | `Point { x: 1, y: 2 }` | open
-synonym | expr:struct | `Point { x: 9, ...base }` | `Point { ...base, x: 9 }` | open; the formatter puts the spread first
 synonym | expr:call | `area(w: 2, h: 3)`, `area(h: 3, w: 2)` | `area(2, 3)` | open
-synonym | expr:method-call | `box.pick::<Int>(2)` | `box.pick<Int>(2)` | open; the formatter removes the `::`
-synonym | expr:if | `if (n > 1) { ... }` | `if n > 1 { ... }` | open; the formatter removes the parentheses
-synonym | expr:match | arms without commas | arms with commas | open; the formatter writes commas
-synonym | expr:list | `[1, 2,]`, `add(a, b,)` | `[1, 2]`, `add(a, b)` | open; the formatter removes the trailing comma
-synonym | expr:int | `1_000`, `007` | `1000`, `7` | open; the formatter writes plain digits
-synonym | expr:float | `1.50` | `1.5` | open; the formatter removes the zero
-synonym | expr:string | `"a\nb"` | a `"""` block with a line break | open; the formatter writes the block
-synonym | expr:interpolated | `"\$5"` | `"$5"` | open; the formatter removes the backslash
+synonym | expr:match | `1 => { ... },` | `1 => { ... }` | open; an arm that is a block may end with a comma, the formatter writes none; other arms need theirs
+synonym | expr:list | a list broken over several lines without a comma after its last element | with that comma | open; the formatter writes the comma; on one line a comma before the closing bracket is an error
+synonym | expr:string | `"a\nb"` | a `"""` block with a line break | kept: the formatter writes the block, the escape stays for a text on one line
 synonym | expr:mock | `mock Sql { ... }, Log { ... } in { ... }` | one `mock` inside the other | open
-synonym | expr:html | `class=${"x"}`, `${"hi"}`, `<br></br>`, `disabled=${true}` | `class="x"`, `"hi"`, `<br />`, `disabled` | open; the formatter rewrites the first and the third
+synonym | expr:html | `${"hi"}`, `disabled=${true}` | `"hi"`, `disabled` | open; the formatter keeps both
 synonym | unary:! | `done == false`, `done == true` | `!done`, `done` | open
 synonym | fn:println | `println(count)` | `println("${count}")` | open
 synonym | pattern:variant | `Open` in a pattern | `Status::Open` | open; outside a pattern only the second is accepted
 synonym | pattern:wildcard | `Some(unused)` | `Some(_)` | open
-synonym | pattern:list | `[first, ...]` | `[first, ..]` | open; the formatter writes two dots
 
 # ---- no effect ----
 no effect | method:*.clone | `x.clone()` | `x` | open
 no effect | item:struct | `pub` on a field | the field without it | open; fields are visible everywhere
-no effect | item:impl | `pub` on a method, type arguments on the type (`impl<T> Box<T>`) | without them | open
-no effect | item:interface | `pub` and `;` on a method | without them | open; the formatter removes both
+no effect | item:impl | `pub` on a method | without it | open
 no effect | item:capability | `!Store` on a method of `capability Store` | without it | open; every method of a capability has its effect
 no effect | item:fn | an effect in the signature that the body does not use | without it | open
 no effect | item:use | the braces of a `use` line for a standard module | `use std/http` alone | open; its types are usable either way
 no effect | stmt:var | `var` for a binding that is never changed | `let` | open
 no effect | expr:return | `return` or `()` as the last line of a function without a result | nothing | open
-no effect | expr:if | `else { }` | no `else` | open; the formatter removes it
+no effect | expr:if | `else {}` | no `else` | open; the formatter keeps it
 no effect | pattern:variant | `Point { x, .. }` | `Point { x }` | open; a struct pattern need not name every field
 
 # ---- shorthand ----
@@ -74,13 +59,12 @@ shorthand | fn:assert_eq | `assert_eq(found, expected)` | `assert(found == expec
 shorthand | item:fn | a default value for a parameter, `area(2)` | every argument written out, `area(2, 3)` | open
 shorthand | stmt:let | `let x = 1` | `let x: Int = 1` | open; the type is needed where it cannot be found out, as for `[]` and `{}`
 shorthand | expr:call | `pick(2)` | `pick<Int>(2)` | open; the type is needed where it cannot be found out
-shorthand | expr:struct | `Point { x, y }` | `Point { x: x, y: y }` | open; the formatter writes the long form
 shorthand | expr:struct | `Box { v: 1 }` | `Box<Int> { v: 1 }` | open
 shorthand | expr:closure | `fn(x) { x + 1 }` | `fn(x: Int) -> Int { x + 1 }` | open
 shorthand | expr:closure | `items.map(double)` | `items.map(fn(x) { double(x) })` | open
 shorthand | expr:if | `else if done { ... }` | `else { if done { ... } }` | open
 shorthand | expr:field | `user?.name` | `match user { Some(u) => Some(u.name), None => None }` | open
-shorthand | expr:field | `load()?.name` on a `Result` | `(load()?).name` | open; the formatter writes the first
+shorthand | expr:field | `load()?.name` on a `Result` | `(load()?).name` | kept: parentheses group any expression, the formatter writes the first
 shorthand | pattern:variant | `Point { x }` | `Point { x: x }` | open
 shorthand | op:?? | `found ?? fallback` | `match found { Some(x) => x, None => fallback }` | kept: the one way to give an optional a fallback
 shorthand | expr:try | `load()?` | `match load() { Ok(x) => x, Err(e) => return Err(e) }` | kept: the one way to pass an error on

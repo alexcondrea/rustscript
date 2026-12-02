@@ -91,11 +91,11 @@ enum Shape {
 #[test]
 fn second_interface_with_the_name_of_another_is_an_error() {
     let source = r#"interface Named {
-    fn name(self) -> String;
+    fn name(self) -> String
 }
 
 interface Named {
-    fn label(self) -> String;
+    fn label(self) -> String
 }
 "#;
 

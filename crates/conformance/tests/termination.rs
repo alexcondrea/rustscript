@@ -94,6 +94,52 @@ pub fn gross(net: Int) -> Int {
 }
 "#;
 
+/// The spellings the language has a second way for: each is one error that
+/// the parser reports and reads on, so the scans for the end of a list, a
+/// line or an element run on any input.
+const OTHER_SPELLINGS: &str = r#"
+use std/json::Json;
+use std/http::{Response,}
+
+struct Point { x: Int y: Int }
+
+enum Shape { Dot Line(Int) }
+
+capability Store
+
+interface Named {
+    pub fn name(self) -> String;
+}
+
+struct Box<T> { value: T }
+
+impl<T> Box<T> {
+    fn get(self) -> T { self.value }
+}
+
+fn apply(action: fn(Int), count: Int,) -> (Int) !Sql, Log {
+    let items = [1, 2,];
+    let big = 1_000;
+    let padded = 007;
+    let fraction = 1.50;
+    let base = Point { x: 0, y: 0 };
+    let both = Point { x: 1, ...base, y: 2 };
+    let x = 1;
+    let y = 2;
+    let short = Point { x, y };
+    if (count > 1) { println("\$5"); }
+    var total = 0;
+    for item in (items) { total += item; }
+    let kind = match count { 1 => "one" 2 => "two" _ => "more" }
+    let [first, ...] = items
+    let value = Box { value: 1 };
+    value.pick::<Int>(2)
+    <br></br>
+    <p class=${"card"}>"hi"</p>
+    1
+}
+"#;
+
 /// The contract of a native leaf: functions without a body next to types and
 /// a capability. Checked as a program, each function without a body is an
 /// error.
@@ -106,7 +152,7 @@ pub struct Label {
 
 pub fn slugify(title: String) -> String
 
-pub fn words<T>(title: String, limit: Int = 3) -> List<T>;
+pub fn words<T>(title: String, limit: Int = 3) -> List<T>
 
 pub capability Slug {
     fn unique(title: String) -> String !Slug
@@ -414,4 +460,29 @@ fn check_ends_for_every_single_token_mutation_of_a_leaf_contract_and_its_user() 
         (rejected > 0, leaks.into_inner().unwrap()),
         (true, Vec::<String>::new())
     );
+}
+
+#[test]
+fn check_ends_for_every_single_token_mutation_of_the_other_spellings() {
+    let mutations: Vec<String> = single_token_mutations(OTHER_SPELLINGS).collect();
+
+    let rejected = check_all(mutations.iter().cloned());
+
+    assert_eq!(rejected, mutations.len());
+}
+
+#[test]
+fn check_ends_for_every_single_character_mutation_of_the_other_spellings() {
+    let rejected = check_all(single_character_mutations(OTHER_SPELLINGS));
+
+    assert!(rejected > 0);
+}
+
+#[test]
+fn every_other_spelling_is_reported_and_none_hides_the_next() {
+    let diagnostics = check_source(OTHER_SPELLINGS);
+
+    let spelling = diagnostics.iter().filter(|d| d.phase == "spelling").count();
+
+    assert_eq!(spelling, 40);
 }

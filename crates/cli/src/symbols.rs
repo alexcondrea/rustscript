@@ -79,7 +79,7 @@ fn format_type_expr(te: &TypeExpr) -> String {
             let caps = if capabilities.is_empty() {
                 String::new()
             } else {
-                format!(" !{}", capabilities.join(", "))
+                format!(" !{}", capabilities.join(", !"))
             };
             format!("fn({}) -> {}{caps}", ps.join(", "), format_type_expr(ret))
         }
@@ -113,7 +113,7 @@ fn format_fn_sig(sig: &FnSig, include_pub: bool) -> String {
     let caps = if sig.capabilities.is_empty() {
         String::new()
     } else {
-        format!(" !{}", sig.capabilities.join(", "))
+        format!(" !{}", sig.capabilities.join(", !"))
     };
     format!("{vis}fn {}{tps}({}){ret}{caps}", sig.name, parts.join(", "))
 }

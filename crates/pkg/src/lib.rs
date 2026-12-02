@@ -380,7 +380,7 @@ div_leaf = { path = "../div_leaf" }
         // Also use `std/env` (which defines `Error`) to verify `Error` deduplication!
         fs::write(
             app_dir.join("src/main.rsx"),
-            r#"use std/env::Env
+            r#"use std/env::{Env}
 use div_leaf::{Math}
 
 pub fn main() -> String !Math {

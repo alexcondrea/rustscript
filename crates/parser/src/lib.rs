@@ -25,7 +25,89 @@ pub fn parse_tokens(file_id: u32, tokens: &[Token]) -> (Module, Vec<Diagnostic>)
         diagnostics: Vec::new(),
     };
     let module = parser.parse_module();
-    (module, parser.diagnostics)
+    let mut diagnostics = parser.diagnostics;
+    diagnostics.extend(commas_before_a_closing_bracket(tokens));
+    diagnostics.sort_by_key(|diagnostic| diagnostic.span.start);
+    (module, diagnostics)
+}
+
+/// `[1, 2,]`, `add(a, b,)`, `{"a": 1,}`: a comma directly before the closing
+/// bracket on the same line. A list that is broken over several lines ends
+/// its last line with a comma, which is the form `rsc fmt` writes.
+fn commas_before_a_closing_bracket(tokens: &[Token]) -> Vec<Diagnostic> {
+    tokens
+        .windows(2)
+        .enumerate()
+        .filter(|(_, pair)| pair[0].kind == TokenKind::Comma && !pair[1].had_newline)
+        .filter(|(comma, _)| !ends_a_tuple_of_one(tokens, *comma))
+        .filter_map(|(_, pair)| {
+            let (closing, example) = match pair[1].kind {
+                TokenKind::RParen => (")", "(first, second)"),
+                TokenKind::RBracket => ("]", "[first, second]"),
+                TokenKind::RBrace => ("}", "{ first, second }"),
+                _ => return None,
+            };
+            Some(
+                Diagnostic::error(
+                    "spelling",
+                    format!("a `,` directly before `{closing}` is not used"),
+                    pair[0].span,
+                )
+                .with_help(format!("remove the `,`: `{example}`")),
+            )
+        })
+        .collect()
+}
+
+/// Whether the comma at `comma` is the one that makes `(value,)` a tuple of
+/// one element: it is the only comma of its parentheses, and they are not
+/// the arguments of a call.
+fn ends_a_tuple_of_one(tokens: &[Token], comma: usize) -> bool {
+    if tokens.get(comma + 1).map(|token| &token.kind) != Some(&TokenKind::RParen) {
+        return false;
+    }
+    let mut depth = 0usize;
+    for index in (0..comma).rev() {
+        match tokens[index].kind {
+            TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace => depth += 1,
+            TokenKind::LBracket | TokenKind::LBrace if depth > 0 => depth -= 1,
+            TokenKind::LParen if depth > 0 => depth -= 1,
+            TokenKind::LParen => {
+                let after_a_callee = index > 0
+                    && matches!(
+                        tokens[index - 1].kind,
+                        TokenKind::Ident(_)
+                            | TokenKind::RParen
+                            | TokenKind::RBracket
+                            | TokenKind::Gt
+                            | TokenKind::Fn
+                    );
+                return !after_a_callee;
+            }
+            TokenKind::Comma if depth == 0 => return false,
+            TokenKind::LBracket | TokenKind::LBrace => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// A type as it is written, for a help that shows the author's own type.
+fn type_text(ty: &TypeExpr) -> Option<String> {
+    match ty {
+        TypeExpr::Unit(_) => Some("()".to_string()),
+        TypeExpr::Named { name, args, .. } if args.is_empty() => Some(name.clone()),
+        TypeExpr::Named { name, args, .. } => {
+            let args: Option<Vec<String>> = args.iter().map(type_text).collect();
+            Some(format!("{name}<{}>", args?.join(", ")))
+        }
+        TypeExpr::Optional(inner, _) => Some(format!("{}?", type_text(inner)?)),
+        TypeExpr::Tuple(parts, _) => {
+            let parts: Option<Vec<String>> = parts.iter().map(type_text).collect();
+            Some(format!("({})", parts?.join(", ")))
+        }
+        TypeExpr::Fn { .. } => None,
+    }
 }
 
 const QUIET_TOKENS_AFTER_ERROR: usize = 3;
@@ -190,10 +272,56 @@ impl<'a> Parser<'a> {
     /// it trips over is a consequence of that error, and reporting it buries
     /// the line the author must fix. A mistake further on is reported as usual.
     fn report(&mut self, diagnostic: Diagnostic) {
+        // The line of an error about a spelling is understood, so it is not a
+        // consequence of anything and it is not the start of a recovery.
+        if diagnostic.phase == rsc_diagnostics::SPELLING {
+            self.diagnostics.push(diagnostic);
+            return;
+        }
         if self.accepted_since_error >= QUIET_TOKENS_AFTER_ERROR {
             self.diagnostics.push(diagnostic);
         }
         self.accepted_since_error = 0;
+    }
+
+    /// Reads a `;`. One that ends its line is the other spelling of a line
+    /// break and is reported; one between two statements of a line separates
+    /// them and stays.
+    fn eat_semi(&mut self) {
+        if self.kind() != &TokenKind::Semi {
+            return;
+        }
+        let span = self.advance().span;
+        if self.cur().had_newline || matches!(self.kind(), TokenKind::RBrace | TokenKind::Eof) {
+            self.report(
+                Diagnostic::error("spelling", "a line does not end with `;`", span)
+                    .with_help("remove the `;`"),
+            );
+        }
+    }
+
+    /// Whether the `(` here is closed directly before the `{` of a body, so
+    /// that the parentheses hold the whole condition of an `if` or the whole
+    /// list of a `for`.
+    fn parentheses_span_to_the_body(&self) -> bool {
+        if self.kind() != &TokenKind::LParen {
+            return false;
+        }
+        let mut depth = 0usize;
+        for (offset, token) in self.tokens[self.pos..].iter().enumerate() {
+            match token.kind {
+                TokenKind::LParen => depth += 1,
+                TokenKind::RParen => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return offset > 1 && self.peek_kind(offset + 1) == &TokenKind::LBrace;
+                    }
+                }
+                TokenKind::Eof => return false,
+                _ => {}
+            }
+        }
+        false
     }
 
     /// Error recovery for list loops: when an iteration consumed nothing, the
@@ -334,14 +462,31 @@ impl<'a> Parser<'a> {
                 }
                 self.expect(&TokenKind::RBrace);
             } else {
-                let (sym, _) = self.expect_ident("imported symbol");
+                let (sym, sym_span) = self.expect_ident("imported symbol");
                 if self.kind() == &TokenKind::ColonColon {
                     return self.reject_foreign_use(start, path);
+                }
+                let module = path.join("/");
+                // A lower-case name, a built-in type or a Rust path is not a
+                // RustScript import at all; the import check says what it is.
+                let is_import_of_a_type = sym.starts_with(char::is_uppercase)
+                    && !BUILT_IN_TYPE_NAMES.contains(&sym.as_str())
+                    && rust_names::rustscript_type_for(&sym).is_none()
+                    && path != ["std"];
+                if is_import_of_a_type {
+                    self.report(
+                        Diagnostic::error(
+                            "spelling",
+                            format!("`use {module}::{sym}` names what it imports without braces"),
+                            start.merge(sym_span),
+                        )
+                        .with_help(format!("write `use {module}::{{{sym}}}`")),
+                    );
                 }
                 symbols.push(sym);
             }
         }
-        self.eat(&TokenKind::Semi);
+        self.eat_semi();
         UseDecl {
             path,
             symbols,
@@ -420,17 +565,32 @@ impl<'a> Parser<'a> {
             } else {
                 None
             };
-            self.eat(&TokenKind::Comma);
+            let f_span = f_start.merge(self.prev_span());
+            if !self.eat(&TokenKind::Comma) && self.pos != before && self.field_follows() {
+                self.report(
+                    Diagnostic::error(
+                        "spelling",
+                        "the fields of a struct are separated by commas",
+                        f_span,
+                    )
+                    .with_help(format!("write a `,` after the field `{name}`")),
+                );
+            }
             fields.push(FieldDecl {
                 is_pub: f_pub,
                 name,
                 ty,
                 default,
-                span: f_start.merge(self.prev_span()),
+                span: f_span,
             });
             self.skip_token_if_stuck(before);
         }
         fields
+    }
+
+    /// Whether another field or variant starts here.
+    fn field_follows(&self) -> bool {
+        matches!(self.kind(), TokenKind::Ident(_) | TokenKind::Pub)
     }
 
     fn parse_enum(&mut self, is_pub: bool, start: Span) -> EnumDecl {
@@ -462,11 +622,21 @@ impl<'a> Parser<'a> {
             } else {
                 VariantKind::Unit
             };
-            self.eat(&TokenKind::Comma);
+            let v_span = v_start.merge(self.prev_span());
+            if !self.eat(&TokenKind::Comma) && self.pos != before && self.field_follows() {
+                self.report(
+                    Diagnostic::error(
+                        "spelling",
+                        "the variants of an enum are separated by commas",
+                        v_span,
+                    )
+                    .with_help(format!("write a `,` after the variant `{v_name}`")),
+                );
+            }
             variants.push(VariantDecl {
                 name: v_name,
                 kind,
-                span: v_start.merge(self.prev_span()),
+                span: v_span,
             });
             self.skip_token_if_stuck(before);
         }
@@ -489,9 +659,18 @@ impl<'a> Parser<'a> {
         while self.kind() != &TokenKind::RBrace && self.kind() != &TokenKind::Eof {
             let before = self.pos;
             let m_start = self.cur().span;
-            let m_pub = self.eat(&TokenKind::Pub);
-            methods.push(self.parse_fn_sig(m_pub, m_start, true));
-            self.eat(&TokenKind::Semi);
+            if self.eat(&TokenKind::Pub) {
+                self.report(
+                    Diagnostic::error(
+                        "spelling",
+                        "a method of an interface is not marked `pub`",
+                        m_start,
+                    )
+                    .with_help("remove `pub`: every method of an interface can be called wherever the interface is visible"),
+                );
+            }
+            methods.push(self.parse_fn_sig(false, m_start, true));
+            self.eat_semi();
             self.skip_token_if_stuck(before);
         }
         let end = self.expect(&TokenKind::RBrace);
@@ -509,6 +688,8 @@ impl<'a> Parser<'a> {
         let type_params = self.parse_type_params();
         let (first_name, _) = self.expect_ident("target or interface name");
         let mut first_type_args = Vec::new();
+        let first_args_start = self.cur().span;
+        let mut target_args_span = None;
         if self.eat(&TokenKind::Lt) {
             while self.kind() != &TokenKind::Gt && self.kind() != &TokenKind::Eof {
                 let before = self.pos;
@@ -518,16 +699,51 @@ impl<'a> Parser<'a> {
                 }
                 self.skip_token_if_stuck(before);
             }
-            self.expect(&TokenKind::Gt);
+            let end = self.expect(&TokenKind::Gt);
+            target_args_span = Some(first_args_start.merge(end));
         }
 
         let (interface, interface_type_args, target) = if self.eat(&TokenKind::For) {
+            target_args_span = None;
             let (target_name, _) = self.expect_ident("target type name");
-            let _ = self.parse_type_params();
+            let args_start = self.cur().span;
+            if self.kind() == &TokenKind::Lt {
+                let _ = self.parse_type_params();
+                target_args_span = Some(args_start.merge(self.prev_span()));
+            }
             (Some(first_name), first_type_args, target_name)
         } else {
             (None, Vec::new(), first_name)
         };
+        if let Some(span) = target_args_span {
+            let parameters = if type_params.is_empty() {
+                String::new()
+            } else {
+                format!("<{}>", type_params.join(", "))
+            };
+            let written = match &interface {
+                Some(name) => {
+                    let args: Option<Vec<String>> =
+                        interface_type_args.iter().map(type_text).collect();
+                    let args = match args {
+                        Some(args) if !args.is_empty() => format!("<{}>", args.join(", ")),
+                        _ => String::new(),
+                    };
+                    format!("impl{parameters} {name}{args} for {target}")
+                }
+                None => format!("impl{parameters} {target}"),
+            };
+            self.report(
+                Diagnostic::error(
+                    "spelling",
+                    "the type of an `impl` is written without type arguments".to_string(),
+                    span,
+                )
+                .with_help(format!(
+                    "write `{written}`: the type parameters belong to the `impl`, as in `impl<T> Box {{ ... }}`"
+                )),
+            );
+        }
 
         self.expect(&TokenKind::LBrace);
         let mut methods = Vec::new();
@@ -570,12 +786,30 @@ impl<'a> Parser<'a> {
             while self.kind() != &TokenKind::RBrace && self.kind() != &TokenKind::Eof {
                 let before = self.pos;
                 let m_start = self.cur().span;
-                let m_pub = self.eat(&TokenKind::Pub);
-                methods.push(self.parse_fn_sig(m_pub, m_start, false));
-                self.eat(&TokenKind::Semi);
+                if self.eat(&TokenKind::Pub) {
+                    self.report(
+                        Diagnostic::error(
+                            "spelling",
+                            "a method of a capability is not marked `pub`",
+                            m_start,
+                        )
+                        .with_help("remove `pub`: every method of a capability can be called wherever the capability is visible"),
+                    );
+                }
+                methods.push(self.parse_fn_sig(false, m_start, false));
+                self.eat_semi();
                 self.skip_token_if_stuck(before);
             }
             self.expect(&TokenKind::RBrace);
+        } else {
+            self.report(
+                Diagnostic::error(
+                    "spelling",
+                    format!("`capability {name}` has no braces"),
+                    start.merge(self.prev_span()),
+                )
+                .with_help(format!("write `capability {name} {{}}`")),
+            );
         }
         CapabilityDecl {
             is_pub,
@@ -606,7 +840,7 @@ impl<'a> Parser<'a> {
                 | TokenKind::Test
         );
         if ends_here {
-            self.eat(&TokenKind::Semi);
+            self.eat_semi();
             return Item::FnSig(sig);
         }
         let body = self.parse_block();
@@ -689,17 +923,40 @@ impl<'a> Parser<'a> {
 
     fn parse_capability_annotations(&mut self) -> Vec<String> {
         let mut caps = Vec::new();
+        let start = self.cur().span;
+        let mut without_mark = false;
         if self.eat(&TokenKind::Bang) {
             loop {
                 let (cap, _) = self.expect_ident("capability name");
                 caps.push(cap);
-                if self.eat(&TokenKind::Comma) {
-                    // allow optional `!` before subsequent capabilities (`!Sql, !Http` or `!Sql, Http`)
-                    self.eat(&TokenKind::Bang);
+                if self.kind() != &TokenKind::Comma {
+                    break;
+                }
+                if self.peek_kind(1) == &TokenKind::Bang {
+                    self.advance();
+                    self.advance();
+                } else if matches!(self.peek_kind(1), TokenKind::Ident(_))
+                    && self.peek_kind(2) != &TokenKind::Colon
+                {
+                    // A name without `!`: the next effect in the other spelling, not the
+                    // next parameter (`name: Type`) of a list this type is in.
+                    self.advance();
+                    without_mark = true;
                 } else {
                     break;
                 }
             }
+        }
+        if without_mark {
+            let one_way: Vec<String> = caps.iter().map(|cap| format!("!{cap}")).collect();
+            self.report(
+                Diagnostic::error(
+                    "spelling",
+                    "every effect of a function has its own `!`",
+                    start.merge(self.prev_span()),
+                )
+                .with_help(format!("write `{}`", one_way.join(", "))),
+            );
         }
         caps
     }
@@ -759,7 +1016,20 @@ impl<'a> Parser<'a> {
                     }
                     let end = self.expect(&TokenKind::RParen);
                     if elems.len() == 1 {
-                        elems.pop().unwrap()
+                        let inner = elems.pop().unwrap();
+                        let help = match type_text(&inner) {
+                            Some(text) => format!("write `{text}`"),
+                            None => "write the type without the parentheses".to_string(),
+                        };
+                        self.report(
+                            Diagnostic::error(
+                                "spelling",
+                                "parentheses around one type are not used",
+                                start.merge(end),
+                            )
+                            .with_help(help),
+                        );
+                        inner
                     } else {
                         TypeExpr::Tuple(elems, start.merge(end))
                     }
@@ -777,10 +1047,23 @@ impl<'a> Parser<'a> {
                     }
                     self.skip_token_if_stuck(before);
                 }
-                self.expect(&TokenKind::RParen);
+                let close = self.expect(&TokenKind::RParen);
                 let ret = if self.eat(&TokenKind::Arrow) {
                     self.parse_type()
                 } else {
+                    let texts: Option<Vec<String>> = params.iter().map(type_text).collect();
+                    let help = match texts {
+                        Some(texts) => format!("write `fn({}) -> ()`", texts.join(", ")),
+                        None => "write `-> ()` after the parentheses".to_string(),
+                    };
+                    self.report(
+                        Diagnostic::error(
+                            "spelling",
+                            "a function type has a result type, `()` when it has none",
+                            start.merge(close),
+                        )
+                        .with_help(help),
+                    );
                     TypeExpr::Unit(self.prev_span())
                 };
                 let capabilities = self.parse_capability_annotations();
@@ -861,14 +1144,15 @@ impl<'a> Parser<'a> {
                     if let Some(op) = self.match_assign_op() {
                         let rhs = self.parse_expr();
                         let span = expr.span().merge(rhs.span());
-                        self.eat(&TokenKind::Semi);
+                        self.eat_semi();
                         stmts.push(Stmt::Assign {
                             target: expr,
                             op,
                             value: rhs,
                             span,
                         });
-                    } else if self.eat(&TokenKind::Semi) {
+                    } else if self.kind() == &TokenKind::Semi {
+                        self.eat_semi();
                         stmts.push(Stmt::Expr(expr));
                     } else if self.kind() == &TokenKind::RBrace {
                         tail = Some(Box::new(expr));
@@ -927,7 +1211,7 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        self.eat(&TokenKind::Semi);
+        self.eat_semi();
         Stmt::Let {
             pattern,
             ty,
@@ -947,7 +1231,7 @@ impl<'a> Parser<'a> {
         };
         self.expect(&TokenKind::Eq);
         let value = self.parse_expr();
-        self.eat(&TokenKind::Semi);
+        self.eat_semi();
         Stmt::Var {
             name,
             ty,
@@ -1266,6 +1550,16 @@ impl<'a> Parser<'a> {
             && self.diagnostics.len() == diag_len
             && (had_turbofish || self.kind() == &TokenKind::LParen)
         {
+            if had_turbofish {
+                self.report(
+                    Diagnostic::error(
+                        "spelling",
+                        "`::` is not written before the type of a call",
+                        self.tokens[checkpoint].span,
+                    )
+                    .with_help("remove the `::`: `value.method<Type>(...)`"),
+                );
+            }
             args
         } else {
             self.pos = checkpoint;
@@ -1577,7 +1871,18 @@ impl<'a> Parser<'a> {
 
         while self.kind() != &TokenKind::RBrace && self.kind() != &TokenKind::Eof {
             let before = self.pos;
-            if self.eat(&TokenKind::DotDotDot) {
+            if self.kind() == &TokenKind::DotDotDot {
+                let dots = self.advance().span;
+                let name = path.join("::");
+                let first = fields
+                    .first()
+                    .map_or("field", |field: &StructInitField| &field.name);
+                self.report(
+                    Diagnostic::error("spelling", "the spread comes first in a struct value", dots)
+                        .with_help(format!(
+                            "write `{name} {{ ...base, {first}: ... }}`: the fields behind `...` replace those of the copied value"
+                        )),
+                );
                 spread = Some(Box::new(self.parse_expr()));
                 self.eat(&TokenKind::Comma);
                 continue;
@@ -1587,7 +1892,16 @@ impl<'a> Parser<'a> {
             let value = if self.eat(&TokenKind::Colon) {
                 self.parse_expr()
             } else {
-                // Shorthand `Degree { id, code }`
+                if matches!(self.kind(), TokenKind::Comma | TokenKind::RBrace) {
+                    self.report(
+                        Diagnostic::error(
+                            "spelling",
+                            "a field of a struct value is written with its value",
+                            f_span,
+                        )
+                        .with_help(format!("write `{f_name}: {f_name}`")),
+                    );
+                }
                 Expr::Ident(f_name.clone(), f_span)
             };
             fields.push(StructInitField {
@@ -1664,6 +1978,19 @@ impl<'a> Parser<'a> {
         let cond = if self.kind() == &TokenKind::Let {
             self.reject_if_let()
         } else {
+            if self.parentheses_span_to_the_body() {
+                let paren = self.cur().span;
+                self.report(
+                    Diagnostic::error(
+                        "spelling",
+                        "the condition of `if` is written without parentheses",
+                        paren,
+                    )
+                    .with_help(
+                        "remove the parentheses around the condition: `if count > 1 { ... }`",
+                    ),
+                );
+            }
             self.parse_expr_no_struct()
         };
         let then_branch = self.parse_block();
@@ -1752,6 +2079,17 @@ impl<'a> Parser<'a> {
         let start = self.expect(&TokenKind::For);
         let binding = self.parse_pattern();
         self.expect(&TokenKind::In);
+        if self.parentheses_span_to_the_body() {
+            let paren = self.cur().span;
+            self.report(
+                Diagnostic::error(
+                    "spelling",
+                    "the list of a `for` loop is written without parentheses",
+                    paren,
+                )
+                .with_help("remove the parentheses around it: `for i in 0..count { ... }`"),
+            );
+        }
         let iter = self.parse_expr_no_struct();
         let body = self.parse_block();
         let span = start.merge(body.span);
@@ -1779,7 +2117,20 @@ impl<'a> Parser<'a> {
             };
             self.expect(&TokenKind::FatArrow);
             let body = self.parse_expr();
-            self.eat(&TokenKind::Comma);
+            if !self.eat(&TokenKind::Comma)
+                && !matches!(body, Expr::Block(_))
+                && !matches!(self.kind(), TokenKind::RBrace | TokenKind::Eof)
+                && self.pos != before
+            {
+                self.report(
+                    Diagnostic::error(
+                        "spelling",
+                        "the arms of a `match` are separated by commas",
+                        body.span(),
+                    )
+                    .with_help("write a `,` at the end of this arm"),
+                );
+            }
             arms.push(MatchArm {
                 pattern,
                 guard,
@@ -1952,12 +2303,26 @@ impl<'a> Parser<'a> {
                     TokenKind::StringLit(s) => Expr::String(s, self.advance().span),
                     TokenKind::InterpStart => self.parse_interpolated_string(),
                     TokenKind::ExprStart => {
-                        self.advance();
+                        let open = self.advance().span;
                         let prev = self.allow_struct_lit;
                         self.allow_struct_lit = true;
                         let e = self.parse_expr();
                         self.allow_struct_lit = prev;
-                        self.expect(&TokenKind::ExprEnd);
+                        let close = self.expect(&TokenKind::ExprEnd);
+                        if let Expr::String(text, _) = &e
+                            && !text.contains(['"', '\\', '\n', '$'])
+                        {
+                            self.report(
+                                Diagnostic::error(
+                                    "spelling",
+                                    format!(
+                                        "a text as the value of `{attr_name}` needs no `${{}}`"
+                                    ),
+                                    open.merge(close),
+                                )
+                                .with_help(format!("write `{attr_name}=\"{text}\"`")),
+                            );
+                        }
                         e
                     }
                     _ => {
@@ -2043,9 +2408,24 @@ impl<'a> Parser<'a> {
             self.skip_token_if_stuck(before);
         }
 
-        self.expect(&TokenKind::LtSlash);
+        let close_start = self.expect(&TokenKind::LtSlash);
         let close_tag = self.parse_html_name("closing HTML tag name");
         let end = self.expect(&TokenKind::Gt);
+        if children.is_empty() && close_tag == tag {
+            let help = if attrs.is_empty() {
+                format!("write `<{tag} />`")
+            } else {
+                format!("write `<{tag} ... />`, with the attributes where the dots are")
+            };
+            self.report(
+                Diagnostic::error(
+                    "spelling",
+                    "an element without content closes itself",
+                    close_start.merge(end),
+                )
+                .with_help(help),
+            );
+        }
         if close_tag != tag {
             self.report(
                 Diagnostic::error(
@@ -2121,6 +2501,17 @@ impl<'a> Parser<'a> {
                 let mut has_rest = false;
                 while self.kind() != &TokenKind::RBracket && self.kind() != &TokenKind::Eof {
                     let before = self.pos;
+                    if self.kind() == &TokenKind::DotDotDot {
+                        let dots = self.cur().span;
+                        self.report(
+                            Diagnostic::error(
+                                "spelling",
+                                "the rest of a list pattern is written with two dots",
+                                dots,
+                            )
+                            .with_help("write `..`"),
+                        );
+                    }
                     if self.eat(&TokenKind::DotDot) || self.eat(&TokenKind::DotDotDot) {
                         has_rest = true;
                         self.eat(&TokenKind::Comma);
@@ -2257,7 +2648,7 @@ pub enum OrderStatus {
     Declined { reason: String },
 }
 
-pub fn checkout(cart: List<OrderItem>, user_id: Int) -> Result<OrderStatus, Error> !Sql, Http {
+pub fn checkout(cart: List<OrderItem>, user_id: Int) -> Result<OrderStatus, Error> !Sql, !Http {
     let Some(user) = Sql.query_optional("SELECT id, email FROM users WHERE id = ?", [user_id])? else {
         return Ok(OrderStatus::Declined { reason: "Unknown user" })
     }

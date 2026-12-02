@@ -84,8 +84,8 @@ impl Ty {
                 let cap_str = if caps.is_empty() {
                     String::new()
                 } else {
-                    let cs: Vec<_> = caps.iter().cloned().collect();
-                    format!(" !{}", cs.join(", "))
+                    let cs: Vec<_> = caps.iter().map(|cap| format!("!{cap}")).collect();
+                    format!(" {}", cs.join(", "))
                 };
                 format!("fn({}) -> {}{}", ps.join(", "), ret.display(), cap_str)
             }
@@ -1842,7 +1842,7 @@ impl TypeChecker {
         {
             let insert_at = Span::new(sig_span.file_id, sig_span.end, sig_span.end);
             let text = if self.current_fn_had_caps {
-                format!(", {cap}")
+                format!(", !{cap}")
             } else {
                 format!(" !{cap}")
             };

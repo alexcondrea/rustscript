@@ -460,11 +460,16 @@ fn load_and_check_structured(target: &Path) -> Result<CheckedBundle, Result<Chec
         span: Span::new(0, 0, 0),
     };
 
-    if all_diags.is_empty() {
+    // An error about a spelling does not stop the later checks.
+    if all_diags
+        .iter()
+        .all(|diagnostic| diagnostic.phase == rsc_diagnostics::SPELLING)
+    {
+        let spelling = std::mem::take(&mut all_diags);
         all_diags.extend(check_imports(&user_module, &[]));
         all_diags.extend(std_call_diags);
         let (env, tc_diags) = check_module(&full_module);
-        if all_diags.is_empty() && tc_diags.is_empty() {
+        if spelling.is_empty() && all_diags.is_empty() && tc_diags.is_empty() {
             return Ok(CheckedBundle {
                 user_module,
                 full_module,
@@ -473,6 +478,7 @@ fn load_and_check_structured(target: &Path) -> Result<CheckedBundle, Result<Chec
             });
         }
         all_diags.extend(tc_diags);
+        all_diags = rsc_diagnostics::with_spelling_errors(all_diags, spelling);
     }
 
     Err(Ok(CheckFailure {
@@ -731,7 +737,7 @@ fn merge_same_span_edits(edits: Vec<rsc_diagnostics::TextEdit>) -> Vec<rsc_diagn
                 if idx == 0 {
                     combined.push_str(&part);
                 } else if let Some(cap) = part.strip_prefix(" !") {
-                    combined.push_str(", ");
+                    combined.push_str(", !");
                     combined.push_str(cap);
                 } else {
                     combined.push_str(&part);
