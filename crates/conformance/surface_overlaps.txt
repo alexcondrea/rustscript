@@ -1,0 +1,101 @@
+# Where the core language has two ways today.
+# One line per overlap: class | entry key (from surface.txt) | one way | the other way | note.
+# An overlap is listed when one way can be rewritten into the other on the spot, without loss, and both compile.
+# Classes: synonym (two spellings of exactly the same thing), no effect (accepted and ignored),
+# shorthand (a short form of one case of a more general form), two mechanisms (two general features that can each do the job).
+# The note says `open` until the overlap is removed (delete the line) or kept on purpose (`kept: why`).
+# "the formatter writes ..." means `rsc fmt` already turns one way into the other; both are still accepted.
+
+# ---- synonym ----
+synonym | item:fn | `fn save() -> () { }` | `fn save() { }` | open
+synonym | item:fn | `!Clock, Log` | `!Clock, !Log` | open; the formatter writes the first, the docs teach the second
+synonym | item:use | `use std/http::Response` | `use std/http::{Response}` | open; the formatter writes the first, the docs teach the second
+synonym | item:use | two `use` lines for one standard module | one line that names both | open; an error for the modules of a project
+synonym | item:use | `use std/json;` | `use std/json` | open; the formatter removes the semicolon
+synonym | item:struct | fields separated by line breaks | fields separated by commas | open; the formatter writes commas
+synonym | item:enum | variants separated by line breaks | variants separated by commas | open; the formatter writes commas
+synonym | item:capability | `capability Store` | `capability Store {}` | open; the formatter writes the braces
+synonym | variant:unit | `Open()` | `Open` | open
+synonym | typeform:tuple | `(Int)` | `Int` | open; the formatter removes the parentheses
+synonym | typeform:fn | `fn(Int)` | `fn(Int) -> ()` | open; the formatter writes `-> ()`
+synonym | stmt:expr | `save(x);` | `save(x)` | open; the formatter removes the semicolon
+synonym | expr:return | `return total` as the last line | `total` as the last line | open
+synonym | expr:struct | `Point(1, 2)`, `Point(x: 1, y: 2)` | `Point { x: 1, y: 2 }` | open
+synonym | expr:struct | `Point { x: 9, ...base }` | `Point { ...base, x: 9 }` | open; the formatter puts the spread first
+synonym | expr:call | `area(w: 2, h: 3)`, `area(h: 3, w: 2)` | `area(2, 3)` | open
+synonym | expr:method-call | `box.pick::<Int>(2)` | `box.pick<Int>(2)` | open; the formatter removes the `::`
+synonym | expr:if | `if (n > 1) { ... }` | `if n > 1 { ... }` | open; the formatter removes the parentheses
+synonym | expr:match | arms without commas | arms with commas | open; the formatter writes commas
+synonym | expr:list | `[1, 2,]`, `add(a, b,)` | `[1, 2]`, `add(a, b)` | open; the formatter removes the trailing comma
+synonym | expr:int | `1_000`, `007` | `1000`, `7` | open; the formatter writes plain digits
+synonym | expr:float | `1.50` | `1.5` | open; the formatter removes the zero
+synonym | expr:string | `"a\nb"` | a `"""` block with a line break | open; the formatter writes the block
+synonym | expr:interpolated | `"\$5"` | `"$5"` | open; the formatter removes the backslash
+synonym | expr:mock | `mock Sql { ... }, Log { ... } in { ... }` | one `mock` inside the other | open
+synonym | expr:html | `class=${"x"}`, `${"hi"}`, `<br></br>`, `disabled=${true}` | `class="x"`, `"hi"`, `<br />`, `disabled` | open; the formatter rewrites the first and the third
+synonym | unary:! | `done == false`, `done == true` | `!done`, `done` | open
+synonym | fn:println | `println(count)` | `println("${count}")` | open
+synonym | pattern:variant | `Open` in a pattern | `Status::Open` | open; outside a pattern only the second is accepted
+synonym | pattern:wildcard | `Some(unused)` | `Some(_)` | open
+synonym | pattern:list | `[first, ...]` | `[first, ..]` | open; the formatter writes two dots
+
+# ---- no effect ----
+no effect | method:*.clone | `x.clone()` | `x` | open
+no effect | item:struct | `pub` on a field | the field without it | open; fields are visible everywhere
+no effect | item:impl | `pub` on a method, type arguments on the type (`impl<T> Box<T>`) | without them | open
+no effect | item:interface | `pub` and `;` on a method | without them | open; the formatter removes both
+no effect | item:capability | `!Store` on a method of `capability Store` | without it | open; every method of a capability has its effect
+no effect | item:fn | an effect in the signature that the body does not use | without it | open
+no effect | item:use | the braces of a `use` line for a standard module | `use std/http` alone | open; its types are usable either way
+no effect | stmt:var | `var` for a binding that is never changed | `let` | open
+no effect | expr:return | `return` or `()` as the last line of a function without a result | nothing | open
+no effect | expr:if | `else { }` | no `else` | open; the formatter removes it
+no effect | expr:mock | a type parameter on an arm, more or fewer parameters than the method has | the parameters of the method | open
+no effect | pattern:variant | `Point { x, .. }` | `Point { x }` | open; a struct pattern need not name every field
+
+# ---- shorthand ----
+shorthand | method:String.is_empty | `text.is_empty()` | `text.len() == 0` | open
+shorthand | method:List.is_empty | `items.is_empty()` | `items.len() == 0` | open
+shorthand | method:Map.is_empty | `totals.is_empty()` | `totals.len() == 0` | open
+shorthand | method:Map.contains_key | `totals.contains_key(k)` | `totals[k] != None` | open
+shorthand | method:List.contains | `items.contains(value)` | `items.any(fn(x) { x == value })` | open
+shorthand | method:List.sum | `prices.sum()` | `prices.fold(0, fn(sum, x) { sum + x })` | open
+shorthand | method:List.any | `items.any(fn(x) { ... })` | `items.find(fn(x) { ... }) != None` | open
+shorthand | method:List.all | `items.all(fn(x) { ... })` | `!items.any(fn(x) { !... })` | open
+shorthand | method:List.sort_by_key | `items.sort_by_key(fn(x) { x.n })` | `items.sort_by(fn(a, b) { a.n - b.n })` | open; only for a number as the key, a text key has no other way
+shorthand | method:Map.keys | `totals.keys()` | `for (key, _) in totals { key }` | open
+shorthand | method:Map.values | `totals.values()` | `for (_, value) in totals { value }` | open
+shorthand | static:Decimal.from_int | `Decimal.from_int(1)` for a number written in the program | `1d` | open
+shorthand | assign:+= | `x += y` | `x = x + y` | open
+shorthand | assign:-= | `x -= y` | `x = x - y` | open
+shorthand | assign:*= | `x *= y` | `x = x * y` | open
+shorthand | assign:/= | `x /= y` | `x = x / y` | open
+shorthand | fn:println | `println(x)` | `print("${x}\n")` | open
+shorthand | fn:assert_eq | `assert_eq(found, expected)` | `assert(found == expected)` | open; `assert_eq` shows both values when it fails, `assert` cannot
+shorthand | item:fn | a default value for a parameter, `area(2)` | every argument written out, `area(2, 3)` | open
+shorthand | stmt:let | `let x = 1` | `let x: Int = 1` | open; the type is needed where it cannot be found out, as for `[]` and `{}`
+shorthand | expr:call | `pick(2)` | `pick<Int>(2)` | open; the type is needed where it cannot be found out
+shorthand | expr:struct | `Point { x, y }` | `Point { x: x, y: y }` | open; the formatter writes the long form
+shorthand | expr:struct | `Box { v: 1 }` | `Box<Int> { v: 1 }` | open
+shorthand | expr:closure | `fn(x) { x + 1 }` | `fn(x: Int) -> Int { x + 1 }` | open
+shorthand | expr:closure | `items.map(double)` | `items.map(fn(x) { double(x) })` | open
+shorthand | expr:if | `else if done { ... }` | `else { if done { ... } }` | open
+shorthand | expr:field | `user?.name` | `match user { Some(u) => Some(u.name), None => None }` | open
+shorthand | expr:field | `load()?.name` on a `Result` | `(load()?).name` | open; the formatter writes the first
+shorthand | pattern:variant | `Point { x }` | `Point { x: x }` | open
+shorthand | op:?? | `found ?? fallback` | `match found { Some(x) => x, None => fallback }` | kept: the one way to give an optional a fallback
+shorthand | expr:try | `load()?` | `match load() { Ok(x) => x, Err(e) => return Err(e) }` | kept: the one way to pass an error on
+shorthand | stmt:let | `let Some(x) = found else { return 0 }` | `match found { Some(x) => ..., None => return 0 }` | kept: the one way to unwrap and leave early
+
+# ---- two mechanisms ----
+two mechanisms | expr:for | `for x in items { if x < 0 { continue } x * 10 }` | `items.filter(fn(x) { x >= 0 }).map(fn(x) { x * 10 })` | open
+two mechanisms | method:List.fold | `items.fold(0, fn(sum, x) { sum + x })` | a `for` loop that changes a `var` | open
+two mechanisms | expr:if | `if done { a } else { b }` | `match done { true => a, false => b }`, and `match n { x if x > 5 => a, _ => b }` for `if n > 5` | open
+two mechanisms | item:impl | `point.label()` | a function that takes the value, `label(point)` | open; an interface needs methods
+two mechanisms | item:fn | `fn main() -> Int { 7 }`, whose result is printed | `println(7)` in `main` | open
+two mechanisms | op:+ | `a + b` on two texts | `"${a}${b}"` | open
+two mechanisms | op:+ | `items + [x]` | `items.push(x)` on a `var` | open
+two mechanisms | fn:println | `println("a", 1, true)` with several arguments | `println("a ${1} ${true}")` | open
+two mechanisms | value:None | `found != None` | `match found { Some(_) => true, None => false }` | kept: the one way to ask whether an optional has a value
+two mechanisms | stmt:assign | `point.x = 2` | `point = Point { ...point, x: 2 }` | open
+two mechanisms | pattern:variant | `let Point { x, .. } = point` | `point.x` | open

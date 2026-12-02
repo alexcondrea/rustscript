@@ -16,6 +16,7 @@
 - [XSS-Safe `<Html>` Views](./language/html-views.md)
 - [Capabilities & Deterministic Testing](./language/capabilities-testing.md)
 - [Modules & `use`](./language/modules.md)
+- [The Language Surface](./language/surface.md)
 
 # Standard Capability Leafs
 
