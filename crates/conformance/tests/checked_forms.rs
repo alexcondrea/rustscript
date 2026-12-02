@@ -244,3 +244,43 @@ fn mock_arm_with_a_type_parameter_shows_the_arm_without_it() {
         "write `query_optional(sql, params) => ...`: the arm answers the call whatever type it asks for"
     );
 }
+
+fn decoding(statement: &str) -> String {
+    format!(
+        "use std/json\n\nstruct Degree {{\n    id: Int,\n}}\n\nfn read(raw: String) -> Int {{\n    {statement}\n    match found {{\n        Ok(_) => 1,\n        Err(_) => 0,\n    }}\n}}\n"
+    )
+}
+
+#[test]
+fn decode_with_its_type_is_fine() {
+    assert_eq!(
+        messages(&decoding("let found = json::decode<Degree>(raw)")),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn decode_without_its_type_is_an_error() {
+    assert_eq!(
+        messages(&decoding("let found = json::decode(raw)")),
+        vec!["`json::decode` needs the type it reads the text into".to_string()]
+    );
+}
+
+#[test]
+fn decode_without_its_type_shows_where_the_type_goes() {
+    assert_eq!(
+        only_help(&decoding("let found = json::decode(raw)")),
+        "name the type in the call, as in `json::decode<Degree>(raw)` for a struct `Degree`; for a value of unknown shape use `json::parse(raw)`, which returns a `Json`"
+    );
+}
+
+#[test]
+fn decode_without_its_type_takes_the_type_from_the_binding() {
+    assert_eq!(
+        only_help(&decoding(
+            "let found: Result<Degree, String> = json::decode(raw)"
+        )),
+        "name the type in the call: `json::decode<Degree>(raw)`; for a value of unknown shape use `json::parse(raw)`, which returns a `Json`"
+    );
+}

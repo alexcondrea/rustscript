@@ -3597,7 +3597,7 @@ impl TypeChecker {
         optional: bool,
         type_args: &[TypeExpr],
         args: &[CallArg],
-        _expected: Option<&Ty>,
+        expected: Option<&Ty>,
         span: Span,
     ) -> Ty {
         // 1. Static / Associated Type & Capability Calls: `Int.parse(s)`, `Decimal.from_int(n)`, `Sql.query<T>(...)`
@@ -3607,8 +3607,14 @@ impl TypeChecker {
         {
             let builtin_statics = builtin_static_methods(type_or_cap);
             if builtin_statics.is_some_and(|statics| statics.contains(&method))
-                && let Some(static_ty) =
-                    self.try_check_builtin_static(type_or_cap, method, type_args, args, span)
+                && let Some(static_ty) = self.try_check_builtin_static(
+                    type_or_cap,
+                    method,
+                    type_args,
+                    args,
+                    expected,
+                    span,
+                )
             {
                 return static_ty;
             }
@@ -3732,6 +3738,7 @@ impl TypeChecker {
         method: &str,
         type_args: &[TypeExpr],
         args: &[CallArg],
+        expected: Option<&Ty>,
         span: Span,
     ) -> Option<Ty> {
         match (target, method) {
@@ -3793,6 +3800,38 @@ impl TypeChecker {
             }
             (JSON_FUNCTIONS, "decode") => {
                 self.expect_arg_types("json::decode", args, &[Ty::String], span);
+                if type_args.is_empty() {
+                    let raw = args
+                        .first()
+                        .and_then(|arg| expr_text(&arg.value))
+                        .unwrap_or_else(|| "raw".to_string());
+                    let wanted = match expected.map(|ty| self.resolve(ty)) {
+                        Some(Ty::Result(ok, _)) => match self.resolve(&ok) {
+                            Ty::Var(_) | Ty::Error | Ty::Dynamic => None,
+                            ok => Some(ok.display()),
+                        },
+                        _ => None,
+                    };
+                    let how = match wanted {
+                        Some(ty) => {
+                            format!("name the type in the call: `json::decode<{ty}>({raw})`")
+                        }
+                        None => format!(
+                            "name the type in the call, as in `json::decode<Degree>({raw})` for a struct `Degree`"
+                        ),
+                    };
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "typeck",
+                            "`json::decode` needs the type it reads the text into",
+                            span,
+                        )
+                        .with_help(format!(
+                            "{how}; for a value of unknown shape use `json::parse({raw})`, which returns a `Json`"
+                        )),
+                    );
+                    return Some(Ty::Result(Box::new(Ty::Error), Box::new(Ty::String)));
+                }
                 let target_ty = type_args
                     .first()
                     .map(|te| self.lower_type_expr(te, &[]))
