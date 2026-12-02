@@ -523,10 +523,6 @@ impl<'a> Formatter<'a> {
         self.push_str(&u.path.join("/"));
         match u.symbols.len() {
             0 => {}
-            1 => {
-                self.push_str("::");
-                self.push_str(&u.symbols[0]);
-            }
             _ => {
                 let mut syms = u.symbols.clone();
                 syms.sort();
@@ -886,7 +882,7 @@ impl<'a> Formatter<'a> {
         }
         if !sig.capabilities.is_empty() {
             self.push_str(" !");
-            self.push_str(&sig.capabilities.join(", "));
+            self.push_str(&sig.capabilities.join(", !"));
         }
     }
 
@@ -963,7 +959,7 @@ impl<'a> Formatter<'a> {
                 self.format_type(ret);
                 if !capabilities.is_empty() {
                     self.push_str(" !");
-                    self.push_str(&capabilities.join(", "));
+                    self.push_str(&capabilities.join(", !"));
                 }
             }
         }
@@ -1772,7 +1768,7 @@ impl<'a> Formatter<'a> {
         }
         if !capabilities.is_empty() {
             self.push_str(" !");
-            self.push_str(&capabilities.join(", "));
+            self.push_str(&capabilities.join(", !"));
         }
     }
 
@@ -2222,6 +2218,21 @@ fn escape_triple_string(s: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn import_of_one_name_is_written_with_braces() {
+        assert_eq!(
+            format_source("use std/http::Response\n").unwrap(),
+            "use std/http::{Response}\n"
+        );
+    }
+
+    #[test]
+    fn every_effect_is_written_with_its_own_mark() {
+        let src = "fn tick(run: fn(Int) -> Int !Clock, Log) -> Int !Clock, Log {\n    let stamp = fn() -> Int !Clock, Log { 1 }\n    run(stamp())\n}\n";
+        let formatted = assert_idempotent(src);
+        assert_eq!(formatted.matches("!Clock, !Log").count(), 3, "{formatted}");
+    }
+
     fn comment_texts(src: &str) -> Vec<String> {
         extract_comments(src).into_iter().map(|c| c.text).collect()
     }
@@ -2396,7 +2407,7 @@ pub struct Empty {}
 "#;
         let expected = r#"// Header comment
 use std/http::{Http, Method, Request, Response}
-use std/sql::Sql
+use std/sql::{Sql}
 
 pub struct Degree {
     pub id: Int,
@@ -2630,7 +2641,7 @@ use std/http::{Response, Http}
 "#;
         let out = assert_idempotent(src);
         assert!(out.starts_with(
-            "use std/sql::Sql\nuse std/http::{Http, Response}\n\npub fn a() -> Int {"
+            "use std/sql::{Sql}\nuse std/http::{Http, Response}\n\npub fn a() -> Int {"
         ));
     }
 
@@ -2676,7 +2687,7 @@ pub fn main() -> Int {
             .expect("examples/degrees/app.rsx should exist");
         let out = assert_idempotent(&src);
         assert!(out.starts_with(
-            "use std/sql::Sql\nuse std/http::{Error, Method, Request, Response}\nuse std/json\n"
+            "use std/sql::{Sql}\nuse std/http::{Error, Method, Request, Response}\nuse std/json\n"
         ));
     }
 
@@ -2701,6 +2712,6 @@ pub fn main() -> Int {
         let out = assert_idempotent(&src);
         assert!(out.contains("use badge_pkg::{AcademicFormatter, Formatter}"));
         assert!(out.contains("    badge_pkg::render_badge(fmt, title, slug)\n"));
-        assert!(out.contains("use slug_leaf::Slug"));
+        assert!(out.contains("use slug_leaf::{Slug}"));
     }
 }

@@ -8,8 +8,8 @@
 
 # ---- synonym ----
 synonym | item:fn | `fn save() -> () { }` | `fn save() { }` | open
-synonym | item:fn | `!Clock, Log` | `!Clock, !Log` | open; the formatter writes the first, the docs teach the second
-synonym | item:use | `use std/http::Response` | `use std/http::{Response}` | open; the formatter writes the first, the docs teach the second
+synonym | item:fn | `!Clock, Log` | `!Clock, !Log` | open; the formatter writes the second
+synonym | item:use | `use std/http::Response` | `use std/http::{Response}` | open; the formatter writes the braces
 synonym | item:use | two `use` lines for one standard module | one line that names both | open; an error for the modules of a project
 synonym | item:use | `use std/json;` | `use std/json` | open; the formatter removes the semicolon
 synonym | item:struct | fields separated by line breaks | fields separated by commas | open; the formatter writes commas
@@ -50,7 +50,6 @@ no effect | item:use | the braces of a `use` line for a standard module | `use s
 no effect | stmt:var | `var` for a binding that is never changed | `let` | open
 no effect | expr:return | `return` or `()` as the last line of a function without a result | nothing | open
 no effect | expr:if | `else { }` | no `else` | open; the formatter removes it
-no effect | expr:mock | a type parameter on an arm, more or fewer parameters than the method has | the parameters of the method | open
 no effect | pattern:variant | `Point { x, .. }` | `Point { x }` | open; a struct pattern need not name every field
 
 # ---- shorthand ----
