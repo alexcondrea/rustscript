@@ -104,6 +104,10 @@ fn extract_comments(src: &str) -> Vec<Comment> {
                         });
                     }
                     b'/' if self.peek_at(1) == Some(b'*') => {
+                        let start = self.pos;
+                        let is_standalone = self.src[self.line_start..start]
+                            .bytes()
+                            .all(|c| c == b' ' || c == b'\t' || c == b'\r');
                         self.pos += 2;
                         let mut depth = 1usize;
                         while self.pos < self.bytes.len() && depth > 0 {
@@ -121,6 +125,13 @@ fn extract_comments(src: &str) -> Vec<Comment> {
                                 self.pos += 1;
                             }
                         }
+                        self.comments.push(Comment {
+                            start: start as u32,
+                            end: self.pos as u32,
+                            line: self.line,
+                            text: self.src[start..self.pos].to_string(),
+                            is_standalone,
+                        });
                     }
                     b'"' => {
                         if self.peek_at(1) == Some(b'"') && self.peek_at(2) == Some(b'"') {
@@ -2210,6 +2221,120 @@ fn escape_triple_string(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn comment_texts(src: &str) -> Vec<String> {
+        extract_comments(src).into_iter().map(|c| c.text).collect()
+    }
+
+    const COMMENTED: &str = r#"/* header */
+use std/http::{Response}
+
+/* about the struct */
+struct Point {
+    x: Int, /* the x */
+    /* before y */
+    y: Int,
+}
+
+fn area(w: Int /* width */, h: Int) -> Int {
+    /* first */
+    let a = w * /* inside */ h // tail
+    let items = [
+        1, /* one */
+        2,
+    ]
+    /* several
+       lines */
+    match a {
+        /* arm */
+        0 => 0, /* zero */
+        _ => a,
+    }
+}
+
+fn empty() {
+    /* only this */
+}
+/* end */
+"#;
+
+    #[test]
+    fn block_comments_survive_formatting() {
+        let formatted = format_source(COMMENTED).unwrap();
+        assert_eq!(
+            comment_texts(&formatted),
+            comment_texts(COMMENTED),
+            "{formatted}"
+        );
+        assert_eq!(
+            formatted.matches("/*").count(),
+            COMMENTED.matches("/*").count()
+        );
+    }
+
+    #[test]
+    fn block_comment_stays_at_the_end_of_its_line() {
+        let formatted = format_source("struct P {\n    x: Int, /* the x */\n}\n").unwrap();
+        assert_eq!(formatted, "struct P {\n    x: Int, /* the x */\n}\n");
+    }
+
+    #[test]
+    fn block_comment_inside_an_expression_is_kept() {
+        let formatted =
+            format_source("fn f(w: Int, h: Int) -> Int {\n    w * /* inside */ h\n}\n").unwrap();
+        assert!(formatted.contains("/* inside */"), "{formatted}");
+    }
+
+    #[test]
+    fn formatting_block_comments_twice_changes_nothing() {
+        let once = format_source(COMMENTED).unwrap();
+        assert_eq!(format_source(&once).unwrap(), once);
+    }
+
+    #[test]
+    fn formatted_program_with_block_comments_still_means_the_same() {
+        let formatted = format_source(COMMENTED).unwrap();
+        let (before, _) = rsc_parser::parse_source(0, COMMENTED);
+        let (after, diagnostics) = rsc_parser::parse_source(0, &formatted);
+        assert!(diagnostics.is_empty(), "{formatted}");
+        assert_eq!(before.items.len(), after.items.len());
+    }
+
+    fn rsx_files_under(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if path.file_name().is_some_and(|name| name != "target") {
+                    rsx_files_under(&path, out);
+                }
+            } else if path.extension().is_some_and(|ext| ext == "rsx") {
+                out.push(path);
+            }
+        }
+    }
+
+    #[test]
+    fn formatting_keeps_every_comment_of_the_examples_and_conformance_programs() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut files = Vec::new();
+        rsx_files_under(&root.join("examples"), &mut files);
+        rsx_files_under(&root.join("crates/conformance"), &mut files);
+        assert!(files.len() > 50, "found only {} files", files.len());
+        let mut lost = Vec::new();
+        for file in files {
+            let src = std::fs::read_to_string(&file).unwrap();
+            let Ok(formatted) = format_source(&src) else {
+                continue;
+            };
+            if comment_texts(&formatted) != comment_texts(&src) {
+                lost.push(file.display().to_string());
+            }
+        }
+        assert_eq!(lost, Vec::<String>::new());
+    }
 
     fn assert_idempotent(src: &str) -> String {
         let formatted = format_source(src).expect("initial format_source should succeed");
