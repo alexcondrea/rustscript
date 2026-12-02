@@ -284,3 +284,16 @@ fn decode_without_its_type_takes_the_type_from_the_binding() {
         "name the type in the call: `json::decode<Degree>(raw)`; for a value of unknown shape use `json::parse(raw)`, which returns a `Json`"
     );
 }
+
+#[test]
+fn struct_variant_built_by_a_call_shows_the_braces() {
+    let source = "enum Shape {\n    Circle { r: Int },\n}\n\nfn main() {\n    let shape = Shape::Circle(r: 3)\n    println(\"${shape == shape}\")\n}\n";
+
+    assert_eq!(
+        (messages(source), only_help(source)),
+        (
+            vec!["`Shape::Circle` has named fields and is built with braces".to_string()],
+            "write `Shape::Circle { r: 3 }`".to_string()
+        )
+    );
+}

@@ -3476,6 +3476,41 @@ impl TypeChecker {
                 );
                 return Ty::Error;
             }
+            if let Some(e_info) = self.env.enums.get(e_name).cloned()
+                && let Some(VariantInfo::Struct(v_fields)) = e_info.variants.get(v_name)
+            {
+                let written: Vec<String> = v_fields
+                    .iter()
+                    .enumerate()
+                    .map(|(index, field)| {
+                        let value = args
+                            .iter()
+                            .find(|arg| arg.label.as_deref() == Some(field.name.as_str()))
+                            .or_else(|| args.get(index).filter(|arg| arg.label.is_none()))
+                            .and_then(|arg| expr_text(&arg.value))
+                            .unwrap_or_else(|| "...".to_string());
+                        format!("{}: {value}", field.name)
+                    })
+                    .collect();
+                for arg in args {
+                    self.check_expr(&arg.value, None);
+                }
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        format!("`{e_name}::{v_name}` has named fields and is built with braces"),
+                        span,
+                    )
+                    .with_help(format!(
+                        "write `{e_name}::{v_name} {{ {} }}`",
+                        written.join(", ")
+                    )),
+                );
+                return Ty::Enum {
+                    name: e_name.clone(),
+                    args: e_info.type_params.iter().map(|_| Ty::Error).collect(),
+                };
+            }
             let hint = match (e_name.as_str(), v_name.as_str()) {
                 ("List", "from") => {
                     "use `[...]` directly instead of `List::from([...])`".to_string()
