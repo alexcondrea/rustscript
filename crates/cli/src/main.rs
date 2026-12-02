@@ -1120,11 +1120,8 @@ fn cmd_dev(args: &[String]) -> ExitCode {
 
     let startup_ms = t0.elapsed().as_secs_f64() * 1000.0;
     let addr = format!("127.0.0.1:{port}");
-    println!(
-        "rsc dev ready in {startup_ms:.2}ms -> http://{addr}\n  \
-           module: `{}`\n  \
-           sqlite: `{resolved_db}`\n  \
-           types:  `{}`",
+    let ready = format!(
+        "module: `{}`\n  sqlite: `{resolved_db}`\n  types:  `{}`",
         target.display(),
         dts_path.display()
     );
@@ -1169,7 +1166,10 @@ fn cmd_dev(args: &[String]) -> ExitCode {
         Ok(vm)
     });
 
-    if let Err(e) = serve_http(&addr, static_dir, make_vm) {
+    let announce = move |bound: std::net::SocketAddr| {
+        println!("rsc dev ready in {startup_ms:.2}ms -> http://{bound}\n  {ready}");
+    };
+    if let Err(e) = serve_http(&addr, static_dir, make_vm, announce) {
         eprintln!("server error: {e}");
         return ExitCode::FAILURE;
     }

@@ -651,10 +651,7 @@ fn execute_extracted_bundle(bundle_root: &Path) -> ExitCode {
         }
 
         let addr = format!("0.0.0.0:{port}");
-        println!(
-            "{} listening on http://{addr} (sqlite: `{resolved_db}`)",
-            proj.manifest.package.name
-        );
+        let name = proj.manifest.package.name.clone();
 
         let prog = proj.program.clone();
         let leafs = Arc::new(Mutex::new(proj.leafs));
@@ -670,7 +667,10 @@ fn execute_extracted_bundle(bundle_root: &Path) -> ExitCode {
             Ok(vm)
         });
 
-        if let Err(e) = serve_http(&addr, static_dir, make_vm) {
+        let announce = move |bound: std::net::SocketAddr| {
+            println!("{name} listening on http://{bound} (sqlite: `{resolved_db}`)");
+        };
+        if let Err(e) = serve_http(&addr, static_dir, make_vm, announce) {
             eprintln!("server error: {e}");
             return ExitCode::FAILURE;
         }

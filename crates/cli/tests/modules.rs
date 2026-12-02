@@ -5,8 +5,8 @@
 use std::{
     fs,
     io::{Read, Write},
-    net::{TcpListener, TcpStream},
-    path::PathBuf,
+    net::TcpStream,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     thread,
     time::{Duration, Instant},
@@ -193,23 +193,45 @@ fn get(address: &str, path: &str) -> String {
     response
 }
 
-fn wait_until_listening(address: &str) {
+/// Starts a server on a port the system picks and returns it with the address
+/// it announced. When the server ends or stays silent, the failure shows what
+/// it printed.
+fn serving(command: &mut Command, dir: &Path) -> (Running, String) {
+    let log = dir.join("server.log");
+    let output = fs::File::create(&log).unwrap();
+    let mut running = Running(
+        command
+            .stdin(Stdio::null())
+            .stdout(output.try_clone().unwrap())
+            .stderr(output)
+            .spawn()
+            .unwrap(),
+    );
     let started = Instant::now();
-    while TcpStream::connect(address).is_err() {
+    loop {
+        let printed = fs::read_to_string(&log).unwrap_or_default();
+        if let Some(port) = announced_port(&printed) {
+            return (running, format!("127.0.0.1:{port}"));
+        }
+        let ended = running.0.try_wait().unwrap();
+        assert!(
+            ended.is_none(),
+            "the server ended ({ended:?}) and printed:\n{printed}"
+        );
         assert!(
             started.elapsed() < LIMIT,
-            "`rsc dev` did not listen within {LIMIT:?}"
+            "the server announced no address within {LIMIT:?} and printed:\n{printed}"
         );
         thread::sleep(Duration::from_millis(20));
     }
 }
 
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+/// The port in the first `http://host:port` of what a server printed, once
+/// the address is followed by something, so that it is complete.
+fn announced_port(printed: &str) -> Option<u16> {
+    let after = printed.split_once("http://")?.1;
+    let end = after.find(|c: char| c.is_whitespace())?;
+    after[..end].rsplit(':').next()?.parse().ok()
 }
 
 #[test]
@@ -255,18 +277,11 @@ fn rsc_check_json_names_a_private_function_as_written() {
 #[test]
 fn rsc_dev_serves_a_type_of_a_module_and_names_functions_as_written() {
     let project = Project::new("dev");
-    let port = free_port();
-    let address = format!("127.0.0.1:{port}");
     let database = project.dir.join("dev.sqlite").display().to_string();
-    let _server = Running(
-        project
-            .rsc(&["dev", ".", "--port", &port.to_string(), "--db", &database])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap(),
+    let (_server, address) = serving(
+        &mut project.rsc(&["dev", ".", "--port", "0", "--db", &database]),
+        &project.dir,
     );
-    wait_until_listening(&address);
 
     let (invoice, deep) = (get(&address, "/invoice"), get(&address, "/deep"));
 
@@ -280,18 +295,11 @@ fn rsc_dev_serves_a_type_of_a_module_and_names_functions_as_written() {
 #[test]
 fn rsc_dev_writes_the_types_of_modules_under_the_names_they_are_written_with() {
     let project = Project::new("dts");
-    let port = free_port();
-    let address = format!("127.0.0.1:{port}");
     let database = project.dir.join("dev.sqlite").display().to_string();
-    let _server = Running(
-        project
-            .rsc(&["dev", ".", "--port", &port.to_string(), "--db", &database])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap(),
+    let (_server, _address) = serving(
+        &mut project.rsc(&["dev", ".", "--port", "0", "--db", &database]),
+        &project.dir,
     );
-    wait_until_listening(&address);
 
     let types = fs::read_to_string(project.dir.join(".rsc/types.d.ts")).unwrap_or_default();
 
@@ -352,20 +360,13 @@ pub fn routes(req: Request) -> Result<Response, Error> {
         ],
     );
     let built = output_of(project.rsc(&["build", ".", "-o", "shop-bin"]));
-    let port = free_port();
-    let address = format!("127.0.0.1:{port}");
-    let _server = Running(
+    let (_server, address) = serving(
         Command::new(project.dir.join("shop-bin"))
-            .args(["--port", &port.to_string(), "--db", ":memory:"])
+            .args(["--port", "0", "--db", ":memory:"])
             .current_dir(&project.dir)
-            .env("HOME", &project.dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap(),
+            .env("HOME", &project.dir),
+        &project.dir,
     );
-    wait_until_listening(&address);
 
     let (degree, digest, missing) = (
         get(&address, "/degree?title=Law"),

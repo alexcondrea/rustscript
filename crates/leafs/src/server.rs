@@ -19,18 +19,29 @@ struct ServerState {
 }
 
 /// Starts a blocking Tokio + Axum HTTP server on `addr`, forwarding requests to `routes(req)`
-/// (or serving matching static files from `static_dir` when present).
+/// (or serving matching static files from `static_dir` when present). `announce` is called
+/// once the server listens, with the address it got (port 0 picks a free one).
 pub fn serve_http(
     addr: &str,
     static_dir: Option<PathBuf>,
     make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>,
+    announce: impl FnOnce(std::net::SocketAddr),
 ) -> Result<(), String> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_stack_size(rsc_vm::VM_STACK_SIZE)
         .build()
         .map_err(|e| format!("failed to initialize Tokio runtime: {e}"))?;
-    rt.block_on(serve_http_async(addr, static_dir, make_vm))
+    rt.block_on(async move {
+        let listener = tokio::net::TcpListener::bind(addr)
+            .await
+            .map_err(|e| format!("failed to bind HTTP listener on `{addr}`: {e}"))?;
+        let bound = listener
+            .local_addr()
+            .map_err(|e| format!("failed to read the address of the HTTP listener: {e}"))?;
+        announce(bound);
+        serve_http_on(listener, static_dir, make_vm).await
+    })
 }
 
 /// Async version of [`serve_http`] for callers already running inside a Tokio runtime.
