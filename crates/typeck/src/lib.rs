@@ -241,6 +241,61 @@ const BUILTIN_STATIC_METHODS: &[(&str, &[&str])] = &[
     ("String", &[]),
 ];
 
+/// The methods every value has, whatever its type.
+const UNIVERSAL_METHODS: &[&str] = &["clone"];
+
+/// The functions and value constructors that are part of the language and
+/// need no import. A call is checked as one of them only when it is listed.
+const BUILTIN_FUNCTIONS: &[&str] = &["assert", "assert_eq", "concurrent", "print", "println"];
+const BUILTIN_CONSTRUCTORS: &[&str] = &["Err", "Ok", "Some"];
+/// The values that are part of the language (`true` and `false` are keywords).
+const BUILTIN_VALUES: &[&str] = &["None"];
+
+/// The names of the built-in types. A type name is read as one of them only
+/// when it is listed.
+const BUILTIN_TYPE_NAMES: &[&str] = &[
+    "Bool", "Bytes", "DateTime", "Decimal", "Float", "Html", "Int", "Json", "List", "Map",
+    "Result", "SqlParam", "String",
+];
+
+/// The names the type checker knows without a declaration, as it enforces
+/// them: what is not listed here is not part of the language.
+pub struct BuiltinSurface {
+    pub type_names: &'static [&'static str],
+    /// The methods of each built-in type, under the name the type is shown with.
+    pub methods: Vec<(&'static str, &'static [&'static str])>,
+    pub universal_methods: &'static [&'static str],
+    pub static_methods: &'static [(&'static str, &'static [&'static str])],
+    pub functions: &'static [&'static str],
+    pub constructors: &'static [&'static str],
+    pub values: &'static [&'static str],
+}
+
+pub fn builtin_surface() -> BuiltinSurface {
+    BuiltinSurface {
+        type_names: BUILTIN_TYPE_NAMES,
+        methods: vec![
+            ("Bool", BOOL_METHODS),
+            ("Bytes", BYTES_METHODS),
+            ("DateTime", DATE_TIME_METHODS),
+            ("Decimal", DECIMAL_METHODS),
+            ("Float", FLOAT_METHODS),
+            ("Html", HTML_METHODS),
+            ("Int", INT_METHODS),
+            ("List", LIST_METHODS),
+            ("Map", MAP_METHODS),
+            ("Result", RESULT_METHODS),
+            ("String", STRING_METHODS),
+            ("T?", OPTION_METHODS),
+        ],
+        universal_methods: UNIVERSAL_METHODS,
+        static_methods: BUILTIN_STATIC_METHODS,
+        functions: BUILTIN_FUNCTIONS,
+        constructors: BUILTIN_CONSTRUCTORS,
+        values: BUILTIN_VALUES,
+    }
+}
+
 /// How many method names a "no method" help lists before it says how many
 /// more there are.
 const MAX_LISTED_METHODS: usize = 16;
@@ -1126,18 +1181,18 @@ impl TypeChecker {
                     .map(|a| self.lower_type_expr(a, type_params))
                     .collect();
 
-                match name.as_str() {
-                    "Bool" => Ty::Bool,
-                    "Int" => Ty::Int,
-                    "Float" => Ty::Float,
-                    "Decimal" => Ty::Decimal,
-                    "String" => Ty::String,
-                    "Bytes" => Ty::Bytes,
-                    "DateTime" => Ty::DateTime,
-                    "Html" => Ty::Html,
-                    "Json" => Ty::Json,
-                    "SqlParam" => Ty::SqlParam,
-                    "List" => {
+                match (BUILTIN_TYPE_NAMES.contains(&name.as_str()), name.as_str()) {
+                    (true, "Bool") => Ty::Bool,
+                    (true, "Int") => Ty::Int,
+                    (true, "Float") => Ty::Float,
+                    (true, "Decimal") => Ty::Decimal,
+                    (true, "String") => Ty::String,
+                    (true, "Bytes") => Ty::Bytes,
+                    (true, "DateTime") => Ty::DateTime,
+                    (true, "Html") => Ty::Html,
+                    (true, "Json") => Ty::Json,
+                    (true, "SqlParam") => Ty::SqlParam,
+                    (true, "List") => {
                         if lowered_args.len() != 1 {
                             self.diagnostics.push(Diagnostic::error(
                                 "typeck",
@@ -1150,7 +1205,7 @@ impl TypeChecker {
                         }
                     }
 
-                    "Map" => {
+                    (true, "Map") => {
                         if lowered_args.len() != 2 {
                             self.diagnostics.push(Diagnostic::error(
                                 "typeck",
@@ -1165,7 +1220,7 @@ impl TypeChecker {
                             )
                         }
                     }
-                    "Result" => {
+                    (true, "Result") => {
                         if lowered_args.len() != 2 {
                             self.diagnostics.push(Diagnostic::error(
                                 "typeck",
@@ -1180,7 +1235,7 @@ impl TypeChecker {
                             )
                         }
                     }
-                    other => {
+                    (_, other) => {
                         if self.env.structs.contains_key(other) {
                             Ty::Struct {
                                 name: other.to_string(),
@@ -2031,7 +2086,7 @@ impl TypeChecker {
             }
             Expr::Ident(name, _) if name == REPORTED_EXPR => Ty::Error,
             Expr::Ident(name, span) => {
-                if name == "None" {
+                if BUILTIN_VALUES.contains(&name.as_str()) {
                     let inner = if let Some(exp) = expected {
                         if let Ty::Option(t) = self.resolve(exp) {
                             *t
@@ -2996,6 +3051,8 @@ impl TypeChecker {
         // Built-in constructors & helpers: `Some(v)`, `Ok(v)`, `Err(e)`, `print`, `println`, `assert`, `assert_eq`, `concurrent`
         if let Expr::Ident(name, _) = callee {
             match name.as_str() {
+                name if !BUILTIN_FUNCTIONS.contains(&name)
+                    && !BUILTIN_CONSTRUCTORS.contains(&name) => {}
                 "Some" => {
                     if args.len() != 1 {
                         self.diagnostics.push(Diagnostic::error(
@@ -3551,8 +3608,8 @@ impl TypeChecker {
         span: Span,
     ) -> Ty {
         let resolved = self.resolve(recv_ty);
-        if method == "clone" {
-            self.expect_arg_types("clone", args, &[], span);
+        if UNIVERSAL_METHODS.contains(&method) {
+            self.expect_arg_types(method, args, &[], span);
             return resolved;
         }
         if builtin_methods(&resolved).is_some_and(|methods| !methods.contains(&method)) {

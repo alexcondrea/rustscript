@@ -94,6 +94,35 @@ pub enum TokenKind {
     Eof,
 }
 
+/// The reserved words, each with its token. The lexer reads a word as a
+/// keyword only when it is listed here.
+pub const KEYWORDS: &[(&str, TokenKind)] = &[
+    ("pub", TokenKind::Pub),
+    ("fn", TokenKind::Fn),
+    ("struct", TokenKind::Struct),
+    ("enum", TokenKind::Enum),
+    ("interface", TokenKind::Interface),
+    ("impl", TokenKind::Impl),
+    ("capability", TokenKind::Capability),
+    ("use", TokenKind::Use),
+    ("let", TokenKind::Let),
+    ("var", TokenKind::Var),
+    ("if", TokenKind::If),
+    ("else", TokenKind::Else),
+    ("for", TokenKind::For),
+    ("in", TokenKind::In),
+    ("continue", TokenKind::Continue),
+    ("break", TokenKind::Break),
+    ("return", TokenKind::Return),
+    ("match", TokenKind::Match),
+    ("test", TokenKind::Test),
+    ("mock", TokenKind::Mock),
+    ("true", TokenKind::True),
+    ("false", TokenKind::False),
+    ("self", TokenKind::SelfKw),
+    ("mut", TokenKind::Mut),
+];
+
 impl TokenKind {
     pub fn describe(&self) -> &'static str {
         match self {
@@ -535,33 +564,13 @@ impl<'a> Lexer<'a> {
             }
         }
         let word = &self.src[start..self.pos];
-        let kind = match word {
-            "pub" => TokenKind::Pub,
-            "fn" => TokenKind::Fn,
-            "struct" => TokenKind::Struct,
-            "enum" => TokenKind::Enum,
-            "interface" => TokenKind::Interface,
-            "impl" => TokenKind::Impl,
-            "capability" => TokenKind::Capability,
-            "use" => TokenKind::Use,
-            "let" => TokenKind::Let,
-            "var" => TokenKind::Var,
-            "if" => TokenKind::If,
-            "else" => TokenKind::Else,
-            "for" => TokenKind::For,
-            "in" => TokenKind::In,
-            "continue" => TokenKind::Continue,
-            "break" => TokenKind::Break,
-            "return" => TokenKind::Return,
-            "match" => TokenKind::Match,
-            "test" => TokenKind::Test,
-            "mock" => TokenKind::Mock,
-            "true" => TokenKind::True,
-            "false" => TokenKind::False,
-            "self" => TokenKind::SelfKw,
-            "mut" => TokenKind::Mut,
-            _ => TokenKind::Ident(word.to_string()),
-        };
+        let kind = KEYWORDS
+            .iter()
+            .find(|(keyword, _)| *keyword == word)
+            .map_or_else(
+                || TokenKind::Ident(word.to_string()),
+                |(_, kind)| kind.clone(),
+            );
         self.push(kind, start, self.pos);
     }
 
