@@ -2653,6 +2653,51 @@ impl TypeChecker {
                         for tp in &m_info.type_params {
                             mapping.insert(tp.clone(), Ty::Dynamic);
                         }
+                        if arm.params.len() != m_info.params.len() {
+                            let wanted = m_info.params.len();
+                            let mut written: Vec<String> =
+                                arm.params.iter().take(wanted).cloned().collect();
+                            written.resize(wanted, "_".to_string());
+                            let has = match m_info.params.as_slice() {
+                                [] => "the method has no parameters".to_string(),
+                                [one] => format!("the method has `{}`", one.name),
+                                [first @ .., last] => format!(
+                                    "the method has {} and `{}`",
+                                    first
+                                        .iter()
+                                        .map(|p| format!("`{}`", p.name))
+                                        .collect::<Vec<_>>()
+                                        .join(", "),
+                                    last.name
+                                ),
+                            };
+                            let fix = if wanted == 0 {
+                                format!("write `{}() => ...`", arm.method)
+                            } else {
+                                format!(
+                                    "name every parameter, with `_` for one that is not used: `{}({}) => ...`",
+                                    arm.method,
+                                    written.join(", ")
+                                )
+                            };
+                            self.diagnostics.push(
+                                Diagnostic::error(
+                                    "typeck",
+                                    format!(
+                                        "`{capability}.{}` has {}, the arm names {}",
+                                        arm.method,
+                                        match wanted {
+                                            0 => "no parameters".to_string(),
+                                            1 => "1 parameter".to_string(),
+                                            n => format!("{n} parameters"),
+                                        },
+                                        arm.params.len()
+                                    ),
+                                    arm.span,
+                                )
+                                .with_help(format!("{fix} ({has})")),
+                            );
+                        }
                         for (i, p_name) in arm.params.iter().enumerate() {
                             let p_ty = m_info
                                 .params

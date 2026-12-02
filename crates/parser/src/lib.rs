@@ -1850,7 +1850,7 @@ impl<'a> Parser<'a> {
                 let before = self.pos;
                 let a_start = self.cur().span;
                 let (method, _) = self.expect_ident("capability method name");
-                // Allow optional `<T>` type annotation on mock arms (`query<MetricRow>(sql, params) => ...`)
+                let has_type_params = self.kind() == &TokenKind::Lt;
                 let _ = self.parse_type_params();
                 self.expect(&TokenKind::LParen);
                 let mut params = Vec::new();
@@ -1864,6 +1864,19 @@ impl<'a> Parser<'a> {
                     self.skip_token_if_stuck(before);
                 }
                 self.expect(&TokenKind::RParen);
+                if has_type_params {
+                    self.report(
+                        Diagnostic::error(
+                            "parser",
+                            "an arm of `mock` has no type parameter",
+                            a_start.merge(self.prev_span()),
+                        )
+                        .with_help(format!(
+                            "write `{method}({}) => ...`: the arm answers the call whatever type it asks for",
+                            params.join(", ")
+                        )),
+                    );
+                }
                 self.expect(&TokenKind::FatArrow);
                 let body = self.parse_expr();
                 self.eat(&TokenKind::Comma);

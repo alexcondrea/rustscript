@@ -190,3 +190,57 @@ fn plain_assignment_to_an_element_is_fine() {
         Vec::<String>::new()
     );
 }
+
+fn mocking(arm: &str) -> String {
+    format!(
+        "use std/sql::{{Sql, Error}}\n\nfn count() -> Result<Int, Error> !Sql {{\n    let found = Sql.query_optional<Int>(\"SELECT 1\", [])?\n    Ok(found ?? 0)\n}}\n\ntest \"count\" {{\n    let counted = mock Sql {{\n        {arm} => Ok(Some(7))\n    }} in {{\n        count()\n    }}\n    assert_eq(counted, Ok(7))\n}}\n"
+    )
+}
+
+#[test]
+fn mock_arm_with_the_parameters_of_its_method_is_fine() {
+    assert_eq!(
+        messages(&mocking("query_optional(sql, _)")),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn mock_arm_with_fewer_parameters_than_its_method_is_an_error() {
+    assert_eq!(
+        messages(&mocking("query_optional(sql)")),
+        vec!["`Sql.query_optional` has 2 parameters, the arm names 1".to_string()]
+    );
+}
+
+#[test]
+fn mock_arm_with_other_parameters_shows_the_arm_to_write() {
+    assert_eq!(
+        only_help(&mocking("query_optional(sql)")),
+        "name every parameter, with `_` for one that is not used: `query_optional(sql, _) => ...` (the method has `sql` and `params`)"
+    );
+}
+
+#[test]
+fn mock_arm_with_more_parameters_than_its_method_is_an_error() {
+    assert_eq!(
+        messages(&mocking("query_optional(sql, params, more)")),
+        vec!["`Sql.query_optional` has 2 parameters, the arm names 3".to_string()]
+    );
+}
+
+#[test]
+fn mock_arm_with_a_type_parameter_is_an_error() {
+    assert_eq!(
+        messages(&mocking("query_optional<Int>(sql, params)")),
+        vec!["an arm of `mock` has no type parameter".to_string()]
+    );
+}
+
+#[test]
+fn mock_arm_with_a_type_parameter_shows_the_arm_without_it() {
+    assert_eq!(
+        only_help(&mocking("query_optional<Int>(sql, params)")),
+        "write `query_optional(sql, params) => ...`: the arm answers the call whatever type it asks for"
+    );
+}
