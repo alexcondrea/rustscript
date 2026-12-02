@@ -152,3 +152,41 @@ fn two_dots_in_a_variant_pattern_say_to_write_an_underscore_per_part() {
         "write one `_` for every part that is not used, as in `Three(first, _, _)`"
     );
 }
+
+fn counting(statement: &str) -> String {
+    format!(
+        "fn main() {{\n    var totals: Map<String, Int> = {{}}\n    var prices = [1.5]\n    let name = \"a\"\n    {statement}\n    println(\"${{totals.len()}} ${{prices.len()}} ${{name}}\")\n}}\n"
+    )
+}
+
+#[test]
+fn compound_assignment_to_an_element_of_a_map_is_an_error() {
+    assert_eq!(
+        messages(&counting("totals[\"a\"] += 1")),
+        vec!["`+=` cannot change an element: `totals[\"a\"]` is an `Int?`, `None` when the key is missing".to_string()]
+    );
+}
+
+#[test]
+fn compound_assignment_to_an_element_shows_the_assignment_to_write() {
+    assert_eq!(
+        only_help(&counting("totals[name] += 1")),
+        "give the missing element a start value: `totals[name] = (totals[name] ?? 0) + 1`"
+    );
+}
+
+#[test]
+fn compound_assignment_to_an_element_of_a_list_shows_its_own_operator_and_start_value() {
+    assert_eq!(
+        only_help(&counting("prices[0] *= 2.0")),
+        "give the missing element a start value: `prices[0] = (prices[0] ?? 0.0) * 2.0`"
+    );
+}
+
+#[test]
+fn plain_assignment_to_an_element_is_fine() {
+    assert_eq!(
+        messages(&counting("totals[name] = (totals[name] ?? 0) + 1")),
+        Vec::<String>::new()
+    );
+}

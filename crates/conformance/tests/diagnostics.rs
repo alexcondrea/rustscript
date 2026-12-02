@@ -1051,7 +1051,7 @@ pub fn first(items: List<Int>) -> Int {
 "#;
 
     assert!(
-        only_help(source).contains("`value ?? fallback`"),
+        only_help(source).contains("`items[0] ?? fallback`"),
         "{}",
         only_help(source)
     );

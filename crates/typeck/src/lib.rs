@@ -296,6 +296,17 @@ pub fn builtin_surface() -> BuiltinSurface {
     }
 }
 
+/// "an `Int?`", "a `String?`".
+fn article_and_type(ty: &Ty) -> String {
+    let shown = ty.display();
+    let article = if shown.starts_with(['A', 'E', 'I', 'O', 'U']) {
+        "an"
+    } else {
+        "a"
+    };
+    format!("{article} `{shown}`")
+}
+
 /// "the fields `x`, `y` and `label`", for a help that lists what a struct has.
 fn fields_in_words(fields: &[FieldInfo]) -> String {
     let names: Vec<String> = fields.iter().map(|f| format!("`{}`", f.name)).collect();
@@ -610,6 +621,13 @@ fn expr_text(expr: &Expr) -> Option<String> {
         Expr::Ident(name, _) => Some(name.clone()),
         Expr::SelfVal(_) => Some("self".to_string()),
         Expr::Int(value, _) => Some(value.to_string()),
+        Expr::Float(value, _) => Some(format!("{value:?}")),
+        Expr::String(text, _) if !text.contains(['"', '\\', '\n', '$']) => {
+            Some(format!("\"{text}\""))
+        }
+        Expr::Index { base, index, .. } => {
+            Some(format!("{}[{}]", expr_text(base)?, expr_text(index)?))
+        }
         Expr::Field {
             base,
             field,
@@ -1955,7 +1973,53 @@ impl TypeChecker {
                 span,
             } => {
                 self.check_mutable_lvalue(target);
-                if let Expr::Index { base, index, .. } = target {
+                if let Expr::Index { base, index, .. } = target
+                    && *op != AssignOp::Assign
+                {
+                    let base_ty = self.check_expr(base, None);
+                    let element = match self.resolve(&base_ty) {
+                        Ty::Map(key, element) => {
+                            self.check_expr(index, Some(&key));
+                            Some((*element, "key is missing"))
+                        }
+                        Ty::List(element) => {
+                            self.check_expr(index, Some(&Ty::Int));
+                            Some((*element, "index is past the end"))
+                        }
+                        _ => None,
+                    };
+                    self.check_expr(value, None);
+                    if let Some((element, when_none)) = element {
+                        let symbol = match op {
+                            AssignOp::AddAssign => "+",
+                            AssignOp::SubAssign => "-",
+                            AssignOp::MulAssign => "*",
+                            _ => "/",
+                        };
+                        let start = match self.resolve(&element) {
+                            Ty::Int => "0",
+                            Ty::Float => "0.0",
+                            Ty::Decimal => "0d",
+                            Ty::String => "\"\"",
+                            _ => "start",
+                        };
+                        let place = expr_text(target).unwrap_or_else(|| "items[i]".to_string());
+                        let operand = expr_text(value).unwrap_or_else(|| "...".to_string());
+                        self.diagnostics.push(
+                            Diagnostic::error(
+                                "typeck",
+                                format!(
+                                    "`{symbol}=` cannot change an element: `{place}` is {}, `None` when the {when_none}",
+                                    article_and_type(&Ty::Option(Box::new(element)))
+                                ),
+                                *span,
+                            )
+                            .with_help(format!(
+                                "give the missing element a start value: `{place} = ({place} ?? {start}) {symbol} {operand}`"
+                            )),
+                        );
+                    }
+                } else if let Expr::Index { base, index, .. } = target {
                     let base_ty = self.check_expr(base, None);
                     match self.resolve(&base_ty) {
                         Ty::Map(k_ty, v_ty) => {
