@@ -234,7 +234,7 @@ fn question_mark_in_a_mock_arm_is_one_error() {
 fn return_in_a_closure_inside_a_mock_arm_is_fine() {
     assert_eq!(
         arm_errors(
-            "            let pick = fn(n: Int) -> Int { if n > 5 { return 5 } n }\n            Ok(pick(1))"
+            "            let pick = fn(n: Int) -> Int {\n                if n > 5 {\n                    return 5\n                }\n                n\n            }\n            Ok(pick(1))"
         ),
         Vec::new()
     );

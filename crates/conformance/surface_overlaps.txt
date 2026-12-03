@@ -43,7 +43,6 @@ shorthand | expr:closure | `items.map(double)` | `items.map(fn(x) { double(x) })
 shorthand | expr:if | `else if done { ... }` | `else { if done { ... } }` | open
 shorthand | expr:field | `user?.name` | `match user { Some(u) => Some(u.name), None => None }` | open
 shorthand | expr:field | `load()?.name` on a `Result` | `(load()?).name` | kept: parentheses group any expression, the formatter writes the first
-shorthand | pattern:variant | `Point { x }` | `Point { x: x }` | open
 shorthand | op:?? | `found ?? fallback` | `match found { Some(x) => x, None => fallback }` | kept: the one way to give an optional a fallback
 shorthand | expr:try | `load()?` | `match load() { Ok(x) => x, Err(e) => return Err(e) }` | kept: the one way to pass an error on
 shorthand | stmt:let | `let Some(x) = found else { return 0 }` | `match found { Some(x) => ..., None => return 0 }` | kept: the one way to unwrap and leave early

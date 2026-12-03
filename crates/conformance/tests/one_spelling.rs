@@ -823,3 +823,64 @@ fn empty_else_behind_a_statement_is_dropped_by_the_formatter() {
     );
     formatted_checks_clean(source);
 }
+
+// --- one statement to a line ---
+
+#[test]
+fn two_statements_on_one_line_without_a_separator_are_one_error() {
+    let source = "fn main() {\n    let a = 1 let b = 2\n    println(\"${a + b}\")\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair(
+            "each statement is written on its own line",
+            "write each statement on its own line"
+        )
+    );
+    formatted_checks_clean(source);
+}
+
+#[test]
+fn call_after_a_statement_on_one_line_is_one_error() {
+    let source = "fn main() {\n    println(\"a\") println(\"b\")\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair(
+            "each statement is written on its own line",
+            "write each statement on its own line"
+        )
+    );
+}
+
+#[test]
+fn block_with_one_value_on_one_line_is_accepted() {
+    accepted("fn pick(first: Bool) -> Int {\n    if first { 1 } else { 2 }\n}\n");
+}
+
+// --- a field pattern that binds its own name ---
+
+#[test]
+fn field_pattern_bound_to_its_own_name_is_one_error() {
+    let source = "struct Point {\n    x: Int,\n    y: Int,\n}\n\nfn left(point: Point) -> Int {\n    let Point { x: x, y } = point\n    x + y\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair("a field pattern `x: x` is written `x`", "write `x`")
+    );
+    formatted_checks_clean(source);
+}
+
+#[test]
+fn field_pattern_bound_to_another_name_is_accepted() {
+    accepted(
+        "struct Point {\n    x: Int,\n    y: Int,\n}\n\nfn left(point: Point) -> Int {\n    let Point { x: column, y } = point\n    column + y\n}\n",
+    );
+}
+
+#[test]
+fn field_of_a_struct_value_named_like_its_value_is_written_out() {
+    accepted(
+        "struct Point {\n    x: Int,\n    y: Int,\n}\n\nfn make(x: Int) -> Point {\n    Point { x: x, y: 1 }\n}\n",
+    );
+}

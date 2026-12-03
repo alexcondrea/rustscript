@@ -318,6 +318,31 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// A statement is followed by a line break, a `}` or the end of the file.
+    /// A `;` between two statements of a line is reported where it is read.
+    fn require_line_break_after_statement(&mut self) {
+        if self.pos == 0
+            || self.accepted_since_error < QUIET_TOKENS_AFTER_ERROR
+            || self.cur().had_newline
+            || matches!(self.kind(), TokenKind::RBrace | TokenKind::Eof)
+            || self.tokens[self.pos - 1].kind == TokenKind::Semi
+        {
+            return;
+        }
+        let end = self.tokens[self.pos - 1].span;
+        let next = self.cur().span;
+        let line_break = format!("\n{}", self.indentation_at(end.start));
+        self.report(
+            Diagnostic::error(
+                "spelling",
+                "each statement is written on its own line",
+                next,
+            )
+            .with_help("write each statement on its own line")
+            .with_fix(Span::new(end.file_id, end.end, next.start), line_break),
+        );
+    }
+
     /// `span` widened to the spaces right before it, so that removing it leaves no gap.
     fn with_spaces_before(&self, span: Span) -> Span {
         let mut start = span.start as usize;
@@ -1380,6 +1405,7 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
+            self.require_line_break_after_statement();
             self.skip_token_if_stuck(before);
         }
 
@@ -2959,11 +2985,27 @@ impl<'a> Parser<'a> {
                         }
                         let f_start = self.cur().span;
                         let (f_name, _) = self.expect_ident("field pattern name");
-                        let pat = if self.eat(&TokenKind::Colon) {
+                        let colon = self.cur().span;
+                        let mut pat = if self.eat(&TokenKind::Colon) {
                             Some(self.parse_pattern())
                         } else {
                             None
                         };
+                        if let Some(Pattern::Ident(bound, bound_span)) = &pat
+                            && *bound == f_name
+                        {
+                            let message = format!(
+                                "a field pattern `{f_name}: {f_name}` is written `{f_name}`"
+                            );
+                            let help = format!("write `{f_name}`");
+                            let span = colon.merge(*bound_span);
+                            self.report(
+                                Diagnostic::error("spelling", message, span)
+                                    .with_help(help)
+                                    .with_fix(span, ""),
+                            );
+                            pat = None;
+                        }
                         fields.push(FieldPattern {
                             name: f_name,
                             pattern: pat,
