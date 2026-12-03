@@ -217,7 +217,7 @@ fn function_type_with_a_unit_result_is_accepted() {
 
 #[test]
 fn semicolon_at_the_end_of_a_statement_is_one_error() {
-    let source = "fn main() {\n    let a = 1;\n    println(a)\n}\n";
+    let source = "fn main() {\n    let a = 1;\n    println(\"${a}\")\n}\n";
 
     assert_eq!(
         only(source),
@@ -240,7 +240,7 @@ fn semicolon_between_two_statements_of_one_line_is_one_error() {
 
 #[test]
 fn two_statements_with_semicolons_are_two_errors() {
-    let source = "fn main() {\n    let a = 1;\n    println(a);\n}\n";
+    let source = "fn main() {\n    let a = 1;\n    println(\"${a}\");\n}\n";
 
     assert_eq!(check_source(source).len(), 2);
 }
@@ -273,7 +273,7 @@ fn field_without_its_value_is_one_error() {
 
 #[test]
 fn colons_before_the_type_of_a_method_call_are_one_error() {
-    let source = "struct Chooser {\n    n: Int,\n}\n\nimpl Chooser {\n    fn pick<T>(self, value: T) -> T {\n        value\n    }\n}\n\nfn main() {\n    let chooser = Chooser { n: 1 }\n    println(chooser.pick::<Int>(2))\n}\n";
+    let source = "struct Chooser {\n    n: Int,\n}\n\nimpl Chooser {\n    fn pick<T>(self, value: T) -> T {\n        value\n    }\n}\n\nfn main() {\n    let chooser = Chooser { n: 1 }\n    println(\"${chooser.pick::<Int>(2)}\")\n}\n";
 
     assert_eq!(
         only(source),
@@ -306,7 +306,7 @@ fn parentheses_that_group_a_part_of_a_condition_are_accepted() {
 
 #[test]
 fn parentheses_around_the_list_of_a_loop_are_one_error() {
-    let source = "fn main() {\n    for i in (0..3) {\n        println(i)\n    }\n}\n";
+    let source = "fn main() {\n    for i in (0..3) {\n        println(\"${i}\")\n    }\n}\n";
 
     assert_eq!(
         only(source),
@@ -339,7 +339,7 @@ fn match_arm_that_is_a_block_needs_no_comma() {
 
 #[test]
 fn comma_before_a_closing_bracket_on_the_same_line_is_one_error() {
-    let source = "fn main() {\n    let items = [1, 2,]\n    println(items.len())\n}\n";
+    let source = "fn main() {\n    let items = [1, 2,]\n    println(\"${items.len()}\")\n}\n";
 
     assert_eq!(
         only(source),
@@ -352,7 +352,7 @@ fn comma_before_a_closing_bracket_on_the_same_line_is_one_error() {
 
 #[test]
 fn comma_before_a_closing_parenthesis_on_the_same_line_is_one_error() {
-    let source = "fn add(a: Int, b: Int) -> Int {\n    a + b\n}\n\nfn main() {\n    println(add(1, 2,))\n}\n";
+    let source = "fn add(a: Int, b: Int) -> Int {\n    a + b\n}\n\nfn main() {\n    println(\"${add(1, 2,)}\")\n}\n";
 
     assert_eq!(
         only(source),
@@ -366,7 +366,7 @@ fn comma_before_a_closing_parenthesis_on_the_same_line_is_one_error() {
 #[test]
 fn comma_at_the_end_of_the_last_line_of_a_list_is_accepted() {
     accepted(
-        "fn main() {\n    let items = [\n        1,\n        2,\n    ]\n    println(items.len())\n}\n",
+        "fn main() {\n    let items = [\n        1,\n        2,\n    ]\n    println(\"${items.len()}\")\n}\n",
     );
 }
 
@@ -374,7 +374,7 @@ fn comma_at_the_end_of_the_last_line_of_a_list_is_accepted() {
 
 #[test]
 fn digit_separator_is_one_error() {
-    let source = "fn main() {\n    println(1_000)\n}\n";
+    let source = "fn main() {\n    println(\"${1_000}\")\n}\n";
 
     assert_eq!(
         only(source),
@@ -384,7 +384,7 @@ fn digit_separator_is_one_error() {
 
 #[test]
 fn leading_zeros_are_one_error() {
-    let source = "fn main() {\n    println(007)\n}\n";
+    let source = "fn main() {\n    println(\"${007}\")\n}\n";
 
     assert_eq!(
         only(source),
@@ -394,7 +394,7 @@ fn leading_zeros_are_one_error() {
 
 #[test]
 fn zero_at_the_end_of_a_float_is_one_error() {
-    let source = "fn main() {\n    println(1.50)\n}\n";
+    let source = "fn main() {\n    println(\"${1.50}\")\n}\n";
 
     assert_eq!(
         only(source),

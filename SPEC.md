@@ -255,7 +255,7 @@ When only one side is needed, the other is `_`: `for (name, _) in totals`. `tota
 ```rust
 fn main() {
 let items = ["a", "b"]
-    for i in 0..3 { print(i) }                    // 0, 1, 2
+    for i in 0..3 { print("${i}") }                    // 0, 1, 2
     let doubled = (0..3).map(fn(i) { i * 2 })     // [0, 2, 4]
     let indexes = 0..items.len()                  // every index of `items`
 }

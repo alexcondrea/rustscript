@@ -468,9 +468,6 @@ fn keys_of_the_compiler() -> BTreeSet<String> {
             keys.insert(format!("method:{type_name}.{method}"));
         }
     }
-    for method in surface.universal_methods {
-        keys.insert(format!("method:*.{method}"));
-    }
     for (type_name, methods) in surface.static_methods {
         for method in *methods {
             keys.insert(format!("static:{type_name}.{method}"));

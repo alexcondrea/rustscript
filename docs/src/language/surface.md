@@ -149,8 +149,8 @@ Everything a program can write without an import, with what each entry is for. T
 | `Some(x)` | a present value of an optional |
 | `Ok(x)` | the success of a `Result` |
 | `Err(e)` | the failure of a `Result` |
-| `print(x)` | write to standard output |
-| `println(x)` | write to standard output, followed by a line break |
+| `print(text)` | write a `String` to standard output |
+| `println(text)` | write a `String` to standard output, followed by a line break |
 | `assert(done)` | fail the test or the program when a condition is false |
 | `assert_eq(found, expected)` | fail, showing both values, when two values differ |
 | `concurrent(a(), b())` | run several calls at the same time and get all their results |
@@ -159,7 +159,6 @@ Everything a program can write without an import, with what each entry is for. T
 
 | Written | What it is for |
 | :--- | :--- |
-| `x.clone()` | the value itself; values are copied anyway |
 
 ## Int, Float, Decimal
 

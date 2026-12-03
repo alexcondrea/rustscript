@@ -67,7 +67,7 @@ Lists and maps are looped over directly: there is no `.iter()` and no `.collect(
 
 ```rust
 # fn main() {
-for i in 0..3 { print(i) }                    // 0, 1, 2
+for i in 0..3 { print("${i}") }               // 0, 1, 2
 let doubled = (0..3).map(fn(i) { i * 2 })     // [0, 2, 4]
 # let items = ["a", "b"]
 let indexes = 0..items.len()                  // every index of `items`

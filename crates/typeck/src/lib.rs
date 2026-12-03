@@ -241,9 +241,6 @@ const BUILTIN_STATIC_METHODS: &[(&str, &[&str])] = &[
     ("String", &[]),
 ];
 
-/// The methods every value has, whatever its type.
-const UNIVERSAL_METHODS: &[&str] = &["clone"];
-
 /// The functions and value constructors that are part of the language and
 /// need no import. A call is checked as one of them only when it is listed.
 const BUILTIN_FUNCTIONS: &[&str] = &["assert", "assert_eq", "concurrent", "print", "println"];
@@ -264,7 +261,6 @@ pub struct BuiltinSurface {
     pub type_names: &'static [&'static str],
     /// The methods of each built-in type, under the name the type is shown with.
     pub methods: Vec<(&'static str, &'static [&'static str])>,
-    pub universal_methods: &'static [&'static str],
     pub static_methods: &'static [(&'static str, &'static [&'static str])],
     pub functions: &'static [&'static str],
     pub constructors: &'static [&'static str],
@@ -288,7 +284,6 @@ pub fn builtin_surface() -> BuiltinSurface {
             ("String", STRING_METHODS),
             ("T?", OPTION_METHODS),
         ],
-        universal_methods: UNIVERSAL_METHODS,
         static_methods: BUILTIN_STATIC_METHODS,
         functions: BUILTIN_FUNCTIONS,
         constructors: BUILTIN_CONSTRUCTORS,
@@ -305,16 +300,6 @@ fn article_and_type(ty: &Ty) -> String {
         "a"
     };
     format!("{article} `{shown}`")
-}
-
-/// "the fields `x`, `y` and `label`", for a help that lists what a struct has.
-fn fields_in_words(fields: &[FieldInfo]) -> String {
-    let names: Vec<String> = fields.iter().map(|f| format!("`{}`", f.name)).collect();
-    match names.as_slice() {
-        [] => "no fields".to_string(),
-        [one] => format!("the field {one}"),
-        [first @ .., last] => format!("the fields {} and {last}", first.join(", ")),
-    }
 }
 
 /// How many method names a "no method" help lists before it says how many
@@ -482,6 +467,45 @@ fn key_text(expr: &Expr) -> Option<String> {
 }
 
 /// What other languages call the method that turns a value into text.
+fn binary_symbol(op: BinOp) -> &'static str {
+    match op {
+        BinOp::Add => "+",
+        BinOp::Sub => "-",
+        BinOp::Mul => "*",
+        BinOp::Div => "/",
+        BinOp::Rem => "%",
+        BinOp::Eq => "==",
+        BinOp::NotEq => "!=",
+        BinOp::Lt => "<",
+        BinOp::LtEq => "<=",
+        BinOp::Gt => ">",
+        BinOp::GtEq => ">=",
+        BinOp::And => "&&",
+        BinOp::Or => "||",
+        BinOp::NullCoalesce => "??",
+    }
+}
+
+/// A condition as the program would write it, for a help: a name, a
+/// comparison of two names or literals, or a negation of one.
+fn condition_text(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::Bool(value, _) => Some(value.to_string()),
+        Expr::Unary {
+            op: UnaryOp::Not,
+            expr: inner,
+            ..
+        } => Some(format!("!{}", condition_text(inner)?)),
+        Expr::Binary { op, lhs, rhs, .. } => Some(format!(
+            "{} {} {}",
+            condition_text(lhs)?,
+            binary_symbol(*op),
+            condition_text(rhs)?
+        )),
+        other => expr_text(other),
+    }
+}
+
 fn is_to_text_method(method: &str) -> bool {
     matches!(
         method,
@@ -3054,6 +3078,7 @@ impl TypeChecker {
                 if !self.report_int_mixed_with_decimal(lhs, &l, rhs, &r) {
                     self.unify(&l, &r, span);
                 }
+                self.report_comparison_with_a_truth_value(op, lhs, &l, rhs, &r, span);
                 Ty::Bool
             }
             BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq => {
@@ -3103,6 +3128,52 @@ impl TypeChecker {
                 resolved
             }
         }
+    }
+
+    /// `done == false` and `done == true` are `!done` and `done`.
+    fn report_comparison_with_a_truth_value(
+        &mut self,
+        op: BinOp,
+        lhs: &Expr,
+        lhs_ty: &Ty,
+        rhs: &Expr,
+        rhs_ty: &Ty,
+        span: Span,
+    ) {
+        let (value, other, other_ty) = match (lhs, rhs) {
+            (_, Expr::Bool(value, _)) => (*value, lhs, lhs_ty),
+            (Expr::Bool(value, _), _) => (*value, rhs, rhs_ty),
+            _ => return,
+        };
+        if self.resolve(other_ty) != Ty::Bool {
+            return;
+        }
+        let positive = (op == BinOp::Eq) == value;
+        let help = match condition_text(other) {
+            Some(text) if positive => format!("write `{text}`"),
+            Some(text) => match other {
+                Expr::Unary {
+                    op: UnaryOp::Not,
+                    expr: inner,
+                    ..
+                } => match condition_text(inner) {
+                    Some(inner_text) => format!("write `{inner_text}`"),
+                    None => format!("write `!({text})`"),
+                },
+                Expr::Binary { .. } => format!("write `!({text})`"),
+                _ => format!("write `!{text}`"),
+            },
+            None if positive => "write the condition itself".to_string(),
+            None => "write `!` before the condition".to_string(),
+        };
+        self.diagnostics.push(
+            Diagnostic::error(
+                "typeck",
+                "a comparison with `true` or `false` is written without it",
+                span,
+            )
+            .with_help(help),
+        );
     }
 
     fn check_field_access(&mut self, base: &Expr, field: &str, optional: bool, span: Span) -> Ty {
@@ -3258,9 +3329,7 @@ impl TypeChecker {
                     return Ty::Result(Box::new(exp_ok), Box::new(err_ty));
                 }
                 "print" | "println" => {
-                    for a in args {
-                        self.check_expr(&a.value, None);
-                    }
+                    self.check_print_arguments(name, args, span);
                     return Ty::Unit;
                 }
                 "assert" => {
@@ -3324,120 +3393,60 @@ impl TypeChecker {
                 return self.check_fn_info_call(&fn_info, type_args, args, span);
             }
 
-            // Positional constructor syntax for structs (`Degree(id: 1, ...)` or `Degree(1, "BSC")`) if used
+            // A struct is built with braces: `Point { x: 1, y: 2 }`, never like a call.
             if let Some(s_info) = self.env.structs.get(name).cloned() {
                 let mut mapping = HashMap::new();
-                let mut resolved_args = Vec::new();
                 for (i, tp) in s_info.type_params.iter().enumerate() {
                     let t = type_args
                         .get(i)
                         .map(|te| self.lower_type_expr(te, &[]))
                         .unwrap_or_else(|| self.fresh_var());
-                    mapping.insert(tp.clone(), t.clone());
-                    resolved_args.push(t);
-                }
-                if args.len() > s_info.fields.len() {
-                    self.diagnostics.push(
-                        Diagnostic::error(
-                            "typeck",
-                            format!(
-                                "`{name}` has {} field{}, found {} arguments",
-                                s_info.fields.len(),
-                                if s_info.fields.len() == 1 { "" } else { "s" },
-                                args.len()
-                            ),
-                            span,
-                        )
-                        .with_help(format!("`{name}` has {}", fields_in_words(&s_info.fields))),
-                    );
-                    for arg in args {
-                        self.check_expr(&arg.value, None);
-                    }
-                    return Ty::Struct {
-                        name: name.clone(),
-                        args: resolved_args,
-                    };
+                    mapping.insert(tp.clone(), t);
                 }
                 let mut provided: Vec<String> = Vec::new();
+                let mut written: Vec<String> = Vec::new();
                 for (i, arg) in args.iter().enumerate() {
-                    let target_field = if let Some(lbl) = &arg.label {
-                        s_info.fields.iter().find(|f| &f.name == lbl)
+                    let target_field = if let Some(label) = &arg.label {
+                        s_info.fields.iter().find(|f| &f.name == label)
                     } else {
                         s_info.fields.get(i)
                     };
-                    if let Some(f) = target_field {
-                        if provided.contains(&f.name) {
-                            self.diagnostics.push(Diagnostic::error(
-                                "typeck",
-                                format!("field `{}` of `{name}` is given twice", f.name),
-                                arg.span,
-                            ));
-                        }
-                        provided.push(f.name.clone());
-                        let exp_t = self.instantiate(&f.ty, &mapping);
-                        let act_t = self.check_expr(&arg.value, Some(&exp_t));
-                        self.unify_value(&exp_t, &act_t, &arg.value, arg.span);
+                    let value = expr_text(&arg.value).unwrap_or_else(|| "...".to_string());
+                    if let Some(field) = target_field {
+                        provided.push(field.name.clone());
+                        written.push(format!("{}: {value}", field.name));
+                        let expected_field = self.instantiate(&field.ty, &mapping);
+                        let actual = self.check_expr(&arg.value, Some(&expected_field));
+                        self.unify_value(&expected_field, &actual, &arg.value, arg.span);
                     } else {
-                        if let Some(lbl) = &arg.label {
-                            self.diagnostics.push(
-                                Diagnostic::error(
-                                    "typeck",
-                                    format!("struct `{name}` has no field `{lbl}`"),
-                                    arg.span,
-                                )
-                                .with_help(format!(
-                                    "`{name}` has {}",
-                                    fields_in_words(&s_info.fields)
-                                )),
-                            );
-                        }
                         self.check_expr(&arg.value, None);
                     }
                 }
-                let missing: Vec<&FieldInfo> = s_info
-                    .fields
-                    .iter()
-                    .filter(|f| !f.has_default && !provided.contains(&f.name))
-                    .collect();
-                if !missing.is_empty() {
-                    let given: Vec<String> = args
-                        .iter()
-                        .map(|arg| {
-                            let value = expr_text(&arg.value).unwrap_or_else(|| "...".to_string());
-                            match &arg.label {
-                                Some(label) => format!("{label}: {value}"),
-                                None => value,
-                            }
-                        })
-                        .chain(missing.iter().map(|f| format!("{}: ...", f.name)))
-                        .collect();
-                    let required: Vec<String> = s_info
+                written.extend(
+                    s_info
                         .fields
                         .iter()
-                        .filter(|f| !f.has_default)
-                        .map(|f| format!("{}: ...", f.name))
-                        .collect();
-                    self.diagnostics.push(
-                        Diagnostic::error(
-                            "typeck",
-                            format!(
-                                "missing required field(s) in `{name}`: {}",
-                                missing
-                                    .iter()
-                                    .map(|f| format!("`{}`", f.name))
-                                    .collect::<Vec<_>>()
-                                    .join(", ")
-                            ),
-                            span,
-                        )
-                        .with_help(format!(
-                            "`{name}` has {}: write `{name}({})`, or `{name} {{ {} }}`",
-                            fields_in_words(&s_info.fields),
-                            given.join(", "),
-                            required.join(", ")
-                        )),
-                    );
-                }
+                        .filter(|f| !f.has_default && !provided.contains(&f.name))
+                        .map(|f| format!("{}: ...", f.name)),
+                );
+                let braces = if written.is_empty() {
+                    format!("{name} {{}}")
+                } else {
+                    format!("{name} {{ {} }}", written.join(", "))
+                };
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        "a struct value is built with braces, not like a call",
+                        span,
+                    )
+                    .with_help(format!("write `{braces}`")),
+                );
+                let resolved_args = s_info
+                    .type_params
+                    .iter()
+                    .map(|tp| mapping.get(tp).cloned().unwrap_or(Ty::Error))
+                    .collect();
                 return Ty::Struct {
                     name: name.clone(),
                     args: resolved_args,
@@ -3499,6 +3508,25 @@ impl TypeChecker {
                 return Ty::Enum {
                     name: e_name.clone(),
                     args: resolved_args,
+                };
+            }
+            if let Some(e_info) = self.env.enums.get(e_name).cloned()
+                && matches!(e_info.variants.get(v_name), Some(VariantInfo::Unit))
+            {
+                for arg in args {
+                    self.check_expr(&arg.value, None);
+                }
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        "a variant without data is written without `()`",
+                        span,
+                    )
+                    .with_help(format!("write `{e_name}::{v_name}`")),
+                );
+                return Ty::Enum {
+                    name: e_name.clone(),
+                    args: e_info.type_params.iter().map(|_| Ty::Error).collect(),
                 };
             }
             let declared = self.is_declared_name(e_name);
@@ -3600,6 +3628,59 @@ impl TypeChecker {
                     span,
                 ));
                 Ty::Error
+            }
+        }
+    }
+
+    /// `println` and `print` take exactly one `String`; a value that is not
+    /// one goes into text by interpolation.
+    fn check_print_arguments(&mut self, name: &str, args: &[CallArg], span: Span) {
+        let [arg] = args else {
+            let parts: Option<Vec<String>> = args
+                .iter()
+                .map(|arg| match &arg.value {
+                    Expr::String(text, _) if !text.contains(['"', '\\', '\n', '$']) => {
+                        Some(text.clone())
+                    }
+                    value => condition_text(value).map(|text| format!("${{{text}}}")),
+                })
+                .collect();
+            let help = match parts {
+                Some(parts) => format!("write `{name}(\"{}\")`", parts.join(" ")),
+                None => format!("write `{name}(\"${{first}} ${{second}}\")`"),
+            };
+            for arg in args {
+                self.check_expr(&arg.value, None);
+            }
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "typeck",
+                    format!("`{name}` takes exactly one `String`"),
+                    span,
+                )
+                .with_help(help),
+            );
+            return;
+        };
+        let found = self.check_expr(&arg.value, Some(&Ty::String));
+        match self.resolve(&found) {
+            Ty::String | Ty::Error | Ty::Never => {}
+            Ty::Var(_) => {
+                self.unify(&Ty::String, &found, arg.span);
+            }
+            other => {
+                let help = match condition_text(&arg.value) {
+                    Some(text) => format!("write `{name}(\"${{{text}}}\")`"),
+                    None => format!("write `{name}(\"${{value}}\")`"),
+                };
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        format!("`{name}` takes a `String`, found `{}`", other.display()),
+                        arg.span,
+                    )
+                    .with_help(help),
+                );
             }
         }
     }
@@ -3928,8 +4009,19 @@ impl TypeChecker {
         span: Span,
     ) -> Ty {
         let resolved = self.resolve(recv_ty);
-        if UNIVERSAL_METHODS.contains(&method) {
-            self.expect_arg_types(method, args, &[], span);
+        if method == "clone" && args.is_empty() && !self.declares_method(&resolved, method) {
+            let help = match expr_text(receiver_expr) {
+                Some(text) => format!("write `{text}`"),
+                None => "write the value without `.clone()`".to_string(),
+            };
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "typeck",
+                    "`clone` does nothing: values are copied when they are changed",
+                    span,
+                )
+                .with_help(help),
+            );
             return resolved;
         }
         if builtin_methods(&resolved).is_some_and(|methods| !methods.contains(&method)) {
@@ -4321,6 +4413,23 @@ impl TypeChecker {
 
     /// Whether the program declares something called `name`, so that it is
     /// not mistaken for the Rust type of the same name.
+    /// Whether the program declares a method `method` on the type `ty`.
+    fn declares_method(&self, ty: &Ty, method: &str) -> bool {
+        match ty {
+            Ty::Struct { name, .. } | Ty::Enum { name, .. } => self
+                .env
+                .methods
+                .contains_key(&(name.clone(), method.to_string())),
+            Ty::Interface { name, .. } => self
+                .env
+                .interfaces
+                .get(name)
+                .is_some_and(|interface| interface.methods.contains_key(method)),
+            Ty::Param(_) | Ty::Dynamic | Ty::Var(_) | Ty::Error => true,
+            _ => false,
+        }
+    }
+
     fn is_declared_name(&self, name: &str) -> bool {
         self.env.structs.contains_key(name)
             || self.env.enums.contains_key(name)
@@ -4935,6 +5044,17 @@ impl TypeChecker {
                     ));
                     return;
                 };
+
+                if path.len() == 1 {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "typeck",
+                            "a variant in a pattern is written with its enum",
+                            *span,
+                        )
+                        .with_help(format!("write `{enum_name}::{var_name}`")),
+                    );
+                }
 
                 match (v_info, kind) {
                     (VariantInfo::Unit, VariantPatternKind::Unit) => {}

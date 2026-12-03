@@ -129,14 +129,13 @@ value:None | `None` | the missing value of an optional
 ctor:Some | `Some(x)` | a present value of an optional
 ctor:Ok | `Ok(x)` | the success of a `Result`
 ctor:Err | `Err(e)` | the failure of a `Result`
-fn:print | `print(x)` | write to standard output
-fn:println | `println(x)` | write to standard output, followed by a line break
+fn:print | `print(text)` | write a `String` to standard output
+fn:println | `println(text)` | write a `String` to standard output, followed by a line break
 fn:assert | `assert(done)` | fail the test or the program when a condition is false
 fn:assert_eq | `assert_eq(found, expected)` | fail, showing both values, when two values differ
 fn:concurrent | `concurrent(a(), b())` | run several calls at the same time and get all their results
 
 # ---- methods of every value ----
-method:*.clone | `x.clone()` | the value itself; values are copied anyway
 
 # ---- Int, Float, Decimal ----
 method:Int.abs | `n.abs()` | the number without its sign

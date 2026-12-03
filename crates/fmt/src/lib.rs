@@ -2649,7 +2649,7 @@ pub fn main() -> Int {
     let same = (0..2) == [0, 1]
     let longer = (0..2) + [2]
     let upto = 0..(if same { 1 } else { n })
-    for i in  1..n+1 { print(i) }
+    for i in  1..n+1 { print("${i}") }
     indexes.len() + doubled.len() + longer.len() + upto.len()
 }
 "#;
