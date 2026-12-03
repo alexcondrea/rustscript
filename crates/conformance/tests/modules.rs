@@ -906,3 +906,69 @@ fn folder_named_like_a_dependency_cannot_be_a_module() {
         ]
     );
 }
+
+const AUDIT: &str = "pub capability Audit {\n    fn record(what: String) -> Int\n}\n\ncapability Quiet {\n    fn hush(what: String) -> Int\n}\n";
+
+fn errors_of_main_with_audit(main: &str) -> Vec<(String, String)> {
+    errors_of(&[
+        ("app/src/main.rsx", main),
+        ("app/src/audit/audit.rsx", AUDIT),
+    ])
+}
+
+#[test]
+fn capability_of_another_module_without_its_use_line_shows_the_use_line() {
+    assert_eq!(
+        errors_of_main_with_audit(
+            "fn note() -> Int !Audit {\n    Audit.record(\"x\")\n}\n\nfn main() {\n    println(\"ok\")\n}\n"
+        ),
+        error(
+            "capability `Audit` is not imported in this file",
+            "a capability of another module is imported by name, like a type: `use audit::{Audit}`"
+        )
+    );
+}
+
+#[test]
+fn mock_of_a_capability_of_another_module_without_its_use_line_shows_the_use_line() {
+    assert_eq!(
+        errors_of_main_with_audit(
+            "fn main() {\n    mock Audit {\n        record(_what) => 1\n    } in {\n        println(\"ok\")\n    }\n}\n"
+        ),
+        error(
+            "capability `Audit` is not imported in this file",
+            "a capability of another module is imported by name, like a type: `use audit::{Audit}`"
+        )
+    );
+}
+
+#[test]
+fn private_capability_of_another_module_without_its_use_line_says_it_is_private() {
+    assert_eq!(
+        errors_of_main_with_audit(
+            "fn note() -> Int !Quiet {\n    Quiet.hush(\"x\")\n}\n\nfn main() {\n    println(\"ok\")\n}\n"
+        ),
+        error(
+            "`Quiet` is private to module `audit`",
+            "only `pub` items are visible outside their folder: declare it `pub capability Quiet` in `audit`, then import it with `use audit::{Quiet}`"
+        )
+    );
+}
+
+#[test]
+fn capability_of_the_own_folder_needs_no_use_line() {
+    assert_eq!(
+        errors_of(&[
+            ("app/src/main.rsx", "fn main() {\n    println(\"ok\")\n}\n"),
+            (
+                "app/src/audit/audit.rsx",
+                "capability Quiet {\n    fn hush(what: String) -> Int\n}\n"
+            ),
+            (
+                "app/src/audit/use.rsx",
+                "pub fn go() -> Int !Quiet {\n    Quiet.hush(\"x\")\n}\n"
+            ),
+        ]),
+        Vec::new()
+    );
+}

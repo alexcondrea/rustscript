@@ -159,41 +159,59 @@ impl<'a> Resolver<'a> {
         Some(root.internal(name))
     }
 
-    /// A use of the capability `name`. The capability of a leaf is imported
-    /// by name in every file that uses it, like a type: the top of a file
-    /// then says which package an effect comes from.
+    /// A use of the capability `name`. The capability of another module is
+    /// imported by name in every file that uses it, like a type: the top of a
+    /// file then says which module an effect comes from.
     fn capability(&mut self, name: &str, span: Span) {
-        let Some(&module) = self.project.leaf_capabilities.get(name) else {
+        let Some(&module) = self.project.module_capabilities.get(name) else {
             return;
         };
         if module == self.scope.module || self.scope.imported_capabilities.contains(name) {
             return;
         }
-        // A package that does not depend on the leaf cannot name it; the
+        // A package that does not depend on the module cannot name it; the
         // type checker says what it makes of the name.
-        if self.project.name_from(self.scope.package, module).is_none() {
+        let Some(module_name) = self.project.name_from(self.scope.package, module) else {
             return;
-        }
+        };
         if !self.reported_capabilities.insert(name.to_string()) {
             return;
         }
-        self.diagnostics.push(
+        let info = &self.project.modules[module];
+        let use_line = self.project.use_line(self.scope, module, Some(name));
+        let diagnostic = if info.shared.get(name) == Some(&false) {
+            Diagnostic::error(
+                "modules",
+                format!("`{name}` is private to module `{}`", module_name.use_path),
+                span,
+            )
+            .with_help(format!(
+                "only `pub` items are visible outside their {}: declare it `pub capability {name}` in `{}`, then import it with `{use_line}`",
+                self.project.place_of(module),
+                module_name.use_path
+            ))
+        } else {
+            let owner = if self.project.packages[info.package].is_leaf {
+                "a package"
+            } else {
+                "another module"
+            };
             Diagnostic::error(
                 "modules",
                 format!("capability `{name}` is not imported in this file"),
                 span,
             )
             .with_help(format!(
-                "a capability of a package is imported by name, like a type: `{}`",
-                self.project.use_line(self.scope, module, Some(name))
-            )),
-        );
+                "a capability of {owner} is imported by name, like a type: `{use_line}`"
+            ))
+        };
+        self.diagnostics.push(diagnostic);
     }
 
     /// `mock billing { ... }` or `mock slugify { ... }`: what is named is a
     /// module or one of its functions, and only a capability can be mocked.
     fn mock_of_no_capability(&mut self, name: &str, span: Span) -> bool {
-        if self.is_local(name) || self.project.leaf_capabilities.contains_key(name) {
+        if self.is_local(name) || self.project.module_capabilities.contains_key(name) {
             return false;
         }
         let module = self.scope.qualifiers.get(name).copied().or_else(|| {

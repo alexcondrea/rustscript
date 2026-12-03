@@ -166,9 +166,9 @@ struct Project {
     /// For every package, the modules a file of it can import, each with the
     /// way the file writes it, in the order of the `use` paths.
     importable: Vec<Vec<(ModuleName, usize)>>,
-    /// The capabilities of the leafs with the module that declares each. A
-    /// file that uses one imports it by name.
-    leaf_capabilities: HashMap<String, usize>,
+    /// The capabilities of every module with the module that declares each.
+    /// A file that uses one of another module imports it by name.
+    module_capabilities: HashMap<String, usize>,
 }
 
 /// How a file of one package writes a module: `use billing/tax`, `tax::`.
@@ -220,7 +220,7 @@ pub(crate) fn resolve(packages: Vec<PackageInput>) -> Result<Resolution, String>
                     || scope.imported_capabilities.contains(name)
                     || own.types.contains_key(name)
                     || (name != SHARED_ERROR && own.shared.contains_key(name))
-                    || project.leaf_capabilities.contains_key(name)
+                    || project.module_capabilities.contains_key(name)
                     || (!scope.standard_qualifiers.contains_key(name)
                         && project
                             .module_called(package_index, name, Some(module))
@@ -356,10 +356,9 @@ impl Project {
             });
         }
 
-        let leaf_capabilities = modules
+        let module_capabilities = modules
             .iter()
             .enumerate()
-            .filter(|(_, module)| packages[module.package].is_leaf)
             .flat_map(|(index, module)| {
                 module
                     .shared
@@ -372,7 +371,7 @@ impl Project {
             packages,
             modules,
             importable: Vec::new(),
-            leaf_capabilities,
+            module_capabilities,
         };
         project.importable = (0..project.packages.len())
             .map(|package| {
