@@ -16,15 +16,14 @@ use rsc_diagnostics::{Diagnostic, SourceMap, Span};
 use rsc_fmt::format_source;
 use rsc_ir::lower_module;
 use rsc_leafs::{
-    SqlState, attach_std_leafs, check_imports, emit_typescript_dts, leaf_contract, list_std_leafs,
-    parse_std_preamble, preamble_for_imports, resolve_std_calls, serve_http,
+    SqlState, attach_std_leafs, emit_typescript_dts, leaf_contract, list_std_leafs, serve_http,
 };
-use rsc_parser::{Module, parse_source};
+use rsc_parser::Module;
 use rsc_pkg::{
-    LoadedLeaf, add_dependency, check_project_structured, find_project_root, init_project,
-    load_project,
+    LoadedLeaf, add_dependency, check_loose_structured, check_project_structured,
+    find_project_root, init_project, load_project,
 };
-use rsc_typeck::{TypeEnv, check_module};
+use rsc_typeck::TypeEnv;
 use rsc_vm::{CompiledProgram, Value, Vm, compile_program};
 
 fn main() -> ExitCode {
@@ -405,86 +404,16 @@ fn load_and_check_structured(target: &Path) -> Result<CheckedBundle, Result<Chec
         };
     }
 
-    let mut files = Vec::new();
-    if let Err(e) = collect_rsx_files(target, &mut files) {
-        return Err(Err(e));
+    match check_loose_structured(target) {
+        Ok(checked) => Ok(CheckedBundle {
+            user_module: checked.user_module,
+            full_module: checked.full_module,
+            env: checked.env,
+            latest_mtime: latest_mtime_of(&checked.loaded_files),
+        }),
+        Err(Ok((sm, diagnostics))) => Err(Ok(CheckFailure { sm, diagnostics })),
+        Err(Err(msg)) => Err(Err(msg)),
     }
-    if files.is_empty() {
-        return Err(Err(format!(
-            "no `.rsx` files found in `{}`",
-            target.display()
-        )));
-    }
-
-    let mut sm = SourceMap::new();
-    let mut user_items = Vec::new();
-    let mut all_diags: Vec<Diagnostic> = Vec::new();
-    let mut std_call_diags: Vec<Diagnostic> = Vec::new();
-    let latest_mtime = latest_mtime_of(&files);
-
-    for file_path in &files {
-        let src = match fs::read_to_string(file_path) {
-            Ok(s) => s,
-            Err(e) => {
-                return Err(Err(format!(
-                    "failed to read `{}`: {e}",
-                    file_path.display()
-                )));
-            }
-        };
-        let display = file_path.to_string_lossy().to_string();
-        let fid = sm.add_file(display, &src);
-        let (mut module, p_diags) = parse_source(fid, &src);
-        all_diags.extend(p_diags);
-        std_call_diags.extend(resolve_std_calls(&mut module, &|_| false));
-        user_items.extend(module.items);
-    }
-
-    let user_module = Module {
-        items: user_items.clone(),
-        span: Span::new(0, 0, 0),
-    };
-
-    let preamble_src = preamble_for_imports(&user_module);
-    let mut full_items = Vec::new();
-    if !preamble_src.is_empty() {
-        let std_fid = sm.add_file("<std>", &preamble_src);
-        let (std_mod, std_diags) = parse_std_preamble(std_fid, &preamble_src);
-        all_diags.extend(std_diags);
-        full_items.extend(std_mod.items);
-    }
-    full_items.extend(user_items);
-
-    let full_module = Module {
-        items: full_items,
-        span: Span::new(0, 0, 0),
-    };
-
-    // An error about a spelling does not stop the later checks.
-    if all_diags
-        .iter()
-        .all(|diagnostic| diagnostic.phase == rsc_diagnostics::SPELLING)
-    {
-        let spelling = std::mem::take(&mut all_diags);
-        all_diags.extend(check_imports(&user_module, &[]));
-        all_diags.extend(std_call_diags);
-        let (env, tc_diags) = check_module(&full_module);
-        if spelling.is_empty() && all_diags.is_empty() && tc_diags.is_empty() {
-            return Ok(CheckedBundle {
-                user_module,
-                full_module,
-                env,
-                latest_mtime,
-            });
-        }
-        all_diags.extend(tc_diags);
-        all_diags = rsc_diagnostics::with_spelling_errors(all_diags, spelling);
-    }
-
-    Err(Ok(CheckFailure {
-        sm,
-        diagnostics: all_diags,
-    }))
 }
 
 fn load_and_check(target: &Path) -> Result<CheckedBundle, String> {

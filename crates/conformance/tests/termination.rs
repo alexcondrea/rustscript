@@ -100,6 +100,8 @@ pub fn gross(net: Int) -> Int {
 const OTHER_SPELLINGS: &str = r#"
 use std/json::Json;
 use std/http::{Response,}
+use std/sql::{Sql}
+use std/log::{Log}
 
 struct Point { x: Int y: Int }
 

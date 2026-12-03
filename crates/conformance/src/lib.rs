@@ -14,14 +14,10 @@ use std::{
 
 use rsc_diagnostics::{Diagnostic, SourceMap, Span};
 use rsc_ir::lower_module;
-use rsc_leafs::{
-    SqlState, attach_std_leafs, check_imports, parse_std_preamble, preamble_for_imports,
-    resolve_std_calls,
-};
+use rsc_leafs::{SqlState, attach_std_leafs};
 use rsc_lexer::tokenize;
-use rsc_parser::{Module, parse_source};
-use rsc_pkg::{check_project_structured, load_project};
-use rsc_typeck::check_module;
+use rsc_parser::Module;
+use rsc_pkg::{check_loose_source, check_loose_structured, check_project_structured, load_project};
 use rsc_vm::{VM_STACK_SIZE, Value, Vm, compile_program};
 
 const STALL_LIMIT: Duration = Duration::from_millis(500);
@@ -149,6 +145,16 @@ impl ProjectFixture {
             .err()
             .map(|(_, diagnostics)| diagnostics)
             .unwrap_or_default()
+    }
+
+    /// The diagnostics of `rsc check` for the folder `dir` of the fixture
+    /// checked as loose files, without an `rsc.toml`.
+    pub fn check_loose(&self, dir: &str) -> Vec<Diagnostic> {
+        match check_loose_structured(&self.root.join(dir)) {
+            Ok(_) => Vec::new(),
+            Err(Ok((_, diagnostics))) => diagnostics,
+            Err(Err(message)) => vec![Diagnostic::error("project", message, Span::new(0, 0, 0))],
+        }
     }
 
     /// What `rsc check` prints for the project, with the temporary directory
@@ -332,38 +338,14 @@ fn on_vm_thread<T: Send + 'static>(
 }
 
 fn checked_module(source: &str) -> Result<(Module, rsc_typeck::TypeEnv), Vec<Diagnostic>> {
-    let (mut user_module, mut diagnostics) = parse_source(0, source);
-    let std_call_diagnostics = resolve_std_calls(&mut user_module, &|_| false);
-
-    let standard_contracts = preamble_for_imports(&user_module);
-    let (standard_module, standard_diagnostics) = parse_std_preamble(1, &standard_contracts);
-    diagnostics.extend(standard_diagnostics);
-
-    // An error about a spelling does not stop the later checks.
-    if diagnostics
-        .iter()
-        .any(|diagnostic| diagnostic.phase != rsc_diagnostics::SPELLING)
-    {
-        return Err(diagnostics);
-    }
-    let spelling = diagnostics;
-    let mut diagnostics = check_imports(&user_module, &[]);
-    diagnostics.extend(std_call_diagnostics);
-    let full_module = Module {
-        items: standard_module
-            .items
-            .into_iter()
-            .chain(user_module.items)
-            .collect(),
-        span: Span::new(0, 0, 0),
-    };
-    let (env, type_diagnostics) = check_module(&full_module);
-    diagnostics.extend(type_diagnostics);
-    let diagnostics = rsc_diagnostics::with_spelling_errors(diagnostics, spelling);
-    if diagnostics.is_empty() {
-        Ok((full_module, env))
-    } else {
-        Err(diagnostics)
+    match check_loose_source(source) {
+        Ok(checked) => Ok((checked.full_module, checked.env)),
+        Err(Ok((_, diagnostics))) => Err(diagnostics),
+        Err(Err(message)) => Err(vec![Diagnostic::error(
+            "project",
+            message,
+            Span::new(0, 0, 0),
+        )]),
     }
 }
 

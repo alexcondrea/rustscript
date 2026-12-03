@@ -70,8 +70,8 @@ fn struct_built_by_a_call_with_an_unknown_name_is_an_error() {
             "    let a = Point(q: 1, y: 2)\n    println(\"${a.y}\")"
         )),
         vec![
-            "struct `Point` has no field `q`".to_string(),
-            "missing required field(s) in `Point`: `x`".to_string()
+            "missing required field(s) in `Point`: `x`".to_string(),
+            "struct `Point` has no field `q`".to_string()
         ]
     );
 }

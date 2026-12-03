@@ -579,9 +579,50 @@ pub fn check_project_structured(
         }
         packages.push(package);
     }
-    let pure_count = graph.pure_packages.len();
     packages.extend(leaf_inputs);
 
+    let checked = check_packages(
+        sm,
+        all_diags,
+        import_diags,
+        packages,
+        graph.pure_packages.len(),
+        shared_error,
+    )?;
+
+    Ok(CheckedProject {
+        root_dir,
+        manifest: root_manifest,
+        packages: layouts,
+        user_module: checked.user_module,
+        full_module: checked.full_module,
+        env: checked.env,
+        loaded_files,
+        pending_leafs,
+    })
+}
+
+struct CheckedPackages {
+    user_module: Module,
+    full_module: Module,
+    env: TypeEnv,
+}
+
+type CheckFailed = Result<(SourceMap, Vec<Diagnostic>), String>;
+
+/// The one check of a program, for a project and for loose files alike: the
+/// module rules (`resolve`), the standard declarations the files import, and
+/// the type checker. `packages` lists the root package first, then the pure
+/// ones (`pure_count`), then the leafs; `all_diags` (what the parser
+/// reported) and `import_diags` are what the caller found before.
+fn check_packages(
+    mut sm: SourceMap,
+    mut all_diags: Vec<Diagnostic>,
+    mut import_diags: Vec<Diagnostic>,
+    packages: Vec<PackageInput>,
+    pure_count: usize,
+    shared_error: Option<Item>,
+) -> Result<CheckedPackages, CheckFailed> {
     // An error about a spelling does not stop the later checks: it joins
     // what they report.
     if all_diags
@@ -664,16 +705,107 @@ pub fn check_project_structured(
         return Err(Ok((sm, all)));
     }
 
-    Ok(CheckedProject {
-        root_dir,
-        manifest: root_manifest,
-        packages: layouts,
+    Ok(CheckedPackages {
         user_module,
         full_module,
         env,
-        loaded_files,
-        pending_leafs,
     })
+}
+
+/// Loose `.rsx` files checked without an `rsc.toml`.
+pub struct CheckedLoose {
+    pub user_module: Module,
+    pub full_module: Module,
+    pub env: TypeEnv,
+    pub loaded_files: Vec<PathBuf>,
+}
+
+/// Checks `.rsx` files that are not part of a project as the root package of
+/// a project without dependencies and leafs: the files directly in `target`
+/// are the root module, its folders are modules like `src/<folder>` of a
+/// project. A file as `target` is the root module alone.
+pub fn check_loose_structured(target: &Path) -> Result<CheckedLoose, CheckFailed> {
+    if !target.exists() {
+        return Err(Err(format!("path `{}` does not exist", target.display())));
+    }
+    let (base_dir, files) = if target.is_file() {
+        let dir = target
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        (dir.to_path_buf(), vec![target.to_path_buf()])
+    } else {
+        let mut files = Vec::new();
+        collect_rsx_recursive(target, &mut files).map_err(Err)?;
+        files.sort();
+        (target.to_path_buf(), files)
+    };
+    if files.is_empty() {
+        return Err(Err(format!(
+            "no `.rsx` files found in `{}`",
+            target.display()
+        )));
+    }
+    let name = fs::canonicalize(&base_dir)
+        .ok()
+        .and_then(|dir| {
+            dir.file_name()
+                .map(|name| name.to_string_lossy().to_string())
+        })
+        .unwrap_or_else(|| "main".to_string());
+
+    let mut sm = SourceMap::new();
+    let mut all_diags = Vec::new();
+    let mut inputs = Vec::new();
+    for file_path in &files {
+        let (file_id, ast, p_diags) = parse_file_with_id(&mut sm, file_path).map_err(Err)?;
+        all_diags.extend(p_diags);
+        inputs.push(file_input_in(&base_dir, &base_dir, file_id, file_path, ast));
+    }
+    let checked = check_loose_package(sm, all_diags, name, inputs)?;
+    Ok(CheckedLoose {
+        user_module: checked.user_module,
+        full_module: checked.full_module,
+        env: checked.env,
+        loaded_files: files,
+    })
+}
+
+/// [`check_loose_structured`] for one source that is not on disk.
+pub fn check_loose_source(source: &str) -> Result<CheckedLoose, CheckFailed> {
+    let mut sm = SourceMap::new();
+    let file_id = sm.add_file("<source>", source);
+    let (ast, all_diags) = parse_source(file_id, source);
+    let input = FileInput {
+        file_id,
+        module_path: Vec::new(),
+        folder: String::new(),
+        shared_error: None,
+        ast,
+    };
+    let checked = check_loose_package(sm, all_diags, "main".to_string(), vec![input])?;
+    Ok(CheckedLoose {
+        user_module: checked.user_module,
+        full_module: checked.full_module,
+        env: checked.env,
+        loaded_files: Vec::new(),
+    })
+}
+
+fn check_loose_package(
+    sm: SourceMap,
+    all_diags: Vec<Diagnostic>,
+    name: String,
+    files: Vec<FileInput>,
+) -> Result<CheckedPackages, CheckFailed> {
+    let root = PackageInput {
+        name,
+        is_root: true,
+        is_leaf: false,
+        dependencies: HashMap::new(),
+        files,
+    };
+    check_packages(sm, all_diags, Vec::new(), vec![root], 0, None)
 }
 
 /// The directory whose folders are the modules of a package: `src/` when
@@ -690,10 +822,25 @@ fn source_dir(package_dir: &Path) -> PathBuf {
 /// A parsed file with the module it belongs to: the folders between the
 /// source directory of its package and the file.
 fn file_input(file_id: u32, package_dir: &Path, file_path: &Path, ast: Module) -> FileInput {
-    let source_dir = source_dir(package_dir);
-    let folder = file_path.parent().unwrap_or(&source_dir);
+    file_input_in(
+        &source_dir(package_dir),
+        package_dir,
+        file_id,
+        file_path,
+        ast,
+    )
+}
+
+fn file_input_in(
+    source_dir: &Path,
+    package_dir: &Path,
+    file_id: u32,
+    file_path: &Path,
+    ast: Module,
+) -> FileInput {
+    let folder = file_path.parent().unwrap_or(source_dir);
     let module_path: Vec<String> = folder
-        .strip_prefix(&source_dir)
+        .strip_prefix(source_dir)
         .map(|relative| {
             relative
                 .components()

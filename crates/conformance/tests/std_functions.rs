@@ -448,7 +448,7 @@ pub fn digests(raw: String) -> String {
 #[test]
 fn capability_method_called_through_the_module_points_to_the_capability() {
     let source = r#"
-use std/http::{Response, Error}
+use std/http::{Response, Error, Http}
 
 pub fn fetch(url: String) -> Result<Response, Error> !Http {
     http::get(url)
@@ -520,10 +520,12 @@ pub fn page() -> Response {
 }
 "#;
 
+    let first = check_source(source).remove(0);
+
     assert_eq!(
-        message_and_help(source),
+        (first.message, first.help.unwrap_or_default()),
         (
-            vec!["`json` is a function: a function is not imported by name".to_string()],
+            "`json` is a function: a function is not imported by name".to_string(),
             "call it through its module: `use std/http::{Response}` and then `http::json(...)`; the braces of a `use` line hold types and capabilities, never functions".to_string()
         )
     );

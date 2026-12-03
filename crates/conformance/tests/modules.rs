@@ -1,7 +1,7 @@
 //! A folder under `src/` is a module. What the module rules reject, and what
 //! each error tells the author to write instead.
 
-use rsc_conformance::ProjectFixture;
+use rsc_conformance::{ProjectFixture, check_source};
 
 const INVOICE: &str = r#"pub struct Invoice {
     pub id: Int,
@@ -1111,5 +1111,74 @@ fn spelling_error_in_one_file_does_not_hide_the_module_error_of_another() {
             "parentheses around one type are not used".to_string(),
             "`total` is not defined in this module".to_string()
         ]
+    );
+}
+
+// --- a loose file follows the same rules as a file of a project ---
+
+fn errors_of_loose_file(source: &str) -> Vec<(String, String)> {
+    check_source(source)
+        .into_iter()
+        .map(|diagnostic| (diagnostic.message, diagnostic.help.unwrap_or_default()))
+        .collect()
+}
+
+#[test]
+fn type_of_a_standard_module_is_not_known_to_a_loose_file_that_does_not_import_it() {
+    assert_eq!(
+        errors_of_loose_file(
+            "use std/http::{Response}\n\nfn f(r: Request) -> Response {\n    http::text(r.path)\n}\n\nfn main() {}\n"
+        ),
+        error(
+            "`Request` is not imported in this file",
+            "a type of a standard module is imported by name: `use std/http::{Response, Request}`"
+        )
+    );
+}
+
+#[test]
+fn second_use_line_for_a_standard_module_in_a_loose_file_says_to_merge_the_two() {
+    assert_eq!(
+        errors_of_loose_file("use std/sql::{Sql}\nuse std/sql::{Error}\n\nfn main() {}\n"),
+        error(
+            "module `std/sql` is imported twice in this file",
+            "a module has one `use` line per file: merge the two into `use std/sql::{Sql, Error}`"
+        )
+    );
+}
+
+fn errors_of_loose_folder(files: &[(&str, &str)]) -> Vec<String> {
+    ProjectFixture::new(files)
+        .check_loose("loose")
+        .into_iter()
+        .map(|diagnostic| diagnostic.message)
+        .collect()
+}
+
+#[test]
+fn folder_next_to_loose_files_is_a_module() {
+    assert_eq!(
+        errors_of_loose_folder(&[
+            (
+                "loose/main.rsx",
+                "use billing\n\nfn main() {\n    println(\"${billing::total([1])}\")\n}\n"
+            ),
+            ("loose/billing/invoice.rsx", INVOICE),
+        ]),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn module_of_loose_files_is_not_known_to_a_file_that_does_not_import_it() {
+    assert_eq!(
+        errors_of_loose_folder(&[
+            (
+                "loose/main.rsx",
+                "fn main() {\n    println(\"${billing::total([1])}\")\n}\n"
+            ),
+            ("loose/billing/invoice.rsx", INVOICE),
+        ]),
+        vec!["module `billing` is not imported in this file".to_string()]
     );
 }

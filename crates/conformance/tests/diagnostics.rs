@@ -1870,12 +1870,12 @@ fn rust_type_inside_another_type_is_named_once() {
         (messages(source), helps(source)),
         (
             vec![
-                "unknown type `i32`".to_string(),
-                "unknown type `VecDeque`".to_string()
+                "unknown type `VecDeque`".to_string(),
+                "unknown type `i32`".to_string()
             ],
             vec![
-                "the RustScript type is `Int`".to_string(),
-                "the RustScript type is `List<T>`".to_string()
+                "the RustScript type is `List<T>`".to_string(),
+                "the RustScript type is `Int`".to_string()
             ]
         )
     );
@@ -2046,12 +2046,10 @@ fn import_of_a_package_the_project_does_not_declare_is_one_error() {
         (messages(&source), only_help(&source)),
         (
             vec![
-                "`money_utils` is neither a standard module nor a package this project declares"
+                "`money_utils` is neither a module of this project, a package it declares nor a standard module"
                     .to_string()
             ],
-            format!(
-                "{IMPORT_HELP}; a package is imported by the name it has under `[dependencies]` in `rsc.toml`"
-            )
+            "a module is a folder with `.rsx` files in the source folder (there is none yet); a package is imported by the name it has under `[dependencies]` in `rsc.toml`; built-in types and functions need no import".to_string()
         )
     );
 }
@@ -2062,7 +2060,9 @@ fn import_of_a_folder_from_a_file_outside_a_project_is_an_error() {
 
     assert_eq!(
         messages(&source),
-        vec!["`app/billing` is neither a standard module nor a package this project declares"]
+        vec![
+            "`app/billing` is neither a module of this project, a package it declares nor a standard module"
+        ]
     );
 }
 
@@ -2339,11 +2339,14 @@ pub fn main() -> Int {{
 
 #[test]
 fn unknown_identifier_help_shows_what_an_import_looks_like() {
+    let source =
+        "pub fn main() -> Int {\n    let value = Sql.execute(\"DELETE FROM nothing\")\n    1\n}\n";
+
     assert_eq!(
-        expression("Sql.execute(\"DELETE FROM nothing\")"),
+        (messages(source)[0].clone(), helps(source)[0].clone()),
         (
-            vec!["unknown identifier `Sql`".to_string()],
-            "check the spelling; a capability is imported as in `use std/sql::{Sql}`, a function of another module is called as `module::name(...)` after `use module`, built-in types and functions need no import".to_string()
+            "capability `Sql` is not imported in this file".to_string(),
+            "a capability of a standard module is imported by name, like a type: `use std/sql::{Sql}`".to_string()
         )
     );
 }

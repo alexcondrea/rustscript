@@ -704,7 +704,12 @@ fn every_built_in_type_name_is_accepted_as_a_type() {
                 "Result" => "Result<Int, String>".to_string(),
                 other => other.to_string(),
             };
-            !check_source(&format!("fn takes(value: {written}) {{\n}}\n")).is_empty()
+            let import = if matches!(**name, "Json") {
+                "use std/json::{Json}\n"
+            } else {
+                ""
+            };
+            !check_source(&format!("{import}fn takes(value: {written}) {{\n}}\n")).is_empty()
         })
         .map(|name| name.to_string())
         .collect();
