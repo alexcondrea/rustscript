@@ -16,30 +16,30 @@ no effect | item:struct | `pub` on a field | the field without it | open; fields
 no effect | item:impl | `pub` on a method | without it | open
 
 # ---- shorthand ----
-shorthand | method:String.is_empty | `text.is_empty()` | `text.len() == 0` | open
-shorthand | method:List.is_empty | `items.is_empty()` | `items.len() == 0` | open
-shorthand | method:Map.is_empty | `totals.is_empty()` | `totals.len() == 0` | open
-shorthand | method:Map.contains_key | `totals.contains_key(k)` | `totals[k] != None` | open
-shorthand | method:List.contains | `items.contains(value)` | `items.any(fn(x) { x == value })` | open
-shorthand | method:List.sum | `prices.sum()` | `prices.fold(0, fn(sum, x) { sum + x })` | open
-shorthand | method:List.any | `items.any(fn(x) { ... })` | `items.find(fn(x) { ... }) != None` | open
-shorthand | method:List.all | `items.all(fn(x) { ... })` | `!items.any(fn(x) { !... })` | open
-shorthand | method:List.sort_by_key | `items.sort_by_key(fn(x) { x.n })` | `items.sort_by(fn(a, b) { a.n - b.n })` | open; only for a number as the key, a text key has no other way
-shorthand | method:Map.keys | `totals.keys()` | `for (key, _) in totals { key }` | open
-shorthand | method:Map.values | `totals.values()` | `for (_, value) in totals { value }` | open
-shorthand | assign:+= | `x += y` | `x = x + y` | open
-shorthand | assign:-= | `x -= y` | `x = x - y` | open
-shorthand | assign:*= | `x *= y` | `x = x * y` | open
-shorthand | assign:/= | `x /= y` | `x = x / y` | open
-shorthand | fn:println | `println(text)` | `print("${text}\n")` | open
-shorthand | fn:assert_eq | `assert_eq(found, expected)` | `assert(found == expected)` | open; `assert_eq` shows both values when it fails, `assert` cannot
-shorthand | item:fn | a default value for a parameter, `area(2)` | every argument written out, `area(2, 3)` | open
-shorthand | stmt:let | `let x = 1` | `let x: Int = 1` | open; the type is needed where it cannot be found out, as for `[]` and `{}`
-shorthand | expr:call | `pick(2)` | `pick<Int>(2)` | open; the type is needed where it cannot be found out
-shorthand | expr:struct | `Box { v: 1 }` | `Box<Int> { v: 1 }` | open
-shorthand | expr:closure | `fn(x) { x + 1 }` | `fn(x: Int) -> Int { x + 1 }` | open
-shorthand | expr:if | `else if done { ... }` | `else { if done { ... } }` | open
-shorthand | expr:field | `user?.name` | `match user { Some(u) => Some(u.name), None => None }` | open
+shorthand | method:String.is_empty | `text.is_empty()` | `text.len() == 0` | kept: names the intent
+shorthand | method:List.is_empty | `items.is_empty()` | `items.len() == 0` | kept: names the intent
+shorthand | method:Map.is_empty | `totals.is_empty()` | `totals.len() == 0` | kept: names the intent
+shorthand | method:Map.contains_key | `totals.contains_key(k)` | `totals[k] != None` | kept: names the intent
+shorthand | method:List.contains | `items.contains(value)` | `items.any(fn(x) { x == value })` | kept: names the intent
+shorthand | method:List.sum | `prices.sum()` | `prices.fold(0, fn(sum, x) { sum + x })` | kept: names the intent
+shorthand | method:List.any | `items.any(fn(x) { ... })` | `items.find(fn(x) { ... }) != None` | kept: names the intent
+shorthand | method:List.all | `items.all(fn(x) { ... })` | `!items.any(fn(x) { !... })` | kept: names the intent
+shorthand | method:List.sort_by_key | `items.sort_by_key(fn(x) { x.n })` | `items.sort_by(fn(a, b) { a.n - b.n })` | kept: a key and a comparison are different jobs
+shorthand | method:Map.keys | `totals.keys()` | `for (key, _) in totals { key }` | kept: names the intent
+shorthand | method:Map.values | `totals.values()` | `for (_, value) in totals { value }` | kept: names the intent
+shorthand | assign:+= | `x += y` | `x = x + y` | kept: names the intent (change a value in place)
+shorthand | assign:-= | `x -= y` | `x = x - y` | kept: names the intent (change a value in place)
+shorthand | assign:*= | `x *= y` | `x = x * y` | kept: names the intent (change a value in place)
+shorthand | assign:/= | `x /= y` | `x = x / y` | kept: names the intent (change a value in place)
+shorthand | fn:println | `println(text)` | `print("${text}\n")` | kept: names the intent
+shorthand | fn:assert_eq | `assert_eq(found, expected)` | `assert(found == expected)` | kept: shows both values when it fails
+shorthand | item:fn | a default value for a parameter, `area(2)` | every argument written out, `area(2, 3)` | kept: a default is part of the signature
+shorthand | stmt:let | `let x = 1` | `let x: Int = 1` | kept: a type is written only where it cannot be found out
+shorthand | expr:call | `pick(2)` | `pick<Int>(2)` | kept: a type is written only where it cannot be found out
+shorthand | expr:struct | `Box { v: 1 }` | `Box<Int> { v: 1 }` | kept: a type is written only where it cannot be found out
+shorthand | expr:closure | `fn(x) { x + 1 }` | `fn(x: Int) -> Int { x + 1 }` | kept: a type is written only where it cannot be found out
+shorthand | expr:if | `else if done { ... }` | `else { if done { ... } }` | kept: the one way to chain conditions
+shorthand | expr:field | `user?.name` | `match user { Some(u) => Some(u.name), None => None }` | kept: names the intent
 shorthand | expr:field | `load()?.name` on a `Result` | `(load()?).name` | kept: parentheses group any expression, the formatter writes the first
 shorthand | op:?? | `found ?? fallback` | `match found { Some(x) => x, None => fallback }` | kept: the one way to give an optional a fallback
 shorthand | expr:try | `load()?` | `match load() { Ok(x) => x, Err(e) => return Err(e) }` | kept: the one way to pass an error on
@@ -49,7 +49,7 @@ shorthand | stmt:let | `let Some(x) = found else { return 0 }` | `match found { 
 two mechanisms | expr:for | `for x in items { if x < 0 { continue } x * 10 }` | `items.filter(fn(x) { x >= 0 }).map(fn(x) { x * 10 })` | open
 two mechanisms | method:List.fold | `items.fold(0, fn(sum, x) { sum + x })` | a `for` loop that changes a `var` | open
 two mechanisms | expr:if | `if n > 5 { a } else { b }` | `match n { x if x > 5 => a, _ => b }` | open
-two mechanisms | item:impl | `point.label()` | a function that takes the value, `label(point)` | open; an interface needs methods
-two mechanisms | op:+ | `items + [x]` | `items.push(x)` on a `var` | open
+two mechanisms | item:impl | `point.label()` | a function that takes the value, `label(point)` | kept: a method belongs to its type, an interface needs it
+two mechanisms | op:+ | `items + [x]` | `items.push(x)` on a `var` | kept: `+` joins two lists into a new one, `push` changes a `var`
 two mechanisms | value:None | `found != None` | `match found { Some(_) => true, None => false }` | kept: the one way to ask whether an optional has a value
 two mechanisms | pattern:variant | `let Point { x } = point` | `point.x` | open

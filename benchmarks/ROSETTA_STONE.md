@@ -40,7 +40,7 @@ pub fn draft_item() -> Item {
     draft
 }
 ```
-- **One spelling:** others are errors: `use x::{Name}` (braces), `!A, !B` (a `!` each), commas between fields, variants and `match` arms, NO `,` right before `)`/`]`/`}`, `if n > 1 {` and `for x in xs {` (no parentheses), `Point { x: x }` (no shorthand), `1000`/`1.5` (no `_`, no `1.50`), `fn(Int) -> ()`, `impl<T> Box {` (no `<T>` on the type).
+- **One spelling:** others are errors: `use x::{Name}` (braces), `!A, !B` (a `!` each), commas between fields, variants and `match` arms, NO `,` right before `)`/`]`/`}`, `if n > 1 {` and `for x in xs {` (no parentheses), `Point { x: x }` in a struct value (no shorthand), `Point { x: x }` in a pattern (write `Point { x }`), a `main` with a result (print with `println`), `+` on two texts (write `"${a}${b}"`), `match` on a `Bool` (write `if`), `Decimal.from_int(1)` (write `1d`), `fn(x) { double(x) }` (write `double`), `p = Point { ...p, x: 2 }` (write `p.x = 2`), two statements on one line, `1000`/`1.5` (no `_`, no `1.50`), `fn(Int) -> ()`, `impl<T> Box {` (no `<T>` on the type).
 - **NOT Rust:** NO `&` references/borrows, NO `let mut` (always use `var`), NO `|x|` closures (always use `fn(x) { ... }`), NO `assert_eq!` `!` macros (call `assert_eq(a, b)`), NO `::new()` on `List`/`Map`/`String` (use `[]`, `{}`, `""` with the type on the binding: `var m: Map<String, Int> = {}`), NO Rust type names (`Vec<T>`/`HashMap<K, V>`/`Option<T>`/`i64`/`bool` are `List<T>`/`Map<K, V>`/`T?`/`Int`/`Bool`), NO changing an outer `var` inside a closure (closures capture values: return the new value or use `.fold`).
 
 ## 3. Control Flow & `<Html>` Views (Quote Static Text in `<Html>`!)

@@ -1,6 +1,6 @@
 # Types, Values & Copy-on-Write
 
-RustScript is **statically typed** with local type inference, **no implicit coercions**, and **no `null` or `undefined`**. A statement ends with its line: a `;` is an error, at the end of a line or between two statements.
+RustScript is **statically typed** with local type inference, **no implicit coercions**, and **no `null` or `undefined`**. A statement ends with its line: a `;` is an error, at the end of a line or between two statements, and so are two statements on one line.
 
 ## Built-in Primitives
 
