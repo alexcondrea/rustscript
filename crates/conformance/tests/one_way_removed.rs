@@ -421,6 +421,62 @@ fn match_on_a_number_with_a_guard_is_accepted() {
     );
 }
 
+// --- the result of main is not printed ---
+
+#[test]
+fn main_with_a_result_that_is_printed_is_one_error() {
+    let source = "fn main() -> Int {\n    7\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair(
+            "`main` has no result to print: it returns nothing, or a `Result<(), E>`",
+            "write `println(\"${...}\")` in `main` and remove its result type `Int`"
+        )
+    );
+}
+
+#[test]
+fn main_with_a_result_of_text_is_one_error() {
+    let source = "pub fn main() -> String {\n    \"hi\"\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair(
+            "`main` has no result to print: it returns nothing, or a `Result<(), E>`",
+            "write `println(\"${...}\")` in `main` and remove its result type `String`"
+        )
+    );
+}
+
+#[test]
+fn main_with_a_result_of_a_value_is_one_error() {
+    let source = "fn main() -> Result<Int, String> {\n    Ok(1)\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair(
+            "`main` has no result to print: it returns nothing, or a `Result<(), E>`",
+            "write `println(\"${...}\")` in `main` and remove its result type `Result<Int, String>`"
+        )
+    );
+}
+
+#[test]
+fn main_without_a_result_is_accepted() {
+    accepted("fn main() {\n    println(\"hi\")\n}\n");
+}
+
+#[test]
+fn main_with_a_result_of_nothing_is_accepted() {
+    accepted("fn main() -> Result<(), String> {\n    println(\"hi\")\n    Ok(())\n}\n");
+}
+
+#[test]
+fn function_other_than_main_with_a_result_is_accepted() {
+    accepted("fn seven() -> Int {\n    7\n}\n");
+}
+
 // --- two texts are joined by interpolation ---
 
 #[test]

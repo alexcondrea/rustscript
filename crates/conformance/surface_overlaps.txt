@@ -50,7 +50,6 @@ two mechanisms | expr:for | `for x in items { if x < 0 { continue } x * 10 }` | 
 two mechanisms | method:List.fold | `items.fold(0, fn(sum, x) { sum + x })` | a `for` loop that changes a `var` | open
 two mechanisms | expr:if | `if n > 5 { a } else { b }` | `match n { x if x > 5 => a, _ => b }` | open
 two mechanisms | item:impl | `point.label()` | a function that takes the value, `label(point)` | open; an interface needs methods
-two mechanisms | item:fn | `fn main() -> Int { 7 }`, whose result is printed | `println("7")` in `main` | open
 two mechanisms | op:+ | `items + [x]` | `items.push(x)` on a `var` | open
 two mechanisms | value:None | `found != None` | `match found { Some(_) => true, None => false }` | kept: the one way to ask whether an optional has a value
 two mechanisms | pattern:variant | `let Point { x } = point` | `point.x` | open

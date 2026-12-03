@@ -1806,6 +1806,9 @@ impl TypeChecker {
             match item {
                 Item::Fn(f) => {
                     if let Some(info) = self.env.functions.get(&f.sig.name).cloned() {
+                        if f.sig.name == "main" {
+                            self.report_main_with_a_result_to_print(f, &info);
+                        }
                         self.check_fn_decl(f, &info, None);
                     }
                 }
@@ -1968,6 +1971,32 @@ impl TypeChecker {
                 }
             }
         }
+    }
+
+    /// What `main` returns is not printed: it prints what it has to say.
+    fn report_main_with_a_result_to_print(&mut self, decl: &FnDecl, info: &FnInfo) {
+        let nothing = match &info.ret {
+            Ty::Unit | Ty::Error => true,
+            Ty::Result(ok, _) => matches!(ok.as_ref(), Ty::Unit | Ty::Error),
+            _ => false,
+        };
+        let Some(written) = &decl.sig.return_type else {
+            return;
+        };
+        if nothing {
+            return;
+        }
+        self.diagnostics.push(
+            Diagnostic::error(
+                "typeck",
+                "`main` has no result to print: it returns nothing, or a `Result<(), E>`",
+                written.span(),
+            )
+            .with_help(format!(
+                "write `println(\"${{...}}\")` in `main` and remove its result type `{}`",
+                info.ret.display()
+            )),
+        );
     }
 
     fn check_fn_decl(&mut self, decl: &FnDecl, info: &FnInfo, receiver: Option<(Ty, Receiver)>) {
