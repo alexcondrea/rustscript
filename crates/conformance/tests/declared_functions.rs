@@ -16,7 +16,7 @@ fn function_without_a_body_in_a_program_is_an_error() {
     let source = r#"
 pub fn slugify(title: String) -> String
 
-pub fn main() -> String {
+pub fn demo() -> String {
     slugify("A b")
 }
 "#;
@@ -32,7 +32,7 @@ pub fn main() -> String {
 
 #[test]
 fn function_without_a_body_at_the_end_of_a_program_is_an_error() {
-    let source = "pub fn main() -> Int {\n    1\n}\n\nfn late(n: Int) -> Int\n";
+    let source = "pub fn demo() -> Int {\n    1\n}\n\nfn late(n: Int) -> Int\n";
 
     assert_eq!(
         messages_and_helps(source)
@@ -45,7 +45,7 @@ fn function_without_a_body_at_the_end_of_a_program_is_an_error() {
 
 #[test]
 fn body_that_lost_its_opening_brace_is_reported_as_a_missing_brace() {
-    let source = "pub fn main() -> Int\n    let n = 1\n    n\n}\n";
+    let source = "pub fn demo() -> Int\n    let n = 1\n    n\n}\n";
 
     let messages: Vec<String> = messages_and_helps(source)
         .into_iter()

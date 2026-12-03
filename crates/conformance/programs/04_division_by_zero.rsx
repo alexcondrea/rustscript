@@ -1,5 +1,5 @@
 // expect error: division by zero
-pub fn main() -> String {
+pub fn main() {
     let zero = 0
-    "${10 / zero}"
+    println("${10 / zero}")
 }

@@ -86,7 +86,7 @@ fn error(message: &str, help: &str) -> Vec<(String, String)> {
 fn errors_of_contract(contract: &str) -> Vec<(String, String)> {
     errors_of(&[
         ("app/rsc.toml", APP_TOML),
-        ("app/src/main.rsx", "pub fn main() -> Int {\n    1\n}\n"),
+        ("app/src/main.rsx", "pub fn demo() -> Int {\n    1\n}\n"),
         ("text/rsc.toml", LEAF_TOML),
         ("text/contract.rsx", contract),
     ])
@@ -109,7 +109,7 @@ fn paste(input: String) -> Int !Clipboard {
     Clipboard.copy(text::shout(input))
 }
 
-pub fn main() -> String {
+pub fn demo() -> String {
     let found: List<Word> = words::split("a bb")
     let shouts = ["a", "b"].map(text::shout)
     "${count("a b").words} ${found.len()} ${shouts.join("")}"
@@ -130,7 +130,7 @@ test "the capability is replaced, the function is not" {
 
 #[test]
 fn function_of_a_leaf_in_the_braces_is_called_through_the_package() {
-    let main = "use text::{Stats, shout}\n\npub fn main() -> String {\n    shout(\"a\")\n}\n";
+    let main = "use text::{Stats, shout}\n\npub fn demo() -> String {\n    shout(\"a\")\n}\n";
 
     assert_eq!(
         errors_of_main(main)[0],
@@ -143,7 +143,7 @@ fn function_of_a_leaf_in_the_braces_is_called_through_the_package() {
 
 #[test]
 fn function_of_a_leaf_without_a_use_line_names_the_line_to_add() {
-    let main = "pub fn main() -> String {\n    text::shout(\"a\")\n}\n";
+    let main = "pub fn demo() -> String {\n    text::shout(\"a\")\n}\n";
 
     assert_eq!(
         errors_of_main(main),
@@ -156,7 +156,7 @@ fn function_of_a_leaf_without_a_use_line_names_the_line_to_add() {
 
 #[test]
 fn function_of_a_leaf_called_with_a_dot_is_told_to_use_two_colons() {
-    let main = "use text\n\npub fn main() -> String {\n    text.shout(\"a\")\n}\n";
+    let main = "use text\n\npub fn demo() -> String {\n    text.shout(\"a\")\n}\n";
 
     assert_eq!(
         errors_of_main(main),
@@ -169,7 +169,7 @@ fn function_of_a_leaf_called_with_a_dot_is_told_to_use_two_colons() {
 
 #[test]
 fn function_that_a_leaf_does_not_declare_lists_the_ones_it_has() {
-    let main = "use text\n\npub fn main() -> String {\n    text::whisper(\"a\")\n}\n";
+    let main = "use text\n\npub fn demo() -> String {\n    text::whisper(\"a\")\n}\n";
 
     assert_eq!(
         errors_of_main(main),
@@ -182,7 +182,7 @@ fn function_that_a_leaf_does_not_declare_lists_the_ones_it_has() {
 
 #[test]
 fn private_function_of_a_leaf_stays_in_its_contract() {
-    let main = "use text\n\npub fn main() -> Int {\n    text::secret()\n}\n";
+    let main = "use text\n\npub fn demo() -> Int {\n    text::secret()\n}\n";
 
     assert_eq!(
         errors_of_main(main),
@@ -195,7 +195,7 @@ fn private_function_of_a_leaf_stays_in_its_contract() {
 
 #[test]
 fn wrong_number_of_arguments_names_the_function_as_written() {
-    let main = "use text\n\npub fn main() -> String {\n    text::shout(\"a\", \"b\")\n}\n";
+    let main = "use text\n\npub fn demo() -> String {\n    text::shout(\"a\", \"b\")\n}\n";
 
     assert_eq!(
         errors_of_main(main)
@@ -208,7 +208,7 @@ fn wrong_number_of_arguments_names_the_function_as_written() {
 
 #[test]
 fn capability_of_a_leaf_that_is_not_imported_names_the_use_line() {
-    let main = "use text::{Stats}\n\nfn count(input: String) -> Stats {\n    text::stats(input)\n}\n\npub fn main() -> Int !Clipboard {\n    Clipboard.copy(\"a\")\n}\n";
+    let main = "use text::{Stats}\n\nfn count(input: String) -> Stats {\n    text::stats(input)\n}\n\npub fn demo() -> Int !Clipboard {\n    Clipboard.copy(\"a\")\n}\n";
 
     assert_eq!(
         errors_of_main(main),
@@ -221,7 +221,7 @@ fn capability_of_a_leaf_that_is_not_imported_names_the_use_line() {
 
 #[test]
 fn capability_in_a_mock_is_imported_like_everywhere_else() {
-    let main = "pub fn main() -> Int {\n    1\n}\n\ntest \"mock\" {\n    let copied = mock Clipboard {\n        copy(text) => 1\n    } in {\n        2\n    }\n    assert_eq(copied, 2)\n}\n";
+    let main = "pub fn demo() -> Int {\n    1\n}\n\ntest \"mock\" {\n    let copied = mock Clipboard {\n        copy(text) => 1\n    } in {\n        2\n    }\n    assert_eq(copied, 2)\n}\n";
 
     assert_eq!(
         errors_of_main(main),
@@ -234,7 +234,7 @@ fn capability_in_a_mock_is_imported_like_everywhere_else() {
 
 #[test]
 fn name_that_a_leaf_does_not_have_lists_its_types_and_capabilities() {
-    let main = "use text::{Clipbord}\n\npub fn main() -> Int {\n    1\n}\n";
+    let main = "use text::{Clipbord}\n\npub fn demo() -> Int {\n    1\n}\n";
 
     assert_eq!(
         errors_of_main(main),
@@ -247,7 +247,7 @@ fn name_that_a_leaf_does_not_have_lists_its_types_and_capabilities() {
 
 #[test]
 fn private_capability_of_a_leaf_cannot_be_imported() {
-    let main = "use text::{Internal}\n\npub fn main() -> Int {\n    1\n}\n";
+    let main = "use text::{Internal}\n\npub fn demo() -> Int {\n    1\n}\n";
 
     assert_eq!(
         errors_of_main(main),
@@ -260,7 +260,7 @@ fn private_capability_of_a_leaf_cannot_be_imported() {
 
 #[test]
 fn private_type_of_a_leaf_cannot_be_imported() {
-    let main = "use text::{Draft}\n\npub fn main() -> Int {\n    1\n}\n";
+    let main = "use text::{Draft}\n\npub fn demo() -> Int {\n    1\n}\n";
 
     assert_eq!(
         errors_of_main(main),
@@ -273,7 +273,7 @@ fn private_type_of_a_leaf_cannot_be_imported() {
 
 #[test]
 fn type_of_a_leaf_is_not_known_without_its_import() {
-    let main = "use text\n\npub fn main() -> Int {\n    let counted: Stats = text::stats(\"a\")\n    counted.words\n}\n";
+    let main = "use text\n\npub fn demo() -> Int {\n    let counted: Stats = text::stats(\"a\")\n    counted.words\n}\n";
 
     assert_eq!(
         errors_of_main(main),
@@ -286,7 +286,7 @@ fn type_of_a_leaf_is_not_known_without_its_import() {
 
 #[test]
 fn type_of_a_leaf_module_written_through_the_module_is_imported_by_name() {
-    let main = "use text/words\n\npub fn main() -> Int {\n    let found: List<words::Word> = words::split(\"a\")\n    found.len()\n}\n";
+    let main = "use text/words\n\npub fn demo() -> Int {\n    let found: List<words::Word> = words::split(\"a\")\n    found.len()\n}\n";
 
     assert_eq!(
         errors_of_main(main),
@@ -299,7 +299,7 @@ fn type_of_a_leaf_module_written_through_the_module_is_imported_by_name() {
 
 #[test]
 fn module_that_a_leaf_does_not_have_lists_its_modules() {
-    let main = "use text/letters\n\npub fn main() -> Int {\n    1\n}\n";
+    let main = "use text/letters\n\npub fn demo() -> Int {\n    1\n}\n";
 
     assert_eq!(
         errors_of_main(main),
@@ -312,7 +312,7 @@ fn module_that_a_leaf_does_not_have_lists_its_modules() {
 
 #[test]
 fn mock_of_a_leaf_module_says_that_only_a_capability_is_mocked() {
-    let main = "use text\n\npub fn main() -> Int {\n    1\n}\n\ntest \"mock\" {\n    let shouted = mock text {\n        shout(text) => \"X\"\n    } in {\n        text::shout(\"a\")\n    }\n    assert_eq(shouted, \"A\")\n}\n";
+    let main = "use text\n\npub fn demo() -> Int {\n    1\n}\n\ntest \"mock\" {\n    let shouted = mock text {\n        shout(text) => \"X\"\n    } in {\n        text::shout(\"a\")\n    }\n    assert_eq(shouted, \"A\")\n}\n";
 
     assert_eq!(
         errors_of_main(main),
@@ -325,7 +325,7 @@ fn mock_of_a_leaf_module_says_that_only_a_capability_is_mocked() {
 
 #[test]
 fn mock_of_a_plain_function_says_that_it_is_no_capability() {
-    let main = "use text\n\npub fn main() -> Int {\n    1\n}\n\ntest \"mock\" {\n    let shouted = mock shout {\n        shout(text) => \"X\"\n    } in {\n        text::shout(\"a\")\n    }\n    assert_eq(shouted, \"A\")\n}\n";
+    let main = "use text\n\npub fn demo() -> Int {\n    1\n}\n\ntest \"mock\" {\n    let shouted = mock shout {\n        shout(text) => \"X\"\n    } in {\n        text::shout(\"a\")\n    }\n    assert_eq(shouted, \"A\")\n}\n";
 
     assert_eq!(
         errors_of_main(main),
@@ -338,7 +338,7 @@ fn mock_of_a_plain_function_says_that_it_is_no_capability() {
 
 #[test]
 fn mock_of_a_module_of_a_leaf_without_capabilities_says_its_functions_are_pure() {
-    let main = "use text/words\n\npub fn main() -> Int {\n    1\n}\n\ntest \"mock\" {\n    let found = mock words {\n        split(text) => []\n    } in {\n        words::split(\"a\").len()\n    }\n    assert_eq(found, 1)\n}\n";
+    let main = "use text/words\n\npub fn demo() -> Int {\n    1\n}\n\ntest \"mock\" {\n    let found = mock words {\n        split(text) => []\n    } in {\n        words::split(\"a\").len()\n    }\n    assert_eq(found, 1)\n}\n";
 
     assert_eq!(
         errors_of_main(main),
@@ -380,7 +380,7 @@ fn leaf_needs_no_capability_and_no_leaf_section() {
             ("app/rsc.toml", APP_TOML),
             (
                 "app/src/main.rsx",
-                "use text\n\npub fn main() -> String {\n    text::shout(\"a\")\n}\n"
+                "use text\n\npub fn demo() -> String {\n    text::shout(\"a\")\n}\n"
             ),
             ("text/rsc.toml", LEAF_TOML),
             (
@@ -399,7 +399,7 @@ fn leaf_with_modules_needs_no_root_contract() {
             ("app/rsc.toml", APP_TOML),
             (
                 "app/src/main.rsx",
-                "use text/words::{Word}\n\npub fn main() -> Int {\n    let found: List<Word> = words::split(\"a\")\n    found.len()\n}\n"
+                "use text/words::{Word}\n\npub fn demo() -> Int {\n    let found: List<Word> = words::split(\"a\")\n    found.len()\n}\n"
             ),
             ("text/rsc.toml", LEAF_TOML),
             ("text/contract/words.rsx", WORDS_CONTRACT),
@@ -415,7 +415,7 @@ fn root_of_a_leaf_without_a_root_contract_points_to_its_modules() {
             ("app/rsc.toml", APP_TOML),
             (
                 "app/src/main.rsx",
-                "use text\n\npub fn main() -> Int {\n    1\n}\n"
+                "use text\n\npub fn demo() -> Int {\n    1\n}\n"
             ),
             ("text/rsc.toml", LEAF_TOML),
             ("text/contract/words.rsx", WORDS_CONTRACT),
@@ -431,7 +431,7 @@ fn root_of_a_leaf_without_a_root_contract_points_to_its_modules() {
 fn leaf_without_any_contract_is_an_error() {
     let errors = errors_of(&[
         ("app/rsc.toml", APP_TOML),
-        ("app/src/main.rsx", "pub fn main() -> Int {\n    1\n}\n"),
+        ("app/src/main.rsx", "pub fn demo() -> Int {\n    1\n}\n"),
         ("text/rsc.toml", LEAF_TOML),
     ]);
 
@@ -446,7 +446,7 @@ fn leaf_without_any_contract_is_an_error() {
 fn capability_named_in_the_manifest_must_be_declared() {
     let errors = errors_of(&[
         ("app/rsc.toml", APP_TOML),
-        ("app/src/main.rsx", "pub fn main() -> Int {\n    1\n}\n"),
+        ("app/src/main.rsx", "pub fn demo() -> Int {\n    1\n}\n"),
         (
             "text/rsc.toml",
             "[package]\nname = \"text\"\nversion = \"0.1.0\"\nkind = \"leaf\"\n\n[leaf]\ncapability = \"Clipboard\"\n",
@@ -470,7 +470,7 @@ fn capability_named_in_the_manifest_must_be_declared() {
 fn contract_file_that_is_not_a_name_cannot_be_a_module() {
     let errors = errors_of(&[
         ("app/rsc.toml", APP_TOML),
-        ("app/src/main.rsx", "pub fn main() -> Int {\n    1\n}\n"),
+        ("app/src/main.rsx", "pub fn demo() -> Int {\n    1\n}\n"),
         ("text/rsc.toml", LEAF_TOML),
         ("text/contract/word-list.rsx", WORDS_CONTRACT),
     ]);
@@ -489,7 +489,7 @@ fn two_leafs_share_one_error_type() {
     let main = r#"use text::{Error}
 use digits
 
-pub fn main() -> Result<Int, Error> {
+pub fn demo() -> Result<Int, Error> {
     Ok(text::number("1")? + digits::parse("2")?)
 }
 "#;
@@ -523,7 +523,7 @@ fn pure_package_cannot_depend_on_a_leaf() {
             "app/rsc.toml",
             "[package]\nname = \"app\"\nversion = \"0.1.0\"\nkind = \"app\"\n\n[dependencies]\nhelpers = { path = \"../helpers\" }\n",
         ),
-        ("app/src/main.rsx", "pub fn main() -> Int {\n    1\n}\n"),
+        ("app/src/main.rsx", "pub fn demo() -> Int {\n    1\n}\n"),
         (
             "helpers/rsc.toml",
             "[package]\nname = \"helpers\"\nversion = \"0.1.0\"\nkind = \"pure\"\n\n[dependencies]\ntext = { path = \"../text\" }\n",
@@ -608,7 +608,7 @@ fn capabilities_of_the_root_and_of_a_module_of_one_leaf_run() {
 
     assert_eq!(
         project.run(),
-        Ok("Ok(\"[pen] left 6 printed 1 gross 119; only 6 of `pen` left; 6\")".to_string())
+        Ok("[pen] left 6 printed 1 gross 119; only 6 of `pen` left; 6".to_string())
     );
 }
 

@@ -30,8 +30,12 @@ fn rows(written: Result<Int, Error>) -> Int {{
 
 pub struct Tally {{ pub writes: Int, pub last: String }}
 
-pub fn main() -> String {{
+fn report() -> String {{
 {body}
+}}
+
+pub fn main() {{
+    println(report())
 }}
 "#
     );
@@ -158,7 +162,7 @@ fn assignment_from_a_call_wins_over_what_the_handler_wrote() {
 fn handler_cannot_change_a_let_of_the_enclosing_function() {
     let source = r#"use std/sql::{Sql, Error}
 
-pub fn main() -> Int {
+pub fn demo() -> Int {
     let calls = 0
     mock Sql {
         execute(_sql, _params) => {
@@ -187,7 +191,7 @@ fn write(statement: String) -> Result<Int, Error> !Sql {{
     Sql.execute(statement)
 }}
 
-fn main() -> Result<Int, Error> {{
+fn demo() -> Result<Int, Error> {{
     mock Sql {{
         execute(_sql, _params) => {{
 {arm_body}

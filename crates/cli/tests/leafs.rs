@@ -15,7 +15,7 @@ use std::{
 /// The first command builds the library of the leaf with `cargo`.
 const LIMIT: Duration = Duration::from_secs(600);
 
-const SHOP_OUTPUT: &str = "Ok(\"[pen] left 6 printed 1 gross 119; only 6 of `pen` left; 6\")";
+const SHOP_OUTPUT: &str = "[pen] left 6 printed 1 gross 119; only 6 of `pen` left; 6";
 
 /// The project `shop_app` of the conformance crate, which depends on
 /// `shop_leaf`. The library of the leaf is built by the first test that asks,

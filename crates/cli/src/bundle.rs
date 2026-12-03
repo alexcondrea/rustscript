@@ -571,12 +571,7 @@ fn execute_extracted_bundle(bundle_root: &Path) -> ExitCode {
                 eprintln!("runtime error: main() returned Err({})", val.debug_str());
                 ExitCode::FAILURE
             }
-            Ok(val) => {
-                if val != Value::Unit {
-                    println!("{val}");
-                }
-                ExitCode::SUCCESS
-            }
+            Ok(_) => ExitCode::SUCCESS,
             Err(err) => {
                 eprintln!("runtime error: {err}");
                 ExitCode::FAILURE

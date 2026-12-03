@@ -9,13 +9,14 @@ pub fn sell(sku: String, count: Int) -> Result<String, Error> !Stock, !Printer {
     Ok("${label.text} left ${left} printed ${printed} gross ${shop_leaf::gross(100)}")
 }
 
-pub fn main() -> Result<String, Error> !Stock, !Printer {
+pub fn main() -> Result<(), Error> !Stock, !Printer {
     let first = sell("pen", 4)?
     let second = match sell("pen", 9) {
         Ok(sold) => sold,
         Err(error) => error.message,
     }
-    Ok("${first}; ${second}; ${desk::remaining("pen")}")
+    println("${first}; ${second}; ${desk::remaining("pen")}")
+    Ok(())
 }
 
 test "the capabilities of two modules of a leaf are replaced one by one" {

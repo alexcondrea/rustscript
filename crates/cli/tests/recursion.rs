@@ -20,8 +20,8 @@ fn depth(n: Int) -> Int {
     if n == 0 { 0 } else { 1 + depth(n - 1) }
 }
 
-pub fn main() -> Int {
-    depth(1000000)
+pub fn main() {
+    let _ = depth(1000000)
 }
 
 pub fn routes(req: Request) -> Result<Response, Error> {

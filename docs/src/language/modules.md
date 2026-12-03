@@ -46,9 +46,9 @@ A function is called through its module, a type is imported by name:
 use billing::{Invoice}
 use billing/tax
 
-pub fn main() -> String {
+pub fn main() {
     let invoice = Invoice { id: 1, amount: 10 }
-    "${billing::total([invoice])} ${tax::rate()}"
+    println("${billing::total([invoice])} ${tax::rate()}")
 }
 ```
 
@@ -86,9 +86,9 @@ A package under `[dependencies]` in `rsc.toml` is called by the name it has ther
 use labels                    // the code directly in the `src/` of the package
 use labels/render::{Badge}    // its module `render`
 
-pub fn main() -> String {
+pub fn main() {
     let badge: Badge = render::badge("ok")
-    "${labels::shown("ok")} ${badge}"
+    println("${labels::shown("ok")} ${badge}")
 }
 ```
 

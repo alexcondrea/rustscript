@@ -3,6 +3,6 @@ fn rounded(amount: Decimal, places: Int) -> Decimal {
     amount.round(places)
 }
 
-pub fn main() -> Decimal {
-    rounded(1.5d, 0 - 1)
+pub fn main() {
+    println("${rounded(1.5d, 0 - 1)}")
 }

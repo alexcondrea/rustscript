@@ -6,7 +6,7 @@ fn label(named: Named) -> String {
     "Named(${named.name()})"
 }
 
-pub fn main() -> String {
+pub fn main() {
     let first = Invoice.open(7)
     var second = Invoice.open(8)
     second.pay()
@@ -15,5 +15,5 @@ pub fn main() -> String {
         Shape::Circle(radius) => "circle ${radius}",
         Shape::Square { side } => "square ${side}",
     }
-    "${first.describe()}, ${second.describe()}, ${id}, ${shape}, ${label(first)}"
+    println("${first.describe()}, ${second.describe()}, ${id}, ${shape}, ${label(first)}")
 }

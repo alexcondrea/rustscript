@@ -32,7 +32,7 @@ pub fn report(items: List<Int>) -> String {
     for next in items {
         total += next
     }
-    let shifted = items.map(fn(count) { next(count) })
+    let shifted = items.map(next)
     let name = name(1)
     "${count} ${total} ${shifted} ${name} ${first((2, 9))} ${with_default()}"
 }

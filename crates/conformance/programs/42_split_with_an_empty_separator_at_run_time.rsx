@@ -3,6 +3,6 @@ fn pieces(text: String, separator: String) -> List<String> {
     text.split(separator)
 }
 
-pub fn main() -> Int {
-    pieces("abc", "").len()
+pub fn main() {
+    println("${pieces("abc", "").len()}")
 }

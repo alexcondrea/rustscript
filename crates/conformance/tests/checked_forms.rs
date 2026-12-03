@@ -31,7 +31,7 @@ fn with_point(body: &str) -> String {
 #[test]
 fn struct_built_with_braces_and_every_required_field_is_fine() {
     let output = run_source(&format!(
-        "{POINT}fn main() -> String {{\n    let a = Point {{ x: 1, y: 2 }}\n    let b = Point {{ y: 2, x: 1 }}\n    let c = Point {{ x: 1, y: 2, label: \"c\" }}\n    \"${{a.x}} ${{b.y}} ${{a.label}} ${{c.label}}\"\n}}\n"
+        "{POINT}fn main() {{\n    let a = Point {{ x: 1, y: 2 }}\n    let b = Point {{ y: 2, x: 1 }}\n    let c = Point {{ x: 1, y: 2, label: \"c\" }}\n    println(\"${{a.x}} ${{b.y}} ${{a.label}} ${{c.label}}\")\n}}\n"
     ));
 
     assert_eq!(output, Ok("1 2 p c".into()));

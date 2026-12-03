@@ -2,6 +2,6 @@
 use billing
 use billing/tax
 
-pub fn main() -> String {
-    "${tax::rate()} ${billing::gross(100)}"
+pub fn main() {
+    println("${tax::rate()} ${billing::gross(100)}")
 }

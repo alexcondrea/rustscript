@@ -3248,7 +3248,7 @@ mod tests {
         );
     }
 
-    const RUNAWAY: &str = "fn depth(n: Int) -> Int { if n == 0 { 0 } else { 1 + depth(n - 1) } }\npub fn main() -> Int { depth(1000000) }\npub fn routes(n: Int) -> Int { depth(n) }\ntest \"t\" { assert_eq(depth(1000000), 0) }";
+    const RUNAWAY: &str = "fn depth(n: Int) -> Int { if n == 0 { 0 } else { 1 + depth(n - 1) } }\npub fn main() { let _ = depth(1000000) }\npub fn routes(n: Int) -> Int { depth(n) }\ntest \"t\" { assert_eq(depth(1000000), 0) }";
 
     /// What a caller that knows nothing about the VM gives it: the stack of
     /// an ordinary spawned thread, far too small for 1000 nested calls.
@@ -3303,7 +3303,7 @@ mod tests {
     fn recursion_through_concurrent_tasks_reaches_the_limit() {
         let outcome = on_a_small_stack(|| {
             Vm::new(compiled(
-                "fn idle() -> Int { 0 }\nfn chain(n: Int) -> Int { let pair = concurrent(chain(n + 1), idle())\n n }\npub fn main() -> Int { chain(0) }",
+                "fn idle() -> Int { 0 }\nfn chain(n: Int) -> Int { let pair = concurrent(chain(n + 1), idle())\n n }\npub fn main() { let _ = chain(0) }",
             ))
             .run_main()
         });
@@ -3418,7 +3418,7 @@ test "CoW value semantics never mutate original value" {
 }
 
 test "Decimal exact money math and flat TS discriminated union JSON" {
-    let total = (0.10d + 0.20d) * Decimal.from_int(3)
+    let total = (0.10d + 0.20d) * 3d
     assert_eq(total, 0.90d)
 
     let st = OrderStatus::Paid { receipt_id: "rcpt_42" }

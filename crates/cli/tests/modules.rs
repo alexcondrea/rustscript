@@ -20,9 +20,9 @@ const MAIN: &str = r#"use std/http::{Method, Request, Response, Error}
 use billing::{Invoice}
 use shipping
 
-pub fn main() -> String {
+pub fn main() {
     let invoice = billing::first()
-    "${invoice} ${billing::total([invoice])} ${shipping::total([2, 3])}"
+    println("${invoice} ${billing::total([invoice])} ${shipping::total([2, 3])}")
 }
 
 pub fn routes(req: Request) -> Result<Response, Error> {
@@ -394,7 +394,7 @@ fn binary_built_by_rsc_build_keeps_the_modules_of_a_package() {
             ),
             (
                 "app/src/main.rsx",
-                "use tags\nuse tags/render::{Badge}\n\npub fn main() -> String {\n    let badge: Badge = render::badge(\"ok\")\n    \"${tags::shown(\"ok\")} ${badge}\"\n}\n",
+                "use tags\nuse tags/render::{Badge}\n\npub fn main() {\n    let badge: Badge = render::badge(\"ok\")\n    println(\"${tags::shown(\"ok\")} ${badge}\")\n}\n",
             ),
             (
                 "labels/rsc.toml",

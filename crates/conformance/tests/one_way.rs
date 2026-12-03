@@ -83,7 +83,7 @@ fn mismatch_with_no_value_prints_the_empty_parentheses() {
 pub fn log_it(line: String) {
 }
 
-pub fn main() -> Int {
+pub fn demo() -> Int {
     log_it("a")
 }
 "#;
@@ -96,7 +96,7 @@ pub fn main() -> Int {
 
 fn text_of(declaration: &str, receiver: &str) -> (Vec<String>, String) {
     let source =
-        format!("pub fn main() -> String {{\n    {declaration}\n    {receiver}.to_string()\n}}\n");
+        format!("pub fn demo() -> String {{\n    {declaration}\n    {receiver}.to_string()\n}}\n");
     message_and_help(&source)
 }
 
@@ -143,7 +143,7 @@ fn to_string_on_a_string_says_there_is_nothing_to_convert() {
 #[test]
 fn interpolation_named_in_the_to_string_help_compiles() {
     let source = r#"
-pub fn main() -> String {
+pub fn demo() -> String {
     let count = 3
     let price = 19.99d
     "${count} ${price} ${true} ${0.5}"
@@ -164,7 +164,7 @@ impl Money {
     }
 }
 
-pub fn main() -> String {
+pub fn demo() -> String {
     Money { cents: 5 }.to_string()
 }
 "#;
@@ -175,7 +175,7 @@ pub fn main() -> String {
 fn with_a_map_and_a_list(expression: &str) -> (Vec<String>, String) {
     let source = format!(
         r#"
-pub fn main() -> Int {{
+pub fn demo() -> Int {{
     var totals: Map<String, Int> = {{}}
     totals["a"] = 1
     let scores = [1, 2, 3]
@@ -213,7 +213,7 @@ fn get_on_a_list_points_to_the_index() {
 #[test]
 fn indexes_named_in_the_get_helps_compile() {
     let source = r#"
-pub fn main() -> Int {
+pub fn demo() -> Int {
     var totals: Map<String, Int> = {}
     totals["a"] = 1
     let scores = [1, 2, 3]
@@ -241,7 +241,7 @@ impl Shelf {
     }
 }
 
-pub fn main() -> String {
+pub fn demo() -> String {
     var shelf = Shelf { books: [] }
     shelf.insert("Dune")
     shelf.get(0)
@@ -254,7 +254,7 @@ pub fn main() -> String {
 #[test]
 fn insert_on_a_map_points_to_the_index_assignment() {
     let source = r#"
-pub fn main() -> Int {
+pub fn demo() -> Int {
     var totals: Map<String, Int> = {}
     let name = "a"
     let count = 2
@@ -275,7 +275,7 @@ pub fn main() -> Int {
 #[test]
 fn index_assignment_named_in_the_insert_help_compiles() {
     let source = r#"
-pub fn main() -> Int {
+pub fn demo() -> Int {
     var totals: Map<String, Int> = {}
     let name = "a"
     let count = 2
@@ -290,7 +290,7 @@ pub fn main() -> Int {
 fn walk(header: &str) -> (Vec<String>, String) {
     let source = format!(
         r#"
-pub fn main() -> Int {{
+pub fn demo() -> Int {{
     var totals: Map<String, Int> = {{}}
     totals["a"] = 1
     var count = 0
@@ -329,7 +329,7 @@ fn loop_over_the_values_of_a_map_points_to_the_pair_loop() {
 #[test]
 fn list_built_by_a_loop_over_the_keys_is_rejected_too() {
     let source = r#"
-pub fn main() -> List<String> {
+pub fn demo() -> List<String> {
     var totals: Map<String, Int> = {}
     totals["a"] = 1
     for name in totals.keys() { "${name}!" }
@@ -345,7 +345,7 @@ pub fn main() -> List<String> {
 #[test]
 fn keys_and_values_outside_a_loop_header_are_lists() {
     let source = r#"
-pub fn main() -> String {
+pub fn demo() -> String {
     var totals: Map<String, Int> = {}
     totals["a"] = 1
     let names = totals.keys()
@@ -371,7 +371,7 @@ impl Ring {
     }
 }
 
-pub fn main() -> Int {
+pub fn demo() -> Int {
     let ring = Ring { labels: ["a", "b"] }
     var count = 0
     for label in ring.keys() {

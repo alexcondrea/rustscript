@@ -120,7 +120,7 @@ fn rust_if_let_error_shows_the_rustscript_way() {
 const IGNORED_RESULT: &str = r#"
 fn risky() -> Result<Int, String> { Err("boom") }
 
-pub fn main() -> String {
+pub fn demo() -> String {
     risky()
     "nobody looked at the error"
 }
@@ -166,7 +166,7 @@ fn result_dropped_on_purpose_with_let_underscore_is_fine() {
     let source = r#"
 fn risky() -> Result<Int, String> { Err("boom") }
 
-pub fn main() -> String {
+pub fn demo() -> String {
     let _ = risky()
     "dropped on purpose"
 }
@@ -217,7 +217,7 @@ fn label(degree: &Degree) -> String {
     degree.code
 }
 
-pub fn main() -> String {
+pub fn demo() -> String {
     let degree = Degree { code: "BSC" }
     label(&degree)
 }
@@ -228,7 +228,7 @@ fn borrow_in_an_expression_is_one_error() {
     let source = r#"
 pub fn total(items: List<Int>) -> Int { items.sum() }
 
-pub fn main() -> Int {
+pub fn demo() -> Int {
     let items = [1, 2]
     total(&items)
 }
@@ -258,7 +258,7 @@ fn borrows_in_a_type_and_an_argument_are_two_errors() {
 #[test]
 fn mutable_borrow_is_one_error() {
     let source = r#"
-pub fn main() -> Int {
+pub fn demo() -> Int {
     var items = [1]
     let more = &mut items
     1
@@ -296,7 +296,7 @@ pub fn name() -> String { "Tom & Jerry" }
 #[test]
 fn less_than_without_a_tag_name_is_an_expected_expression_error() {
     let source = r#"
-pub fn main() -> Int {
+pub fn demo() -> Int {
     let total = < {
         1
     }
@@ -322,7 +322,7 @@ pub fn Badge() -> Html {
 fn argument_count_without_a_range_names_the_exact_number() {
     let source = r#"
 fn add(a: Int, b: Int) -> Int { a + b }
-pub fn main() -> Int { add(1) }
+pub fn demo() -> Int { add(1) }
 "#;
 
     assert_eq!(messages(source), vec!["`add` expects 2 arguments, found 1"]);
@@ -332,7 +332,7 @@ pub fn main() -> Int { add(1) }
 fn argument_count_with_a_default_names_the_range() {
     let source = r#"
 fn add(a: Int, b: Int = 1) -> Int { a + b }
-pub fn main() -> Int { add() }
+pub fn demo() -> Int { add() }
 "#;
 
     assert_eq!(
@@ -348,7 +348,7 @@ pub fn Credits() -> Html {
     <p>"6 credits"</p>
 }
 
-pub fn main() -> Int {
+pub fn demo() -> Int {
     Credits().frobnicate()
 }
 "#;
@@ -368,7 +368,7 @@ fn helps(source: &str) -> Vec<String> {
 #[test]
 fn range_in_a_for_header_is_fine() {
     let source = r#"
-pub fn main() -> Int {
+pub fn demo() -> Int {
     var total = 0
     for i in 0..3 {
         total += i
@@ -383,7 +383,7 @@ pub fn main() -> Int {
 #[test]
 fn range_is_a_list_of_int() {
     let source = r#"
-pub fn main() -> String {
+pub fn demo() -> String {
     let numbers: List<String> = 0..3
     "never"
 }
@@ -398,7 +398,7 @@ pub fn main() -> String {
 #[test]
 fn range_end_must_be_an_int() {
     let source = r#"
-pub fn main() -> Int {
+pub fn demo() -> Int {
     (0.."three").len()
 }
 "#;
@@ -410,7 +410,7 @@ pub fn main() -> Int {
 }
 
 const INCLUSIVE_RANGE: &str = r#"
-pub fn main() -> Int {
+pub fn demo() -> Int {
     var total = 0
     for i in 1..=3 {
         total += i
@@ -440,7 +440,7 @@ fn inclusive_range_error_says_the_end_is_not_included() {
 #[test]
 fn range_without_an_end_is_one_error() {
     let source = r#"
-pub fn main() -> Int {
+pub fn demo() -> Int {
     var total = 0
     for i in 0.. {
         total += i
@@ -455,7 +455,7 @@ pub fn main() -> Int {
 #[test]
 fn range_without_a_start_is_one_error() {
     let source = r#"
-pub fn main() -> Int {
+pub fn demo() -> Int {
     let n = 3
     var total = 0
     for i in ..n {
@@ -471,7 +471,7 @@ pub fn main() -> Int {
 #[test]
 fn open_range_error_shows_both_ends() {
     let source = r#"
-pub fn main() -> Int {
+pub fn demo() -> Int {
     let numbers = [1, 2, 3]
     let rest = numbers[1..]
     1
@@ -486,7 +486,7 @@ pub fn main() -> Int {
 #[test]
 fn range_with_a_step_is_one_error() {
     let source = r#"
-pub fn main() -> Int {
+pub fn demo() -> Int {
     var total = 0
     for i in 0..10..2 {
         total += i
@@ -624,7 +624,7 @@ fn only_help(source: &str) -> String {
 #[test]
 fn unknown_method_lists_the_methods_of_the_type() {
     let source = r#"
-pub fn main() -> Int {
+pub fn demo() -> Int {
     "abc".frobnicate()
 }
 "#;
@@ -638,7 +638,7 @@ pub fn main() -> Int {
 #[test]
 fn unknown_method_close_to_a_real_one_names_it_first() {
     let source = r#"
-pub fn main() -> String {
+pub fn demo() -> String {
     "abc".to_uppercase()
 }
 "#;
@@ -653,7 +653,7 @@ pub fn main() -> String {
 #[test]
 fn camel_case_method_name_points_to_the_snake_case_one() {
     let source = r#"
-pub fn main() -> Bool {
+pub fn demo() -> Bool {
     "abc".startsWith("a")
 }
 "#;
@@ -668,7 +668,7 @@ pub fn main() -> Bool {
 #[test]
 fn length_on_a_list_points_to_len() {
     let source = r#"
-pub fn main() -> Int {
+pub fn demo() -> Int {
     [1, 2].length()
 }
 "#;
@@ -684,7 +684,7 @@ pub fn main() -> Int {
 #[test]
 fn unknown_method_far_from_every_real_one_suggests_none() {
     let source = r#"
-pub fn main() -> Int {
+pub fn demo() -> Int {
     [1, 2].shuffle()
 }
 "#;
@@ -710,7 +710,7 @@ impl Cart {
 fn unknown_method_on_a_struct_lists_its_methods() {
     let source = format!(
         "{STRUCT_WITH_METHODS}
-pub fn main() -> Int {{
+pub fn demo() -> Int {{
     Cart.empty().size()
 }}
 "
@@ -726,7 +726,7 @@ pub fn main() -> Int {{
 fn field_called_like_a_method_is_named_as_a_field() {
     let source = format!(
         "{STRUCT_WITH_METHODS}
-pub fn main() -> List<Int> {{
+pub fn demo() -> List<Int> {{
     let cart = Cart.empty()
     cart.items()
 }}
@@ -743,7 +743,7 @@ pub fn main() -> List<Int> {{
 fn unknown_static_method_on_a_struct_lists_its_static_methods() {
     let source = format!(
         "{STRUCT_WITH_METHODS}
-pub fn main() -> Int {{
+pub fn demo() -> Int {{
     Cart.new().total()
 }}
 "
@@ -761,7 +761,7 @@ pub fn main() -> Int {{
 #[test]
 fn unknown_static_method_on_a_built_in_type_lists_its_static_methods() {
     let source = r#"
-pub fn main() -> Decimal {
+pub fn demo() -> Decimal {
     Decimal.new("1.50")
 }
 "#;
@@ -800,7 +800,7 @@ pub fn ping(notifier: Notifier) -> Bool {
 #[test]
 fn unknown_method_on_a_type_without_methods_says_so() {
     let source = r#"
-pub fn main() -> Int {
+pub fn demo() -> Int {
     (1, 2).first()
 }
 "#;
@@ -1062,7 +1062,7 @@ fn unwrap_on_a_result_points_to_the_question_mark_and_match() {
     let source = r#"
 fn risky() -> Result<Int, String> { Err("boom") }
 
-pub fn main() -> Int {
+pub fn demo() -> Int {
     let outcome = risky()
     outcome.unwrap()
 }
@@ -1082,7 +1082,7 @@ fn unwrap_or_else_on_a_result_gets_the_same_help_as_unwrap() {
     let source = r#"
 fn risky() -> Result<Int, String> { Err("boom") }
 
-pub fn main() -> Int {
+pub fn demo() -> Int {
     risky().unwrap_or_else(fn(error) { 0 })
 }
 "#;
@@ -1350,7 +1350,7 @@ pub fn count() -> Result<Int, Error> !Sql {
 #[test]
 fn short_method_name_one_letter_from_another_is_not_suggested() {
     let source = r#"
-pub fn main() -> Int {
+pub fn demo() -> Int {
     [3, 1].max()
 }
 "#;
@@ -1365,7 +1365,7 @@ pub fn main() -> Int {
 #[test]
 fn set_on_a_map_points_to_the_index_assignment() {
     let source = r#"
-pub fn main() -> Int {
+pub fn demo() -> Int {
     var counts: Map<String, Int> = {}
     counts.set("k", 1)
     1
@@ -1381,7 +1381,7 @@ pub fn main() -> Int {
 #[test]
 fn typo_in_a_longer_method_name_is_still_suggested() {
     let source = r#"
-pub fn main() -> Bool {
+pub fn demo() -> Bool {
     "abc".contians("a")
 }
 "#;
@@ -1396,7 +1396,7 @@ pub fn main() -> Bool {
 #[test]
 fn step_by_on_a_range_says_that_a_range_has_no_step() {
     let source = r#"
-pub fn main() -> Int {
+pub fn demo() -> Int {
     var total = 0
     for i in (0..10).step_by(2) {
         total += i
@@ -1417,7 +1417,7 @@ pub fn main() -> Int {
 fn method_on_an_optional(call: &str) -> (Vec<String>, String) {
     let source = format!(
         r#"
-pub fn main() -> String {{
+pub fn demo() -> String {{
     let head: Int? = Some(1)
     let outcome = {call}
     "${{outcome}}"
@@ -1432,7 +1432,7 @@ fn method_on_a_result(call: &str) -> (Vec<String>, String) {
         r#"
 fn risky() -> Result<Int, String> {{ Err("boom") }}
 
-pub fn main() -> String {{
+pub fn demo() -> String {{
     let outcome = risky()
     let seen = {call}
     "${{seen}}"
@@ -1555,7 +1555,7 @@ fn second(head: Int?) -> Result<Int, String> {
     match head { Some(x) => Ok(x), None => Err("empty") }
 }
 
-pub fn main() -> String {
+pub fn demo() -> String {
     let head: Int? = Some(1)
     let outcome = risky()
     let fallback = head ?? 0
@@ -1574,7 +1574,7 @@ pub fn main() -> String {
 #[test]
 fn for_over_a_string_points_to_chars() {
     let source = r#"
-pub fn main() -> Int {
+pub fn demo() -> Int {
     let text = "abc"
     var count = 0
     for c in text {
@@ -1596,7 +1596,7 @@ pub fn main() -> Int {
 #[test]
 fn for_over_a_list_of_characters_is_fine() {
     let source = r#"
-pub fn main() -> List<String> {
+pub fn demo() -> List<String> {
     for c in "abc".chars() { c.to_upper() }
 }
 "#;
@@ -1607,7 +1607,7 @@ pub fn main() -> List<String> {
 #[test]
 fn split_with_an_empty_literal_separator_points_to_chars() {
     let source = r#"
-pub fn main() -> List<String> {
+pub fn demo() -> List<String> {
     let text = "abc"
     text.split("")
 }
@@ -1625,7 +1625,7 @@ pub fn main() -> List<String> {
 #[test]
 fn split_with_a_separator_is_fine() {
     let source = r#"
-pub fn main() -> List<String> {
+pub fn demo() -> List<String> {
     "a,b".split(",")
 }
 "#;
@@ -1793,7 +1793,7 @@ pub fn share(part: Int, whole: Int) -> Float {
 #[test]
 fn conversions_between_the_number_types_compile() {
     let source = r#"
-pub fn main() -> String {
+pub fn demo() -> String {
     let price = 19.99d
     let count = 3
     let ratio = 2.5
@@ -1814,7 +1814,7 @@ pub fn main() -> String {
 
 fn binding_of_type(annotation: &str, value: &str) -> (Vec<String>, String) {
     let source = format!(
-        "pub fn main() -> Int {{\n    let value: {annotation} = {value}\n    let _ = value\n    1\n}}\n"
+        "pub fn demo() -> Int {{\n    let value: {annotation} = {value}\n    let _ = value\n    1\n}}\n"
     );
     (messages(&source), only_help(&source))
 }
@@ -1864,7 +1864,7 @@ fn rust_number_and_text_types_point_to_the_rustscript_type() {
 
 #[test]
 fn rust_type_inside_another_type_is_named_once() {
-    let source = "pub fn main() -> Int {\n    let value: List<VecDeque<i32>> = []\n    1\n}\n";
+    let source = "pub fn demo() -> Int {\n    let value: List<VecDeque<i32>> = []\n    1\n}\n";
 
     assert_eq!(
         (messages(source), helps(source)),
@@ -1894,7 +1894,7 @@ fn struct_named_like_a_rust_type_is_fine() {
     let source = r#"
 pub struct Vec { pub x: Float, pub y: Float }
 
-pub fn main() -> Float {
+pub fn demo() -> Float {
     let point: Vec = Vec { x: 1.0, y: 2.0 }
     point.x
 }
@@ -1904,7 +1904,7 @@ pub fn main() -> Float {
 }
 
 fn expression(expression: &str) -> (Vec<String>, String) {
-    let source = format!("pub fn main() -> Int {{\n    let value = {expression}\n    1\n}}\n");
+    let source = format!("pub fn demo() -> Int {{\n    let value = {expression}\n    1\n}}\n");
     (messages(&source), only_help(&source))
 }
 
@@ -2075,7 +2075,7 @@ fn mistake_behind_a_rejected_import_is_still_reported() {
 
 #[test]
 fn line_in_the_shape_of_rust_gets_its_semicolon_and_its_mistake_reported_together() {
-    let source = "pub fn main() -> Int {\n    var totals: Map<String, Int> = Map::new();\n    totals.len()\n}\n";
+    let source = "pub fn demo() -> Int {\n    var totals: Map<String, Int> = Map::new();\n    totals.len()\n}\n";
 
     assert_eq!(
         messages(source),
@@ -2093,7 +2093,7 @@ const EMPTY_STRING_HELP: &str = "an empty string is written `\"\"`: `var text = 
 
 fn constructor(annotation: &str, call: &str) -> (Vec<String>, String) {
     let source = format!(
-        "pub fn main() -> Int {{\n    var value: {annotation} = {call}\n    let _ = value\n    1\n}}\n"
+        "pub fn demo() -> Int {{\n    var value: {annotation} = {call}\n    let _ = value\n    1\n}}\n"
     );
     (messages(&source), only_help(&source))
 }
@@ -2177,7 +2177,7 @@ fn rust_and_rustscript_collection_constructors_end_in_the_same_help() {
 #[test]
 fn empty_literals_named_in_the_constructor_helps_compile() {
     let source = r#"
-pub fn main() -> Int {
+pub fn demo() -> Int {
     var totals: Map<String, Int> = {}
     var items: List<String> = []
     var text = ""
@@ -2200,7 +2200,7 @@ impl Vec {
     pub fn new() -> Vec { Vec { size: 0 } }
 }
 
-pub fn main() -> Int {
+pub fn demo() -> Int {
     Vec.new().size
 }
 "#;
@@ -2215,7 +2215,7 @@ fn loop_over(header: &str) -> (Vec<String>, String) {
         r#"
 pub struct Entry {{ pub name: String, pub score: Int }}
 
-pub fn main() -> Int {{
+pub fn demo() -> Int {{
     let entries: List<Entry> = []
     var totals: Map<String, Int> = {{}}
     totals["a"] = 1
@@ -2320,7 +2320,7 @@ fn loop_over_is_fine(header: &str) -> Vec<String> {
         r#"
 pub struct Entry {{ pub name: String, pub score: Int }}
 
-pub fn main() -> Int {{
+pub fn demo() -> Int {{
     let entries: List<Entry> = []
     var totals: Map<String, Int> = {{}}
     totals["a"] = 1
@@ -2340,7 +2340,7 @@ pub fn main() -> Int {{
 #[test]
 fn unknown_identifier_help_shows_what_an_import_looks_like() {
     let source =
-        "pub fn main() -> Int {\n    let value = Sql.execute(\"DELETE FROM nothing\")\n    1\n}\n";
+        "pub fn demo() -> Int {\n    let value = Sql.execute(\"DELETE FROM nothing\")\n    1\n}\n";
 
     assert_eq!(
         (messages(source)[0].clone(), helps(source)[0].clone()),

@@ -1,6 +1,6 @@
 // expect error: the `Result<Int, String>` of this expression is ignored
 fn risky() -> Result<Int, String> { Err("boom") }
-pub fn main() -> String {
+pub fn main() {
     risky()
-    "nobody looked at the error"
+    println("nobody looked at the error")
 }

@@ -1,13 +1,17 @@
 use legacy_leaf::{Legacy}
 
-pub fn main() -> String !Legacy {
+fn reversed() -> String !Legacy {
     Legacy.reverse("abc")
+}
+
+pub fn main() !Legacy {
+    println(reversed())
 }
 
 test "the capability of an older leaf is replaced in a test" {
     mock Legacy {
         reverse(text) => "<${text}>"
     } in {
-        assert_eq(main(), "<abc>")
+        assert_eq(reversed(), "<abc>")
     }
 }

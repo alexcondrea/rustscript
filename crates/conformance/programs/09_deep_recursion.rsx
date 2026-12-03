@@ -2,6 +2,6 @@
 fn depth(n: Int) -> Int {
     if n == 0 { 0 } else { 1 + depth(n - 1) }
 }
-pub fn main() -> String {
-    "${depth(1000000)}"
+pub fn main() {
+    println("${depth(1000000)}")
 }

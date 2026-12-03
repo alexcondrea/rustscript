@@ -22,10 +22,10 @@ pub fn call_broken() -> String {
     text_leaf::broken("x")
 }
 
-pub fn main() -> String {
+pub fn main() {
     let counted = count("one two three")
     let shouts = ["a", "b"].map(text_leaf::shout)
-    "${text_leaf::shout("hi")} ${counted.words}/${counted.letters} ${longest_word("a bbb cc")} ${shouts.join("")} ${text_leaf::repeat("ab")} ${text_leaf::repeat("ab", 3)}"
+    println("${text_leaf::shout("hi")} ${counted.words}/${counted.letters} ${longest_word("a bbb cc")} ${shouts.join("")} ${text_leaf::repeat("ab")} ${text_leaf::repeat("ab", 3)}")
 }
 
 test "a plain function of a leaf runs in a test without a mock" {

@@ -130,12 +130,10 @@ sneaky_pkg = { path = "../sneaky_pkg" }
         assert!(project.leafs[0].library_path.is_file());
 
         let mut vm = project.new_vm(SqlState::in_memory().unwrap());
-        let main_out = vm.run_main().expect("main() should execute cleanly");
+        vm.run_main().expect("main() should execute cleanly");
         assert_eq!(
-            main_out,
-            Value::String(Arc::new(
-                "BSc · Computer Science & AI (Honours)! [computer-science-ai-honours]".to_string()
-            ))
+            vm.stdout,
+            ["BSc · Computer Science & AI (Honours)! [computer-science-ai-honours]"]
         );
 
         // The capability of the leaf has an effect: it counts what it saw.
@@ -178,11 +176,10 @@ sneaky_pkg = { path = "../sneaky_pkg" }
         );
 
         let mut vm2 = cached_project.new_vm(SqlState::in_memory().unwrap());
+        vm2.run_main().unwrap();
         assert_eq!(
-            vm2.run_main().unwrap(),
-            Value::String(Arc::new(
-                "BSc · Computer Science & AI (Honours)! [computer-science-ai-honours]".to_string()
-            ))
+            vm2.stdout,
+            ["BSc · Computer Science & AI (Honours)! [computer-science-ai-honours]"]
         );
     }
 
@@ -193,6 +190,7 @@ sneaky_pkg = { path = "../sneaky_pkg" }
         init_project(&app_dir, "my_app").unwrap();
         assert!(app_dir.join("rsc.toml").is_file());
         assert!(app_dir.join("src/main.rsx").is_file());
+        assert!(check_project_structured(&app_dir).is_ok());
 
         // Create nested app subfolder `src/domain/types.rsx`.
         fs::create_dir_all(app_dir.join("src/domain")).unwrap();
@@ -273,10 +271,10 @@ kind = "pure"
 use badge_pkg::{AcademicFormatter}
 use helper_pkg
 
-pub fn main() -> String {
+pub fn main() {
     let g = Greeting { label: helper_pkg::shout("hello") }
     let fmt = AcademicFormatter {}
-    badge_pkg::render_badge(fmt, g.label, "ok")
+    println(badge_pkg::render_badge(fmt, g.label, "ok"))
 }
 "#,
         )
@@ -284,10 +282,8 @@ pub fn main() -> String {
 
         let loaded = load_project(&app_dir).expect("nested src + path + git subpath should load");
         let mut vm = loaded.new_vm(SqlState::in_memory().unwrap());
-        assert_eq!(
-            vm.run_main().unwrap(),
-            Value::String(Arc::new("BSc · HELLO [ok]".to_string()))
-        );
+        vm.run_main().unwrap();
+        assert_eq!(vm.stdout, ["BSc · HELLO [ok]"]);
     }
 
     #[test]
@@ -383,7 +379,7 @@ div_leaf = { path = "../div_leaf" }
             r#"use std/env::{Env}
 use div_leaf::{Math}
 
-pub fn main() -> String !Math {
+pub fn main() !Math {
     let ok_val = match Math.safe_div(20, 4) {
         Ok(n) => "${n}",
         Err(e) => e.message,
@@ -392,7 +388,7 @@ pub fn main() -> String !Math {
         Ok(n) => "${n}",
         Err(e) => e.message,
     }
-    "${ok_val}:${err_val}"
+    println("${ok_val}:${err_val}")
 }
 "#,
         )
@@ -400,10 +396,8 @@ pub fn main() -> String !Math {
 
         let loaded = load_project(&app_dir).expect("Result-returning leaf should load cleanly");
         let mut vm = loaded.new_vm(SqlState::in_memory().unwrap());
-        assert_eq!(
-            vm.run_main().unwrap(),
-            Value::String(Arc::new("5:division by zero".to_string()))
-        );
+        vm.run_main().unwrap();
+        assert_eq!(vm.stdout, ["5:division by zero"]);
     }
 
     fn project_importing(tmp: &TempDir, dependencies: &str, import: &str) -> PathBuf {
@@ -420,7 +414,7 @@ pub fn main() -> String !Math {
         .unwrap();
         fs::write(
             app_dir.join("src/main.rsx"),
-            format!("{import}\n\npub fn main() -> String {{\n    \"ok\"\n}}\n"),
+            format!("{import}\n\npub fn main() {{\n    println(\"ok\")\n}}\n"),
         )
         .unwrap();
         app_dir
@@ -448,7 +442,7 @@ pub fn main() -> String !Math {
         .unwrap();
         fs::write(
             app_dir.join("src/main.rsx"),
-            format!("{import}\n\npub fn main() -> String {{\n    \"ok\"\n}}\n"),
+            format!("{import}\n\npub fn main() {{\n    println(\"ok\")\n}}\n"),
         )
         .unwrap();
         app_dir

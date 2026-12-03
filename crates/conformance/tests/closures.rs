@@ -11,7 +11,7 @@ fn messages(source: &str) -> Vec<String> {
 }
 
 fn in_main(body: &str) -> String {
-    format!("pub struct P {{ pub n: Int }}\npub fn main() -> Int {{\n{body}\n}}\n")
+    format!("pub struct P {{ pub n: Int }}\npub fn demo() -> Int {{\n{body}\n}}\n")
 }
 
 #[test]

@@ -7,7 +7,7 @@ fn step() -> Result<Int, Error> !Sql, !Env {
     Sql.execute("UPDATE t SET n = n + 1")
 }
 
-pub fn main() -> String {
+pub fn main() {
     var counter = 0
     var total = 0
     var seen: List<Int> = []
@@ -30,5 +30,5 @@ pub fn main() -> String {
             let _ = step()
         }
     }
-    "seen=${seen} after=${counter} total=${total}"
+    println("seen=${seen} after=${counter} total=${total}")
 }

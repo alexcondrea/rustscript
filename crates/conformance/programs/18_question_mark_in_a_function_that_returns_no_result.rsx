@@ -3,4 +3,6 @@ fn parse(raw: String) -> Int {
     let n = Int.parse(raw)?
     n
 }
-pub fn main() -> String { "${parse("x")}" }
+pub fn main() {
+    println("${parse("x")}")
+}

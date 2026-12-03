@@ -18,13 +18,14 @@ fn load() -> Result<List<Degree>, Error> !Sql {
     Sql.query<Degree>("SELECT id, is_active AS isActive FROM degree")
 }
 
-pub fn main() -> Result<String, Error> !Sql {
+pub fn main() -> Result<(), Error> !Sql {
     let encoded = json::encode(load()?)
     let decoded = match json::decode<List<Degree>>(encoded) {
         Ok(rows) => rows.map(fn(row) { "${row.isActive}" }).join(","),
         Err(message) => message,
     }
-    Ok("${encoded} ${decoded}")
+    println("${encoded} ${decoded}")
+    Ok(())
 }
 "#;
 
@@ -32,6 +33,6 @@ pub fn main() -> Result<String, Error> !Sql {
 fn camel_case_field_survives_sql_json_encode_and_decode() {
     assert_eq!(
         run_source(CAMEL_CASE),
-        Ok(r#"Ok("[{"id":1,"isActive":true}] true")"#.into())
+        Ok(r#"[{"id":1,"isActive":true}] true"#.into())
     );
 }

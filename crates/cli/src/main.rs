@@ -810,12 +810,7 @@ fn cmd_run(target: &Path) -> ExitCode {
             eprintln!("runtime error: main() returned Err({})", val.debug_str());
             ExitCode::FAILURE
         }
-        Ok(val) => {
-            if val != Value::Unit {
-                println!("{val}");
-            }
-            ExitCode::SUCCESS
-        }
+        Ok(_) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("runtime error: {err}");
             ExitCode::FAILURE

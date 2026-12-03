@@ -280,7 +280,7 @@ pub fn routes(req: Request) -> Result<Response, Error> !Sql {
     }
 }
 
-pub fn main() -> Result<Bool, Error> !Sql {
+pub fn main() -> Result<(), Error> !Sql {
     let html_res = routes(Request.get("/degrees?lang=ro").with_header("Accept", "text/html"))?
     assert_eq(html_res.status, 200)
     assert(html_res.body_text().contains("Informatică"))
@@ -298,7 +298,7 @@ pub fn main() -> Result<Bool, Error> !Sql {
 
     let bad = routes(Request.get("/degrees/not-an-int"))?
     assert_eq(bad.status, 400)
-    Ok(true)
+    Ok(())
 }
 "#;
         let sql_state = SqlState::in_memory().expect("in-memory sqlite");
@@ -318,7 +318,7 @@ pub fn main() -> Result<Bool, Error> !Sql {
             res,
             Value::Result {
                 is_ok: true,
-                val: Box::new(Value::Bool(true)),
+                val: Box::new(Value::Unit),
             }
         );
     }

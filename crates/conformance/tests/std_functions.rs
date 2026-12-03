@@ -57,10 +57,10 @@ fn page(req: Request) -> Response {
     }
 }
 
-pub fn main() -> String {
+pub fn main() {
     let res = page(Request.get("/degrees?title=Law"))
     let digest = crypto::sha256("a")
-    "${res.status} ${res.body} ${digest.len()} ${http::not_found().status}"
+    println("${res.status} ${res.body} ${digest.len()} ${http::not_found().status}")
 }
 "#;
 
@@ -75,8 +75,8 @@ fn function_of_a_standard_module_is_passed_as_a_value() {
     let source = r#"
 use std/crypto
 
-pub fn main() -> Int {
-    ["a", "b", "c"].map(crypto::sha256).len()
+pub fn main() {
+    println("${["a", "b", "c"].map(crypto::sha256).len()}")
 }
 "#;
 
@@ -88,9 +88,9 @@ fn variable_may_have_the_name_of_a_standard_module() {
     let source = r#"
 use std/json
 
-pub fn main() -> Int {
+pub fn main() {
     let json = json::encode([1, 2])
-    json.len()
+    println("${json.len()}")
 }
 "#;
 
@@ -110,8 +110,8 @@ impl Page {
     }
 }
 
-pub fn main() -> String {
-    Page { title: "Home" }.json()
+pub fn main() {
+    println(Page { title: "Home" }.json())
 }
 "#;
 
@@ -151,8 +151,8 @@ fn parsed(raw: String) -> Result<Json, String> {
     json::parse(raw)
 }
 
-pub fn main() -> Bool {
-    parsed("{\"n\": 1}") != Err("x")
+pub fn main() {
+    println("${parsed("{\"n\": 1}") != Err("x")}")
 }
 "#;
 
@@ -223,12 +223,13 @@ fn logo() -> Response !Http {
     Http.static_file("./web", Request.get("/logo.png")) ?? http::not_found()
 }
 
-pub fn main() -> String {
-    mock Http {
+pub fn main() {
+    let body = mock Http {
         static_file(_dir, _req) => Some(http::text("mocked"))
     } in {
         logo().body_text()
     }
+    println(body)
 }
 "#,
     );
@@ -621,7 +622,7 @@ fn file_of_a_project_imports_the_standard_module_it_calls_into() {
         ("app/rsc.toml", APP_MANIFEST),
         (
             "app/src/main.rsx",
-            "use std/json\nuse codec\n\npub fn main() -> String {\n    \"${json::encode(1)} ${codec::packed(2)}\"\n}\n",
+            "use std/json\nuse codec\n\npub fn demo() -> String {\n    \"${json::encode(1)} ${codec::packed(2)}\"\n}\n",
         ),
         (
             "app/src/codec/pack.rsx",
@@ -641,7 +642,7 @@ fn former_spelling_in_a_module_of_a_project_is_one_error() {
         ("app/rsc.toml", APP_MANIFEST),
         (
             "app/src/main.rsx",
-            "use web\n\npub fn main() -> Int {\n    web::page(\"x\").status\n}\n",
+            "use web\n\npub fn demo() -> Int {\n    web::page(\"x\").status\n}\n",
         ),
         (
             "app/src/web/pages.rsx",
@@ -661,7 +662,7 @@ fn dot_after_a_standard_module_in_a_project_points_to_the_double_colon() {
         ("app/rsc.toml", APP_MANIFEST),
         (
             "app/src/main.rsx",
-            "use std/json\n\npub fn main() -> String {\n    json.encode([1])\n}\n",
+            "use std/json\n\npub fn demo() -> String {\n    json.encode([1])\n}\n",
         ),
     ]);
 
@@ -677,7 +678,7 @@ fn folder_and_standard_module_of_one_name_cannot_be_used_in_one_file() {
         ("app/rsc.toml", APP_MANIFEST),
         (
             "app/src/main.rsx",
-            "use http\nuse std/http::{Response}\n\npub fn main() -> Int {\n    http::retries()\n}\n",
+            "use http\nuse std/http::{Response}\n\npub fn demo() -> Int {\n    http::retries()\n}\n",
         ),
         (
             "app/src/http/client.rsx",
@@ -697,7 +698,7 @@ fn folder_and_standard_module_clash_in_either_order_of_the_use_lines() {
         ("app/rsc.toml", APP_MANIFEST),
         (
             "app/src/main.rsx",
-            "use std/http::{Response}\nuse http\n\npub fn main() -> Int {\n    http::retries()\n}\n",
+            "use std/http::{Response}\nuse http\n\npub fn demo() -> Int {\n    http::retries()\n}\n",
         ),
         (
             "app/src/http/client.rsx",
@@ -720,7 +721,7 @@ fn pure_package_calls_the_functions_of_standard_modules() {
         ),
         (
             "app/src/main.rsx",
-            "use codec\n\npub fn main() -> String {\n    codec::signed([1, 2])\n}\n",
+            "use codec\n\npub fn main() {\n    println(codec::signed([1, 2]))\n}\n",
         ),
         (
             "codec/rsc.toml",

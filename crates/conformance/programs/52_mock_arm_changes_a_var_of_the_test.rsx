@@ -7,7 +7,7 @@ fn purge() -> Result<Int, Error> !Sql {
     Ok(first + second)
 }
 
-pub fn main() -> String {
+pub fn main() {
     var calls = 0
     var statements: List<String> = []
     let inside = mock Sql {
@@ -20,5 +20,5 @@ pub fn main() -> String {
         let _ = purge()
         "${calls} ${statements}"
     }
-    "${inside} ${calls} ${statements}"
+    println("${inside} ${calls} ${statements}")
 }

@@ -1,6 +1,6 @@
 // expect: none
 pub struct P { pub name: String }
-pub fn main() -> String {
+pub fn main() {
     let nobody: P? = None
-    nobody?.name ?? "none"
+    println(nobody?.name ?? "none")
 }

@@ -5,8 +5,8 @@ fn greeting(user: User) -> String {
     user::describe(user)
 }
 
-pub fn main() -> String {
+pub fn main() {
     let user = user::find(1)
     let other = user::find(2)
-    "${user.name} ${greeting(user)} ${other.name}"
+    println("${user.name} ${greeting(user)} ${other.name}")
 }

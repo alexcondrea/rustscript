@@ -10,9 +10,9 @@ pub fn register_degree(title: String) -> String !Slug {
     Slug.unique(title)
 }
 
-pub fn main() -> String {
+pub fn main() {
     let fmt = AcademicFormatter {}
-    format_degree_badge(fmt, "Computer Science & AI (Honours)!")
+    println(format_degree_badge(fmt, "Computer Science & AI (Honours)!"))
 }
 
 test "a plain function of the leaf runs as it is" {

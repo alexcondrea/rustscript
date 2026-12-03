@@ -17,8 +17,8 @@ fn from_sql() -> String !Sql {
     }
 }
 
-pub fn main() -> String !Sql {
+pub fn main() !Sql {
     let missing = from_json("{\"id\":1}")
     let variant = from_json("{\"id\":1,\"status\":{\"type\":\"Lost\"}}")
-    "${missing} | ${variant} | ${from_sql()}"
+    println("${missing} | ${variant} | ${from_sql()}")
 }

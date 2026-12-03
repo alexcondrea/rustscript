@@ -422,9 +422,9 @@ src/
 use billing::{Invoice}   // a type of another module is imported by name
 use billing/tax          // a nested folder; it is called by the last part of its path
 
-pub fn main() -> String {
+pub fn main() {
     let invoice: Invoice = billing::first()   // a function is called through its module
-    "${billing::total([invoice])} ${tax::rate()}"
+    println("${billing::total([invoice])} ${tax::rate()}")
 }
 ```
 

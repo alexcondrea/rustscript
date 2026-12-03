@@ -7,9 +7,9 @@ fn query_of(url: &str, key: &str) -> Result<String, String> {
         r#"
 use std/http::{{Request}}
 
-pub fn main() -> String {{
+pub fn main() {{
     let req = Request.get("{url}")
-    req.query["{key}"] ?? "<missing>"
+    println(req.query["{key}"] ?? "<missing>")
 }}
 "#
     ))
@@ -57,12 +57,13 @@ fn decoded_query_works_inside_a_mock_of_http() {
         r#"
 use std/http::{Http, Request, Response, Error}
 
-pub fn main() -> String {
-    mock Http {
+pub fn main() {
+    let found = mock Http {
         get(_url, _headers) => Ok(http::text("mocked"))
     } in {
         Request.get("/x?q=a+b").query["q"] ?? "<missing>"
     }
+    println(found)
 }
 "#,
     );
@@ -83,8 +84,8 @@ pub fn Credits(n: Int) -> Html {
     <p>"${n} credits"</p>
 }
 
-pub fn main() -> String {
-    "${Credits(6).render().contains("6 credits")}"
+pub fn main() {
+    println("${Credits(6).render().contains("6 credits")}")
 }
 "#,
     );

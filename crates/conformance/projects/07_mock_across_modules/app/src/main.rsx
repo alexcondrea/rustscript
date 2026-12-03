@@ -3,7 +3,7 @@
 use std/sql::{Sql, Error}
 use store
 
-pub fn main() -> String {
+pub fn main() {
     var asked = ""
     let counted = mock Sql {
         query_optional(sql, _params) => {
@@ -13,10 +13,11 @@ pub fn main() -> String {
     } in {
         store::count()
     }
-    match counted {
+    let text = match counted {
         Ok(count) => "${count} ${asked}",
         Err(error) => error.message,
     }
+    println(text)
 }
 
 test "a mock reaches the capability call of another module" {

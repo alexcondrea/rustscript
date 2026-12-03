@@ -5,7 +5,7 @@ fn apply(change: fn(Int) -> Int, value: Int) -> Int {
     change(value)
 }
 
-pub fn main() -> String {
+pub fn main() {
     let double = maths::double
-    "${[1, 2, 3].map(maths::double)} ${apply(double, 5)} ${apply(maths::double, 4)}"
+    println("${[1, 2, 3].map(maths::double)} ${apply(double, 5)} ${apply(maths::double, 4)}")
 }

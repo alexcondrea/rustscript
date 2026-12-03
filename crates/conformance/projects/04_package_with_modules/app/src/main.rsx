@@ -2,7 +2,7 @@
 use labels
 use labels/render::{Badge}
 
-pub fn main() -> String {
+pub fn main() {
     let badge: Badge = render::badge("ok")
-    "${labels::shown(" ok ")} ${badge} ${render::width(badge)}"
+    println("${labels::shown(" ok ")} ${badge} ${render::width(badge)}")
 }

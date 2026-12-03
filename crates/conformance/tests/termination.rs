@@ -174,7 +174,7 @@ fn label(invoice: Invoice) -> String {
     }
 }
 
-pub fn main() -> String {
+pub fn demo() -> String {
     let invoice = billing::first()
     let billing = billing::total([invoice], tax::rate())
     let rates = [1, 2].map(tax::scaled)
@@ -393,7 +393,7 @@ fn paste(input: String) -> Int !Clipboard {
     Clipboard.copy(text::shout(input))
 }
 
-pub fn main() -> String {
+pub fn demo() -> String {
     let found: List<Word> = words::split("a bb")
     "${found.len()} ${["a"].map(text::shout).join("")}"
 }

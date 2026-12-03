@@ -35,7 +35,7 @@ pub fn check_source(source: &str) -> Vec<Diagnostic> {
 
 /// What `rsc run` does for a single file: check it, then run `main()` on a VM
 /// with the standard leafs and an in-memory database. `Ok` holds what `rsc run`
-/// prints, `Err` the first diagnostic or the runtime error.
+/// prints, line by line, `Err` the first diagnostic or the runtime error.
 ///
 /// A run that takes longer than `RUN_LIMIT` ends the whole test process, for
 /// the same reason as in `check_all`.
@@ -55,7 +55,7 @@ pub fn run_source(source: &str) -> Result<String, String> {
                 attach_std_leafs(&mut vm, sql_state);
                 vm.run_main()
             });
-            let _ = sender.send(outcome);
+            let _ = sender.send(outcome.map(|value| (value, vm.stdout.join("\n"))));
         })
         .expect("failed to spawn a VM thread");
 
@@ -70,11 +70,10 @@ pub fn run_source(source: &str) -> Result<String, String> {
         }
     };
     match outcome? {
-        Value::Result { is_ok: false, val } => {
+        (Value::Result { is_ok: false, val }, _) => {
             Err(format!("main() returned Err({})", val.debug_str()))
         }
-        Value::Unit => Ok(String::new()),
-        value => Ok(value.to_string()),
+        (_, printed) => Ok(printed),
     }
 }
 
@@ -176,8 +175,8 @@ impl ProjectFixture {
             .replace(&format!("{}/", self.root.display()), "")
     }
 
-    /// What `rsc run` does: `Ok` holds what it prints for the value of
-    /// `main()`, `Err` the first diagnostic or the runtime error.
+    /// What `rsc run` does: `Ok` holds what it prints, line by line, `Err`
+    /// the first diagnostic or the runtime error.
     pub fn run(&self) -> Result<String, String> {
         if let Err((_, diagnostics)) = self.checked() {
             return Err(diagnostics[0].message.clone());
@@ -186,14 +185,14 @@ impl ProjectFixture {
         let outcome = on_vm_thread(move || {
             let project = load_project(&app_dir)?;
             let mut vm = project.new_vm(SqlState::in_memory()?);
-            vm.run_main()
+            let value = vm.run_main()?;
+            Ok((value, vm.stdout.join("\n")))
         });
         match outcome? {
-            Value::Result { is_ok: false, val } => {
+            (Value::Result { is_ok: false, val }, _) => {
                 Err(format!("main() returned Err({})", val.debug_str()))
             }
-            Value::Unit => Ok(String::new()),
-            value => Ok(value.to_string()),
+            (_, printed) => Ok(printed),
         }
     }
 
@@ -262,9 +261,18 @@ impl RepositoryProject {
         })
     }
 
-    /// What `rsc run` prints for the value of `main()`, or the error.
+    /// What `rsc run` prints, line by line, or the error.
     pub fn run(&self) -> Result<String, String> {
-        self.call("main")
+        let outcome = self.on_vm(|vm| {
+            let value = vm.call_named("main", &[])?;
+            Ok((value, vm.stdout.join("\n")))
+        })?;
+        match outcome {
+            (Value::Result { is_ok: false, val }, _) => {
+                Err(format!("returned Err({})", val.debug_str()))
+            }
+            (_, printed) => Ok(printed),
+        }
     }
 
     /// What the function `name` of the root module returns, shown the way

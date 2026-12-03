@@ -1,5 +1,5 @@
 // expect: pears=5,apples=3 8 ["pears: 5", "apples: 3"]
-pub fn main() -> String {
+pub fn main() {
     var totals: Map<String, Int> = {}
     totals["pears"] = 5
     totals["apples"] = 3
@@ -10,5 +10,5 @@ pub fn main() -> String {
         sum += total
     }
     let lines = for (name, total) in totals { "${name}: ${total}" }
-    "${seen.join(",")} ${sum} ${lines}"
+    println("${seen.join(",")} ${sum} ${lines}")
 }

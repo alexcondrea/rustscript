@@ -1,5 +1,5 @@
 // expect error: Int overflow in `+`
-pub fn main() -> String {
+pub fn main() {
     let big = 9223372036854775807
-    "${big + 1}"
+    println("${big + 1}")
 }
