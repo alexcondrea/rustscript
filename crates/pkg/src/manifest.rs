@@ -262,8 +262,7 @@ pub fn init_project(dir: &Path, name: &str) -> Result<(), String> {
 
     let main_rsx = dir.join("src/main.rsx");
     if !main_rsx.exists() {
-        let starter =
-            format!("pub fn main() -> () {{\n    println(\"Hello from {trimmed}!\")\n}}\n");
+        let starter = format!("pub fn main() {{\n    println(\"Hello from {trimmed}!\")\n}}\n");
         fs::write(&main_rsx, starter)
             .map_err(|e| format!("failed to write `{}`: {e}", main_rsx.display()))?;
     }
