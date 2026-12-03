@@ -8,18 +8,9 @@
 # A note that still names the formatter says why that pair is an exception.
 
 # ---- synonym ----
-synonym | item:fn | `fn save() -> () { }` | `fn save() { }` | open
-synonym | item:use | two `use` lines for one standard module | one line that names both | open; an error for the modules of a project
-synonym | variant:unit | `Open()` | `Open` | open
-synonym | stmt:expr | `let a = 1; a + 1` on one line | one statement per line | open; a `;` at the end of a line is an error, the formatter breaks the line
-synonym | expr:return | `return total` as the last line | `total` as the last line | open
 synonym | expr:struct | `Point(1, 2)`, `Point(x: 1, y: 2)` | `Point { x: 1, y: 2 }` | open
 synonym | expr:call | `area(w: 2, h: 3)`, `area(h: 3, w: 2)` | `area(2, 3)` | open
-synonym | expr:match | `1 => { ... },` | `1 => { ... }` | open; an arm that is a block may end with a comma, the formatter writes none; other arms need theirs
-synonym | expr:list | a list broken over several lines without a comma after its last element | with that comma | open; the formatter writes the comma; on one line a comma before the closing bracket is an error
 synonym | expr:string | `"a\nb"` | a `"""` block with a line break | kept: the formatter writes the block, the escape stays for a text on one line
-synonym | expr:mock | `mock Sql { ... }, Log { ... } in { ... }` | one `mock` inside the other | open
-synonym | expr:html | `${"hi"}`, `disabled=${true}` | `"hi"`, `disabled` | open; the formatter keeps both
 synonym | unary:! | `done == false`, `done == true` | `!done`, `done` | open
 synonym | fn:println | `println(count)` | `println("${count}")` | open
 synonym | pattern:variant | `Open` in a pattern | `Status::Open` | open; outside a pattern only the second is accepted
@@ -29,13 +20,8 @@ synonym | pattern:wildcard | `Some(unused)` | `Some(_)` | open
 no effect | method:*.clone | `x.clone()` | `x` | open
 no effect | item:struct | `pub` on a field | the field without it | open; fields are visible everywhere
 no effect | item:impl | `pub` on a method | without it | open
-no effect | item:capability | `!Store` on a method of `capability Store` | without it | open; every method of a capability has its effect
 no effect | item:fn | an effect in the signature that the body does not use | without it | open
-no effect | item:use | the braces of a `use` line for a standard module | `use std/http` alone | open; its types are usable either way
 no effect | stmt:var | `var` for a binding that is never changed | `let` | open
-no effect | expr:return | `return` or `()` as the last line of a function without a result | nothing | open
-no effect | expr:if | `else {}` | no `else` | open; the formatter keeps it
-no effect | pattern:variant | `Point { x, .. }` | `Point { x }` | open; a struct pattern need not name every field
 
 # ---- shorthand ----
 shorthand | method:String.is_empty | `text.is_empty()` | `text.len() == 0` | open
@@ -81,4 +67,4 @@ two mechanisms | op:+ | `items + [x]` | `items.push(x)` on a `var` | open
 two mechanisms | fn:println | `println("a", 1, true)` with several arguments | `println("a ${1} ${true}")` | open
 two mechanisms | value:None | `found != None` | `match found { Some(_) => true, None => false }` | kept: the one way to ask whether an optional has a value
 two mechanisms | stmt:assign | `point.x = 2` | `point = Point { ...point, x: 2 }` | open
-two mechanisms | pattern:variant | `let Point { x, .. } = point` | `point.x` | open
+two mechanisms | pattern:variant | `let Point { x } = point` | `point.x` | open

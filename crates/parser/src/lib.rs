@@ -10,16 +10,22 @@ use rsc_lexer::{Token, TokenKind, tokenize};
 
 pub fn parse_source(file_id: u32, src: &str) -> (Module, Vec<Diagnostic>) {
     let (tokens, mut diags) = tokenize(file_id, src);
-    let (module, parse_diags) = parse_tokens(file_id, &tokens);
+    let (module, parse_diags) = parse_tokens_in(file_id, &tokens, src);
     diags.extend(parse_diags);
     (module, diags)
 }
 
 pub fn parse_tokens(file_id: u32, tokens: &[Token]) -> (Module, Vec<Diagnostic>) {
+    parse_tokens_in(file_id, tokens, "")
+}
+
+fn parse_tokens_in(file_id: u32, tokens: &[Token], source: &str) -> (Module, Vec<Diagnostic>) {
     let mut parser = Parser {
         file_id,
         tokens,
+        source,
         pos: 0,
+        last_effects_start: 0,
         allow_struct_lit: true,
         accepted_since_error: QUIET_TOKENS_AFTER_ERROR,
         diagnostics: Vec::new(),
@@ -179,7 +185,11 @@ const UNARY_BP: u8 = 17;
 struct Parser<'a> {
     file_id: u32,
     tokens: &'a [Token],
+    /// The text the tokens were read from, empty when only tokens are known.
+    source: &'a str,
     pos: usize,
+    /// Where the effects of the signature read last start.
+    last_effects_start: u32,
     allow_struct_lit: bool,
     accepted_since_error: usize,
     diagnostics: Vec<Diagnostic>,
@@ -284,9 +294,8 @@ impl<'a> Parser<'a> {
         self.accepted_since_error = 0;
     }
 
-    /// Reads a `;`. One that ends its line is the other spelling of a line
-    /// break and is reported; one between two statements of a line separates
-    /// them and stays.
+    /// Reads a `;`. One that ends its line and one between two statements of
+    /// a line are both the other spelling of a line break, and are reported.
     fn eat_semi(&mut self) {
         if self.kind() != &TokenKind::Semi {
             return;
@@ -295,8 +304,171 @@ impl<'a> Parser<'a> {
         if self.cur().had_newline || matches!(self.kind(), TokenKind::RBrace | TokenKind::Eof) {
             self.report(
                 Diagnostic::error("spelling", "a line does not end with `;`", span)
-                    .with_help("remove the `;`"),
+                    .with_help("remove the `;`")
+                    .with_fix(span, ""),
             );
+        } else {
+            let next = self.cur().span.start;
+            let line_break = format!("\n{}", self.indentation_at(span.start));
+            self.report(
+                Diagnostic::error("spelling", "statements are not separated by `;`", span)
+                    .with_help("write each statement on its own line")
+                    .with_fix(Span::new(span.file_id, span.start, next), line_break),
+            );
+        }
+    }
+
+    /// `span` widened to the spaces right before it, so that removing it leaves no gap.
+    fn with_spaces_before(&self, span: Span) -> Span {
+        let mut start = span.start as usize;
+        let bytes = self.source.as_bytes();
+        while start > 0 && start <= bytes.len() && bytes[start - 1] == b' ' {
+            start -= 1;
+        }
+        Span::new(span.file_id, start as u32, span.end)
+    }
+
+    /// `span` widened to a comma and the spaces right before it.
+    fn with_comma_and_spaces_before(&self, span: Span) -> Span {
+        let bytes = self.source.as_bytes();
+        let mut start = span.start as usize;
+        while start > 0 && start <= bytes.len() && bytes[start - 1] == b' ' {
+            start -= 1;
+        }
+        if start > 0 && start <= bytes.len() && bytes[start - 1] == b',' {
+            start -= 1;
+        }
+        while start > 0 && start <= bytes.len() && bytes[start - 1] == b' ' {
+            start -= 1;
+        }
+        Span::new(span.file_id, start as u32, span.end)
+    }
+
+    /// `span` widened back over the whole line it starts, up to the end of the line before.
+    fn with_line_before(&self, span: Span) -> Span {
+        let mut start = span.start as usize;
+        let bytes = self.source.as_bytes();
+        while start > 0 && start <= bytes.len() && bytes[start - 1] == b' ' {
+            start -= 1;
+        }
+        if start > 0 && start <= bytes.len() && bytes[start - 1] == b'\n' {
+            start -= 1;
+        }
+        Span::new(span.file_id, start as u32, span.end)
+    }
+
+    /// The spaces at the start of the line `offset` is on.
+    fn indentation_at(&self, offset: u32) -> String {
+        let before = self.source.get(..offset as usize).unwrap_or("");
+        let line = before.rsplit('\n').next().unwrap_or("");
+        line.chars().take_while(|c| *c == ' ').collect()
+    }
+
+    /// The text of `span` as it was written, `None` when only tokens are known.
+    fn text_of(&self, span: Span) -> Option<&'a str> {
+        self.source
+            .get(span.start as usize..span.end as usize)
+            .filter(|text| !text.is_empty())
+    }
+
+    /// The last element of a list, map or argument list that is broken over
+    /// several lines has a comma behind it, as in `[\n    1,\n    2,\n]`.
+    fn require_comma_before_the_closing_line(&mut self, what: &str, has_elements: bool) {
+        if !has_elements || !self.cur().had_newline || self.pos == 0 {
+            return;
+        }
+        let last = &self.tokens[self.pos - 1];
+        if last.kind != TokenKind::Comma {
+            let span = last.span;
+            self.report(
+                Diagnostic::error(
+                    "spelling",
+                    format!(
+                        "the last element of {what} broken over several lines is followed by a `,`"
+                    ),
+                    span,
+                )
+                .with_help("write a `,` after it")
+                .with_fix(Span::new(span.file_id, span.end, span.end), ","),
+            );
+        }
+    }
+
+    /// `-> ()` behind a function is the other spelling of no `->` at all.
+    fn parse_return_type(&mut self) -> Option<TypeExpr> {
+        let arrow = self.cur().span;
+        if !self.eat(&TokenKind::Arrow) {
+            return None;
+        }
+        let is_unit = self.kind() == &TokenKind::LParen && self.peek_kind(1) == &TokenKind::RParen;
+        let ty = self.parse_type();
+        if is_unit && matches!(ty, TypeExpr::Unit(_)) {
+            self.report(
+                Diagnostic::error(
+                    "spelling",
+                    "a function that returns nothing has no `->`",
+                    arrow.merge(ty.span()),
+                )
+                .with_help("remove `-> ()`: the type of \"no value\" is written only where a type is needed, as in `Result<(), Error>`")
+                .with_fix(self.with_spaces_before(arrow.merge(ty.span())), ""),
+            );
+            return None;
+        }
+        Some(ty)
+    }
+
+    /// The last line of a function is its result, so `return` there is the
+    /// other spelling of the value alone; and a `return` or `()` there in a
+    /// function without a result does nothing.
+    fn normalise_function_end(
+        &mut self,
+        has_result: bool,
+        may_return_a_value: bool,
+        body: &mut Block,
+    ) {
+        let Some(tail) = body.tail.take() else {
+            return;
+        };
+        match *tail {
+            Expr::Return(Some(value), span) => {
+                let help = match self.text_of(value.span()) {
+                    Some(text) => format!("write `{text}` as the last line"),
+                    None => "write the value alone as the last line".to_string(),
+                };
+                self.report(
+                    Diagnostic::error(
+                        "spelling",
+                        "the last line of a function is its result, without `return`",
+                        span,
+                    )
+                    .with_help(help)
+                    .with_fix(Span::new(span.file_id, span.start, value.span().start), ""),
+                );
+                body.tail = Some(value);
+            }
+            Expr::Return(None, span) if !has_result => {
+                self.report(
+                    Diagnostic::error(
+                        "spelling",
+                        "`return` as the last line of a function without a result does nothing",
+                        span,
+                    )
+                    .with_help("remove the line")
+                    .with_fix(self.with_line_before(span), ""),
+                );
+            }
+            Expr::Unit(span) if !has_result && !may_return_a_value => {
+                self.report(
+                    Diagnostic::error(
+                        "spelling",
+                        "`()` as the last line of a function without a result does nothing",
+                        span,
+                    )
+                    .with_help("remove the line")
+                    .with_fix(self.with_line_before(span), ""),
+                );
+            }
+            other => body.tail = Some(Box::new(other)),
         }
     }
 
@@ -608,6 +780,7 @@ impl<'a> Parser<'a> {
                 self.expect(&TokenKind::RBrace);
                 VariantKind::Struct(fields)
             } else if self.eat(&TokenKind::LParen) {
+                let open = self.prev_span();
                 let mut tys = Vec::new();
                 while self.kind() != &TokenKind::RParen && self.kind() != &TokenKind::Eof {
                     let before = self.pos;
@@ -617,8 +790,21 @@ impl<'a> Parser<'a> {
                     }
                     self.skip_token_if_stuck(before);
                 }
-                self.expect(&TokenKind::RParen);
-                VariantKind::Tuple(tys)
+                let close = self.expect(&TokenKind::RParen);
+                if tys.is_empty() {
+                    self.report(
+                        Diagnostic::error(
+                            "spelling",
+                            "a variant without data is written without `()`",
+                            open.merge(close),
+                        )
+                        .with_help(format!("write `{v_name}`"))
+                        .with_fix(open.merge(close), ""),
+                    );
+                    VariantKind::Unit
+                } else {
+                    VariantKind::Tuple(tys)
+                }
             } else {
                 VariantKind::Unit
             };
@@ -796,7 +982,9 @@ impl<'a> Parser<'a> {
                         .with_help("remove `pub`: every method of a capability can be called wherever the capability is visible"),
                     );
                 }
-                methods.push(self.parse_fn_sig(false, m_start, false));
+                let mut sig = self.parse_fn_sig(false, m_start, false);
+                self.reject_effects_of_a_capability_method(&name, &mut sig);
+                methods.push(sig);
                 self.eat_semi();
                 self.skip_token_if_stuck(before);
             }
@@ -817,6 +1005,38 @@ impl<'a> Parser<'a> {
             methods,
             span: start.merge(self.prev_span()),
         }
+    }
+
+    /// `fn put(key: String) !Store` in `capability Store`: every method of a
+    /// capability has its effect, so naming it changes nothing.
+    fn reject_effects_of_a_capability_method(&mut self, capability: &str, sig: &mut FnSig) {
+        if !sig.capabilities.iter().any(|effect| effect == capability) {
+            return;
+        }
+        let written = format!("!{capability}");
+        let only_own = sig.capabilities.len() == 1;
+        let help = match self
+            .source
+            .get(sig.span.start as usize..self.last_effects_start as usize)
+        {
+            Some(line) if only_own && !line.trim().is_empty() => {
+                format!("write `{}`", line.trim_end())
+            }
+            _ => format!("remove `{written}`"),
+        };
+        let span = Span::new(sig.span.file_id, self.last_effects_start, sig.span.end);
+        self.report(
+            Diagnostic::error(
+                "spelling",
+                format!(
+                    "`{written}` on a method of `capability {capability}` does nothing: every method has the effect of its capability"
+                ),
+                span,
+            )
+            .with_help(help)
+            .with_fix(self.with_spaces_before(span), ""),
+        );
+        sig.capabilities.retain(|effect| effect != capability);
     }
 
     /// A function, or its signature alone where the next item or the end of
@@ -843,14 +1063,16 @@ impl<'a> Parser<'a> {
             self.eat_semi();
             return Item::FnSig(sig);
         }
-        let body = self.parse_block();
+        let mut body = self.parse_block();
+        self.normalise_function_end(sig.return_type.is_some(), false, &mut body);
         let span = start.merge(body.span);
         Item::Fn(FnDecl { sig, body, span })
     }
 
     fn parse_fn(&mut self, is_pub: bool, start: Span, allow_self: bool) -> FnDecl {
         let sig = self.parse_fn_sig(is_pub, start, allow_self);
-        let body = self.parse_block();
+        let mut body = self.parse_block();
+        self.normalise_function_end(sig.return_type.is_some(), false, &mut body);
         let span = start.merge(body.span);
         FnDecl { sig, body, span }
     }
@@ -901,11 +1123,7 @@ impl<'a> Parser<'a> {
         }
         self.expect(&TokenKind::RParen);
 
-        let return_type = if self.eat(&TokenKind::Arrow) {
-            Some(self.parse_type())
-        } else {
-            None
-        };
+        let return_type = self.parse_return_type();
 
         let capabilities = self.parse_capability_annotations();
 
@@ -924,6 +1142,7 @@ impl<'a> Parser<'a> {
     fn parse_capability_annotations(&mut self) -> Vec<String> {
         let mut caps = Vec::new();
         let start = self.cur().span;
+        self.last_effects_start = start.start;
         let mut without_mark = false;
         if self.eat(&TokenKind::Bang) {
             loop {
@@ -1601,6 +1820,7 @@ impl<'a> Parser<'a> {
         }
 
         self.allow_struct_lit = prev;
+        self.require_comma_before_the_closing_line("the arguments of a call", !args.is_empty());
         self.expect(&TokenKind::RParen);
         args
     }
@@ -1688,6 +1908,7 @@ impl<'a> Parser<'a> {
                     self.skip_token_if_stuck(before);
                 }
                 self.allow_struct_lit = prev;
+                self.require_comma_before_the_closing_line("a list", !elems.is_empty());
                 let end = self.expect(&TokenKind::RBracket);
                 Expr::List(elems, start.merge(end))
             }
@@ -1973,6 +2194,7 @@ impl<'a> Parser<'a> {
                     }
                 }
                 self.allow_struct_lit = prev;
+                self.require_comma_before_the_closing_line("a map", true);
                 let end = self.expect(&TokenKind::RBrace);
                 return Expr::Map(entries, start.merge(end));
             }
@@ -2005,11 +2227,26 @@ impl<'a> Parser<'a> {
             self.parse_expr_no_struct()
         };
         let then_branch = self.parse_block();
+        let else_start = self.cur().span;
         let else_branch = if self.eat(&TokenKind::Else) {
             if self.kind() == &TokenKind::If {
                 Some(Box::new(self.parse_if_expr()))
             } else {
-                Some(Box::new(Expr::Block(self.parse_block())))
+                let block = self.parse_block();
+                if block.stmts.is_empty() && block.tail.is_none() && then_branch.tail.is_none() {
+                    self.report(
+                        Diagnostic::error(
+                            "spelling",
+                            "an empty `else` does nothing",
+                            else_start.merge(block.span),
+                        )
+                        .with_help("remove the `else {}`")
+                        .with_fix(self.with_spaces_before(else_start.merge(block.span)), ""),
+                    );
+                    None
+                } else {
+                    Some(Box::new(Expr::Block(block)))
+                }
             }
         } else {
             None
@@ -2128,7 +2365,19 @@ impl<'a> Parser<'a> {
             };
             self.expect(&TokenKind::FatArrow);
             let body = self.parse_expr();
-            if !self.eat(&TokenKind::Comma)
+            let comma = self.cur().span;
+            let has_comma = self.eat(&TokenKind::Comma);
+            if has_comma && matches!(body, Expr::Block(_)) {
+                self.report(
+                    Diagnostic::error(
+                        "spelling",
+                        "a `match` arm that is a block is not followed by a `,`",
+                        comma,
+                    )
+                    .with_help("remove the `,`")
+                    .with_fix(comma, ""),
+                );
+            } else if !has_comma
                 && !matches!(body, Expr::Block(_))
                 && !matches!(self.kind(), TokenKind::RBrace | TokenKind::Eof)
                 && self.pos != before
@@ -2182,13 +2431,10 @@ impl<'a> Parser<'a> {
             self.skip_token_if_stuck(before);
         }
         self.expect(&TokenKind::RParen);
-        let return_type = if self.eat(&TokenKind::Arrow) {
-            Some(self.parse_type())
-        } else {
-            None
-        };
+        let return_type = self.parse_return_type();
         let capabilities = self.parse_capability_annotations();
-        let body = self.parse_block();
+        let mut body = self.parse_block();
+        self.normalise_function_end(return_type.is_some(), true, &mut body);
         let span = start.merge(body.span);
         Expr::Closure {
             params,
@@ -2261,6 +2507,32 @@ impl<'a> Parser<'a> {
         self.expect(&TokenKind::In);
         let mut current_body = self.parse_block();
         let total_end = current_body.span;
+        if let (true, Some(inner)) = (current_body.stmts.is_empty(), current_body.tail.as_deref())
+            && let Expr::Mock {
+                capability: inner_capability,
+                span: inner_span,
+                ..
+            } = inner
+        {
+            let mut written: Vec<String> = clauses
+                .iter()
+                .map(|(capability, _, _)| format!("{capability} {{ ... }}"))
+                .collect();
+            written.push(format!("{inner_capability} {{ ... }}"));
+            let help = format!(
+                "write one `mock`: `mock {} in {{ ... }}`",
+                written.join(", ")
+            );
+            let span = *inner_span;
+            self.report(
+                Diagnostic::error(
+                    "spelling",
+                    "a `mock` whose body is only another `mock` is written as one `mock` with several clauses",
+                    span,
+                )
+                .with_help(help),
+            );
+        }
 
         while let Some((capability, arms, c_span)) = clauses.pop() {
             let span = if clauses.is_empty() {
@@ -2320,6 +2592,40 @@ impl<'a> Parser<'a> {
                         let e = self.parse_expr();
                         self.allow_struct_lit = prev;
                         let close = self.expect(&TokenKind::ExprEnd);
+                        if let Expr::Bool(value, _) = &e {
+                            let (message, help) = if *value {
+                                (
+                                    format!("`{attr_name}=${{true}}` is written `{attr_name}`"),
+                                    format!("write `{attr_name}`"),
+                                )
+                            } else {
+                                (
+                                    format!("`{attr_name}=${{false}}` sets nothing"),
+                                    format!("leave `{attr_name}` out"),
+                                )
+                            };
+                            let name_start = a_start.start;
+                            let fix = if *value {
+                                Diagnostic::error("spelling", message, open.merge(close))
+                                    .with_help(help)
+                                    .with_fix(
+                                        Span::new(a_start.file_id, name_start, close.end),
+                                        attr_name.clone(),
+                                    )
+                            } else {
+                                Diagnostic::error("spelling", message, open.merge(close))
+                                    .with_help(help)
+                                    .with_fix(
+                                        self.with_spaces_before(Span::new(
+                                            a_start.file_id,
+                                            name_start,
+                                            close.end,
+                                        )),
+                                        "",
+                                    )
+                            };
+                            self.report(fix);
+                        }
                         if let Expr::String(text, _) = &e
                             && !text.contains(['"', '\\', '\n', '$'])
                         {
@@ -2392,12 +2698,31 @@ impl<'a> Parser<'a> {
                     children.push(HtmlChild::Expr(expr));
                 }
                 TokenKind::ExprStart => {
-                    self.advance();
+                    let open = self.advance().span;
                     let prev = self.allow_struct_lit;
                     self.allow_struct_lit = true;
                     let expr = self.parse_expr();
                     self.allow_struct_lit = prev;
-                    self.expect(&TokenKind::ExprEnd);
+                    let close = self.expect(&TokenKind::ExprEnd);
+                    if let Expr::String(text, _) = &expr {
+                        let help = if text.contains(['"', '\\', '\n', '$']) {
+                            "write the text itself between quotes, without `${}`".to_string()
+                        } else {
+                            format!("write `\"{text}\"`")
+                        };
+                        self.report(
+                            Diagnostic::error(
+                                "spelling",
+                                "a text as a child needs no `${}`",
+                                open.merge(close),
+                            )
+                            .with_help(help)
+                            .with_fix(
+                                open.merge(close),
+                                self.text_of(expr.span()).unwrap_or_default(),
+                            ),
+                        );
+                    }
                     children.push(HtmlChild::Expr(expr));
                 }
                 _ => {
@@ -2561,6 +2886,7 @@ impl<'a> Parser<'a> {
                 }
 
                 if self.eat(&TokenKind::LParen) {
+                    let open = self.prev_span();
                     let mut args = Vec::new();
                     while self.kind() != &TokenKind::RParen && self.kind() != &TokenKind::Eof {
                         let before = self.pos;
@@ -2586,18 +2912,48 @@ impl<'a> Parser<'a> {
                         self.skip_token_if_stuck(before);
                     }
                     let end = self.expect(&TokenKind::RParen);
+                    if args.is_empty() {
+                        self.report(
+                            Diagnostic::error(
+                                "spelling",
+                                "a variant without data is written without `()`",
+                                start.merge(end),
+                            )
+                            .with_help(format!("write `{}`", path.join("::")))
+                            .with_fix(open.merge(end), ""),
+                        );
+                        return Pattern::Variant {
+                            path,
+                            kind: VariantPatternKind::Unit,
+                            span: start.merge(end),
+                        };
+                    }
                     Pattern::Variant {
                         path,
                         kind: VariantPatternKind::Tuple(args),
                         span: start.merge(end),
                     }
                 } else if self.allow_struct_lit && self.eat(&TokenKind::LBrace) {
-                    let mut fields = Vec::new();
-                    let mut has_rest = false;
+                    let mut fields: Vec<FieldPattern> = Vec::new();
                     while self.kind() != &TokenKind::RBrace && self.kind() != &TokenKind::Eof {
                         let before = self.pos;
                         if self.eat(&TokenKind::DotDot) {
-                            has_rest = true;
+                            let dots = self.prev_span();
+                            let names: Vec<&str> =
+                                fields.iter().map(|field| field.name.as_str()).collect();
+                            self.report(
+                                Diagnostic::error(
+                                    "spelling",
+                                    "a struct pattern need not name every field",
+                                    dots,
+                                )
+                                .with_help(format!(
+                                    "remove `..`: `{} {{ {} }}`",
+                                    path.join("::"),
+                                    names.join(", ")
+                                ))
+                                .with_fix(self.with_comma_and_spaces_before(dots), ""),
+                            );
                             self.eat(&TokenKind::Comma);
                             continue;
                         }
@@ -2621,7 +2977,7 @@ impl<'a> Parser<'a> {
                     let end = self.expect(&TokenKind::RBrace);
                     Pattern::Variant {
                         path,
-                        kind: VariantPatternKind::Struct { fields, has_rest },
+                        kind: VariantPatternKind::Struct { fields },
                         span: start.merge(end),
                     }
                 } else if path.len() > 1

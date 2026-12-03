@@ -505,7 +505,7 @@ pub enum Shape { Circle { radius: Int, label: String }, Dot }
 
 pub fn radius(shape: Shape) -> Int {
     match shape {
-        Shape::Circle { radius, .. } => radius,
+        Shape::Circle { radius } => radius,
         Shape::Dot => 0,
     }
 }

@@ -64,11 +64,11 @@ pub fn redirect(location: String, status: Int = 302) -> Response
 
 // Methods of the capability: called as `Http.get(...)`
 pub capability Http {
-    fn static_file(dir: String, req: Request) -> Response? !Http
+    fn static_file(dir: String, req: Request) -> Response?
 
     // Outbound network (!Http required)
-    fn get(url: String, headers: Map<String, String> = {}) -> Result<Response, Error> !Http
-    fn post_json<T, R>(url: String, body: T) -> Result<R, Error> !Http
+    fn get(url: String, headers: Map<String, String> = {}) -> Result<Response, Error>
+    fn post_json<T, R>(url: String, body: T) -> Result<R, Error>
 }
 ```
 

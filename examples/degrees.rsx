@@ -68,13 +68,13 @@ pub fn list_degrees(min_years: Int = 3) -> Result<List<Degree>, String> !Sql {
         SELECT id, code, tuition, years
         FROM degree
         ORDER BY id ASC
-        """
+        """,
     )?
     let label_rows = Sql.query<DegreeLabelRow>(
         """
         SELECT degree_id, lang, label
         FROM degree_label
-        """
+        """,
     )?
 
     let by_degree = label_rows.group_by(fn(r) { r.degree_id })

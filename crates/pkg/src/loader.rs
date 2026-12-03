@@ -412,7 +412,7 @@ pub fn check_project_structured(
                                     sig.span,
                                 )
                                 .with_help(format!(
-                                    "an effect belongs to a capability: declare it as `capability {effect} {{ fn {}(...) !{effect} }}`; a function outside a capability is pure",
+                                    "an effect belongs to a capability: declare it as `capability {effect} {{ fn {}(...) }}`; a function outside a capability is pure",
                                     sig.name
                                 )),
                             );

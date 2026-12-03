@@ -33,7 +33,7 @@ pub fn boot() -> Result<(), Error> !Sql {
             code TEXT NOT NULL,
             years INTEGER NOT NULL DEFAULT 3
         )
-        """
+        """,
     )?
 
     Sql.execute(
@@ -43,17 +43,17 @@ pub fn boot() -> Result<(), Error> !Sql {
             lang TEXT NOT NULL,
             label TEXT NOT NULL
         )
-        """
+        """,
     )?
 
     let count_rows = Sql.query<CountRow>(
-        "SELECT COUNT(*) as count FROM degree"
+        "SELECT COUNT(*) as count FROM degree",
     )?
     let count = count_rows[0]?.count ?? 0
 
     if count == 0 {
         Sql.execute(
-            "INSERT INTO degree (id, code, years) VALUES (1, 'BSC-CS', 3), (2, 'MSC-AI', 2), (3, 'PHD-ML', 4)"
+            "INSERT INTO degree (id, code, years) VALUES (1, 'BSC-CS', 3), (2, 'MSC-AI', 2), (3, 'PHD-ML', 4)",
         )?
         Sql.execute(
             """
@@ -64,7 +64,7 @@ pub fn boot() -> Result<(), Error> !Sql {
             (2, 'ro', 'Master în Inteligență Artificială'),
             (3, 'en', 'PhD in Machine Learning'),
             (3, 'ro', 'Doctorat în Învățare Automată')
-            """
+            """,
         )?
     }
 
@@ -92,14 +92,14 @@ fn load_all_degrees() -> Result<List<Degree>, Error> !Sql {
         SELECT id, code, years
         FROM degree
         ORDER BY code ASC
-        """
+        """,
     )?
 
     let label_rows = Sql.query<DegreeLabelRow>(
         """
         SELECT degree_id, lang, label
         FROM degree_label
-        """
+        """,
     )?
 
     let by_degree = label_rows.group_by(fn(r) { r.degree_id })

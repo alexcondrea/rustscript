@@ -294,7 +294,7 @@ pub enum OrderStatus {
 fn describe(status: OrderStatus) -> String {
 let message = match status {
     OrderStatus::Pending => "Awaiting payment",
-    OrderStatus::Paid { receipt_id, .. } => "Paid (${receipt_id})",
+    OrderStatus::Paid { receipt_id } => "Paid (${receipt_id})",
     OrderStatus::Refunded { reason } => "Refunded: ${reason}",
 }
 message
@@ -620,14 +620,14 @@ fn load_all_degrees() -> Result<List<Degree>, Error> !Sql {
         SELECT id, code, years
         FROM degree
         ORDER BY code ASC
-        """
+        """,
     )?
 
     let label_rows = Sql.query<DegreeLabelRow>(
         """
         SELECT degree_id, lang, label
         FROM degree_label
-        """
+        """,
     )?
 
     let by_degree = label_rows.group_by(fn(r) { r.degree_id })

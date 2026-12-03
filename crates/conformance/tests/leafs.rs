@@ -30,11 +30,11 @@ pub fn number(text: String) -> Result<Int, Error>
 fn secret() -> Int
 
 pub capability Clipboard {
-    fn copy(text: String) -> Int !Clipboard
+    fn copy(text: String) -> Int
 }
 
 capability Internal {
-    fn poke() -> Int !Internal
+    fn poke() -> Int
 }
 "#;
 
@@ -353,11 +353,11 @@ fn mock_of_a_module_of_a_leaf_without_capabilities_says_its_functions_are_pure()
 fn effect_on_a_function_outside_a_capability_is_an_error() {
     assert_eq!(
         errors_of_contract(
-            "pub fn copy(text: String) -> Int !Clipboard\n\npub capability Clipboard {\n    fn paste() -> String !Clipboard\n}\n"
+            "pub fn copy(text: String) -> Int !Clipboard\n\npub capability Clipboard {\n    fn paste() -> String\n}\n"
         ),
         error(
             "function `copy` is declared outside a capability and cannot have the effect `!Clipboard`",
-            "an effect belongs to a capability: declare it as `capability Clipboard { fn copy(...) !Clipboard }`; a function outside a capability is pure"
+            "an effect belongs to a capability: declare it as `capability Clipboard { fn copy(...) }`; a function outside a capability is pure"
         )
     );
 }

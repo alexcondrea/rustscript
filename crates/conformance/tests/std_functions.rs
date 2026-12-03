@@ -177,7 +177,7 @@ fn capability_method_declared_without_an_effect_still_requires_its_capability() 
     let source = r#"
 capability Store {
     fn size() -> Int
-    fn put(key: String) -> Int !Store
+    fn put(key: String) -> Int
 }
 
 fn count() -> Int {

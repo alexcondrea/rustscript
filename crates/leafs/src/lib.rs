@@ -197,14 +197,14 @@ fn load_all_degrees() -> Result<List<Degree>, Error> !Sql {
         SELECT id, code, years
         FROM degree
         ORDER BY code ASC
-        """
+        """,
     )?
 
     let label_rows = Sql.query<DegreeLabelRow>(
         """
         SELECT degree_id, lang, label
         FROM degree_label
-        """
+        """,
     )?
 
     let by_degree = label_rows.group_by(fn(r) { r.degree_id })
@@ -684,17 +684,13 @@ test "mock Clock, Env, and Fs provide deterministic execution" {
         now() => DateTime.from_unix(1700000000),
         unix_ms() => 1700000000000,
         sleep_ms(_ms) => (),
+    }, Env {
+        get(key) => if key == "APP_NAME" { Some("rustscript") } else { None },
+        require(key) => Ok("rustscript-${key}"),
+    }, Fs {
+        read_text(path) => Ok("loaded(${path})"),
     } in {
-        mock Env {
-            get(key) => if key == "APP_NAME" { Some("rustscript") } else { None },
-            require(key) => Ok("rustscript-${key}"),
-        } in {
-            mock Fs {
-                read_text(path) => Ok("loaded(${path})"),
-            } in {
-                build_banner()?
-            }
-        }
+        build_banner()?
     }
     assert_eq(banner, "rustscript-APP_NAME@1700000000:loaded(/etc/banner.txt)")
 }

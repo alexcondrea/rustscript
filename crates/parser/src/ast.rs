@@ -468,10 +468,7 @@ pub enum Pattern {
 pub enum VariantPatternKind {
     Unit,
     Tuple(Vec<Pattern>),
-    Struct {
-        fields: Vec<FieldPattern>,
-        has_rest: bool,
-    },
+    Struct { fields: Vec<FieldPattern> },
 }
 
 impl Pattern {

@@ -3465,7 +3465,7 @@ test "in-code SQL join, mut self, and XSS-safe <Html> rendering" {
     fn executes_interfaces_and_pure_test_fakes_polymorphically() {
         let src = r#"
 pub capability Http {
-    fn post(url: String, body: String) -> Result<Int, String> !Http
+    fn post(url: String, body: String) -> Result<Int, String>
 }
 
 pub interface Mailer {
@@ -3523,7 +3523,7 @@ test "polymorphic interface dispatch works for both !Http impl and pure FakeMail
     fn executes_closures_higher_order_list_ops_and_parallel_concurrent() {
         let src = r#"
 pub capability Http {
-    fn fetch_tag(key: String) -> String !Http
+    fn fetch_tag(key: String) -> String
 }
 
 pub struct Player {

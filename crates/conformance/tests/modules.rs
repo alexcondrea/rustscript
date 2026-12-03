@@ -710,7 +710,7 @@ fn module_that_a_native_leaf_does_not_have_is_an_error() {
             ),
             (
                 "slugs/contract.rsx",
-                "pub capability Slug {\n    fn slugify(title: String) -> String !Slug\n}\n"
+                "pub capability Slug {\n    fn slugify(title: String) -> String\n}\n"
             ),
         ]),
         error(
@@ -761,7 +761,7 @@ fn capability_of_a_module_may_be_named_in_the_braces() {
             ),
             (
                 "app/src/audit/audit.rsx",
-                "pub capability Audit {\n    fn record(what: String) -> Int !Audit\n}\n\npub struct Entry {\n    pub what: String,\n}\n\npub fn note(entry: Entry) -> Int !Audit {\n    Audit.record(entry.what)\n}\n"
+                "pub capability Audit {\n    fn record(what: String) -> Int\n}\n\npub struct Entry {\n    pub what: String,\n}\n\npub fn note(entry: Entry) -> Int !Audit {\n    Audit.record(entry.what)\n}\n"
             ),
         ]),
         Vec::new()

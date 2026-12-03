@@ -10,7 +10,7 @@ pub fn main() -> String {
     let first = Invoice.open(7)
     var second = Invoice.open(8)
     second.pay()
-    let Invoice { id, .. } = first
+    let Invoice { id } = first
     let shape = match shapes::unit() {
         Shape::Circle(radius) => "circle ${radius}",
         Shape::Square { side } => "square ${side}",

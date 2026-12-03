@@ -30,7 +30,7 @@ part:default-argument | `fn area(w: Int, h: Int = 1)` | the value of a parameter
 part:named-argument | `area(w: 2, h: 3)` | say at the call which parameter an argument is for
 part:field-default | `y: Int = 0` | the value of a field when a struct value leaves it out
 part:match-guard | `n if n > 5 => "many"` | a further condition on an arm of `match`
-part:tail-expression | `{ let a = 1; a + 1 }` | the last expression of a block is its value
+part:tail-expression | `fn double(n: Int) -> Int { n * 2 }` | the last expression of a block is its value
 
 # ---- statements ----
 stmt:let | `let x = 1`, `let Some(x) = found else { return 0 }` | bind a value that does not change; with `else`, leave when the pattern does not match

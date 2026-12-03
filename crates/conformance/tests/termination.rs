@@ -157,7 +157,7 @@ pub fn slugify(title: String) -> String
 pub fn words<T>(title: String, limit: Int = 3) -> List<T>
 
 pub capability Slug {
-    fn unique(title: String) -> String !Slug
+    fn unique(title: String) -> String
 }
 
 fn hidden() -> Label
@@ -378,7 +378,7 @@ pub fn shout(text: String) -> String
 pub fn stats(text: String, limit: Int = 3) -> Result<Stats, Error>
 
 pub capability Clipboard {
-    fn copy(text: String) -> Int !Clipboard
+    fn copy(text: String) -> Int
 }
 "#;
 

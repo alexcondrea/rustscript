@@ -20,6 +20,16 @@ fn only(source: &str) -> (String, String) {
     (diagnostic.message, diagnostic.help.unwrap_or_default())
 }
 
+/// What `rsc fmt` writes for `source`: it checks clean.
+fn formatted_checks_clean(source: &str) {
+    let formatted = rsc_fmt::format_source(source).expect("the formatter reads the source");
+    let messages: Vec<String> = check_source(&formatted)
+        .into_iter()
+        .map(|diagnostic| diagnostic.message)
+        .collect();
+    assert_eq!(messages, Vec::<String>::new(), "{formatted}");
+}
+
 fn accepted(source: &str) {
     let messages: Vec<String> = check_source(source)
         .into_iter()
@@ -216,8 +226,16 @@ fn semicolon_at_the_end_of_a_statement_is_one_error() {
 }
 
 #[test]
-fn semicolon_between_two_statements_of_one_line_is_accepted() {
-    accepted("fn main() {\n    let sum = { let a = 1; a + 1 }\n    println(sum)\n}\n");
+fn semicolon_between_two_statements_of_one_line_is_one_error() {
+    let source = "fn main() {\n    let sum = { let a = 1; a + 1 }\n    println(\"${sum}\")\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair(
+            "statements are not separated by `;`",
+            "write each statement on its own line"
+        )
+    );
 }
 
 #[test]
@@ -513,4 +531,284 @@ fn spelling_error_and_import_error_in_one_file_are_both_reported() {
     let source = "use std/nothing\n\nfn first(pair: (Int)) -> Int {\n    pair\n}\n\nfn main() {\n    println(\"ok\")\n}\n";
 
     assert_eq!(messages_of(source).len(), 2);
+}
+
+// --- removed second spellings: one error, and the formatter writes the one way ---
+
+#[test]
+fn unit_result_on_a_function_is_one_error() {
+    let source = "fn save() -> () {\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair(
+            "a function that returns nothing has no `->`",
+            "remove `-> ()`: the type of \"no value\" is written only where a type is needed, as in `Result<(), Error>`"
+        )
+    );
+    formatted_checks_clean(source);
+}
+
+#[test]
+fn unit_result_on_a_closure_is_one_error() {
+    let source = "fn main() {\n    let save = fn() -> () { println(\"x\") }\n    save()\n}\n";
+
+    assert_eq!(
+        only(source).0,
+        "a function that returns nothing has no `->`"
+    );
+    formatted_checks_clean(source);
+}
+
+#[test]
+fn unit_result_inside_a_type_is_accepted() {
+    accepted(
+        "fn run(action: fn(Int) -> ()) -> Result<(), String> {\n    action(1)\n    Ok(())\n}\n",
+    );
+}
+
+#[test]
+fn variant_with_empty_parentheses_in_an_enum_is_one_error() {
+    let source = "enum Status {\n    Open(),\n    Closed,\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair(
+            "a variant without data is written without `()`",
+            "write `Open`"
+        )
+    );
+    formatted_checks_clean(source);
+}
+
+#[test]
+fn variant_with_empty_parentheses_in_a_pattern_is_one_error() {
+    let source = "enum Status {\n    Open,\n    Closed,\n}\n\nfn code(status: Status) -> Int {\n    match status {\n        Status::Open() => 1,\n        Status::Closed => 2,\n    }\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair(
+            "a variant without data is written without `()`",
+            "write `Status::Open`"
+        )
+    );
+    formatted_checks_clean(source);
+}
+
+#[test]
+fn return_as_the_last_line_of_a_function_is_one_error() {
+    let source = "fn double(n: Int) -> Int {\n    let total = n * 2\n    return total\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair(
+            "the last line of a function is its result, without `return`",
+            "write `total` as the last line"
+        )
+    );
+    formatted_checks_clean(source);
+}
+
+#[test]
+fn return_before_the_last_line_is_accepted() {
+    accepted(
+        "fn double(n: Int) -> Int {\n    if n > 5 {\n        return 10\n    }\n    n * 2\n}\n",
+    );
+}
+
+#[test]
+fn return_as_the_last_line_of_a_function_without_a_result_is_one_error() {
+    let source = "fn main() {\n    println(\"x\")\n    return\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair(
+            "`return` as the last line of a function without a result does nothing",
+            "remove the line"
+        )
+    );
+    formatted_checks_clean(source);
+}
+
+#[test]
+fn unit_as_the_last_line_of_a_function_without_a_result_is_one_error() {
+    let source = "fn main() {\n    println(\"x\")\n    ()\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair(
+            "`()` as the last line of a function without a result does nothing",
+            "remove the line"
+        )
+    );
+    formatted_checks_clean(source);
+}
+
+#[test]
+fn comma_after_a_match_arm_that_is_a_block_is_one_error() {
+    let source = "fn name(n: Int) -> String {\n    match n {\n        1 => {\n            \"one\"\n        },\n        _ => \"many\",\n    }\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair(
+            "a `match` arm that is a block is not followed by a `,`",
+            "remove the `,`"
+        )
+    );
+    formatted_checks_clean(source);
+}
+
+#[test]
+fn list_over_several_lines_without_its_last_comma_is_one_error() {
+    let source = "fn main() {\n    let items = [\n        1,\n        2\n    ]\n    println(\"${items.len()}\")\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair(
+            "the last element of a list broken over several lines is followed by a `,`",
+            "write a `,` after it"
+        )
+    );
+    formatted_checks_clean(source);
+}
+
+#[test]
+fn map_over_several_lines_without_its_last_comma_is_one_error() {
+    let source = "fn main() {\n    let totals = {\n        \"a\": 1,\n        \"b\": 2\n    }\n    println(\"${totals.len()}\")\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair(
+            "the last element of a map broken over several lines is followed by a `,`",
+            "write a `,` after it"
+        )
+    );
+    formatted_checks_clean(source);
+}
+
+#[test]
+fn arguments_over_several_lines_without_their_last_comma_are_one_error() {
+    let source = "fn add(a: Int, b: Int) -> Int {\n    a + b\n}\n\nfn main() {\n    println(\"${add(\n        1,\n        2\n    )}\")\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair(
+            "the last element of the arguments of a call broken over several lines is followed by a `,`",
+            "write a `,` after it"
+        )
+    );
+    formatted_checks_clean(source);
+}
+
+#[test]
+fn mock_whose_body_is_only_another_mock_is_one_error() {
+    let source = "use std/log::{Log}\nuse std/clock::{Clock}\n\ntest \"nested\" {\n    mock Log {\n        info(_message, _fields) => ()\n    } in {\n        mock Clock {\n            unix_ms() => 1\n        } in {\n            assert_eq(1, 1)\n        }\n    }\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair(
+            "a `mock` whose body is only another `mock` is written as one `mock` with several clauses",
+            "write one `mock`: `mock Log { ... }, Clock { ... } in { ... }`"
+        )
+    );
+    formatted_checks_clean(source);
+}
+
+#[test]
+fn mock_with_several_clauses_is_accepted() {
+    accepted(
+        "use std/log::{Log}\nuse std/clock::{Clock}\n\ntest \"one\" {\n    mock Log {\n        info(_message, _fields) => ()\n    }, Clock {\n        unix_ms() => 1\n    } in {\n        assert_eq(1, 1)\n    }\n}\n",
+    );
+}
+
+#[test]
+fn text_as_a_child_in_braces_is_one_error() {
+    let source = "fn line() -> Html {\n    <p>${\"hi\"}</p>\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair("a text as a child needs no `${}`", "write `\"hi\"`")
+    );
+    formatted_checks_clean(source);
+}
+
+#[test]
+fn true_as_an_attribute_value_in_braces_is_one_error() {
+    let source = "fn field() -> Html {\n    <input disabled=${true} />\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair(
+            "`disabled=${true}` is written `disabled`",
+            "write `disabled`"
+        )
+    );
+    formatted_checks_clean(source);
+}
+
+#[test]
+fn false_as_an_attribute_value_in_braces_is_one_error() {
+    let source = "fn field() -> Html {\n    <input disabled=${false} />\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair("`disabled=${false}` sets nothing", "leave `disabled` out")
+    );
+    formatted_checks_clean(source);
+}
+
+#[test]
+fn effect_of_its_own_capability_on_a_method_is_one_error() {
+    let source = "capability Store {\n    fn put(key: String) -> Int !Store\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair(
+            "`!Store` on a method of `capability Store` does nothing: every method has the effect of its capability",
+            "write `fn put(key: String) -> Int`"
+        )
+    );
+    formatted_checks_clean(source);
+}
+
+#[test]
+fn empty_else_is_one_error() {
+    let source = "fn main() {\n    var count = 0\n    if true {\n        count = 1\n    } else {}\n    println(\"${count}\")\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair("an empty `else` does nothing", "remove the `else {}`")
+    );
+    formatted_checks_clean(source);
+}
+
+#[test]
+fn empty_else_that_is_an_empty_map_is_accepted() {
+    accepted(
+        "fn pick(first: Bool) -> Map<String, Int> {\n    if first { {\"a\": 1} } else {}\n}\n",
+    );
+}
+
+#[test]
+fn two_dots_in_a_struct_pattern_are_one_error() {
+    let source = "struct Point {\n    x: Int,\n    y: Int,\n}\n\nfn left(point: Point) -> Int {\n    let Point { x, .. } = point\n    x\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair(
+            "a struct pattern need not name every field",
+            "remove `..`: `Point { x }`"
+        )
+    );
+    formatted_checks_clean(source);
+}
+
+#[test]
+fn empty_else_behind_a_value_of_no_value_is_one_error() {
+    let source = "fn main() {\n    if true {\n        println(\"x\")\n    } else {}\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair("an empty `else` does nothing", "remove the `else {}`")
+    );
 }

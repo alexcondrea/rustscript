@@ -264,10 +264,7 @@ node_kinds!(HTML_CHILDREN, html_child_key, HtmlChild {
 node_kinds!(VARIANT_PATTERNS, variant_pattern_key, VariantPatternKind {
     VariantPatternKind::Unit => "pattern:variant",
     VariantPatternKind::Tuple(..) => "pattern:variant",
-    VariantPatternKind::Struct {
-        fields: _,
-        has_rest: _,
-    } => "pattern:variant",
+    VariantPatternKind::Struct { fields: _ } => "pattern:variant",
 });
 
 /// The fields of a node, each with the keys of what it adds to the language.

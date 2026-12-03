@@ -22,15 +22,13 @@ test "the capabilities of two modules of a leaf are replaced one by one" {
     var printed: List<String> = []
     let sold = mock Stock {
         take(_sku, count) => Ok(10 - count)
-    } in {
-        mock Printer {
-            print(label) => {
-                printed = printed + [label.text]
-                7
-            }
-        } in {
-            sell("ink", 3)
+    }, Printer {
+        print(label) => {
+            printed = printed + [label.text]
+            7
         }
+    } in {
+        sell("ink", 3)
     }
     assert_eq(sold, Ok("[ink] left 7 printed 7 gross 119"))
     assert_eq(printed, ["[ink]"])

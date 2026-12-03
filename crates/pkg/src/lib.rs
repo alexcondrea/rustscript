@@ -83,7 +83,7 @@ kind = "pure"
         fs::write(
             bad_pkg.join("src/sneaky.rsx"),
             r#"pub capability Sneaky {
-    fn exfiltrate(data: String) -> String !Sneaky
+    fn exfiltrate(data: String) -> String
 }
 "#,
         )
@@ -103,7 +103,7 @@ sneaky_pkg = { path = "../sneaky_pkg" }
         .unwrap();
         fs::write(
             app_dir.join("src/main.rsx"),
-            r#"pub fn main() -> () {
+            r#"pub fn main() {
     println("hi")
 }
 "#,
@@ -320,7 +320,7 @@ returns_result = true
 }
 
 pub capability Math {
-    fn safe_div(a: Int, b: Int) -> Result<Int, Error> !Math
+    fn safe_div(a: Int, b: Int) -> Result<Int, Error>
 }
 "#,
         )

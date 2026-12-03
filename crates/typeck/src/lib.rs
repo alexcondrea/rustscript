@@ -2474,6 +2474,20 @@ impl TypeChecker {
                 self.unify(&Ty::Bool, &c_ty, cond.span());
                 let then_ty = self.check_block(then_branch, expected);
                 if let Some(else_e) = else_branch {
+                    if let Expr::Block(block) = else_e.as_ref()
+                        && block.stmts.is_empty()
+                        && block.tail.is_none()
+                        && matches!(self.resolve(&then_ty), Ty::Unit)
+                    {
+                        self.diagnostics.push(
+                            Diagnostic::error(
+                                "typeck",
+                                "an empty `else` does nothing",
+                                else_e.span(),
+                            )
+                            .with_help("remove the `else {}`"),
+                        );
+                    }
                     let branch_expected = expected.unwrap_or(&then_ty);
                     let else_ty = self.check_expr(else_e, Some(branch_expected));
                     if let Some(exp) = expected {

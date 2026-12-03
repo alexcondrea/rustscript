@@ -123,9 +123,9 @@ pub fn not_found(message: String = "Not found") -> Response
 pub fn redirect(location: String, status: Int = 302) -> Response
 
 pub capability Http {
-    fn static_file(dir: String, req: Request) -> Response? !Http
-    fn get(url: String, headers: Map<String, String> = {}) -> Result<Response, Error> !Http
-    fn post_json<T, R>(url: String, body: T) -> Result<R, Error> !Http
+    fn static_file(dir: String, req: Request) -> Response?
+    fn get(url: String, headers: Map<String, String> = {}) -> Result<Response, Error>
+    fn post_json<T, R>(url: String, body: T) -> Result<R, Error>
 }"#;
 
 const CRYPTO_CONTRACT_BODY: &str = r#"pub fn sha256(input: String) -> String
@@ -133,8 +133,8 @@ pub fn hmac_sha256(key: String, message: String) -> String
 pub fn verify_password(password: String, hash: String) -> Bool
 
 pub capability Crypto {
-    fn hash_password(password: String) -> Result<String, Error> !Crypto
-    fn random_token(bytes: Int = 32) -> String !Crypto
+    fn hash_password(password: String) -> Result<String, Error>
+    fn random_token(bytes: Int = 32) -> String
 }"#;
 
 const FS_CONTRACT_BODY: &str = r#"pub capability Fs {
@@ -297,9 +297,9 @@ pub fn not_found(message: String = "Not found") -> Response
 pub fn redirect(location: String, status: Int = 302) -> Response
 
 pub capability Http {
-    fn static_file(dir: String, req: Request) -> Response? !Http
-    fn get(url: String, headers: Map<String, String> = {}) -> Result<Response, Error> !Http
-    fn post_json<T, R>(url: String, body: T) -> Result<R, Error> !Http
+    fn static_file(dir: String, req: Request) -> Response?
+    fn get(url: String, headers: Map<String, String> = {}) -> Result<Response, Error>
+    fn post_json<T, R>(url: String, body: T) -> Result<R, Error>
 }
 "#;
 
@@ -312,8 +312,8 @@ pub fn hmac_sha256(key: String, message: String) -> String
 pub fn verify_password(password: String, hash: String) -> Bool
 
 pub capability Crypto {
-    fn hash_password(password: String) -> Result<String, Error> !Crypto
-    fn random_token(bytes: Int = 32) -> String !Crypto
+    fn hash_password(password: String) -> Result<String, Error>
+    fn random_token(bytes: Int = 32) -> String
 }
 "#;
 

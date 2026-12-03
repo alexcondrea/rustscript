@@ -16,3 +16,6 @@ rsc-leafs.workspace = true
 rsc-ir.workspace = true
 rsc-vm.workspace = true
 rsc-pkg.workspace = true
+
+[dev-dependencies]
+rsc-fmt.workspace = true

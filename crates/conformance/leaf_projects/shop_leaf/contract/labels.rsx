@@ -6,5 +6,5 @@ pub struct Label {
 pub fn label(sku: String) -> Label
 
 pub capability Printer {
-    fn print(label: Label) -> Int !Printer
+    fn print(label: Label) -> Int
 }

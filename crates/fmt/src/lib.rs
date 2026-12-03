@@ -1571,7 +1571,8 @@ impl<'a> Formatter<'a> {
                 self.push_str("mock ");
                 self.format_mock_clause(capability, arms, *span);
 
-                // Check if parser chained multiple `mock A { ... }, B { ... } in { ... }` clauses.
+                // `mock A { ... }, B { ... } in { ... }` is the one way to write a mock whose
+                // body is only another mock.
                 let mut current_body = body;
                 while current_body.stmts.is_empty()
                     && let Some(tail) = &current_body.tail
@@ -1581,10 +1582,6 @@ impl<'a> Formatter<'a> {
                         body: next_body,
                         span: next_span,
                     } = tail.as_ref()
-                    && !self
-                        .src
-                        .get(current_body.span.start as usize..)
-                        .is_some_and(|s| s.starts_with('{'))
                 {
                     self.push_str(", ");
                     self.format_mock_clause(next_cap, next_arms, *next_span);
@@ -1704,6 +1701,7 @@ impl<'a> Formatter<'a> {
             self.indent += INDENT_SPACES;
             self.push_indent();
             self.format_call_arg(&args[0]);
+            self.push_char(',');
             let end_line = self.line_of(args[0].span.end);
             self.emit_trailing_comment_on_line(end_line);
             self.push_char('\n');
@@ -1909,7 +1907,11 @@ impl<'a> Formatter<'a> {
     fn format_html_element(&mut self, el: &HtmlElement) {
         self.push_char('<');
         self.push_str(&el.tag);
-        for attr in &el.attrs {
+        for attr in el
+            .attrs
+            .iter()
+            .filter(|attr| !matches!(attr.value, Expr::Bool(false, _)))
+        {
             self.push_char(' ');
             self.format_html_attr(attr);
         }
@@ -1962,13 +1964,7 @@ impl<'a> Formatter<'a> {
     }
 
     fn format_html_attr(&mut self, attr: &HtmlAttr) {
-        let is_bare_bool = matches!(attr.value, Expr::Bool(true, _))
-            && self
-                .src
-                .get(attr.span.start as usize..attr.span.end as usize)
-                .is_some_and(|raw| !raw.contains('='));
-
-        if is_bare_bool {
+        if matches!(attr.value, Expr::Bool(true, _)) {
             self.push_str(&attr.name);
             return;
         }
@@ -1992,6 +1988,7 @@ impl<'a> Formatter<'a> {
             HtmlChild::Element(el) => self.format_html_element(el),
             HtmlChild::Expr(expr) => match expr {
                 Expr::Interpolated(parts, sp) => self.format_interpolated(parts, *sp),
+                Expr::String(s, sp) => self.format_string_lit(s, *sp),
                 other => {
                     self.push_str("${");
                     self.format_expr(other, true);
@@ -2053,7 +2050,7 @@ impl<'a> Formatter<'a> {
                         }
                         self.push_char(')');
                     }
-                    VariantPatternKind::Struct { fields, has_rest } => {
+                    VariantPatternKind::Struct { fields } => {
                         self.push_str(" { ");
                         let mut need_comma = false;
                         for f in fields {
@@ -2066,12 +2063,6 @@ impl<'a> Formatter<'a> {
                                 self.format_pattern(p);
                             }
                             need_comma = true;
-                        }
-                        if *has_rest {
-                            if need_comma {
-                                self.push_str(", ");
-                            }
-                            self.push_str("..");
                         }
                         self.push_str(" }");
                     }
@@ -2374,7 +2365,7 @@ fn empty() {
 
         assert_eq!(
             out,
-            "pub fn slugify(title: String) -> String\n\n// counts per process\npub capability Slug {\n    fn unique(title: String) -> String !Slug\n}\n\npub fn words(title: String, limit: Int = 3) -> List<String>\n"
+            "pub fn slugify(title: String) -> String\n\n// counts per process\npub capability Slug {\n    fn unique(title: String) -> String\n}\n\npub fn words(title: String, limit: Int = 3) -> List<String>\n"
         );
     }
 

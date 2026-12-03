@@ -33,7 +33,7 @@ Everything a program can write without an import, with what each entry is for. T
 | `area(w: 2, h: 3)` | say at the call which parameter an argument is for |
 | `y: Int = 0` | the value of a field when a struct value leaves it out |
 | `n if n > 5 => "many"` | a further condition on an arm of `match` |
-| `{ let a = 1; a + 1 }` | the last expression of a block is its value |
+| `fn double(n: Int) -> Int { n * 2 }` | the last expression of a block is its value |
 
 ## Statements
 

@@ -711,6 +711,7 @@ name = "rsc-conformance"
 version = "0.3.0"
 dependencies = [
  "rsc-diagnostics",
+ "rsc-fmt",
  "rsc-ir",
  "rsc-leafs",
  "rsc-lexer",

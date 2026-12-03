@@ -15,7 +15,7 @@
 //!         "query::escape" => Ok(rsc_leaf_sdk::serde_json::json!(escape(args))),
 //!         other => Err(rsc_leaf_sdk::unknown_function(other)),
 //!     },
-//!     // `pub capability Slug { fn unique(title: String) -> String !Slug }`.
+//!     // `pub capability Slug { fn unique(title: String) -> String }`.
 //!     capabilities: |capability, method, args| match (capability, method) {
 //!         ("Slug", "unique") => Ok(rsc_leaf_sdk::serde_json::json!(unique(args))),
 //!         _ => Err(rsc_leaf_sdk::unknown_method(capability, method)),

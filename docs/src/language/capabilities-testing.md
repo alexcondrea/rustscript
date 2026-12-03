@@ -64,12 +64,10 @@ pub fn build_banner() -> String !Clock, !Env {
 test "banner is deterministic with mocked Clock and Env" {
     mock Env {
         get(key) => if key == "APP_ENV" { Some("prod") } else { None }
+    }, Clock {
+        unix_ms() => 1700000000000
     } in {
-        mock Clock {
-            unix_ms() => 1700000000000
-        } in {
-            assert_eq(build_banner(), "[prod] started at 1700000000000")
-        }
+        assert_eq(build_banner(), "[prod] started at 1700000000000")
     }
 }
 ```

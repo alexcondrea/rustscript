@@ -17,8 +17,8 @@ pub fn verify_password(password: String, hash: String) -> Bool
 
 // Methods of the capability: called as `Crypto.random_token()`
 pub capability Crypto {
-    fn hash_password(password: String) -> Result<String, Error> !Crypto
-    fn random_token(bytes: Int = 32) -> String !Crypto
+    fn hash_password(password: String) -> Result<String, Error>
+    fn random_token(bytes: Int = 32) -> String
 }
 ```
 
