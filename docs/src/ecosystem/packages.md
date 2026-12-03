@@ -24,7 +24,8 @@ slug_leaf = { path = "../slug_leaf" }
 
 Use a package by the name it has under `[dependencies]`:
 
-```rust
+<!-- ignore: imports the packages badge_pkg and slug_leaf, which need a project with a manifest -->
+```rust,ignore
 use badge_pkg::{AcademicFormatter, Formatter}   // its types, by name
 use slug_leaf::{Slug}                           // a capability of a native leaf, by name
 

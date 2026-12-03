@@ -3,7 +3,7 @@
 ## 1. Imports (ONLY these `std/...` modules, `rsc.toml` packages or folders of the project; any other `use` line is an error), Types & Literals (NO `;` at the end of a line)
 ```rust
 use std/sql::{Sql}
-use std/http::{Method, Request, Response, Error}
+use std/http::{Http, Method, Request, Response, Error}
 use std/json
 use std/crypto
 use std/fs::{Fs}
@@ -20,7 +20,7 @@ use std/log::{Log}
   - `Map<K, V>` (`{"k": v}`, empty `{}`): `m[k]` returns **`V?`**. Mutate `var m: Map<String, Int> = {}` via `m[k] = v` (NO `.insert`). Methods: `.len()`, `.contains_key(k)`, `.remove(k)`, `.keys()`, `.values()`. NO `.get(k)` on maps or lists: index. Walk it ONLY with `for (k, v) in m { ... }` (insertion order; `for (k, _) in m` for keys; NO `for k in m.keys()`). NO `.iter()`/`.into_iter()`/`.collect()` on lists or maps: use them directly.
 
 ## 2. Structs, Enums, `interface`, `impl` & Copy-on-Write (`let` vs `var`)
-```rust
+```rust,continues
 pub struct Item { pub sku: String, pub price: Decimal, pub qty: Int = 1, pub note: String? = None }
 pub enum Status { Pending, Paid { receipt_id: String }, Failed(String) } // JSON: {"type":"Paid","receipt_id":"..."}
 
@@ -32,22 +32,29 @@ impl Item {
     pub fn subtotal(self) -> Decimal { self.price * Decimal.from_int(self.qty) }
     pub fn add_qty(mut self, extra: Int) { self.qty += extra }
 }
+
+pub fn draft_item() -> Item {
+    let base = Item { sku: "A1", price: 9.50d }
+    var draft = Item { ...base, qty: 2 }
+    draft.add_qty(1)
+    draft
+}
+```
 - **One spelling:** others are errors: `use x::{Name}` (braces), `!A, !B` (a `!` each), commas between fields, variants and `match` arms, NO `,` right before `)`/`]`/`}`, `if n > 1 {` and `for x in xs {` (no parentheses), `Point { x: x }` (no shorthand), `1000`/`1.5` (no `_`, no `1.50`), `fn(Int) -> ()`, `impl<T> Box {` (no `<T>` on the type).
 - **NOT Rust:** NO `&` references/borrows, NO `let mut` (always use `var`), NO `|x|` closures (always use `fn(x) { ... }`), NO `assert_eq!` `!` macros (call `assert_eq(a, b)`), NO `::new()` on `List`/`Map`/`String` (use `[]`, `{}`, `""` with the type on the binding: `var m: Map<String, Int> = {}`), NO Rust type names (`Vec<T>`/`HashMap<K, V>`/`Option<T>`/`i64`/`bool` are `List<T>`/`Map<K, V>`/`T?`/`Int`/`Bool`), NO changing an outer `var` inside a closure (closures capture values: return the new value or use `.fold`).
-let base = Item { sku: "A1", price: 9.50d }
-var draft = Item { ...base, qty: 2 }
-draft.add_qty(1)
-```
 
 ## 3. Control Flow & `<Html>` Views (Quote Static Text in `<Html>`!)
-```rust
+```rust,continues
 // `for` is the ONLY loop (NO `while`, NO `loop`): `for i in 0..n { ... }` repeats n times (the range `0..n` is a `List<Int>`, end NOT included). It is an expression returning `List<U>` when tail has a value (`continue` skips items):
-let lines: List<String> = for it in cart {
-    if it.qty <= 0 { continue }
-    "${it.sku}: ${it.subtotal()}"
+pub fn show_cart(cart: List<Item>, raw_id: String) -> Result<Response, Error> {
+    let lines: List<String> = for it in cart {
+        if it.qty <= 0 { continue }
+        "${it.sku}: ${it.subtotal()}"
+    }
+    // `let ... else` keeps happy path flat (`else` MUST diverge with `return`, `break`, or `continue`):
+    let Some(id) = Int.parse(raw_id) else { return Ok(http::bad_request("invalid id")) }
+    Ok(http::json({ "id": "${id}", "lines": lines.join(",") }))
 }
-// `let ... else` keeps happy path flat (`else` MUST diverge with `return`, `break`, or `continue`):
-let Some(id) = Int.parse(raw_id) else { return Ok(http::bad_request("invalid id")) }
 
 // `<Html>` auto-escapes Strings and splices Html / List<Html>. Static text inside tags MUST be `"..."` or `${expr}`.
 // `view.render() -> String` is the only Html method (tests: `assert(CartView(items).render().contains("Your Cart"))`):
@@ -74,7 +81,7 @@ pub fn CartView(items: List<Item>) -> Html {
 - `Proc` (`!Proc`): `Proc.run(prog, args = []) -> Result<ProcOutput, Error>`. `Log` (`!Log`): `Log.info(msg, fields = {})`.
 
 ## 5. Routing & Deterministic `test` + `mock` (`?` Allowed Inside `test`!)
-```rust
+```rust,continues
 pub fn routes(req: Request) -> Result<Response, Error> !Sql {
     match (req.method, req.segments) {
         (Method::Get, ["items", raw]) => {

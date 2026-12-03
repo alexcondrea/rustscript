@@ -5,11 +5,17 @@
 In RustScript, **every side effect is declared in the function signature** after the return type:
 
 ```rust
+use std/sql::{Sql}
+use std/http::{Http, Error}
+use std/log::{Log}
+
+pub struct User { pub id: Int, pub raw: String }
+
 pub fn sync_user(id: Int) -> Result<User, Error> !Sql, !Http, !Log {
     Log.info("syncing user", { "id": "${id}" })
     let remote = Http.get("https://api.example.com/users/${id}")?
     Sql.execute("UPDATE users SET raw = ? WHERE id = ?", [remote.body_text(), id])?
-    ...
+    Ok(User { id: id, raw: remote.body_text() })
 }
 ```
 
@@ -20,6 +26,8 @@ A method of a capability touches the outside world: `Sql.execute(...)`, `Http.ge
 ```rust
 use std/http::{Request, Response}
 use std/json
+
+pub struct Task { pub id: Int, pub title: String }
 
 pub fn echo(req: Request) -> Response {
     match json::decode<Task>(req.body) {
@@ -71,6 +79,12 @@ test "banner is deterministic with mocked Clock and Env" {
 A handler shares the `var`s of the function the `mock` is written in. What a handler changes is seen by the next call, by the block after `in`, and after the `mock`; this also holds when the calls come from `concurrent(...)` tasks. That is how a test checks how often a capability was called and with what:
 
 ```rust
+# use std/sql::{Sql, Error}
+# fn purge() -> Result<(), Error> !Sql {
+#     Sql.execute("DELETE FROM a")?
+#     Sql.execute("DELETE FROM b")?
+#     Ok(())
+# }
 test "purge runs both statements" {
     var statements: List<String> = []
     mock Sql {

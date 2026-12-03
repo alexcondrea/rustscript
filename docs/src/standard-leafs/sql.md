@@ -4,7 +4,8 @@ Backed by bundled SQLite (`rusqlite`). Rows automatically decode into any `struc
 
 ## Contract
 
-```rust
+<!-- ignore: the contract of std/sql, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
 use std/sql::{Sql, Error}
 
 pub capability Sql {

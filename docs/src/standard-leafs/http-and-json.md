@@ -8,7 +8,8 @@ What builds a response or reads a request has no effect and is a **function of t
 
 ### Contract
 
-```rust
+<!-- ignore: the contract of std/http, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
 use std/http::{Http, Method, Request, Response, SseEvent, MultipartPart, Error}
 
 pub enum Method { Get, Post, Put, Patch, Delete, Options, Head }
@@ -74,6 +75,9 @@ pub capability Http {
 ### Server-Sent Events (SSE) & Multipart Uploads
 
 ```rust
+# use std/http::{Method, Request, Response, SseEvent, Error}
+# fn route(req: Request) -> Result<Response, Error> {
+# match (req.method, req.segments) {
 // Streaming SSE endpoint
 (Method::Get, ["events"]) => {
     Ok(http::sse_stream(fn(tick: Int) -> SseEvent? {
@@ -87,6 +91,9 @@ pub capability Http {
     let parts = http::parse_multipart(req)?
     Ok(http::json({ "uploaded": parts.len() }))
 }
+# _ => Ok(http::not_found()),
+# }
+# }
 ```
 
 ---
@@ -97,7 +104,8 @@ Zero-boilerplate JSON serialization for any `struct`, `enum` (flat `{ "type": "V
 
 JSON keys are the field names exactly as written. For a camelCase API, name the field in camelCase (`pub isActive: Bool`); it is encoded and decoded as `isActive`, `rsc types` exports it as `isActive`, and SQL rows fill it from a column alias (`SELECT is_active AS isActive ...`).
 
-```rust
+<!-- ignore: the contract of std/json, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
 use std/json
 
 // Functions of the module: no effect, called as `json::encode(...)`
@@ -109,6 +117,11 @@ pub fn parse(raw: String) -> Result<Json, String>
 `std/json` has no capability. `Json` is the built-in type of a JSON value whose shape is not known in advance; it needs no import and may be named in the braces (`use std/json::{Json}`).
 
 ```rust
+# use std/json
+# struct Degree { code: String }
+# fn roundtrip(degree: Degree) -> Result<Degree, String> {
 let raw = json::encode(degree)
 let back = json::decode<Degree>(raw)?
+# Ok(back)
+# }
 ```

@@ -14,9 +14,13 @@
 Keep the happy path flat by unwrapping patterns early. The `else` block must diverge (`return`, `break`, or `continue`):
 
 ```rust
+# use std/http::{Response, Error}
+# fn find(raw_id: String) -> Result<Response, Error> {
 let Some(id) = Int.parse(raw_id) else {
     return Ok(http::bad_request("invalid id"))
 }
+# Ok(http::json(id))
+# }
 ```
 
 ## Exhaustive `match`
@@ -24,12 +28,18 @@ let Some(id) = Int.parse(raw_id) else {
 `match` is an expression and is verified for exhaustiveness at compile time. Supports literals, enums, tuples, list patterns, and guards (`if ...`):
 
 ```rust
+# use std/http::{Method, Request, Response, Error}
+# fn list_items() -> Result<Response, Error> { Ok(http::json([1])) }
+# fn get_item(raw_id: String) -> Result<Response, Error> { Ok(http::json(raw_id)) }
+# fn create_item(body: String) -> Result<Response, Error> { Ok(http::json(body)) }
+# fn route(req: Request) -> Result<Response, Error> {
 match (req.method, req.segments) {
     (Method::Get, ["items"]) => list_items(),
     (Method::Get, ["items", raw_id]) => get_item(raw_id),
     (Method::Post, ["items"]) => create_item(req.body),
     _ => Ok(http::not_found()),
 }
+# }
 ```
 
 ## `for` Expressions (Comprehensions)
@@ -37,10 +47,14 @@ match (req.method, req.segments) {
 `for` is an expression: when its body ends with a value, it evaluates directly to `List<U>`, and `continue` skips an element cleanly:
 
 ```rust
+# struct CartItem { sku: String, qty: Int }
+# fn main() {
+# let cart = [CartItem { sku: "A1", qty: 2 }]
 let labels: List<String> = for item in cart {
     if item.qty <= 0 { continue }
     "${item.sku} x${item.qty}"
 }
+# }
 ```
 
 Lists and maps are looped over directly: there is no `.iter()` and no `.collect()`. `for (key, value) in totals { ... }` visits every key of a map with its value, in insertion order. When only one side is needed the other is `_`: `for (key, _) in totals`. `totals.keys()` and `totals.values()` are lists for other uses (`.len()`, `.join(",")`, `.sum()`), not something to loop over: `for key in totals.keys()` is a compile error that shows the pair loop.
@@ -52,9 +66,12 @@ Lists and maps are looped over directly: there is no `.iter()` and no `.collect(
 `start..end` is the list of the `Int`s from `start` up to, **not including**, `end`. It is an ordinary `List<Int>` expression:
 
 ```rust
+# fn main() {
 for i in 0..3 { print(i) }                    // 0, 1, 2
 let doubled = (0..3).map(fn(i) { i * 2 })     // [0, 2, 4]
+# let items = ["a", "b"]
 let indexes = 0..items.len()                  // every index of `items`
+# }
 ```
 
 - `start >= end` gives an empty list.
@@ -68,16 +85,20 @@ let indexes = 0..items.len()                  // every index of `items`
 Closures use `fn(args) { ... }` syntax (never `|args|`), and their `!Capability` requirements are inferred automatically:
 
 ```rust
+# fn main() {
 let doubled = [1, 2, 3].map(fn(x: Int) { x * 2 })
 let evens = doubled.filter(fn(x) { x % 2 == 0 })
+# }
 ```
 
 Closures capture values: they can read variables of the enclosing function, but cannot change them. `fn() { count += 1 }` on an outer `var count` is a compile error. Return the new value and assign it outside instead:
 
 ```rust
+# fn main() {
 var count = 0
 let next = fn(value: Int) -> Int { value + 1 }
 count = next(count)
+# }
 ```
 
 ## Recursion Depth
@@ -89,6 +110,10 @@ Calls nest at most 1000 deep; recursion through closures, methods and `concurren
 The VM runs on a Tokio-backed cooperative fiber scheduler—there is **no `async`/`await` function coloring**. Use `concurrent(...)` to fan out independent I/O calls in parallel and collect their results as a tuple:
 
 ```rust
+# use std/sql::{Sql}
+# use std/http::{Http, Error}
+# struct User { id: Int, name: String }
+# struct Dashboard { profile: User?, notifications: String }
 pub fn load_dashboard(user_id: Int) -> Result<Dashboard, Error> !Sql, !Http {
     let (profile, notifications) = concurrent(
         fn() { Sql.query_optional<User>("SELECT * FROM users WHERE id = ?", [user_id]) },

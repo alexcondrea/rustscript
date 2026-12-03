@@ -98,6 +98,7 @@ pub struct Degree {
     pub active: Bool = true,
 }
 
+# fn main() {
 // Construction uses defaults automatically:
 let bsc = Degree { id: 1, code: "BSC-CS" } // years = 3, active = true
 
@@ -107,6 +108,7 @@ let honors = Degree { ...bsc, years: 4 }
 // Imperative local update (value semantics — `bsc` is untouched):
 var draft = bsc
 draft.years = 4
+# }
 ```
 
 Closures capture values too. A closure may read variables of the enclosing function, but changing one (`count += 1`, `items.push(x)`, `row.n = 2`, `m[k] = v`) is a compile error, because the change would only reach the closure's copy. Return the new value instead and assign it outside (`count = next(count)`), or use `.fold(...)`.
@@ -116,6 +118,7 @@ Closures capture values too. A closure may read variables of the enclosing funct
 Attach methods directly to `struct` and `enum` types for IDE autocomplete and left-to-right readability:
 
 ```rust
+# pub struct Degree { pub id: Int, pub code: String, pub years: Int = 3, pub active: Bool = true }
 impl Degree {
     pub fn badge(self) -> String {
         "${self.code} (${self.years}y)"
@@ -126,9 +129,11 @@ impl Degree {
     }
 }
 
+# fn main() {
 var d = Degree { id: 1, code: "BSC-CS" }
 d.extend(1)
 let label = d.badge() // "BSC-CS (4y)"
+# }
 ```
 
 ### Interfaces & Explicit Implementations (`interface` & `impl Interface for Type`)
@@ -136,6 +141,8 @@ let label = d.badge() // "BSC-CS (4y)"
 RustScript v0.2 introduces structural interfaces and explicit implementations. Interfaces define a contract of methods that implementing types must satisfy. Unlike Rust trait objects requiring dynamic dispatch and `Box<dyn Trait>` indirection, RustScript interfaces are usable directly as first-class value types (`mailer: Mailer`) and enable pure test fakes with fewer or zero ambient `!Capabilities`:
 
 ```rust
+use std/http::{Http, Error}
+
 pub interface Mailer {
     fn send(self, to: String, body: String) -> Result<(), Error> !Http
 }
@@ -145,7 +152,7 @@ pub struct SmtpMailer {
 }
 
 impl Mailer for SmtpMailer {
-    pub fn send(self, to: String, body: String) -> Result<(), Error> !Http {
+    fn send(self, to: String, body: String) -> Result<(), Error> !Http {
         // Sends email via HTTP POST to smtp service
         let res = Http.post_json("${self.endpoint}/send", {"to": to, "body": body})?
         Ok(())
@@ -158,7 +165,7 @@ pub struct FakeMailer {
 }
 
 impl Mailer for FakeMailer {
-    pub fn send(self, to: String, body: String) -> Result<(), Error> {
+    fn send(self, to: String, body: String) -> Result<(), Error> {
         Ok(())
     }
 }
@@ -202,28 +209,39 @@ export type OrderStatus =
 In RustScript, `for x in items { ... }` is an **expression**. When its body evaluates to a value `U`, the loop evaluates to `List<U>`, and `continue` cleanly skips elements:
 
 ```rust
+# pub struct Degree { pub id: Int, pub code: String, pub years: Int = 3, pub active: Bool = true }
+# fn active_codes(degrees: List<Degree>) -> List<String> {
 // Filter + transform in one readable pass:
 let active_codes: List<String> = for d in degrees {
     if !d.active { continue }
     "${d.code} (${d.years}y)"
 }
+# active_codes
+# }
 ```
 
 When the body ends with a statement or assignment (`()`), `for` behaves as a standard unit loop:
 
 ```rust
+# pub struct CartItem { pub price: Decimal }
+# fn main() {
+# let cart = [CartItem { price: 1.00d }]
 var total = 0.00d
 for item in cart {
     total = total + item.price
 }
+# }
 ```
 
 A list and a map are looped over **directly**. There are no iterators: `.iter()`, `.into_iter()` and `.collect()` do not exist, and `.map(...)` / `.filter(...)` are called on the list itself and return a list. Going through a map yields each key with its value, in insertion order; this is the one way to walk a map:
 
 ```rust
+# fn main() {
+# let totals = { "a": 1 }
 for (name, total) in totals {
     print("${name}: ${total}")
 }
+# }
 ```
 
 When only one side is needed, the other is `_`: `for (name, _) in totals`. `totals.keys()` and `totals.values()` are lists for other uses (`.len()`, `.join(",")`, `.sum()`); a loop over one of them, `for name in totals.keys()`, is a compile error that shows the pair loop.
@@ -235,9 +253,12 @@ When only one side is needed, the other is `_`: `for (name, _) in totals`. `tota
 `start..end` is the list of the `Int`s from `start` up to, **not including**, `end`. Both ends are `Int` expressions, and the range is an ordinary expression of type `List<Int>`:
 
 ```rust
+# fn main() {
+# let items = ["a", "b"]
 for i in 0..3 { print(i) }                    // 0, 1, 2
 let doubled = (0..3).map(fn(i) { i * 2 })     // [0, 2, 4]
 let indexes = 0..items.len()                  // every index of `items`
+# }
 ```
 
 - When `start >= end` the range is empty: `3..3` and `5..2` are `[]`.
@@ -251,9 +272,13 @@ let indexes = 0..items.len()                  // every index of `items`
 Keep the happy path flat on the left margin without pyramid-of-doom indentation:
 
 ```rust
+# use std/http::{Response, Error}
+# fn find(raw_id: String) -> Result<Response, Error> {
 let Some(id) = Int.parse(raw_id) else {
     return Ok(http::bad_request("Invalid ID: ${raw_id}"))
 }
+# Ok(http::json(id))
+# }
 ```
 
 ### Exhaustive `match` Expressions
@@ -261,21 +286,34 @@ let Some(id) = Int.parse(raw_id) else {
 The compiler verifies that every `enum`, `Option`, `Result`, boolean, or tuple pattern is handled:
 
 ```rust
+# pub enum OrderStatus {
+#     Pending,
+#     Paid { receipt_id: String, paid_at: DateTime },
+#     Refunded { reason: String },
+# }
+# fn describe(status: OrderStatus) -> String {
 let message = match status {
     OrderStatus::Pending => "Awaiting payment",
     OrderStatus::Paid { receipt_id, .. } => "Paid (${receipt_id})",
     OrderStatus::Refunded { reason } => "Refunded: ${reason}",
 }
+# message
+# }
 ```
 
 List segment patterns make HTTP routing concise and type-safe without regex magic:
 
 ```rust
+# use std/http::{Method, Request, Response, Error}
+# fn list_degrees(req: Request) -> Result<Response, Error> { Ok(http::json([1])) }
+# fn get_degree(raw_id: String) -> Result<Response, Error> { Ok(http::json(raw_id)) }
+# fn route(req: Request) -> Result<Response, Error> {
 match (req.method, req.segments) {
     (Method::Get, ["degrees"]) => list_degrees(req),
     (Method::Get, ["degrees", raw_id]) => get_degree(raw_id),
     _ => Ok(http::not_found("Route not found")),
 }
+# }
 ```
 
 ### Honest Errors with `Result<T, E>` and `?`
@@ -297,12 +335,14 @@ Calls nest at most 1000 deep (recursion, closures, methods and `concurrent` task
 - Triple-quoted `"""` multiline strings automatically strip common leading indentation based on the closing `"""`:
 
 ```rust
+# fn main() {
 let sql = """
     SELECT id, code, years
     FROM degree
     WHERE years >= ?
     ORDER BY code ASC
     """
+# }
 ```
 
 ### Characters and Parts of a String
@@ -310,9 +350,14 @@ let sql = """
 `text.chars()` is the `List<String>` of the characters of `text`: one element per character (Unicode scalar value), each a one-character `String`. `"héllo".chars().len()` is `5`, the same as `"héllo".len()`. There is no separate character type.
 
 ```rust
-for c in text.chars() { ... }                                  // the one way through the characters
+# fn main() {
+# let text = "héllo"
+# let start = 1
+# let end = 3
+for c in text.chars() { print(c) }                             // the one way through the characters
 let chars = text.chars()
 let part = (start..end).map(fn(i) { chars[i] ?? "" }).join("") // characters `start` up to, not including, `end`
+# }
 ```
 
 - `for c in text` is a compile error that names `for c in text.chars()`.
@@ -324,6 +369,8 @@ let part = (start..end).map(fn(i) { chars[i] ?? "" }).join("") // characters `st
 `<Html>` literals construct structured, XSS-escaped `Html` values using the exact same `${expr}`, `if`, and `for` expressions as the rest of the language:
 
 ```rust
+# pub struct Degree { pub id: Int, pub code: String, pub years: Int = 3, pub active: Bool = true }
+# impl Degree { pub fn badge(self) -> String { self.code } }
 pub fn DegreeCard(degree: Degree, title: String) -> Html {
     <article class="card" data-code=${degree.code}>
         <h3>${title}</h3>
@@ -362,7 +409,8 @@ src/
       rates.rsx     module `billing/tax`
 ```
 
-```rust
+<!-- ignore: imports the modules billing and billing/tax, which are folders of a project, not one file -->
+```rust,ignore
 // src/main.rsx
 use billing::{Invoice}   // a type of another module is imported by name
 use billing/tax          // a nested folder; it is called by the last part of its path
@@ -392,7 +440,8 @@ pub fn main() -> String {
 
 Host side effects are declared as capabilities inside Leaf contracts:
 
-```rust
+<!-- ignore: the contract of std/sql, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
 // Inside `std/sql` Leaf signature contract:
 pub capability Sql {
     fn query<T>(sql: String, params: List<SqlParam> = []) -> Result<List<T>, Error>
@@ -404,6 +453,8 @@ pub capability Sql {
 Any function calling `Sql.*` (or calling another `!Sql` function) must declare `!Sql` in its signature:
 
 ```rust
+use std/sql::{Sql, Error}
+
 pub fn count_degrees() -> Result<Int, Error> !Sql {
     let Some(n) = Sql.query_optional<Int>("SELECT COUNT(*) FROM degree")? else {
         return Ok(0)
@@ -425,6 +476,7 @@ So `Capability.method(...)` at a call always means an effect, and `module::funct
 use std/http::{Http, Request, Response, Error}
 use std/json
 
+# pub struct Degree { pub code: String }
 pub fn mirror(req: Request) -> Result<Response, Error> !Http {
     let upstream = Http.get("https://api.internal${req.path}")?     // effect: `!Http`
     match json::decode<Degree>(upstream.body) {                     // no effect
@@ -457,10 +509,15 @@ RustScript ships with 9 standard modules covering core data, networking, file I/
 All Leaf I/O suspends lightweight VM fibers on Tokio transparently—no `async` or `await` keywords exist. When you want parallel fan-out, call `concurrent(...)`:
 
 ```rust
+# use std/sql::{Sql}
+# pub struct DegreeRow { pub id: Int, pub code: String, pub years: Int }
+# pub struct DeptRow { pub id: Int, pub name: String }
+# fn load() !Sql {
 let (degrees, departments) = concurrent(
     fn() !Sql { Sql.query<DegreeRow>("SELECT id, code, years FROM degree") },
     fn() !Sql { Sql.query<DeptRow>("SELECT id, name FROM department") },
 )
+# }
 ```
 
 ### Built-in `test` & Deterministic `mock`
@@ -468,6 +525,11 @@ let (degrees, departments) = concurrent(
 Tests live right alongside application code and swap capabilities deterministically in memory without dependency-injection boilerplate:
 
 ```rust
+# use std/sql::{Sql, Error}
+# fn count_degrees() -> Result<Int, Error> !Sql {
+#     let Some(n) = Sql.query_optional<Int>("SELECT COUNT(*) FROM degree")? else { return Ok(0) }
+#     Ok(n)
+# }
 test "count_degrees returns mocked count" {
     let result = mock Sql {
         query_optional(sql, _params) => {
@@ -485,6 +547,12 @@ test "count_degrees returns mocked count" {
 A handler shares the `var`s of the function the `mock` is written in: what it changes is seen by the next call, by the block after `in`, and after the `mock`, also when the calls come from `concurrent(...)` tasks. A test counts or records calls that way:
 
 ```rust
+# use std/sql::{Sql, Error}
+# fn purge() -> Result<(), Error> !Sql {
+#     Sql.execute("DELETE FROM a")?
+#     Sql.execute("DELETE FROM b")?
+#     Ok(())
+# }
 test "purge runs both statements" {
     var statements: List<String> = []
     mock Sql {
@@ -687,7 +755,8 @@ RustScript v0.2 introduces `rsc.toml` package management and dynamic Rust-crate 
   - `kind = "leaf"` wraps native Rust crates (via `rsc-leaf-sdk`) into compiled `.so` / `.dylib` plugins loaded in `<0.3ms`.
 - **A Leaf Is a Package Whose Code Is a Rust Library.** Its contract says in RustScript what the library offers:
 
-  ```rust
+  <!-- ignore: a contract.rsx, where a function may have no body; that is valid only in the contract of a native leaf, which needs a project -->
+  ```rust,ignore
   // slug_leaf/contract.rsx: the root module of the leaf
   pub fn slugify(title: String) -> String          // a plain function: pure
 
@@ -696,7 +765,8 @@ RustScript v0.2 introduces `rsc.toml` package management and dynamic Rust-crate 
   }
   ```
 
-  ```rust
+  <!-- ignore: imports the native leaf slug_leaf, which needs a project with a manifest -->
+  ```rust,ignore
   use slug_leaf::{Slug}
 
   pub fn url(title: String) -> String {

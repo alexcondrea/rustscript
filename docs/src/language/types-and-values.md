@@ -40,6 +40,7 @@ Indexing a `List<T>` or `Map<K, V>` **never panics**—it always returns an opti
 ### `List<T>`
 
 ```rust
+# fn main() {
 let nums = [1, 2, 3]
 let first: Int? = nums[0]          // Some(1)
 let missing: Int = nums[99] ?? 0   // 0
@@ -47,6 +48,7 @@ let missing: Int = nums[99] ?? 0   // 0
 var mutable_list: List<String> = []
 mutable_list.push("a")
 mutable_list.push("b")
+# }
 ```
 
 A range `start..end` is a `List<Int>` too (end not included): `0..3` is `[0, 1, 2]`. See [Control Flow](control-flow-errors.md).
@@ -60,12 +62,14 @@ Common methods:
 ### `Map<K, V>`
 
 ```rust
+# fn main() {
 let headers = { "content-type": "application/json" }
 let ct: String? = headers["content-type"]
 
 var counts: Map<String, Int> = {}
 counts["apples"] = 3
 counts["pears"] = 5
+# }
 ```
 
 Common methods: `.len()`, `.is_empty()`, `.contains_key(k)`, `.remove(k)`, `.keys()`, `.values()`. Reading is the index, `counts[k]`, which returns a `V?`; there is no `.get(k)`. Writing is the index assignment, `counts[k] = v`, on a `var`; there is no `.insert(k, v)`.
@@ -83,11 +87,13 @@ RustScript has **no `&` references, no borrow checker, and no aliased mutable st
 - Assigning or passing a `struct`, `List`, or `Map` behaves as an independent **value** (backed by reference-counted Copy-on-Write buffers in the VM so copies are O(1) until mutated).
 
 ```rust
+# fn main() {
 let a = [1, 2, 3]
 var b = a        // O(1) CoW share
 b.push(4)        // Copies only on mutation; `a` is still [1, 2, 3]
 assert_eq(a.len(), 3)
 assert_eq(b.len(), 4)
+# }
 ```
 
 > **Coming from Rust?** Remember:

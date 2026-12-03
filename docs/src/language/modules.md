@@ -18,6 +18,7 @@ The files of one folder see each other. Functions and types are written plainly,
 
 ```rust
 // src/billing/invoice.rsx
+# fn fee() -> Int { 1 }
 pub struct Invoice {
     pub id: Int,
     pub amount: Int,
@@ -39,7 +40,8 @@ fn fee() -> Int {
 
 A function is called through its module, a type is imported by name:
 
-```rust
+<!-- ignore: imports the modules billing and billing/tax, which are folders of a project, not one file -->
+```rust,ignore
 // src/main.rsx
 use billing::{Invoice}
 use billing/tax
@@ -79,7 +81,8 @@ A project without folders is one module: its files see each other and need no `u
 
 A package under `[dependencies]` in `rsc.toml` is called by the name it has there:
 
-```rust
+<!-- ignore: imports the package labels, which needs a project with a manifest -->
+```rust,ignore
 use labels                    // the code directly in the `src/` of the package
 use labels/render::{Badge}    // its module `render`
 
@@ -93,7 +96,8 @@ pub fn main() -> String {
 
 A native leaf is a package too. Its modules are its contract files instead of folders: `contract.rsx` is the root module, `contract/history.rsx` the module `history`.
 
-```rust
+<!-- ignore: imports the native leaf slug_leaf, which needs a project with a manifest -->
+```rust,ignore
 use slug_leaf::{Slug}             // the capability `Slug`, imported by name
 use slug_leaf/history::{Entry}    // a type of its module `history`
 
@@ -118,6 +122,7 @@ A standard module is imported and called like every other module, `std/` in fron
 use std/http::{Http, Request, Response, Error}    // types and the capability, by name
 use std/json                                      // only its functions are used
 
+# pub struct Degree { pub code: String }
 pub fn mirror(req: Request) -> Result<Response, Error> !Http {
     let upstream = Http.get("https://api.internal${req.path}")?    // a capability method: an effect
     match json::decode<Degree>(upstream.body) {                    // a function: no effect

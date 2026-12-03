@@ -6,7 +6,8 @@ Every capability of a system Leaf can be discharged deterministically in `test` 
 
 Deterministic hashing has no effect and is a **function of the module**, called as `crypto::sha256(text)`. Argon2 password hashing and CSPRNG tokens draw on the system's randomness: they are methods of the capability `Crypto` and require `!Crypto`.
 
-```rust
+<!-- ignore: the contract of std/crypto, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
 use std/crypto::{Crypto, Error}
 
 // Functions of the module: no effect, called as `crypto::sha256(...)`
@@ -23,7 +24,8 @@ pub capability Crypto {
 
 ## `std/fs` (`!Fs`)
 
-```rust
+<!-- ignore: the contract of std/fs, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
 use std/fs::{Fs, Error}
 
 pub capability Fs {
@@ -41,7 +43,8 @@ pub capability Fs {
 
 ## `std/env` (`!Env`)
 
-```rust
+<!-- ignore: the contract of std/env, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
 use std/env::{Env, Error}
 
 pub capability Env {
@@ -54,7 +57,8 @@ pub capability Env {
 
 ## `std/clock` (`!Clock`)
 
-```rust
+<!-- ignore: the contract of std/clock, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
 use std/clock::{Clock}
 
 pub capability Clock {
@@ -66,7 +70,8 @@ pub capability Clock {
 
 ## `std/proc` (`!Proc`)
 
-```rust
+<!-- ignore: the contract of std/proc, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
 use std/proc::{Proc, ProcOutput, Error}
 
 pub struct ProcOutput {
@@ -82,7 +87,8 @@ pub capability Proc {
 
 ## `std/log` (`!Log`)
 
-```rust
+<!-- ignore: the contract of std/log, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
 use std/log::{Log}
 
 pub capability Log {

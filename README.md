@@ -18,11 +18,14 @@
 
 ---
 
-## A 25-Line Taste (`checkout.rsx`)
+## A Short Taste (`checkout.rsx`)
 
 ```rust
 use std/sql::{Sql}
 use std/http::{Http, Error}
+
+pub struct User { pub id: Int, pub email: String }
+pub struct Charge { pub id: String }
 
 pub struct OrderItem { pub sku: String, pub price: Decimal, pub qty: Int = 1 }
 
@@ -32,7 +35,7 @@ pub enum OrderStatus {
 }
 
 pub fn checkout(cart: List<OrderItem>, user_id: Int) -> Result<OrderStatus, Error> !Sql, !Http {
-    let Some(user) = Sql.query_optional("SELECT id, email FROM users WHERE id = ?", [user_id])? else {
+    let Some(user) = Sql.query_optional<User>("SELECT id, email FROM users WHERE id = ?", [user_id])? else {
         return Ok(OrderStatus::Declined { reason: "Unknown user" })
     }
 
@@ -41,9 +44,9 @@ pub fn checkout(cart: List<OrderItem>, user_id: Int) -> Result<OrderStatus, Erro
         item.price * Decimal.from_int(item.qty)
     }
 
-    let charge = Http.post_json("https://pay.internal/charge", {
+    let charge: Charge = Http.post_json("https://pay.internal/charge", {
         "email": user.email,
-        "amount": subtotals.sum(),
+        "amount": "${subtotals.sum()}",
     })?
 
     Sql.execute("INSERT INTO receipts (user_id, tx_id) VALUES (?, ?)", [user.id, charge.id])?

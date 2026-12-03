@@ -32,7 +32,8 @@ The `[leaf]` section is optional. Its keys: `contract` (the root contract, defau
 
 ## 3. `contract.rsx`
 
-```rust
+<!-- ignore: a contract.rsx, where a function may have no body; that is valid only in the contract of a native leaf, which needs a project -->
+```rust,ignore
 // A plain function: no body, the library implements it. It is pure.
 pub fn slugify(title: String) -> String
 
@@ -50,7 +51,8 @@ pub capability Slug {
 
 A further module is a contract file of its own, named like the module:
 
-```rust
+<!-- ignore: a contract file of a native leaf, which needs a project -->
+```rust,ignore
 // contract/history.rsx  →  `use slug_leaf/history`, `history::count(...)`
 pub struct Entry {
     pub slug: String,
@@ -75,7 +77,8 @@ crate-type = ["cdylib"]
 rsc-leaf-sdk = { git = "https://github.com/alexcondrea/rustscript" }
 ```
 
-```rust
+<!-- ignore: Rust code of the leaf library, not RustScript -->
+```rust,ignore
 use rsc_leaf_sdk::serde_json::json;
 
 rsc_leaf_sdk::export_leaf! {
@@ -97,7 +100,8 @@ Either part may be left out. Arguments arrive as JSON values in the order of the
 
 ## 5. Call It from `.rsx`
 
-```rust
+<!-- ignore: imports the native leaf slug_leaf, which needs a project with a manifest -->
+```rust,ignore
 use slug_leaf::{Slug}
 
 pub fn post_url(title: String) -> String {

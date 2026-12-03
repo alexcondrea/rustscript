@@ -12,8 +12,10 @@ pub struct Item {
     pub note: String? = None,
 }
 
+# fn main() {
 let base = Item { sku: "A1", price: 9.50d }
 let updated = Item { ...base, qty: 3 }
+# }
 ```
 
 ### Methods (`impl`)
@@ -21,6 +23,7 @@ let updated = Item { ...base, qty: 3 }
 Use `self` for read-only methods and `mut self` for mutating methods (callable only on `var` bindings):
 
 ```rust
+# pub struct Item { pub sku: String, pub price: Decimal, pub qty: Int = 1 }
 impl Item {
     pub fn subtotal(self) -> Decimal {
         self.price * Decimal.from_int(self.qty)
@@ -31,9 +34,11 @@ impl Item {
     }
 }
 
+# fn main() {
 var draft = Item { sku: "B2", price: 4.00d }
 draft.add_qty(2)
 assert_eq(draft.subtotal(), 12.00d)
+# }
 ```
 
 ---
@@ -61,6 +66,7 @@ Interfaces provide clean structural polymorphism without trait-bound soup or `Bo
 
 ```rust
 use std/http::{Http, Error}
+use std/json::{Json}
 
 pub interface Notifier {
     fn notify(self, msg: String) -> Result<(), Error> !Http
@@ -81,6 +87,10 @@ impl Notifier for WebhookNotifier {
 An `impl Interface for FakeType` is allowed to declare **fewer or zero `!Capabilities`** than the interface requires—making pure, deterministic test fakes effortless:
 
 ```rust
+# use std/http::{Http, Error}
+# pub interface Notifier {
+#     fn notify(self, msg: String) -> Result<(), Error> !Http
+# }
 pub struct RecordingNotifier { pub sent: List<String> = [] }
 
 impl Notifier for RecordingNotifier {

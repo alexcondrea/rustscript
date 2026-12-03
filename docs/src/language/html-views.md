@@ -43,6 +43,8 @@ Pass any `Html` value to `http::html(...)` (which sets `Content-Type: text/html;
 ```rust
 use std/http::{Request, Response, Error}
 
+# pub struct Item { pub sku: String, pub name: String, pub qty: Int }
+# pub fn CartPage(title: String, items: List<Item>) -> Html { <main>${title}</main> }
 pub fn routes(req: Request) -> Result<Response, Error> {
     if req.accepts_html() {
         Ok(http::html(CartPage("Your Cart", [])))
