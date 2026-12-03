@@ -62,7 +62,10 @@ EOF
     file="docs/src/${rel_path#./}"
     if [[ -f "$file" ]]; then
       printf '\n---\n\n<!-- source: %s -->\n\n' "$file"
-      cat "$file"
+      # Leave out the lines mdBook hides in a `rust` block (`# ` and a lone `#`).
+      awk '/^```/ { in_rust = !in_rust && /^```rust/; print; next }
+           in_rust && /^#( |$)/ { next }
+           { print }' "$file"
       printf '\n'
     fi
   done < <(sed -n 's/.*(\(\.\/[^)]*\.md\)).*/\1/p' docs/src/SUMMARY.md)
