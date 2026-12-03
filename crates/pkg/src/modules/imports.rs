@@ -56,6 +56,36 @@ impl Project {
         if first == "std" {
             let errors = check_imports(&line, &[]);
             if let ([_, qualifier], true) = (import.path.as_slice(), errors.is_empty()) {
+                if let Some(earlier) = scope.standard_symbols.get_mut(&written) {
+                    let mut merged: Vec<&str> = earlier.iter().map(String::as_str).collect();
+                    for symbol in &import.symbols {
+                        if !merged.contains(&symbol.as_str()) {
+                            merged.push(symbol);
+                        }
+                    }
+                    let merged = if merged.is_empty() {
+                        format!("use {written}")
+                    } else {
+                        format!("use {written}::{{{}}}", merged.join(", "))
+                    };
+                    diagnostics.push(
+                        Diagnostic::error(
+                            "imports",
+                            format!("module `{written}` is imported twice in this file"),
+                            import.span,
+                        )
+                        .with_help(format!(
+                            "a module has one `use` line per file: merge the two into `{merged}`"
+                        )),
+                    );
+                    return;
+                }
+                scope
+                    .standard_symbols
+                    .insert(written.clone(), import.symbols.clone());
+                scope
+                    .imported_standard
+                    .extend(import.symbols.iter().cloned());
                 match scope.qualifiers.get(qualifier) {
                     Some(&earlier) => {
                         let earlier = self

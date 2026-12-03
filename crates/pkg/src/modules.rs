@@ -26,8 +26,8 @@ mod names;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rsc_diagnostics::{Diagnostic, MODULE_SEPARATOR};
-use rsc_leafs::resolve_std_calls;
-use rsc_parser::ast::{Item, Module};
+use rsc_leafs::{resolve_std_calls, std_exports};
+use rsc_parser::ast::{Item, Module, UseDecl};
 use rsc_parser::parse_source;
 
 use names::Resolver;
@@ -169,6 +169,9 @@ struct Project {
     /// The capabilities of every module with the module that declares each.
     /// A file that uses one of another module imports it by name.
     module_capabilities: HashMap<String, usize>,
+    /// The public types and capabilities of the standard modules by name,
+    /// each with the modules that declare it and whether it is a capability.
+    standard_names: HashMap<String, (Vec<&'static str>, bool)>,
 }
 
 /// How a file of one package writes a module: `use billing/tax`, `tax::`.
@@ -191,6 +194,10 @@ struct FileScope {
     imported_names: HashMap<usize, Vec<String>>,
     /// The capabilities imported by name.
     imported_capabilities: HashSet<String>,
+    /// The types and capabilities of the standard modules imported by name.
+    imported_standard: HashSet<String>,
+    /// The names in the braces of each standard `use` line, by module.
+    standard_symbols: HashMap<String, Vec<String>>,
 }
 
 /// Gives every function and type of a module its internal name and rewrites
@@ -229,6 +236,17 @@ pub(crate) fn resolve(packages: Vec<PackageInput>) -> Result<Resolution, String>
             let mut resolver = Resolver::new(&project, &scope, &mut diagnostics);
             for item in &mut ast.items {
                 resolver.item(item);
+            }
+            let unimported = resolver.unimported_standard;
+            // What the type checker knows of a standard module comes from
+            // the `use` lines, so the module of a name that is reported
+            // stays known and nothing else is said about the name.
+            for (module, name, span) in unimported {
+                ast.items.push(Item::Use(UseDecl {
+                    path: module.split('/').map(str::to_string).collect(),
+                    symbols: vec![name],
+                    span,
+                }));
             }
             scopes.insert(file.file_id, scope);
             package_items.extend(ast.items);
@@ -367,11 +385,20 @@ impl Project {
                     .map(move |name| (name.clone(), index))
             })
             .collect();
+        let mut standard_names: HashMap<String, (Vec<&'static str>, bool)> = HashMap::new();
+        for (name, module, is_capability) in std_exports() {
+            standard_names
+                .entry(name)
+                .or_insert_with(|| (Vec::new(), is_capability))
+                .0
+                .push(module);
+        }
         let mut project = Self {
             packages,
             modules,
             importable: Vec::new(),
             module_capabilities,
+            standard_names,
         };
         project.importable = (0..project.packages.len())
             .map(|package| {

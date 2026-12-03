@@ -972,3 +972,121 @@ fn capability_of_the_own_folder_needs_no_use_line() {
         Vec::new()
     );
 }
+
+// --- standard modules follow the rules of project modules ---
+
+#[test]
+fn second_use_line_for_a_standard_module_says_to_merge_the_two() {
+    assert_eq!(
+        errors_of(&[(
+            "app/src/main.rsx",
+            &main_with(
+                "use std/sql::{Sql}\nuse std/sql::{Error}",
+                "println(\"ok\")"
+            )
+        )]),
+        error(
+            "module `std/sql` is imported twice in this file",
+            "a module has one `use` line per file: merge the two into `use std/sql::{Sql, Error}`"
+        )
+    );
+}
+
+#[test]
+fn type_of_a_standard_module_is_not_known_to_a_file_that_does_not_import_it() {
+    assert_eq!(
+        errors_of(&[
+            (
+                "app/src/main.rsx",
+                &main_with("use std/http::{Request}", "println(\"ok\")")
+            ),
+            (
+                "app/src/pages/page.rsx",
+                "pub fn show(request: Request) -> Int {\n    1\n}\n"
+            ),
+        ]),
+        error(
+            "`Request` is not imported in this file",
+            "a type of a standard module is imported by name: `use std/http::{Request}`"
+        )
+    );
+}
+
+#[test]
+fn type_of_a_standard_module_without_any_use_line_shows_the_use_line() {
+    assert_eq!(
+        errors_of(&[(
+            "app/src/main.rsx",
+            "fn show(request: Request) -> Int {\n    1\n}\n\nfn main() {\n    println(\"ok\")\n}\n"
+        )]),
+        error(
+            "`Request` is not imported in this file",
+            "a type of a standard module is imported by name: `use std/http::{Request}`"
+        )
+    );
+}
+
+#[test]
+fn type_of_a_standard_module_missing_in_the_braces_is_added_to_the_use_line() {
+    assert_eq!(
+        errors_of(&[(
+            "app/src/main.rsx",
+            "use std/http::{Response}\n\nfn show(request: Request, response: Response) -> Int {\n    1\n}\n\nfn main() {\n    println(\"ok\")\n}\n"
+        )]),
+        error(
+            "`Request` is not imported in this file",
+            "a type of a standard module is imported by name: `use std/http::{Response, Request}`"
+        )
+    );
+}
+
+#[test]
+fn variant_of_a_standard_enum_is_not_known_to_a_file_that_does_not_import_it() {
+    assert_eq!(
+        errors_of(&[
+            (
+                "app/src/main.rsx",
+                &main_with("use std/http::{Method}", "println(\"ok\")")
+            ),
+            (
+                "app/src/pages/page.rsx",
+                "pub fn verb() -> Int {\n    match Method::Get {\n        Method::Get => 1,\n        _ => 2,\n    }\n}\n"
+            ),
+        ]),
+        error(
+            "`Method` is not imported in this file",
+            "a type of a standard module is imported by name: `use std/http::{Method}`"
+        )
+    );
+}
+
+#[test]
+fn capability_of_a_standard_module_is_not_known_to_a_file_that_does_not_import_it() {
+    assert_eq!(
+        errors_of(&[
+            (
+                "app/src/main.rsx",
+                &main_with("use std/sql::{Sql}", "println(\"ok\")")
+            ),
+            (
+                "app/src/pages/page.rsx",
+                "pub fn count() -> Int !Sql {\n    1\n}\n"
+            ),
+        ]),
+        error(
+            "capability `Sql` is not imported in this file",
+            "a capability of a standard module is imported by name, like a type: `use std/sql::{Sql}`"
+        )
+    );
+}
+
+#[test]
+fn type_of_a_standard_module_with_the_name_of_an_own_type_is_the_own_type() {
+    assert_eq!(
+        errors_of(&[(
+            "app/src/main.rsx",
+            "struct Request {\n    id: Int,\n}\n\nfn show(request: Request) -> Int {\n    request.id\n}\n\nfn main() {\n    println(\"ok\")\n}\n"
+        )]),
+        Vec::new()
+    );
+}

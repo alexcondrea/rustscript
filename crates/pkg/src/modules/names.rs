@@ -21,6 +21,9 @@ pub(super) struct Resolver<'a> {
     reported_root_names: HashSet<String>,
     /// A capability that is not imported is reported once per file.
     reported_capabilities: HashSet<String>,
+    /// A standard name that is not imported is reported once per file; the
+    /// list has each with the module a `use` line would take it from.
+    pub(super) unimported_standard: Vec<(String, String, Span)>,
     diagnostics: &'a mut Vec<Diagnostic>,
 }
 
@@ -43,6 +46,7 @@ impl<'a> Resolver<'a> {
             type_params: Vec::new(),
             reported_root_names: HashSet::new(),
             reported_capabilities: HashSet::new(),
+            unimported_standard: Vec::new(),
             diagnostics,
         }
     }
@@ -164,6 +168,7 @@ impl<'a> Resolver<'a> {
     /// file then says which module an effect comes from.
     fn capability(&mut self, name: &str, span: Span) {
         let Some(&module) = self.project.module_capabilities.get(name) else {
+            self.unimported_standard_name(name, span);
             return;
         };
         if module == self.scope.module || self.scope.imported_capabilities.contains(name) {
@@ -206,6 +211,75 @@ impl<'a> Resolver<'a> {
             ))
         };
         self.diagnostics.push(diagnostic);
+    }
+
+    /// A use of `name`, a type or capability of a standard module: the file
+    /// imports it by name, like a type of a folder. Reports a name that this
+    /// file does not import and has no declaration of its own for.
+    fn unimported_standard_name(&mut self, name: &str, span: Span) {
+        let Some((modules, is_capability)) = self.project.standard_names.get(name) else {
+            return;
+        };
+        let own = self.own();
+        if self.type_params.iter().any(|param| param == name)
+            || self.is_local(name)
+            || self.scope.imported_standard.contains(name)
+            || self
+                .scope
+                .imported_names
+                .values()
+                .any(|names| names.iter().any(|imported| imported == name))
+            || own.types.contains_key(name)
+            || own.shared.contains_key(name)
+            || self.project.module_capabilities.contains_key(name)
+            || self.project.modules.iter().any(|module| {
+                module.package == self.scope.package
+                    && module.path.is_empty()
+                    && module.types.contains_key(name)
+            })
+        {
+            return;
+        }
+        let module = self
+            .scope
+            .standard_symbols
+            .keys()
+            .find(|used| modules.contains(&used.as_str()))
+            .map(String::as_str)
+            .unwrap_or(modules[0]);
+        if !self.reported_capabilities.insert(name.to_string()) {
+            return;
+        }
+        let mut names: Vec<&str> = self
+            .scope
+            .standard_symbols
+            .get(module)
+            .map(|names| names.iter().map(String::as_str).collect())
+            .unwrap_or_default();
+        names.push(name);
+        let use_line = format!("use {module}::{{{}}}", names.join(", "));
+        let diagnostic = if *is_capability {
+            Diagnostic::error(
+                "modules",
+                format!("capability `{name}` is not imported in this file"),
+                span,
+            )
+            .with_help(format!(
+                "a capability of a standard module is imported by name, like a type: `{use_line}`"
+            ))
+        } else {
+            Diagnostic::error(
+                "modules",
+                format!("`{name}` is not imported in this file"),
+                span,
+            )
+            .with_help(format!(
+                "a type of a standard module is imported by name: `{use_line}`"
+            ))
+        };
+        self.diagnostics.push(diagnostic);
+        self.unimported_standard
+            .push((module.to_string(), name.to_string(), span));
     }
 
     /// `mock billing { ... }` or `mock slugify { ... }`: what is named is a
@@ -275,6 +349,9 @@ impl<'a> Resolver<'a> {
             None => {
                 if let Some(internal) = self.root_name(name, true, span) {
                     *name = internal;
+                } else {
+                    let written = name.clone();
+                    self.unimported_standard_name(&written, span);
                 }
             }
         }
@@ -484,6 +561,9 @@ impl<'a> Resolver<'a> {
             1 => {
                 if let Some(internal) = self.type_in_scope(&path[0]) {
                     path[0] = internal;
+                } else {
+                    let first = path[0].clone();
+                    self.unimported_standard_name(&first, span);
                 }
             }
             2 => {
@@ -495,6 +575,8 @@ impl<'a> Resolver<'a> {
                     let first = path[0].clone();
                     if let Some(internal) = self.root_name(&first, true, span) {
                         path[0] = internal;
+                    } else {
+                        self.unimported_standard_name(&first, span);
                     }
                 }
             }
@@ -656,6 +738,8 @@ impl<'a> Resolver<'a> {
                                 let first = segments[0].clone();
                                 if let Some(internal) = self.root_name(&first, true, span) {
                                     segments[0] = internal;
+                                } else {
+                                    self.unimported_standard_name(&first, span);
                                 }
                             }
                             None

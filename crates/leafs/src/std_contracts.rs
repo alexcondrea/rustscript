@@ -486,6 +486,43 @@ pub fn check_imports(module: &Module, packages: &[String]) -> Vec<Diagnostic> {
         .collect()
 }
 
+/// The public types and capabilities of every standard module, each with
+/// the module that declares it and whether it is a capability. A name
+/// several modules share (`Error`) is listed once per module.
+pub fn std_exports() -> Vec<(String, &'static str, bool)> {
+    let mut found = Vec::new();
+    for &path in STD_LEAFS {
+        let Some(contract) = leaf_contract(path) else {
+            continue;
+        };
+        let (contract_module, _) = parse_source(0, contract);
+        let functions: Vec<&str> = contract_module
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::FnSig(sig) => Some(sig.name.as_str()),
+                _ => None,
+            })
+            .collect();
+        for item in &contract_module.items {
+            let (name, is_pub, is_capability) = match item {
+                Item::Struct(decl) => (&decl.name, decl.is_pub, false),
+                Item::Enum(decl) => (&decl.name, decl.is_pub, false),
+                Item::Interface(decl) => (&decl.name, decl.is_pub, false),
+                Item::Capability(decl) => (&decl.name, decl.is_pub, true),
+                _ => continue,
+            };
+            if is_pub && !functions.contains(&name.as_str()) {
+                found.push((name.clone(), path, is_capability));
+            }
+        }
+        if path == "std/json" {
+            found.push(("Json".to_string(), path, false));
+        }
+    }
+    found
+}
+
 /// A top-level name of a module or package, and whether it is `pub`.
 pub type Export = (String, bool);
 
