@@ -1182,3 +1182,14 @@ fn module_of_loose_files_is_not_known_to_a_file_that_does_not_import_it() {
         vec!["module `billing` is not imported in this file".to_string()]
     );
 }
+
+#[test]
+fn function_in_the_braces_of_a_standard_module_does_not_unimport_the_names_beside_it() {
+    assert_eq!(
+        errors_of_loose_file(
+            "use std/http::{Response, json}\n\npub fn page() -> Response {\n    http::json(1)\n}\n"
+        )
+        .len(),
+        1
+    );
+}

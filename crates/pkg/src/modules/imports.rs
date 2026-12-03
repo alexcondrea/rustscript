@@ -2,7 +2,7 @@
 //! types it imports by name, and what a line that imports neither is told.
 
 use rsc_diagnostics::{Diagnostic, Span};
-use rsc_leafs::check_imports;
+use rsc_leafs::{check_imports, leaf_contract};
 use rsc_parser::ast::{Item, Module, UseDecl};
 use rsc_parser::not_an_import_message;
 
@@ -19,6 +19,21 @@ fn standard_clash(qualifier: &str, earlier: &str, written: &str, import: &UseDec
     .with_help(format!(
         "a module is called by the last part of its path (`{qualifier}::name(...)`), so a module with the name of a standard module cannot be used in one file together with it: rename the folder or the package"
     ))
+}
+
+/// Whether `check_imports` accepts `symbol` of the `use` line `import` of a
+/// standard module. A name it rejects has its own error and is not imported,
+/// but the names beside it still are.
+fn standard_symbol_is_valid(import: &UseDecl, symbol: &str) -> bool {
+    let single = UseDecl {
+        symbols: vec![symbol.to_string()],
+        ..import.clone()
+    };
+    let line = Module {
+        items: vec![Item::Use(single)],
+        span: import.span,
+    };
+    check_imports(&line, &[]).is_empty()
 }
 
 impl Project {
@@ -55,7 +70,18 @@ impl Project {
 
         if first == "std" {
             let errors = check_imports(&line, &[]);
-            if let ([_, qualifier], true) = (import.path.as_slice(), errors.is_empty()) {
+            let known_module = leaf_contract(&written).is_some();
+            if let ([_, qualifier], true) = (import.path.as_slice(), known_module) {
+                let symbols = if errors.is_empty() {
+                    import.symbols.clone()
+                } else {
+                    import
+                        .symbols
+                        .iter()
+                        .filter(|symbol| standard_symbol_is_valid(import, symbol))
+                        .cloned()
+                        .collect()
+                };
                 if let Some(earlier) = scope.standard_symbols.get_mut(&written) {
                     let mut merged: Vec<&str> = earlier.iter().map(String::as_str).collect();
                     for symbol in &import.symbols {
@@ -82,10 +108,8 @@ impl Project {
                 }
                 scope
                     .standard_symbols
-                    .insert(written.clone(), import.symbols.clone());
-                scope
-                    .imported_standard
-                    .extend(import.symbols.iter().cloned());
+                    .insert(written.clone(), symbols.clone());
+                scope.imported_standard.extend(symbols);
                 match scope.qualifiers.get(qualifier) {
                     Some(&earlier) => {
                         let earlier = self

@@ -520,12 +520,10 @@ pub fn page() -> Response {
 }
 "#;
 
-    let first = check_source(source).remove(0);
-
     assert_eq!(
-        (first.message, first.help.unwrap_or_default()),
+        message_and_help(source),
         (
-            "`json` is a function: a function is not imported by name".to_string(),
+            vec!["`json` is a function: a function is not imported by name".to_string()],
             "call it through its module: `use std/http::{Response}` and then `http::json(...)`; the braces of a `use` line hold types and capabilities, never functions".to_string()
         )
     );
