@@ -273,3 +273,238 @@ fn clone_method_of_a_declared_type_is_still_legal() {
         "struct Stamp {\n    n: Int,\n}\n\nimpl Stamp {\n    fn clone(self) -> Stamp {\n        Stamp { n: self.n + 1 }\n    }\n}\n\nfn main() {\n    let stamp = Stamp { n: 1 }\n    println(\"${stamp.clone().n}\")\n}\n",
     );
 }
+
+// --- a number written in the program is a literal ---
+
+#[test]
+fn decimal_from_an_integer_literal_is_one_error() {
+    let source = "fn main() {\n    let one = Decimal.from_int(1)\n    println(\"${one}\")\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair("`Decimal.from_int(1)` is written `1d`", "write `1d`")
+    );
+}
+
+#[test]
+fn decimal_from_a_negative_integer_literal_is_one_error() {
+    let source = "fn main() {\n    let debt = Decimal.from_int(-5)\n    println(\"${debt}\")\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair("`Decimal.from_int(-5)` is written `-5d`", "write `-5d`")
+    );
+}
+
+#[test]
+fn decimal_from_an_integer_that_is_not_a_literal_is_accepted() {
+    accepted("fn main() {\n    let count = 3\n    println(\"${Decimal.from_int(count)}\")\n}\n");
+}
+
+#[test]
+fn decimal_literal_is_accepted() {
+    accepted("fn main() {\n    println(\"${1d}\")\n}\n");
+}
+
+// --- a closure that only calls a function is the function ---
+
+const DOUBLE: &str = "fn double(n: Int) -> Int {\n    n * 2\n}\n\n";
+
+#[test]
+fn closure_that_only_calls_a_function_with_its_parameter_is_one_error() {
+    let source = format!(
+        "{DOUBLE}fn all(items: List<Int>) -> List<Int> {{\n    items.map(fn(x) {{ double(x) }})\n}}\n"
+    );
+
+    assert_eq!(
+        only(&source),
+        pair(
+            "a closure that only calls `double` with its own parameters is written `double`",
+            "write `double`"
+        )
+    );
+}
+
+#[test]
+fn closure_with_two_parameters_in_the_same_order_is_one_error() {
+    let source = "fn add(a: Int, b: Int) -> Int {\n    a + b\n}\n\nfn total(items: List<Int>) -> Int {\n    items.fold(0, fn(sum, x) { add(sum, x) })\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair(
+            "a closure that only calls `add` with its own parameters is written `add`",
+            "write `add`"
+        )
+    );
+}
+
+#[test]
+fn function_as_an_argument_is_accepted() {
+    accepted(&format!(
+        "{DOUBLE}fn all(items: List<Int>) -> List<Int> {{\n    items.map(double)\n}}\n"
+    ));
+}
+
+#[test]
+fn closure_that_changes_the_order_of_its_parameters_is_accepted() {
+    accepted(
+        "fn sub(a: Int, b: Int) -> Int {\n    a - b\n}\n\nfn total(items: List<Int>) -> Int {\n    items.fold(0, fn(sum, x) { sub(x, sum) })\n}\n",
+    );
+}
+
+#[test]
+fn closure_that_calls_a_method_of_its_parameter_is_accepted() {
+    accepted(&format!(
+        "{POINT}impl Point {{\n    fn sum(self) -> Int {{\n        self.x + self.y\n    }}\n}}\n\nfn sums(points: List<Point>) -> List<Int> {{\n    points.map(fn(p) {{ p.sum() }})\n}}\n"
+    ));
+}
+
+#[test]
+fn closure_that_calls_a_function_with_a_default_parameter_is_accepted() {
+    accepted(
+        "fn scaled(n: Int, by: Int = 2) -> Int {\n    n * by\n}\n\nfn all(items: List<Int>) -> List<Int> {\n    items.map(fn(x) { scaled(x) })\n}\n",
+    );
+}
+
+#[test]
+fn closure_that_does_more_than_the_call_is_accepted() {
+    accepted(&format!(
+        "{DOUBLE}fn all(items: List<Int>) -> List<Int> {{\n    items.map(fn(x) {{ double(x) + 1 }})\n}}\n"
+    ));
+}
+
+// --- a match on a Bool is an if ---
+
+#[test]
+fn match_on_a_bool_is_one_error() {
+    let source = "fn label(done: Bool) -> String {\n    match done {\n        true => \"done\",\n        false => \"open\",\n    }\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair(
+            "a `match` on a `Bool` is written `if`",
+            "write `if done { \"done\" } else { \"open\" }`"
+        )
+    );
+}
+
+#[test]
+fn match_on_a_bool_with_the_false_arm_first_is_one_error() {
+    let source = "fn label(done: Bool) -> Int {\n    match done {\n        false => 0,\n        true => 1,\n    }\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair(
+            "a `match` on a `Bool` is written `if`",
+            "write `if done { 1 } else { 0 }`"
+        )
+    );
+}
+
+#[test]
+fn match_on_a_comparison_is_one_error() {
+    let source = "fn label(n: Int) -> Int {\n    match n > 5 {\n        true => 1,\n        _ => 0,\n    }\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair(
+            "a `match` on a `Bool` is written `if`",
+            "write `if n > 5 { 1 } else { 0 }`"
+        )
+    );
+}
+
+#[test]
+fn match_on_a_number_with_a_guard_is_accepted() {
+    accepted(
+        "fn label(n: Int) -> Int {\n    match n {\n        x if x > 5 => 1,\n        _ => 0,\n    }\n}\n",
+    );
+}
+
+// --- two texts are joined by interpolation ---
+
+#[test]
+fn plus_on_two_texts_is_one_error() {
+    let source = "fn full(first: String, last: String) -> String {\n    first + last\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair("`+` does not join texts", "write `\"${first}${last}\"`")
+    );
+}
+
+#[test]
+fn plus_on_a_text_and_a_literal_is_one_error() {
+    let source = "fn greet(name: String) -> String {\n    \"Hello, \" + name\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair("`+` does not join texts", "write `\"Hello, ${name}\"`")
+    );
+}
+
+#[test]
+fn plus_on_several_texts_is_one_error() {
+    let source = "fn full(first: String, last: String) -> String {\n    first + \" \" + last\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair("`+` does not join texts", "write `\"${first} ${last}\"`")
+    );
+}
+
+#[test]
+fn plus_on_two_lists_is_accepted() {
+    accepted("fn both(a: List<Int>, b: List<Int>) -> List<Int> {\n    a + b\n}\n");
+}
+
+#[test]
+fn interpolation_of_two_texts_is_accepted() {
+    accepted("fn full(first: String, last: String) -> String {\n    \"${first}${last}\"\n}\n");
+}
+
+// --- a field is changed by assigning it ---
+
+#[test]
+fn variable_rebuilt_from_itself_with_one_field_is_one_error() {
+    let source = format!(
+        "{POINT}fn main() {{\n    var point = Point {{ x: 1, y: 1 }}\n    point = Point {{ ...point, x: 2 }}\n    println(\"${{point.x}}\")\n}}\n"
+    );
+
+    assert_eq!(
+        only(&source),
+        pair(
+            "a field of `point` is changed by assigning it, not by building `point` again",
+            "write `point.x = 2`"
+        )
+    );
+}
+
+#[test]
+fn variable_rebuilt_from_itself_with_several_fields_is_one_error() {
+    let source = format!(
+        "{POINT}fn main() {{\n    var point = Point {{ x: 1, y: 1 }}\n    point = Point {{ ...point, x: 2, y: 3 }}\n    println(\"${{point.x}}\")\n}}\n"
+    );
+
+    assert_eq!(
+        only(&source),
+        pair(
+            "a field of `point` is changed by assigning it, not by building `point` again",
+            "write one assignment per field: `point.x = 2`, `point.y = 3`"
+        )
+    );
+}
+
+#[test]
+fn variable_rebuilt_from_another_value_is_accepted() {
+    accepted(&format!(
+        "{POINT}fn main() {{\n    var point = Point {{ x: 1, y: 1 }}\n    let origin = Point {{ x: 0, y: 0 }}\n    point = Point {{ ...origin, x: 2 }}\n    println(\"${{point.x}}\")\n}}\n"
+    ));
+}
+
+#[test]
+fn field_assignment_is_accepted() {
+    accepted(&format!(
+        "{POINT}fn main() {{\n    var point = Point {{ x: 1, y: 1 }}\n    point.x = 2\n    println(\"${{point.x}}\")\n}}\n"
+    ));
+}

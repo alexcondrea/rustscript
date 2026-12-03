@@ -37,6 +37,18 @@ pub fn for_each_expr_mut(item: &mut Item, visit: &mut dyn FnMut(&mut Expr)) {
     }
 }
 
+/// Whether `name` is read anywhere in `node`.
+pub fn mentions(node: &Expr, name: &str) -> bool {
+    let mut copy = node.clone();
+    let mut found = false;
+    expr(&mut copy, &mut |part| {
+        if matches!(part, Expr::Ident(read, _) if read == name) {
+            found = true;
+        }
+    });
+    found
+}
+
 fn fields(fields: &mut [FieldDecl], visit: &mut dyn FnMut(&mut Expr)) {
     for field in fields {
         if let Some(default) = &mut field.default {

@@ -119,7 +119,7 @@ Everything a program can write without an import, with what each entry is for. T
 
 | Written | What it is for |
 | :--- | :--- |
-| `a + b` | add numbers, join texts |
+| `a + b` | add numbers, join lists |
 | `a - b` | subtract |
 | `a * b` | multiply |
 | `a / b` | divide |

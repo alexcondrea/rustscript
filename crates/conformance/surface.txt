@@ -102,7 +102,7 @@ type:Result | `Result<T, E>` | a value (`Ok`) or an error (`Err`)
 type:SqlParam | `SqlParam` | a value passed to an SQL statement
 
 # ---- operators ----
-op:+ | `a + b` | add numbers, join texts
+op:+ | `a + b` | add numbers, join lists
 op:- | `a - b` | subtract
 op:* | `a * b` | multiply
 op:/ | `a / b` | divide

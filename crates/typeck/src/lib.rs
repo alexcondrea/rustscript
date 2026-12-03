@@ -672,6 +672,38 @@ fn expr_text(expr: &Expr) -> Option<String> {
     }
 }
 
+/// An integer written in the program, `5` or `-5`, as it is written.
+fn integer_literal_text(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::Int(value, _) => Some(value.to_string()),
+        Expr::Unary {
+            op: UnaryOp::Neg,
+            expr: inner,
+            ..
+        } => match inner.as_ref() {
+            Expr::Int(value, _) => Some(format!("-{value}")),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The operands of a chain of `+`, left to right.
+fn operands_of_a_chain_of_additions<'a>(expr: &'a Expr, operands: &mut Vec<&'a Expr>) {
+    match expr {
+        Expr::Binary {
+            op: BinOp::Add,
+            lhs,
+            rhs,
+            ..
+        } => {
+            operands_of_a_chain_of_additions(lhs, operands);
+            operands_of_a_chain_of_additions(rhs, operands);
+        }
+        other => operands.push(other),
+    }
+}
+
 /// A struct's name, its type parameters, and each field default with the field type.
 type StructDefaults = (String, Vec<String>, Vec<(Ty, Expr)>);
 
@@ -2168,6 +2200,9 @@ impl TypeChecker {
                 span,
             } => {
                 self.check_mutable_lvalue(target);
+                if *op == AssignOp::Assign {
+                    self.report_variable_rebuilt_from_itself(target, value, *span);
+                }
                 if let Expr::Index { base, index, .. } = target
                     && *op != AssignOp::Assign
                 {
@@ -2762,6 +2797,9 @@ impl TypeChecker {
                 span,
             } => {
                 let scrut_ty = self.check_expr(scrutinee, None);
+                if self.resolve(&scrut_ty) == Ty::Bool {
+                    self.report_match_on_a_bool(scrutinee, arms, *span);
+                }
                 let result_ty = expected.cloned().unwrap_or_else(|| self.fresh_var());
 
                 for arm in arms {
@@ -2784,8 +2822,9 @@ impl TypeChecker {
                 return_type,
                 capabilities,
                 body,
-                ..
+                span,
             } => {
+                self.report_closure_that_only_calls_a_function(params, capabilities, body, *span);
                 let exp_fn = expected.map(|e| self.resolve(e));
                 let (exp_params, exp_ret) = match exp_fn {
                     Some(Ty::Fn {
@@ -3273,7 +3312,11 @@ impl TypeChecker {
                     return Ty::Error;
                 }
                 let resolved = self.resolve(&l);
-                if op == BinOp::Add && (resolved == Ty::String || matches!(resolved, Ty::List(_))) {
+                if op == BinOp::Add && resolved == Ty::String {
+                    self.report_plus_on_texts(lhs, rhs, span);
+                    return resolved;
+                }
+                if op == BinOp::Add && matches!(resolved, Ty::List(_)) {
                     return resolved;
                 }
                 if !matches!(resolved, Ty::Int | Ty::Float | Ty::Decimal | Ty::Error) {
@@ -3290,6 +3333,172 @@ impl TypeChecker {
                 resolved
             }
         }
+    }
+
+    /// `fn(x) { double(x) }` is `double`.
+    fn report_closure_that_only_calls_a_function(
+        &mut self,
+        params: &[ClosureParam],
+        capabilities: &[String],
+        body: &Block,
+        span: Span,
+    ) {
+        let Some(tail) = body.tail.as_deref() else {
+            return;
+        };
+        let Expr::Call {
+            callee,
+            type_args,
+            args,
+            ..
+        } = tail
+        else {
+            return;
+        };
+        let Expr::Ident(name, _) = callee.as_ref() else {
+            return;
+        };
+        let own_parameters = args.iter().zip(params).all(|(arg, param)| {
+            arg.label.is_none() && matches!(&arg.value, Expr::Ident(read, _) if *read == param.name)
+        });
+        if !body.stmts.is_empty()
+            || !type_args.is_empty()
+            || !capabilities.is_empty()
+            || params.is_empty()
+            || args.len() != params.len()
+            || !own_parameters
+            || self.lookup_local(name).is_some()
+            || !self
+                .env
+                .functions
+                .get(name)
+                .is_some_and(|info| info.params.len() == params.len())
+        {
+            return;
+        }
+        self.diagnostics.push(
+            Diagnostic::error(
+                "typeck",
+                format!(
+                    "a closure that only calls `{name}` with its own parameters is written `{name}`"
+                ),
+                span,
+            )
+            .with_help(format!("write `{name}`"))
+            .with_fix(span, name.clone()),
+        );
+    }
+
+    /// `match done { true => a, false => b }` is `if done { a } else { b }`.
+    fn report_match_on_a_bool(&mut self, scrutinee: &Expr, arms: &[MatchArm], span: Span) {
+        let is_bool = |arm: &&MatchArm, value: bool| {
+            arm.guard.is_none()
+                && matches!(&arm.pattern, Pattern::Literal(literal) if matches!(literal.as_ref(), Expr::Bool(written, _) if *written == value))
+        };
+        let true_arm = arms.iter().find(|arm| is_bool(arm, true));
+        let false_arm = arms.iter().find(|arm| is_bool(arm, false));
+        let rest_arm = arms.iter().find(|arm| {
+            arm.guard.is_none() && matches!(arm.pattern, Pattern::Wildcard(_) | Pattern::Ident(..))
+        });
+        let body_text = |arm: Option<&MatchArm>| {
+            arm.and_then(|arm| expr_text(&arm.body))
+                .unwrap_or_else(|| "...".to_string())
+        };
+        let then_arm = true_arm.or(rest_arm.filter(|_| false_arm.is_some()));
+        let else_arm = false_arm.or(rest_arm.filter(|_| true_arm.is_some()));
+        let condition = condition_text(scrutinee).unwrap_or_else(|| "...".to_string());
+        self.diagnostics.push(
+            Diagnostic::error("typeck", "a `match` on a `Bool` is written `if`", span).with_help(
+                format!(
+                    "write `if {condition} {{ {} }} else {{ {} }}`",
+                    body_text(then_arm),
+                    body_text(else_arm)
+                ),
+            ),
+        );
+    }
+
+    /// `first + last` is `"${first}${last}"`.
+    fn report_plus_on_texts(&mut self, lhs: &Expr, rhs: &Expr, span: Span) {
+        let mut operands = Vec::new();
+        operands_of_a_chain_of_additions(lhs, &mut operands);
+        operands_of_a_chain_of_additions(rhs, &mut operands);
+        let joined: String = operands
+            .iter()
+            .map(|operand| match operand {
+                Expr::String(text, _) if !text.contains(['"', '\\', '\n', '$']) => text.clone(),
+                other => format!(
+                    "${{{}}}",
+                    expr_text(other).unwrap_or_else(|| "...".to_string())
+                ),
+            })
+            .collect();
+        const MESSAGE: &str = "`+` does not join texts";
+        self.diagnostics.retain(|earlier| {
+            earlier.message != MESSAGE
+                || earlier.span.start < span.start
+                || earlier.span.end > span.end
+        });
+        self.diagnostics.push(
+            Diagnostic::error("typeck", MESSAGE, span).with_help(format!("write `\"{joined}\"`")),
+        );
+    }
+
+    /// `point = Point { ...point, x: 2 }` is `point.x = 2`.
+    fn report_variable_rebuilt_from_itself(&mut self, target: &Expr, value: &Expr, span: Span) {
+        let (
+            Expr::Ident(variable, _),
+            Expr::StructLit {
+                spread: Some(spread),
+                fields,
+                ..
+            },
+        ) = (target, value)
+        else {
+            return;
+        };
+        if !matches!(spread.as_ref(), Expr::Ident(source, _) if source == variable) {
+            return;
+        }
+        if fields.len() > 1
+            && fields
+                .iter()
+                .any(|field| rsc_parser::visit::mentions(&field.value, variable))
+        {
+            return;
+        }
+        let assignments: Vec<String> = fields
+            .iter()
+            .map(|field| {
+                format!(
+                    "{variable}.{} = {}",
+                    field.name,
+                    expr_text(&field.value).unwrap_or_else(|| "...".to_string())
+                )
+            })
+            .collect();
+        let help = match assignments.as_slice() {
+            [] => "remove the line: it changes nothing".to_string(),
+            [one] => format!("write `{one}`"),
+            several => format!(
+                "write one assignment per field: {}",
+                several
+                    .iter()
+                    .map(|one| format!("`{one}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        };
+        self.diagnostics.push(
+            Diagnostic::error(
+                "typeck",
+                format!(
+                    "a field of `{variable}` is changed by assigning it, not by building `{variable}` again"
+                ),
+                span,
+            )
+            .with_help(help),
+        );
     }
 
     /// `done == false` and `done == true` are `!done` and `done`.
@@ -4071,6 +4280,20 @@ impl TypeChecker {
             }
             ("Decimal", "from_int") => {
                 self.expect_arg_types("Decimal.from_int", args, &[Ty::Int], span);
+                if let [arg] = args
+                    && arg.label.is_none()
+                    && let Some(number) = integer_literal_text(&arg.value)
+                {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "typeck",
+                            format!("`Decimal.from_int({number})` is written `{number}d`"),
+                            span,
+                        )
+                        .with_help(format!("write `{number}d`"))
+                        .with_fix(span, format!("{number}d")),
+                    );
+                }
                 Some(Ty::Decimal)
             }
             ("Int", "from_decimal") => {
