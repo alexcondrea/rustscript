@@ -178,3 +178,64 @@ pub fn main() -> Int {
 
     assert_eq!(messages.len(), 1, "{messages:?}");
 }
+
+fn arm_errors(arm_body: &str) -> Vec<(String, String)> {
+    let source = format!(
+        r#"use std/sql::{{Sql, Error}}
+
+fn write(statement: String) -> Result<Int, Error> !Sql {{
+    Sql.execute(statement)
+}}
+
+fn main() -> Result<Int, Error> {{
+    mock Sql {{
+        execute(_sql, _params) => {{
+{arm_body}
+        }}
+    }} in {{
+        write("a")
+    }}
+}}
+"#
+    );
+    check_source(&source)
+        .into_iter()
+        .map(|d| (d.message, d.help.unwrap_or_default()))
+        .collect()
+}
+
+const ARM_HELP: &str =
+    "the last expression of the arm is its result: write it without `return` or `?`";
+
+#[test]
+fn return_in_a_mock_arm_is_one_error() {
+    assert_eq!(
+        arm_errors("            return Ok(1)"),
+        vec![(
+            "`return` in a `mock` arm leaves the function that calls the mock, not the arm"
+                .to_string(),
+            ARM_HELP.to_string()
+        )]
+    );
+}
+
+#[test]
+fn question_mark_in_a_mock_arm_is_one_error() {
+    assert_eq!(
+        arm_errors("            let n = Ok(1)?\n            Ok(n)"),
+        vec![(
+            "`?` in a `mock` arm leaves the function that calls the mock, not the arm".to_string(),
+            ARM_HELP.to_string()
+        )]
+    );
+}
+
+#[test]
+fn return_in_a_closure_inside_a_mock_arm_is_fine() {
+    assert_eq!(
+        arm_errors(
+            "            let pick = fn(n: Int) -> Int { return n }\n            Ok(pick(1))"
+        ),
+        Vec::new()
+    );
+}

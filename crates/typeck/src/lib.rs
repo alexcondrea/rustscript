@@ -717,6 +717,7 @@ struct TypeChecker {
     allowed_caps: BTreeSet<String>,
     closure_cap_collector: Option<(Option<BTreeSet<String>>, BTreeSet<String>)>,
     mocked_caps: Vec<String>,
+    in_mock_arm: bool,
     in_test: bool,
     loop_depth: usize,
     closure_scope_floors: Vec<usize>,
@@ -771,12 +772,28 @@ impl TypeChecker {
             allowed_caps: BTreeSet::new(),
             closure_cap_collector: None,
             mocked_caps: Vec::new(),
+            in_mock_arm: false,
             in_test: false,
             loop_depth: 0,
             closure_scope_floors: Vec::new(),
             map_side_list_spans: BTreeSet::new(),
             duplicate_definitions: BTreeSet::new(),
             diagnostics: Vec::new(),
+        }
+    }
+
+    fn report_leaving_mock_arm(&mut self, form: &str, span: Span) {
+        if self.in_mock_arm {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "typeck",
+                    format!(
+                        "`{form}` in a `mock` arm leaves the function that calls the mock, not the arm"
+                    ),
+                    span,
+                )
+                .with_help("the last expression of the arm is its result: write it without `return` or `?`"),
+            );
         }
     }
 
@@ -2380,6 +2397,7 @@ impl TypeChecker {
                 receiver, method, *optional, type_args, args, expected, *span,
             ),
             Expr::Try(inner, span) => {
+                self.report_leaving_mock_arm("?", *span);
                 let inner_ty = self.check_expr(inner, None);
                 match self.resolve(&inner_ty) {
                     Ty::Result(ok_ty, err_ty) => {
@@ -2608,8 +2626,10 @@ impl TypeChecker {
                 if let Some(r) = &ret_ann {
                     self.current_ret = r.clone();
                 }
+                let prev_in_mock_arm = std::mem::replace(&mut self.in_mock_arm, false);
 
                 let body_ty = self.check_block(body, ret_ann.as_ref());
+                self.in_mock_arm = prev_in_mock_arm;
                 if let Some(r) = &ret_ann {
                     self.unify(r, &body_ty, body.span);
                 }
@@ -2707,7 +2727,9 @@ impl TypeChecker {
                             self.define_local(p_name.clone(), p_ty, false);
                         }
                         let exp_ret = self.instantiate(&m_info.ret, &mapping);
+                        let prev_in_mock_arm = std::mem::replace(&mut self.in_mock_arm, true);
                         let arm_ty = self.check_expr(&arm.body, Some(&exp_ret));
+                        self.in_mock_arm = prev_in_mock_arm;
                         self.unify(&exp_ret, &arm_ty, arm.span);
                         self.pop_scope();
                     } else {
@@ -2729,6 +2751,7 @@ impl TypeChecker {
                 Ty::Html
             }
             Expr::Return(val, span) => {
+                self.report_leaving_mock_arm("return", *span);
                 let ret_expected = self.current_ret.clone();
                 let actual = if let Some(v) = val {
                     self.check_expr(v, Some(&ret_expected))
