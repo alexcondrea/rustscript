@@ -472,3 +472,45 @@ fn fields_without_values_and_a_semicolon_right_behind_them_are_three_errors() {
 
     assert_eq!(check_source(source).len(), 3);
 }
+
+// --- a spelling error stands beside the later checks ---
+
+fn messages_of(source: &str) -> Vec<String> {
+    check_source(source)
+        .into_iter()
+        .map(|diagnostic| diagnostic.message)
+        .collect()
+}
+
+#[test]
+fn spelling_error_and_type_error_in_one_file_are_both_reported() {
+    let source = "fn first(pair: (Int)) -> Int {\n    pair\n}\n\nfn main() {\n    let count: Int = \"many\"\n    println(\"${first(count)}\")\n}\n";
+
+    assert_eq!(
+        messages_of(source),
+        vec![
+            "parentheses around one type are not used".to_string(),
+            "type mismatch: expected `Int`, found `String`".to_string()
+        ]
+    );
+}
+
+#[test]
+fn spelling_error_and_unknown_name_in_one_file_are_both_reported() {
+    let source = "fn first(pair: (Int)) -> Int {\n    pair\n}\n\nfn main() {\n    println(\"${first(missing)}\")\n}\n";
+
+    assert_eq!(
+        messages_of(source),
+        vec![
+            "parentheses around one type are not used".to_string(),
+            "unknown identifier `missing`".to_string()
+        ]
+    );
+}
+
+#[test]
+fn spelling_error_and_import_error_in_one_file_are_both_reported() {
+    let source = "use std/nothing\n\nfn first(pair: (Int)) -> Int {\n    pair\n}\n\nfn main() {\n    println(\"ok\")\n}\n";
+
+    assert_eq!(messages_of(source).len(), 2);
+}

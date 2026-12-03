@@ -1090,3 +1090,26 @@ fn type_of_a_standard_module_with_the_name_of_an_own_type_is_the_own_type() {
         Vec::new()
     );
 }
+
+#[test]
+fn spelling_error_in_one_file_does_not_hide_the_module_error_of_another() {
+    assert_eq!(
+        errors_of(&[
+            (
+                "app/src/main.rsx",
+                "fn main() {\n    println(\"${total([1])}\")\n}\n"
+            ),
+            (
+                "app/src/billing/invoice.rsx",
+                "pub fn total(amounts: (List<Int>)) -> Int {\n    1\n}\n"
+            ),
+        ])
+        .into_iter()
+        .map(|(message, _)| message)
+        .collect::<Vec<_>>(),
+        vec![
+            "parentheses around one type are not used".to_string(),
+            "`total` is not defined in this module".to_string()
+        ]
+    );
+}
