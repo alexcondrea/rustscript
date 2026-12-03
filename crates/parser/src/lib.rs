@@ -1656,6 +1656,17 @@ impl<'a> Parser<'a> {
                     }
                     self.allow_struct_lit = prev;
                     let end = self.expect(&TokenKind::RParen);
+                    if elems.len() == 1 {
+                        self.report(
+                            Diagnostic::error(
+                                "spelling",
+                                "a tuple has two or more elements",
+                                start.merge(end),
+                            )
+                            .with_help("write the value without the parentheses and the comma"),
+                        );
+                        return elems.remove(0);
+                    }
                     Expr::Tuple(elems, start.merge(end))
                 } else {
                     self.allow_struct_lit = prev;
@@ -2493,6 +2504,17 @@ impl<'a> Parser<'a> {
                     self.skip_token_if_stuck(before);
                 }
                 let end = self.expect(&TokenKind::RParen);
+                if elems.len() == 1 {
+                    self.report(
+                        Diagnostic::error(
+                            "spelling",
+                            "a tuple has two or more elements",
+                            start.merge(end),
+                        )
+                        .with_help("write the pattern without the parentheses and the comma"),
+                    );
+                    return elems.remove(0);
+                }
                 Pattern::Tuple(elems, start.merge(end))
             }
             TokenKind::LBracket => {

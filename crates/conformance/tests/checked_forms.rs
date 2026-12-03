@@ -297,3 +297,48 @@ fn struct_variant_built_by_a_call_shows_the_braces() {
         )
     );
 }
+
+#[test]
+fn one_element_tuple_type_is_one_error_with_the_plain_type() {
+    let source =
+        "fn first(pair: (Int,)) -> Int {\n    1\n}\n\nfn main() {\n    println(\"x\")\n}\n";
+
+    assert_eq!(only_help(source), "write `Int`");
+}
+
+#[test]
+fn one_element_tuple_value_is_one_error_with_the_plain_value() {
+    let source = "fn main() {\n    let single = (1,)\n    println(\"${single}\")\n}\n";
+
+    assert_eq!(
+        (messages(source), only_help(source)),
+        (
+            vec!["a tuple has two or more elements".to_string()],
+            "write the value without the parentheses and the comma".to_string()
+        )
+    );
+}
+
+#[test]
+fn one_element_tuple_pattern_is_one_error_with_the_plain_pattern() {
+    let source = "fn main() {\n    let (single,) = (1, 2)\n    println(\"${single}\")\n}\n";
+
+    assert_eq!(
+        only_help(source),
+        "write the pattern without the parentheses and the comma"
+    );
+}
+
+#[test]
+fn built_in_constructor_with_the_wrong_number_of_arguments_names_the_expected_count() {
+    let source = "fn main() {\n    let a = Some(1, 2)\n    let b: Result<Int, String> = Ok()\n    let c: Result<Int, String> = Err(1, 2)\n    println(\"${a} ${b} ${c}\")\n}\n";
+
+    assert_eq!(
+        messages(source),
+        vec![
+            "`Some(v)` expects 1 argument".to_string(),
+            "`Ok(v)` expects 1 argument".to_string(),
+            "`Err(e)` expects 1 argument".to_string()
+        ]
+    );
+}

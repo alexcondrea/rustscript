@@ -2532,7 +2532,7 @@ Ok([q])
 } in {
 let f = 3.0
 let d = 19.99d
-let t = (1,)
+let t = (1, 2)
 assert_eq(f, 3.0)
 }
 }
@@ -2544,7 +2544,7 @@ assert_eq(f, 3.0)
         assert!(out.contains("fn(x: Int) { x * 2 }"));
         assert!(out.contains("let f = 3.0"));
         assert!(out.contains("let d = 19.99d"));
-        assert!(out.contains("let t = (1,)"));
+        assert!(out.contains("let t = (1, 2)"));
         assert!(out.contains(
             "let q = \"\"\"\n            SELECT id\n            FROM degree\n            \"\"\""
         ));
