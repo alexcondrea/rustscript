@@ -1,6 +1,6 @@
 # RustScript (`.rsx`) — 100-Line Rosetta Stone
 
-## 1. Imports (ONLY these `std/...` modules, `rsc.toml` packages or folders of the project; any other `use` line is an error), Types & Literals (NO `;` at the end of a line)
+## 1. Imports (ONLY these `std/...` modules, `rsc.toml` packages or folders of the project; any other `use` line is an error), Types & Literals (NO `;`)
 ```rust
 use std/sql::{Sql}
 use std/http::{Http, Method, Request, Response, Error}

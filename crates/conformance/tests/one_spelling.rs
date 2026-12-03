@@ -812,3 +812,14 @@ fn empty_else_behind_a_value_of_no_value_is_one_error() {
         pair("an empty `else` does nothing", "remove the `else {}`")
     );
 }
+
+#[test]
+fn empty_else_behind_a_statement_is_dropped_by_the_formatter() {
+    let source = "fn main() {\n    if true {\n        println(\"x\")\n    } else {}\n    println(\"y\")\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair("an empty `else` does nothing", "remove the `else {}`")
+    );
+    formatted_checks_clean(source);
+}

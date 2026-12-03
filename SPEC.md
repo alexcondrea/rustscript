@@ -8,13 +8,16 @@ This document defines the concrete v0.3 syntax, type system, capability model, a
 > **The complete list.** Every keyword, form, operator, built-in type, method and function of the core language is on one page, [The Language Surface](docs/src/language/surface.md), with what each is for. That page is generated from a list that is checked against the compiler in both directions.
 
 > **One spelling.** Where `rsc fmt` writes one form, the compiler reads only that form. Each of these is one error whose help shows what to write, and `rsc fmt` rewrites all of them:
-> - a `;` at the end of a line (a `;` between two statements of one line stays)
+> - a `;` at the end of a line or between two statements (one statement per line)
 > - `use std/http::Response` for `use std/http::{Response}`, and `!Sql, Http` for `!Sql, !Http`
 > - struct fields, enum variants and `match` arms that are not separated by commas, and a `,` directly before `)`, `]` or `}` on the same line
 > - `pub` on a method of an interface or a capability, `capability Store` without `{}`, a type in parentheses (`(Int)`), a function type without its result (`fn(Int)` for `fn(Int) -> ()`), type arguments on the type of an `impl` (`impl<T> Box<T>` for `impl<T> Box`)
 > - parentheses around the condition of `if` or the list of `for`, `value.method::<T>()`, a spread behind a field (`Point { x: 1, ...base }`), a field without its value (`Point { x }`), `[first, ...]` in a pattern
 > - `1_000`, `007`, `1.50` (a `Decimal` keeps its digits: `1.50d`), `"\$5"`
-> - `<br></br>` for `<br />`, and `class=${"x"}` for `class="x"`
+> - `<br></br>` for `<br />`, `class=${"x"}` for `class="x"`, `${"text"}` for `"text"` as a child, `disabled=${true}` for `disabled` and `disabled=${false}` for leaving it out
+> - `-> ()` on a function that returns nothing, `Open()` for `Open` (a variant without data), `return total` as the last line of a function (and `return` or `()` as the last line of a function without a result), a `,` behind a `match` arm that is a block, a list, map or argument list broken over several lines without a `,` after its last element, a `mock` whose body is only another `mock`, `else {}`, `!Store` on a method of `capability Store`, `Point { x, .. }` for `Point { x }`
+>
+> The type checker rejects the same way what only types can tell: a struct built like a call (`Point(1, 2)` for `Point { x: 1, y: 2 }`), `done == false` for `!done`, a variant in a pattern without its enum (`Open =>` for `Status::Open =>`), `println(count)` for `println("${count}")` (`println` and `print` take one `String`), `.clone()`, a binding that is never read (`Some(unused)` for `Some(_)`), a `var` that is never changed, and an effect in a signature that the body never uses.
 
 ---
 

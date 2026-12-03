@@ -1110,6 +1110,25 @@ impl<'a> Formatter<'a> {
                 self.push_str(op_str);
                 self.format_expr(value, true);
             }
+            Stmt::Expr(Expr::If {
+                cond,
+                then_branch,
+                else_branch: Some(else_branch),
+                span,
+            }) if matches!(
+                else_branch.as_ref(),
+                Expr::Block(block) if block.stmts.is_empty() && block.tail.is_none()
+            ) =>
+            {
+                // The value of a statement is dropped, so an `else {}` behind it does nothing.
+                let without_else = Expr::If {
+                    cond: cond.clone(),
+                    then_branch: then_branch.clone(),
+                    else_branch: None,
+                    span: *span,
+                };
+                self.format_expr(&without_else, true);
+            }
             Stmt::Expr(expr) => {
                 self.format_expr(expr, true);
             }
