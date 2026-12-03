@@ -2304,9 +2304,9 @@ fn entries_on_a_map_gets_the_same_help_as_iter() {
 #[test]
 fn loops_named_in_the_iter_helps_compile() {
     let (list_loop, map_loop, positions) = (
-        loop_over_is_fine("for entry in entries"),
-        loop_over_is_fine("for (key, value) in totals"),
-        loop_over_is_fine("for i in 0..entries.len()"),
+        loop_over_is_fine("for _ in entries"),
+        loop_over_is_fine("for (_, _) in totals"),
+        loop_over_is_fine("for _ in 0..entries.len()"),
     );
 
     assert_eq!(

@@ -214,7 +214,7 @@ fn a_compile_fail_snippet_is_matched_against_its_error_comment() {
 
 #[test]
 fn a_hidden_line_is_compiled() {
-    let snippets = snippets_of_text("```rust\n# fn main() {\nlet x = 1\n# }\n```\n");
+    let snippets = snippets_of_text("```rust\n# fn main() {\nlet _ = 1\n# }\n```\n");
     assert!(failure_of(&snippets[0]).is_none());
 }
 

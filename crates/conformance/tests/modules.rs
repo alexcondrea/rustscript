@@ -1070,7 +1070,7 @@ fn capability_of_a_standard_module_is_not_known_to_a_file_that_does_not_import_i
             ),
             (
                 "app/src/pages/page.rsx",
-                "pub fn count() -> Int !Sql {\n    1\n}\n"
+                "pub fn count() -> Int !Sql {\n    let _ = Sql.execute(\"DELETE FROM a\")\n    1\n}\n"
             ),
         ]),
         error(

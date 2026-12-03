@@ -108,6 +108,7 @@ fn main() {
     // Imperative local update (value semantics — `bsc` is untouched):
     var draft = bsc
     draft.years = 4
+    println("${honors.years} ${draft.years} ${bsc.years}") // 4 4 3
 }
 ```
 
@@ -132,7 +133,7 @@ impl Degree {
 fn main() {
     var d = Degree { id: 1, code: "BSC-CS" }
     d.extend(1)
-    let label = d.badge() // "BSC-CS (4y)"
+    println(d.badge()) // "BSC-CS (4y)"
 }
 ```
 
@@ -154,7 +155,7 @@ pub struct SmtpMailer {
 impl Mailer for SmtpMailer {
     fn send(self, to: String, body: String) -> Result<(), Error> !Http {
         // Sends email via HTTP POST to smtp service
-        let res = Http.post_json("${self.endpoint}/send", {"to": to, "body": body})?
+        let _ = Http.post_json("${self.endpoint}/send", {"to": to, "body": body})?
         Ok(())
     }
 }
@@ -258,6 +259,7 @@ let items = ["a", "b"]
     for i in 0..3 { print("${i}") }                    // 0, 1, 2
     let doubled = (0..3).map(fn(i) { i * 2 })     // [0, 2, 4]
     let indexes = 0..items.len()                  // every index of `items`
+    println("${doubled} ${indexes}")
 }
 ```
 
@@ -342,6 +344,7 @@ fn main() {
         WHERE years >= ?
         ORDER BY code ASC
         """
+    println(sql)
 }
 ```
 
@@ -357,6 +360,7 @@ let end = 3
     for c in text.chars() { print(c) }                             // the one way through the characters
     let chars = text.chars()
     let part = (start..end).map(fn(i) { chars[i] ?? "" }).join("") // characters `start` up to, not including, `end`
+    println(part)
 }
 ```
 
@@ -513,7 +517,7 @@ use std/sql::{Sql}
 pub struct DegreeRow { pub id: Int, pub code: String, pub years: Int }
 pub struct DeptRow { pub id: Int, pub name: String }
 fn load() !Sql {
-    let (degrees, departments) = concurrent(
+    let (_, _) = concurrent(
         fn() !Sql { Sql.query<DegreeRow>("SELECT id, code, years FROM degree") },
         fn() !Sql { Sql.query<DeptRow>("SELECT id, name FROM department") },
     )

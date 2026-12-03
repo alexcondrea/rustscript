@@ -165,7 +165,9 @@ fn compound_assignment_to_an_element_of_a_list_shows_its_own_operator_and_start_
 #[test]
 fn plain_assignment_to_an_element_is_fine() {
     assert_eq!(
-        messages(&counting("totals[name] = (totals[name] ?? 0) + 1")),
+        messages(&counting(
+            "totals[name] = (totals[name] ?? 0) + 1\n    prices[0] = 2.5"
+        )),
         Vec::<String>::new()
     );
 }

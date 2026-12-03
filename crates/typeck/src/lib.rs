@@ -727,6 +727,26 @@ pub fn check_module(module: &Module) -> (TypeEnv, Vec<Diagnostic>) {
 struct LocalBinding {
     ty: Ty,
     mutable: bool,
+    /// The place in `TypeChecker::tracked` when the binding is followed to see whether it is
+    /// read (a pattern) or changed (a `var`).
+    tracked: Option<usize>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TrackedKind {
+    Pattern,
+    ShorthandField,
+    Var,
+}
+
+/// A name that must be read (a binding of a pattern) or changed (a `var`) for it to be needed.
+#[derive(Debug, Clone)]
+struct TrackedBinding {
+    name: String,
+    span: Span,
+    kind: TrackedKind,
+    read: bool,
+    changed: bool,
 }
 
 struct TypeChecker {
@@ -745,6 +765,13 @@ struct TypeChecker {
     in_test: bool,
     loop_depth: usize,
     closure_scope_floors: Vec<usize>,
+    /// The bindings of the function being checked that are followed for use.
+    tracked: Vec<TrackedBinding>,
+    /// The effects the function being checked has used, by a call or by a closure.
+    used_fn_caps: BTreeSet<String>,
+    /// Whether a part of the function being checked was replaced by an error that another phase
+    /// reported, so that what it held is not known to be read or to use an effect.
+    skipped_part: bool,
     /// Spans of `map.keys()` and `map.values()` calls, so that a `for` header
     /// can tell them from a `keys()` method that the program declares.
     map_side_list_spans: BTreeSet<Span>,
@@ -800,6 +827,9 @@ impl TypeChecker {
             in_test: false,
             loop_depth: 0,
             closure_scope_floors: Vec::new(),
+            tracked: Vec::new(),
+            used_fn_caps: BTreeSet::new(),
+            skipped_part: false,
             map_side_list_spans: BTreeSet::new(),
             duplicate_definitions: BTreeSet::new(),
             diagnostics: Vec::new(),
@@ -1141,7 +1171,100 @@ impl TypeChecker {
 
     fn define_local(&mut self, name: String, ty: Ty, mutable: bool) {
         if let Some(scope) = self.scopes.last_mut() {
-            scope.insert(name, LocalBinding { ty, mutable });
+            scope.insert(
+                name,
+                LocalBinding {
+                    ty,
+                    mutable,
+                    tracked: None,
+                },
+            );
+        }
+    }
+
+    /// Defines a name that is followed to see whether it is read or changed.
+    fn define_tracked(
+        &mut self,
+        name: String,
+        ty: Ty,
+        mutable: bool,
+        span: Span,
+        kind: TrackedKind,
+    ) {
+        let id = self.tracked.len();
+        self.tracked.push(TrackedBinding {
+            name: name.clone(),
+            span,
+            kind,
+            read: false,
+            changed: false,
+        });
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(
+                name,
+                LocalBinding {
+                    ty,
+                    mutable,
+                    tracked: Some(id),
+                },
+            );
+        }
+    }
+
+    fn tracked_id_of(&self, name: &str) -> Option<usize> {
+        self.scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name))
+            .and_then(|binding| binding.tracked)
+    }
+
+    fn mark_read(&mut self, name: &str) {
+        if let Some(id) = self.tracked_id_of(name) {
+            self.tracked[id].read = true;
+        }
+    }
+
+    fn mark_changed(&mut self, name: &str) {
+        if let Some(id) = self.tracked_id_of(name) {
+            self.tracked[id].changed = true;
+        }
+    }
+
+    /// Reports what the code checked since `tracked_before` binds without needing it: a name
+    /// that is never read, a `var` that is never changed. Only a unit that had no other error
+    /// is looked at, because a part skipped after an error would count as unread.
+    fn report_bindings_without_use(&mut self, tracked_before: usize, diagnostics_before: usize) {
+        let found = self.tracked.split_off(tracked_before);
+        if self.diagnostics.len() != diagnostics_before || self.skipped_part {
+            return;
+        }
+        for binding in found {
+            let name = &binding.name;
+            match binding.kind {
+                TrackedKind::Pattern if !binding.read => self.diagnostics.push(
+                    Diagnostic::error("typeck", format!("`{name}` is bound but never read"), binding.span)
+                        .with_help(format!("write `_` instead of `{name}`"))
+                        .with_fix(binding.span, "_"),
+                ),
+                TrackedKind::ShorthandField if !binding.read => self.diagnostics.push(
+                    Diagnostic::error("typeck", format!("`{name}` is bound but never read"), binding.span)
+                        .with_help(format!(
+                            "leave `{name}` out of the pattern: a struct pattern need not name every field"
+                        )),
+                ),
+                TrackedKind::Var if !binding.changed => self.diagnostics.push(
+                    Diagnostic::error("typeck", format!("`{name}` is never changed"), binding.span)
+                        .with_help(format!(
+                            "write `let {name} = ...` instead of `var {name} = ...`"
+                        ))
+                        .with_fix(
+                            Span::new(binding.span.file_id, binding.span.start, binding.span.start + 3),
+                            "let",
+                        ),
+                ),
+                _ => {}
+            }
         }
     }
 
@@ -1696,6 +1819,9 @@ impl TypeChecker {
                     self.current_ret = Ty::Unit;
                     self.allowed_caps.clear();
                     self.in_test = true;
+                    self.skipped_part = false;
+                    let tracked_before = self.tracked.len();
+                    let diagnostics_before = self.diagnostics.len();
                     self.push_scope();
                     let body_ty = self.check_block(&t.body, None);
                     // A test has no caller: the value of its last expression
@@ -1705,6 +1831,7 @@ impl TypeChecker {
                     }
                     self.pop_scope();
                     self.in_test = false;
+                    self.report_bindings_without_use(tracked_before, diagnostics_before);
                 }
                 _ => {}
             }
@@ -1818,6 +1945,10 @@ impl TypeChecker {
         self.current_ret = info.ret.clone();
         self.allowed_caps = info.caps.clone();
         self.in_test = false;
+        self.used_fn_caps.clear();
+        self.skipped_part = false;
+        let tracked_before = self.tracked.len();
+        let diagnostics_before = self.diagnostics.len();
 
         self.push_scope();
         if let Some((self_ty, recv)) = receiver {
@@ -1839,11 +1970,34 @@ impl TypeChecker {
         let expected_ret = info.ret.clone();
         self.unify(&expected_ret, &body_ty, decl.body.span);
         self.pop_scope();
+
+        if self.diagnostics.len() == diagnostics_before && !self.skipped_part {
+            for effect in &decl.sig.capabilities {
+                if !self.used_fn_caps.contains(effect) && self.env.capabilities.contains_key(effect)
+                {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "typeck",
+                            format!("`!{effect}` is declared but never used"),
+                            decl.sig.span,
+                        )
+                        .with_help(format!(
+                            "remove `!{effect}` from the signature of `{}`",
+                            info.name
+                        )),
+                    );
+                }
+            }
+        }
+        self.report_bindings_without_use(tracked_before, diagnostics_before);
     }
 
     fn require_capability(&mut self, cap: &str, span: Span) {
         if self.mocked_caps.iter().any(|m| m == cap) {
             return;
+        }
+        if self.closure_cap_collector.is_none() {
+            self.used_fn_caps.insert(cap.to_string());
         }
         if let Some((explicit_opt, used)) = &mut self.closure_cap_collector {
             used.insert(cap.to_string());
@@ -2004,7 +2158,7 @@ impl TypeChecker {
                     self.unify_value(ann, &val_ty, value, *span);
                 }
                 let final_ty = annotated_ty.unwrap_or(val_ty);
-                self.define_local(name.clone(), final_ty, true);
+                self.define_tracked(name.clone(), final_ty, true, *span, TrackedKind::Var);
                 Ty::Unit
             }
             Stmt::Assign {
@@ -2112,6 +2266,7 @@ impl TypeChecker {
     fn check_mutable_lvalue(&mut self, expr: &Expr) {
         match expr {
             Expr::Ident(name, span) => {
+                self.mark_changed(name);
                 if let Some(binding) = self.lookup_local(name) {
                     if self.belongs_outside_current_closure(name) {
                         self.report_closure_mutation(name, *span);
@@ -2199,7 +2354,10 @@ impl TypeChecker {
                     Ty::Error
                 }
             }
-            Expr::Ident(name, _) if name == REPORTED_EXPR => Ty::Error,
+            Expr::Ident(name, _) if name == REPORTED_EXPR => {
+                self.skipped_part = true;
+                Ty::Error
+            }
             Expr::Ident(name, span) => {
                 if BUILTIN_VALUES.contains(&name.as_str()) {
                     let inner = if let Some(exp) = expected {
@@ -2215,6 +2373,7 @@ impl TypeChecker {
                 }
 
                 if let Some(b) = self.lookup_local(name) {
+                    self.mark_read(name);
                     return b.ty;
                 }
 
@@ -2681,6 +2840,9 @@ impl TypeChecker {
                 self.closure_scope_floors.pop();
                 self.pop_scope();
 
+                if self.closure_cap_collector.is_none() {
+                    self.used_fn_caps.extend(used_caps.iter().cloned());
+                }
                 let caps = explicit_back.unwrap_or(used_caps);
 
                 Ty::Fn {
@@ -4851,8 +5013,11 @@ impl TypeChecker {
             let binding = bound.remove(&name).unwrap_or(LocalBinding {
                 ty: Ty::Error,
                 mutable,
+                tracked: None,
             });
-            self.define_local(name, binding.ty, binding.mutable);
+            if let Some(scope) = self.scopes.last_mut() {
+                scope.insert(name, binding);
+            }
         }
     }
 
@@ -4860,8 +5025,8 @@ impl TypeChecker {
         let resolved = self.resolve(scrut_ty);
         match pat {
             Pattern::Wildcard(_) => {}
-            Pattern::Ident(name, _) => {
-                self.define_local(name.clone(), resolved, mutable);
+            Pattern::Ident(name, span) => {
+                self.define_tracked(name.clone(), resolved, mutable, *span, TrackedKind::Pattern);
             }
             Pattern::Literal(lit) => {
                 let lit_ty = self.check_expr(lit, Some(&resolved));
@@ -4958,7 +5123,13 @@ impl TypeChecker {
                                     if let Some(sub_pat) = &fp.pattern {
                                         self.bind_pattern_parts(sub_pat, &f_ty, mutable);
                                     } else {
-                                        self.define_local(fp.name.clone(), f_ty, mutable);
+                                        self.define_tracked(
+                                            fp.name.clone(),
+                                            f_ty,
+                                            mutable,
+                                            fp.span,
+                                            TrackedKind::ShorthandField,
+                                        );
                                     }
                                 } else {
                                     self.diagnostics.push(Diagnostic::error(
@@ -5101,7 +5272,13 @@ impl TypeChecker {
                                 if let Some(sub_pat) = &fp.pattern {
                                     self.bind_pattern_parts(sub_pat, &f_ty, mutable);
                                 } else {
-                                    self.define_local(fp.name.clone(), f_ty, mutable);
+                                    self.define_tracked(
+                                        fp.name.clone(),
+                                        f_ty,
+                                        mutable,
+                                        fp.span,
+                                        TrackedKind::ShorthandField,
+                                    );
                                 }
                             } else {
                                 self.diagnostics.push(Diagnostic::error(

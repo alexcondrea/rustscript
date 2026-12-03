@@ -843,9 +843,8 @@ pub fn load_logo() -> Response !Http {{
     async fn live_serve_http_async_streams_sse_and_handles_multipart_binary() {
         let src = r#"
 use std/http::{Http, Method, Request, Response, SseEvent, MultipartPart, Error}
-use std/clock::{Clock}
 
-pub fn routes(req: Request) -> Result<Response, Error> !Clock {
+pub fn routes(req: Request) -> Result<Response, Error> {
     match (req.method, req.segments) {
         (Method::Get, ["events"]) => {
             let prefix = req.query["prefix"] ?? "n"

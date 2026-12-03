@@ -83,7 +83,7 @@ fn nested_closure_changing_a_var_of_its_outer_closure_is_an_error() {
 
 #[test]
 fn closure_reading_an_outer_var_is_fine() {
-    let source = in_main("var count = 1\nlet read = fn() -> Int { count + 1 }\nread()");
+    let source = in_main("let count = 1\nlet read = fn() -> Int { count + 1 }\nread()");
 
     assert_eq!(messages(&source), Vec::<String>::new());
 }
@@ -98,7 +98,7 @@ fn closure_changing_its_own_var_is_fine() {
 #[test]
 fn closure_changing_a_var_shadowing_an_outer_one_is_fine() {
     let source = in_main(
-        "var count = 0\nlet make = fn() -> Int {\nvar count = 5\ncount += 1\ncount\n}\nmake() + count",
+        "var count = 0\nlet make = fn() -> Int {\nvar count = 5\ncount += 1\ncount\n}\ncount += 1\nmake() + count",
     );
 
     assert_eq!(messages(&source), Vec::<String>::new());

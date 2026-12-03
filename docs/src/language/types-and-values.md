@@ -48,6 +48,7 @@ let missing: Int = nums[99] ?? 0   // 0
 var mutable_list: List<String> = []
 mutable_list.push("a")
 mutable_list.push("b")
+# println("${first} ${missing} ${mutable_list}")
 # }
 ```
 
@@ -69,6 +70,7 @@ let ct: String? = headers["content-type"]
 var counts: Map<String, Int> = {}
 counts["apples"] = 3
 counts["pears"] = 5
+# println("${ct} ${counts}")
 # }
 ```
 

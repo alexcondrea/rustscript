@@ -15,6 +15,7 @@ pub struct Item {
 # fn main() {
 let base = Item { sku: "A1", price: 9.50d }
 let updated = Item { ...base, qty: 3 }
+# println("${updated.qty}")
 # }
 ```
 
