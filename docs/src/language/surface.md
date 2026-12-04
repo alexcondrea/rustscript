@@ -12,7 +12,7 @@ Everything a program can write without an import, with what each entry is for. T
 | `struct Point { x: Int, y: Int = 0 }` | a record type with named fields |
 | `enum Shape { Dot, Circle(Float) }` | a type that is one of several named variants |
 | `interface Shape { fn area(self) -> Float; }` | a set of methods several types can provide |
-| `impl Point { ... }`, `impl Shape for Circle { ... }` | the methods of a type, or how it provides an interface |
+| `impl Point { ... }`, `impl Shape for Circle { ... }`, `impl String { pub fn shout(self) -> String { ... } }` | the methods of a type, or how it provides an interface; on a built-in type a module adds methods that only files importing the module have |
 | `capability Mailer { fn send(to: String) }` | a named group of calls into the outside world, tracked as `!Mailer` |
 | `fn add(a: Int, b: Int = 1) -> Int { a + b }` | a function |
 | `pub fn slugify(title: String) -> String` | a function a native leaf provides, declared in its contract only |
@@ -183,16 +183,6 @@ Everything a program can write without an import, with what each entry is for. T
 | Written | What it is for |
 | :--- | :--- |
 | `text.len()` | the number of characters |
-| `text.is_empty()` | whether it has no characters |
-| `text.chars()` | its characters as a list of one-character texts |
-| `text.contains(part)` | whether a text occurs in it |
-| `text.starts_with(part)` | whether it begins with a text |
-| `text.ends_with(part)` | whether it ends with a text |
-| `text.replace(from, to)` | the text with every occurrence replaced |
-| `text.split(",")` | the pieces between a separator |
-| `text.to_lower()` | the text in lower case |
-| `text.to_upper()` | the text in upper case |
-| `text.trim()` | the text without white space at both ends |
 
 ## Bytes, DateTime, Html
 
@@ -212,30 +202,15 @@ Everything a program can write without an import, with what each entry is for. T
 | Written | What it is for |
 | :--- | :--- |
 | `items.len()` | the number of elements |
-| `items.is_empty()` | whether it has no elements |
-| `items.contains(x)` | whether a value is one of the elements |
 | `items.push(x)` | add an element at the end of a `var` list |
 | `items.pop()` | take the last element off a `var` list |
-| `items.find(fn(x) { ... })` | the first element a condition holds for, as an optional |
-| `items.any(fn(x) { ... })` | whether a condition holds for at least one element |
-| `items.all(fn(x) { ... })` | whether a condition holds for every element |
-| `items.fold(0, fn(sum, x) { sum + x })` | one value built up over all elements |
-| `prices.sum()` | the sum of a list of numbers |
-| `names.join(", ")` | a list of texts as one text |
-| `items.sort_by(fn(a, b) { a.n - b.n })` | the list in the order a comparison gives |
-| `items.sort_by_key(fn(x) { x.name })` | the list in the order of one value per element |
-| `items.group_by(fn(x) { x.kind })` | a map from a key to the elements that have it |
 
 ## Map
 
 | Written | What it is for |
 | :--- | :--- |
 | `totals.len()` | the number of keys |
-| `totals.is_empty()` | whether it has no keys |
-| `totals.contains_key(k)` | whether a key is present |
 | `totals.remove(k)` | take a key and its value out of a `var` map |
-| `totals.keys()` | the keys as a list |
-| `totals.values()` | the values as a list |
 
 ## Comments
 

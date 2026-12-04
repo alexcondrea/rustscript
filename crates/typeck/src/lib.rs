@@ -277,46 +277,12 @@ const INT_METHODS: &[&str] = &["abs"];
 const FLOAT_METHODS: &[&str] = &["ceil", "floor", "round"];
 const DECIMAL_METHODS: &[&str] = &["round"];
 const BOOL_METHODS: &[&str] = &[];
-const STRING_METHODS: &[&str] = &[
-    "chars",
-    "contains",
-    "ends_with",
-    "is_empty",
-    "len",
-    "replace",
-    "split",
-    "starts_with",
-    "to_lower",
-    "to_upper",
-    "trim",
-];
+const STRING_METHODS: &[&str] = &["len"];
 const BYTES_METHODS: &[&str] = &["len", "to_utf8"];
 const DATE_TIME_METHODS: &[&str] = &["to_iso", "unix"];
 const HTML_METHODS: &[&str] = &["render"];
-const LIST_METHODS: &[&str] = &[
-    "all",
-    "any",
-    "contains",
-    "find",
-    "fold",
-    "group_by",
-    "is_empty",
-    "join",
-    "len",
-    "pop",
-    "push",
-    "sort_by",
-    "sort_by_key",
-    "sum",
-];
-const MAP_METHODS: &[&str] = &[
-    "contains_key",
-    "is_empty",
-    "keys",
-    "len",
-    "remove",
-    "values",
-];
+const LIST_METHODS: &[&str] = &["len", "pop", "push"];
+const MAP_METHODS: &[&str] = &["len", "remove"];
 /// `T?` and `Result` have no methods on purpose: `??`, `let ... else`,
 /// `match` and `?` are the one way to handle them (see `method_hint`).
 const OPTION_METHODS: &[&str] = &[];
@@ -932,9 +898,6 @@ struct TypeChecker {
     /// Whether a part of the function being checked was replaced by an error that another phase
     /// reported, so that what it held is not known to be read or to use an effect.
     skipped_part: bool,
-    /// Spans of `map.keys()` and `map.values()` calls, so that a `for` header
-    /// can tell them from a `keys()` method that the program declares.
-    map_side_list_spans: BTreeSet<Span>,
     /// Spans of the definitions that repeat the name of an earlier one. They
     /// are reported once and then left out, so the first definition stays
     /// the meaning of the name.
@@ -996,7 +959,6 @@ impl TypeChecker {
             tracked: Vec::new(),
             used_fn_caps: BTreeSet::new(),
             skipped_part: false,
-            map_side_list_spans: BTreeSet::new(),
             duplicate_definitions: BTreeSet::new(),
             diagnostics: Vec::new(),
             warnings: Vec::new(),
@@ -1559,43 +1521,6 @@ impl TypeChecker {
             )
             .with_help(format!(
                 "return the new value from the closure and assign it outside: `let next = fn(value) {{ value + 1 }}` then `{name} = next({name})`"
-            )),
-        );
-    }
-
-    /// `for key in totals.keys()` and `for value in totals.values()` are a
-    /// second way to walk a map; `for (key, value) in totals` is the one way.
-    fn reject_loop_over_one_side_of_a_map(&mut self, binding: &Pattern, iter: &Expr) {
-        let Expr::MethodCall {
-            receiver,
-            method,
-            span,
-            ..
-        } = iter
-        else {
-            return;
-        };
-        if !self.map_side_list_spans.contains(span) {
-            return;
-        }
-        let map = expr_text(receiver).unwrap_or_else(|| "map".to_string());
-        let bound = match binding {
-            Pattern::Ident(name, _) => Some(name.as_str()),
-            _ => None,
-        };
-        let (pair, other_side) = if method == "keys" {
-            (format!("({}, _)", bound.unwrap_or("key")), "values")
-        } else {
-            (format!("(_, {})", bound.unwrap_or("value")), "keys")
-        };
-        self.diagnostics.push(
-            Diagnostic::error(
-                "typeck",
-                format!("a map is walked directly, not through `{method}()`"),
-                *span,
-            )
-            .with_help(format!(
-                "`for (key, value) in {map} {{ ... }}` visits every key with its value, in insertion order; here that is `for {pair} in {map} {{ ... }}`, where `_` leaves the {other_side} unnamed"
             )),
         );
     }
@@ -2994,7 +2919,6 @@ impl TypeChecker {
                 span,
             } => {
                 let iter_ty = self.check_expr(iter, None);
-                self.reject_loop_over_one_side_of_a_map(binding, iter);
                 let elem_ty = match self.resolve(&iter_ty) {
                     Ty::List(t) => *t,
                     Ty::Map(k, v) => Ty::Tuple(vec![*k, *v]),
@@ -4481,7 +4405,7 @@ impl TypeChecker {
             }
             let base = extendable_self_type(&imp.target, &imp.type_params)
                 .and_then(|ty| builtin_methods(&ty));
-            if !is_std && base.is_some_and(|methods| methods.contains(&sig.name.as_str())) {
+            if base.is_some_and(|methods| methods.contains(&sig.name.as_str())) {
                 self.diagnostics.push(
                     Diagnostic::error(
                         "typeck",
@@ -4768,6 +4692,37 @@ impl TypeChecker {
                 .with_help("the characters of a string are `text.chars()`"),
             );
         }
+    }
+
+    /// Whether some module adds a method of this name to `String`.
+    fn has_text_method(&self, method: &str) -> bool {
+        self.env
+            .extensions
+            .contains_key(&("String".to_string(), method.to_string()))
+            || self
+                .extension_scopes
+                .standard_methods
+                .iter()
+                .any(|(_, ty, name)| ty == "String" && name == method)
+    }
+
+    /// The base methods of the type and the extension methods this file can use.
+    fn methods_with_extensions(&self, ty: &Ty, span: Span) -> Vec<String> {
+        let mut methods = self.methods_of(ty);
+        if let Some(type_name) = extendable_type_name(ty) {
+            let mut added: Vec<String> = self
+                .env
+                .extensions
+                .keys()
+                .filter(|(owner, _)| owner == type_name)
+                .map(|(_, method)| method.clone())
+                .filter(|method| !self.visible_extensions(type_name, method, span).is_empty())
+                .collect();
+            methods.append(&mut added);
+            methods.sort();
+            methods.dedup();
+        }
+        methods
     }
 
     /// Where a method that the type does not have in this file comes from.
@@ -5158,44 +5113,6 @@ impl TypeChecker {
                 self.expect_arg_types("len", args, &[], span);
                 Ty::Int
             }
-            (Ty::String, "is_empty") => {
-                self.expect_arg_types("is_empty", args, &[], span);
-                Ty::Bool
-            }
-            (Ty::String, "trim" | "to_upper" | "to_lower") => {
-                self.expect_arg_types(method, args, &[], span);
-                Ty::String
-            }
-            (Ty::String, "contains" | "starts_with" | "ends_with") => {
-                self.expect_arg_types(method, args, &[Ty::String], span);
-                Ty::Bool
-            }
-            (Ty::String, "chars") => {
-                self.expect_arg_types("chars", args, &[], span);
-                Ty::List(Box::new(Ty::String))
-            }
-            (Ty::String, "split") => {
-                self.expect_arg_types("split", args, &[Ty::String], span);
-                if let [separator] = args
-                    && matches!(&separator.value, Expr::String(text, _) if text.is_empty())
-                {
-                    let text = expr_text(receiver_expr).unwrap_or_else(|| "text".to_string());
-                    self.diagnostics.push(
-                        Diagnostic::error(
-                            "typeck",
-                            "`split` needs a separator that is not empty",
-                            separator.span,
-                        )
-                        .with_help(format!("the characters of a string are `{text}.chars()`")),
-                    );
-                }
-                Ty::List(Box::new(Ty::String))
-            }
-            (Ty::String, "replace") => {
-                self.expect_arg_types("replace", args, &[Ty::String, Ty::String], span);
-                Ty::String
-            }
-
             // Bytes, DateTime, Html
             (Ty::Bytes, "len") => {
                 self.expect_arg_types("len", args, &[], span);
@@ -5223,10 +5140,6 @@ impl TypeChecker {
                 self.expect_arg_types("len", args, &[], span);
                 Ty::Int
             }
-            (Ty::List(_), "is_empty") => {
-                self.expect_arg_types("is_empty", args, &[], span);
-                Ty::Bool
-            }
             (Ty::List(elem), "push") => {
                 self.check_mutable_lvalue(receiver_expr);
                 self.expect_arg_types("push", args, &[*elem.clone()], span);
@@ -5237,126 +5150,10 @@ impl TypeChecker {
                 self.expect_arg_types("pop", args, &[], span);
                 Ty::Option(elem.clone())
             }
-            (Ty::List(elem), "contains") => {
-                self.expect_arg_types("contains", args, &[*elem.clone()], span);
-                Ty::Bool
-            }
-            (Ty::List(elem), "join") => {
-                let inner = self.resolve(elem);
-                if !matches!(inner, Ty::String | Ty::Error) {
-                    self.diagnostics.push(Diagnostic::error(
-                        "typeck",
-                        format!(
-                            "`.join(sep)` requires `List<String>`, found `List<{}>`",
-                            inner.display()
-                        ),
-                        span,
-                    ));
-                }
-                self.expect_arg_types("join", args, &[Ty::String], span);
-                Ty::String
-            }
-            (Ty::List(elem), "sum") => {
-                self.expect_arg_types("sum", args, &[], span);
-                let inner = self.resolve(elem);
-                if !matches!(inner, Ty::Int | Ty::Float | Ty::Decimal | Ty::Error) {
-                    self.diagnostics.push(Diagnostic::error(
-                        "typeck",
-                        format!("`.sum()` requires `List<Int>`, `List<Float>`, or `List<Decimal>`, found `List<{}>`", inner.display()),
-                        span,
-                    ));
-                }
-                inner
-            }
-            (Ty::List(elem), "group_by") => {
-                let key_ty = type_args
-                    .first()
-                    .map(|te| self.lower_type_expr(te, &[]))
-                    .unwrap_or_else(|| self.fresh_var());
-                let fn_ty = Ty::Fn {
-                    params: vec![*elem.clone()],
-                    ret: Box::new(key_ty.clone()),
-                    caps: BTreeSet::new(),
-                };
-                self.expect_arg_types("group_by", args, &[fn_ty], span);
-                Ty::Map(
-                    Box::new(self.resolve(&key_ty)),
-                    Box::new(Ty::List(elem.clone())),
-                )
-            }
-            (Ty::List(elem), "sort_by") => {
-                let fn_ty = Ty::Fn {
-                    params: vec![*elem.clone(), *elem.clone()],
-                    ret: Box::new(Ty::Int),
-                    caps: BTreeSet::new(),
-                };
-                self.expect_arg_types("sort_by", args, &[fn_ty], span);
-                Ty::List(elem.clone())
-            }
-            (Ty::List(elem), "sort_by_key") => {
-                let key_ty = self.fresh_var();
-                let fn_ty = Ty::Fn {
-                    params: vec![*elem.clone()],
-                    ret: Box::new(key_ty),
-                    caps: BTreeSet::new(),
-                };
-                self.expect_arg_types("sort_by_key", args, &[fn_ty], span);
-                Ty::List(elem.clone())
-            }
-            (Ty::List(elem), "any" | "all") => {
-                let fn_ty = Ty::Fn {
-                    params: vec![*elem.clone()],
-                    ret: Box::new(Ty::Bool),
-                    caps: BTreeSet::new(),
-                };
-                self.expect_arg_types(method, args, &[fn_ty], span);
-                Ty::Bool
-            }
-            (Ty::List(elem), "find") => {
-                let fn_ty = Ty::Fn {
-                    params: vec![*elem.clone()],
-                    ret: Box::new(Ty::Bool),
-                    caps: BTreeSet::new(),
-                };
-                self.expect_arg_types("find", args, &[fn_ty], span);
-                Ty::Option(elem.clone())
-            }
-            (Ty::List(elem), "fold") => {
-                let acc_ty = type_args
-                    .first()
-                    .map(|te| self.lower_type_expr(te, &[]))
-                    .unwrap_or_else(|| self.fresh_var());
-                let fn_ty = Ty::Fn {
-                    params: vec![acc_ty.clone(), *elem.clone()],
-                    ret: Box::new(acc_ty.clone()),
-                    caps: BTreeSet::new(),
-                };
-                self.expect_arg_types("fold", args, &[acc_ty.clone(), fn_ty], span);
-                self.resolve(&acc_ty)
-            }
-
             // Map<K, V> methods
             (Ty::Map(_, _), "len") => {
                 self.expect_arg_types("len", args, &[], span);
                 Ty::Int
-            }
-            (Ty::Map(_, _), "is_empty") => {
-                self.expect_arg_types("is_empty", args, &[], span);
-                Ty::Bool
-            }
-            (Ty::Map(k, _), "contains_key") => {
-                self.expect_arg_types("contains_key", args, &[*k.clone()], span);
-                Ty::Bool
-            }
-            (Ty::Map(k, _), "keys") => {
-                self.expect_arg_types("keys", args, &[], span);
-                self.map_side_list_spans.insert(span);
-                Ty::List(k.clone())
-            }
-            (Ty::Map(_, v), "values") => {
-                self.expect_arg_types("values", args, &[], span);
-                self.map_side_list_spans.insert(span);
-                Ty::List(v.clone())
             }
             (Ty::Map(k, v), "remove") => {
                 self.check_mutable_lvalue(receiver_expr);
@@ -5557,7 +5354,11 @@ impl TypeChecker {
             .extension_hint(recv_ty, method, span)
             .or_else(|| self.method_hint(receiver_expr, recv_ty, method, args))
             .unwrap_or_else(|| {
-                available_methods_help(&type_name, method, &self.methods_of(recv_ty))
+                available_methods_help(
+                    &type_name,
+                    method,
+                    &self.methods_with_extensions(recv_ty, span),
+                )
             });
         self.diagnostics
             .push(Diagnostic::error("typeck", message, span).with_help(help));
@@ -5584,7 +5385,7 @@ impl TypeChecker {
         match recv_ty {
             Ty::Html => {
                 let receiver = receiver.unwrap_or_else(|| "page".to_string());
-                Some(if STRING_METHODS.contains(&method) {
+                Some(if STRING_METHODS.contains(&method) || self.has_text_method(method) {
                     format!(
                         "`render()` turns `Html` into its markup as a `String`, which has `{method}`: `{receiver}.render().{method}(...)` (text in the markup is HTML-escaped)"
                     )

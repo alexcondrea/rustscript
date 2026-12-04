@@ -61,7 +61,7 @@ fn filter_on_a_base_list_is_an_unknown_method() {
 #[test]
 fn call_of_a_map_function_of_a_package_warns_and_runs() {
     let fixture = project(
-        "use lists\n\nfn main() {\n    let doubled = lists::map([1, 2, 3], fn(x) { x * 2 })\n    println(\"${doubled.len()} ${doubled.sum()}\")\n}\n",
+        "use lists\nuse std/list\n\nfn main() {\n    let doubled = lists::map([1, 2, 3], fn(x) { x * 2 })\n    println(\"${doubled.len()} ${doubled.sum()}\")\n}\n",
     );
 
     assert_eq!(
@@ -126,7 +126,7 @@ fn definition_in_a_dependency_gives_the_app_no_warning() {
 fn definition_in_the_program_itself_warns_where_it_is_defined_and_called() {
     let fixture = ProjectFixture::new(&[(
         "app/src/main.rsx",
-        "fn map(items: List<Int>, change: fn(Int) -> Int) -> List<Int> {\n    for item in items {\n        change(item)\n    }\n}\n\nfn main() {\n    let doubled = map([1, 2], fn(x) { x * 2 })\n    println(\"${doubled.sum()}\")\n}\n",
+        "use std/list\n\nfn map(items: List<Int>, change: fn(Int) -> Int) -> List<Int> {\n    for item in items {\n        change(item)\n    }\n}\n\nfn main() {\n    let doubled = map([1, 2], fn(x) { x * 2 })\n    println(\"${doubled.sum()}\")\n}\n",
     )]);
 
     assert_eq!(
@@ -149,7 +149,7 @@ fn function_named_map_without_a_list_or_without_a_function_is_not_advised_agains
 fn function_with_another_name_that_takes_a_list_and_a_function_is_not_advised_against() {
     let fixture = ProjectFixture::new(&[(
         "app/src/main.rsx",
-        "fn each_twice(items: List<Int>, change: fn(Int) -> Int) -> List<Int> {\n    for item in items {\n        change(change(item))\n    }\n}\n\nfn main() {\n    println(\"${each_twice([1], fn(x) { x + 1 }).sum()}\")\n}\n",
+        "use std/list\n\nfn each_twice(items: List<Int>, change: fn(Int) -> Int) -> List<Int> {\n    for item in items {\n        change(change(item))\n    }\n}\n\nfn main() {\n    println(\"${each_twice([1], fn(x) { x + 1 }).sum()}\")\n}\n",
     )]);
 
     assert_eq!(fixture.warnings().len(), 0);
@@ -159,7 +159,7 @@ fn function_with_another_name_that_takes_a_list_and_a_function_is_not_advised_ag
 fn method_named_map_with_a_list_and_a_function_warns_where_it_is_defined_and_called() {
     let fixture = ProjectFixture::new(&[(
         "app/src/main.rsx",
-        "struct Tools {\n    n: Int,\n}\n\nimpl Tools {\n    fn map(self, items: List<Int>, change: fn(Int) -> Int) -> List<Int> {\n        for item in items {\n            change(item)\n        }\n    }\n}\n\nfn main() {\n    let tools = Tools { n: 1 }\n    let doubled = tools.map([1, 2], fn(x) { x * 2 })\n    println(\"${doubled.sum()}\")\n}\n",
+        "use std/list\n\nstruct Tools {\n    n: Int,\n}\n\nimpl Tools {\n    fn map(self, items: List<Int>, change: fn(Int) -> Int) -> List<Int> {\n        for item in items {\n            change(item)\n        }\n    }\n}\n\nfn main() {\n    let tools = Tools { n: 1 }\n    let doubled = tools.map([1, 2], fn(x) { x * 2 })\n    println(\"${doubled.sum()}\")\n}\n",
     )]);
 
     assert_eq!(

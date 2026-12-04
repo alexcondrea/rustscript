@@ -629,15 +629,14 @@ pub fn demo() -> Int {
 }
 "#;
 
-    assert_eq!(
-        only_help(source),
-        "`String` has these methods: `chars`, `contains`, `ends_with`, `is_empty`, `len`, `replace`, `split`, `starts_with`, `to_lower`, `to_upper`, `trim`"
-    );
+    assert_eq!(only_help(source), "`String` has this method: `len`");
 }
 
 #[test]
 fn unknown_method_close_to_a_real_one_names_it_first() {
     let source = r#"
+use std/text
+
 pub fn demo() -> String {
     "abc".to_uppercase()
 }
@@ -653,6 +652,8 @@ pub fn demo() -> String {
 #[test]
 fn camel_case_method_name_points_to_the_snake_case_one() {
     let source = r#"
+use std/text
+
 pub fn demo() -> Bool {
     "abc".startsWith("a")
 }
@@ -675,7 +676,7 @@ pub fn demo() -> Int {
 
     assert!(
         only_help(source)
-            .starts_with("did you mean `len`? `List<Int>` has these methods: `all`, `any`, "),
+            .starts_with("did you mean `len`? `List<Int>` has these methods: `len`, `pop`, `push`"),
         "{}",
         only_help(source)
     );
@@ -697,6 +698,8 @@ pub fn demo() -> Int {
 }
 
 const STRUCT_WITH_METHODS: &str = r#"
+use std/list
+
 pub struct Cart { pub items: List<Int> }
 
 impl Cart {
@@ -951,7 +954,8 @@ pub fn count(line: Line) -> Int {{
 }
 
 fn text_to_number(call: &str) -> (Vec<String>, String) {
-    let source = format!("pub fn quantity(raw: String) -> Int {{\n    {call} ?? 0\n}}\n");
+    let source =
+        format!("use std/text\n\npub fn quantity(raw: String) -> Int {{\n    {call} ?? 0\n}}\n");
 
     (messages(&source), only_help(&source))
 }
@@ -1381,6 +1385,8 @@ pub fn demo() -> Int {
 #[test]
 fn typo_in_a_longer_method_name_is_still_suggested() {
     let source = r#"
+use std/text
+
 pub fn demo() -> Bool {
     "abc".contians("a")
 }
@@ -1595,7 +1601,9 @@ pub fn demo() -> Int {
 
 #[test]
 fn for_over_a_list_of_characters_is_fine() {
-    let source = r#"
+    let source = r#"use std/text
+
+
 pub fn demo() -> List<String> {
     for c in "abc".chars() { c.to_upper() }
 }
@@ -1606,7 +1614,9 @@ pub fn demo() -> List<String> {
 
 #[test]
 fn split_with_an_empty_literal_separator_points_to_chars() {
-    let source = r#"
+    let source = r#"use std/text
+
+
 pub fn demo() -> List<String> {
     let text = "abc"
     text.split("")
@@ -1624,7 +1634,9 @@ pub fn demo() -> List<String> {
 
 #[test]
 fn split_with_a_separator_is_fine() {
-    let source = r#"
+    let source = r#"use std/text
+
+
 pub fn demo() -> List<String> {
     "a,b".split(",")
 }
@@ -2318,6 +2330,8 @@ fn loops_named_in_the_iter_helps_compile() {
 fn loop_over_is_fine(header: &str) -> Vec<String> {
     let source = format!(
         r#"
+use std/map
+
 pub struct Entry {{ pub name: String, pub score: Int }}
 
 pub fn demo() -> Int {{

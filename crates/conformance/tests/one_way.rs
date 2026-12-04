@@ -287,64 +287,11 @@ pub fn demo() -> Int {
     assert_eq!(messages(source), Vec::<String>::new());
 }
 
-fn walk(header: &str) -> (Vec<String>, String) {
-    let source = format!(
-        r#"
-pub fn demo() -> Int {{
-    var totals: Map<String, Int> = {{}}
-    totals["a"] = 1
-    var count = 0
-    {header} {{
-        count += 1
-    }}
-    count
-}}
-"#
-    );
-    message_and_help(&source)
-}
-
 #[test]
-fn loop_over_the_keys_of_a_map_points_to_the_pair_loop() {
-    assert_eq!(
-        walk("for name in totals.keys()"),
-        (
-            vec!["a map is walked directly, not through `keys()`".to_string()],
-            "`for (key, value) in totals { ... }` visits every key with its value, in insertion order; here that is `for (name, _) in totals { ... }`, where `_` leaves the values unnamed".to_string()
-        )
-    );
-}
+fn keys_and_values_of_a_map_are_lists() {
+    let source = r#"use std/list
+use std/map
 
-#[test]
-fn loop_over_the_values_of_a_map_points_to_the_pair_loop() {
-    assert_eq!(
-        walk("for total in totals.values()"),
-        (
-            vec!["a map is walked directly, not through `values()`".to_string()],
-            "`for (key, value) in totals { ... }` visits every key with its value, in insertion order; here that is `for (_, total) in totals { ... }`, where `_` leaves the keys unnamed".to_string()
-        )
-    );
-}
-
-#[test]
-fn list_built_by_a_loop_over_the_keys_is_rejected_too() {
-    let source = r#"
-pub fn demo() -> List<String> {
-    var totals: Map<String, Int> = {}
-    totals["a"] = 1
-    for name in totals.keys() { "${name}!" }
-}
-"#;
-
-    assert_eq!(
-        messages(source),
-        vec!["a map is walked directly, not through `keys()`"]
-    );
-}
-
-#[test]
-fn keys_and_values_outside_a_loop_header_are_lists() {
-    let source = r#"
 pub fn demo() -> String {
     var totals: Map<String, Int> = {}
     totals["a"] = 1

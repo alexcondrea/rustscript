@@ -190,7 +190,9 @@ pub capability Sql {
 }
 "#;
 
-const HTTP_FULL_CONTRACT: &str = r#"pub struct Error {
+const HTTP_FULL_CONTRACT: &str = r#"use std/text
+
+pub struct Error {
     pub message: String,
 }
 
@@ -697,7 +699,11 @@ pub fn preamble_for_imports(module: &Module) -> String {
         if let Item::Use(u) = item {
             match u.path.join("/").as_str() {
                 "std/sql" => need_sql = true,
-                "std/http" => need_http = true,
+                "std/http" => {
+                    need_http = true;
+                    // The bodies of its `Request` methods split and test texts.
+                    need_text = true;
+                }
                 "std/crypto" => need_crypto = true,
                 "std/fs" => need_fs = true,
                 "std/env" => need_env = true,

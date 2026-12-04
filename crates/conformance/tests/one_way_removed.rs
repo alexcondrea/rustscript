@@ -339,7 +339,7 @@ fn decimal_literal_is_accepted() {
 
 // --- a closure that only calls a function is the function ---
 
-const DOUBLE: &str = "fn double(n: Int) -> Int {\n    n * 2\n}\n\n";
+const DOUBLE: &str = "use std/list\n\nfn double(n: Int) -> Int {\n    n * 2\n}\n\n";
 
 #[test]
 fn closure_that_only_calls_a_function_with_its_parameter_is_one_warning() {
@@ -358,7 +358,7 @@ fn closure_that_only_calls_a_function_with_its_parameter_is_one_warning() {
 
 #[test]
 fn closure_with_two_parameters_in_the_same_order_is_one_warning() {
-    let source = "fn add(a: Int, b: Int) -> Int {\n    a + b\n}\n\nfn total(items: List<Int>) -> Int {\n    items.fold(0, fn(sum, x) { add(sum, x) })\n}\n";
+    let source = "use std/list\n\nfn add(a: Int, b: Int) -> Int {\n    a + b\n}\n\nfn total(items: List<Int>) -> Int {\n    items.fold(0, fn(sum, x) { add(sum, x) })\n}\n";
 
     assert_eq!(
         only_warning(source),
@@ -379,21 +379,21 @@ fn function_as_an_argument_is_accepted() {
 #[test]
 fn closure_that_changes_the_order_of_its_parameters_is_accepted() {
     accepted(
-        "fn sub(a: Int, b: Int) -> Int {\n    a - b\n}\n\nfn total(items: List<Int>) -> Int {\n    items.fold(0, fn(sum, x) { sub(x, sum) })\n}\n",
+        "use std/list\n\nfn sub(a: Int, b: Int) -> Int {\n    a - b\n}\n\nfn total(items: List<Int>) -> Int {\n    items.fold(0, fn(sum, x) { sub(x, sum) })\n}\n",
     );
 }
 
 #[test]
 fn closure_that_calls_a_method_of_its_parameter_is_accepted() {
     accepted(&format!(
-        "{POINT}impl Point {{\n    fn sum(self) -> Int {{\n        self.x + self.y\n    }}\n}}\n\nfn sums(points: List<Point>) -> List<Point> {{\n    points.sort_by_key(fn(p) {{ p.sum() }})\n}}\n"
+        "use std/list\n\n{POINT}impl Point {{\n    fn sum(self) -> Int {{\n        self.x + self.y\n    }}\n}}\n\nfn sums(points: List<Point>) -> List<Point> {{\n    points.sort_by_key(fn(p) {{ p.sum() }})\n}}\n"
     ));
 }
 
 #[test]
 fn closure_that_calls_a_function_with_a_default_parameter_is_accepted() {
     accepted(
-        "fn scaled(n: Int, by: Int = 2) -> Int {\n    n * by\n}\n\nfn all(items: List<Int>) -> List<Int> {\n    items.sort_by_key(fn(x) { scaled(x) })\n}\n",
+        "use std/list\n\nfn scaled(n: Int, by: Int = 2) -> Int {\n    n * by\n}\n\nfn all(items: List<Int>) -> List<Int> {\n    items.sort_by_key(fn(x) { scaled(x) })\n}\n",
     );
 }
 

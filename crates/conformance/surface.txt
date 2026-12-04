@@ -11,7 +11,7 @@ item:use | `use billing::{Invoice}` | make a module, and the types it names, usa
 item:struct | `struct Point { x: Int, y: Int = 0 }` | a record type with named fields
 item:enum | `enum Shape { Dot, Circle(Float) }` | a type that is one of several named variants
 item:interface | `interface Shape { fn area(self) -> Float; }` | a set of methods several types can provide
-item:impl | `impl Point { ... }`, `impl Shape for Circle { ... }` | the methods of a type, or how it provides an interface
+item:impl | `impl Point { ... }`, `impl Shape for Circle { ... }`, `impl String { pub fn shout(self) -> String { ... } }` | the methods of a type, or how it provides an interface; on a built-in type a module adds methods that only files importing the module have
 item:capability | `capability Mailer { fn send(to: String) }` | a named group of calls into the outside world, tracked as `!Mailer`
 item:fn | `fn add(a: Int, b: Int = 1) -> Int { a + b }` | a function
 item:fn-declaration | `pub fn slugify(title: String) -> String` | a function a native leaf provides, declared in its contract only
@@ -154,16 +154,6 @@ static:Decimal.from_int | `Decimal.from_int(n)` | a whole number as a decimal
 
 # ---- String ----
 method:String.len | `text.len()` | the number of characters
-method:String.is_empty | `text.is_empty()` | whether it has no characters
-method:String.chars | `text.chars()` | its characters as a list of one-character texts
-method:String.contains | `text.contains(part)` | whether a text occurs in it
-method:String.starts_with | `text.starts_with(part)` | whether it begins with a text
-method:String.ends_with | `text.ends_with(part)` | whether it ends with a text
-method:String.replace | `text.replace(from, to)` | the text with every occurrence replaced
-method:String.split | `text.split(",")` | the pieces between a separator
-method:String.to_lower | `text.to_lower()` | the text in lower case
-method:String.to_upper | `text.to_upper()` | the text in upper case
-method:String.trim | `text.trim()` | the text without white space at both ends
 
 # ---- Bytes, DateTime, Html ----
 method:Bytes.len | `data.len()` | the number of bytes
@@ -177,27 +167,12 @@ method:Html.render | `view.render()` | the HTML as a text
 
 # ---- List ----
 method:List.len | `items.len()` | the number of elements
-method:List.is_empty | `items.is_empty()` | whether it has no elements
-method:List.contains | `items.contains(x)` | whether a value is one of the elements
 method:List.push | `items.push(x)` | add an element at the end of a `var` list
 method:List.pop | `items.pop()` | take the last element off a `var` list
-method:List.find | `items.find(fn(x) { ... })` | the first element a condition holds for, as an optional
-method:List.any | `items.any(fn(x) { ... })` | whether a condition holds for at least one element
-method:List.all | `items.all(fn(x) { ... })` | whether a condition holds for every element
-method:List.fold | `items.fold(0, fn(sum, x) { sum + x })` | one value built up over all elements
-method:List.sum | `prices.sum()` | the sum of a list of numbers
-method:List.join | `names.join(", ")` | a list of texts as one text
-method:List.sort_by | `items.sort_by(fn(a, b) { a.n - b.n })` | the list in the order a comparison gives
-method:List.sort_by_key | `items.sort_by_key(fn(x) { x.name })` | the list in the order of one value per element
-method:List.group_by | `items.group_by(fn(x) { x.kind })` | a map from a key to the elements that have it
 
 # ---- Map ----
 method:Map.len | `totals.len()` | the number of keys
-method:Map.is_empty | `totals.is_empty()` | whether it has no keys
-method:Map.contains_key | `totals.contains_key(k)` | whether a key is present
 method:Map.remove | `totals.remove(k)` | take a key and its value out of a `var` map
-method:Map.keys | `totals.keys()` | the keys as a list
-method:Map.values | `totals.values()` | the values as a list
 
 # ---- comments ----
 comment:line | `// note` | a note to the end of the line

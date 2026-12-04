@@ -3066,6 +3066,7 @@ mod tests {
         let src = r#"
 use std/sql::{Sql}
 use std/http::{Http, Error}
+use std/list
 
 pub struct OrderItem { pub sku: String, pub price: Decimal, pub qty: Int = 1 }
 
@@ -3095,7 +3096,7 @@ pub fn checkout(cart: List<OrderItem>, user_id: Int) -> Result<OrderStatus, Erro
 "#;
         let (module, diags) = parse_source(0, src);
         assert!(diags.is_empty(), "unexpected diagnostics: {diags:#?}");
-        assert_eq!(module.items.len(), 5);
+        assert_eq!(module.items.len(), 6);
     }
 
     #[test]

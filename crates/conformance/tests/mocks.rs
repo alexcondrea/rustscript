@@ -8,6 +8,7 @@ use rsc_conformance::{check_source, run_source};
 fn run(body: &str) -> Result<String, String> {
     let source = format!(
         r#"use std/sql::{{Sql, Error}}
+use std/list
 
 fn write(statement: String) -> Result<Int, Error> !Sql {{
     Sql.execute(statement)

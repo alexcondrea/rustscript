@@ -127,7 +127,12 @@ mod tests {
         );
         for path in list_std_leafs() {
             let contract = leaf_contract(path).expect("contract exists");
-            let marked = format!("// {path}\n{contract}");
+            let text = leaf_contract("std/text").expect("contract exists");
+            let marked = if *path == "std/text" {
+                format!("// {path}\n{contract}")
+            } else {
+                format!("// std/text\n{text}\n// {path}\n{contract}")
+            };
             let (m, pd) = parse_std_preamble(0, &marked);
             assert!(pd.is_empty(), "parse errors in {path}: {pd:#?}");
             let (_, td) = check_module(&m);
@@ -162,6 +167,8 @@ use std/log::{Log}
         let degrees_src = r#"
 use std/sql::{Sql}
 use std/http::{Http, Method, Request, Response, Error}
+use std/list
+use std/text
 
 pub struct DegreeRow {
     pub id: Int,
@@ -587,6 +594,8 @@ use std/env::{{Env}}
 use std/clock::{{Clock}}
 use std/proc::{{Proc, ProcOutput}}
 use std/log::{{Log}}
+use std/list
+use std/text
 
 pub fn verify_os_leafs() -> Result<Bool, Error> !Fs, !Env, !Clock, !Proc, !Log {{
     let tmp = Fs.temp_dir()
