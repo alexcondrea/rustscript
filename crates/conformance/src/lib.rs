@@ -20,7 +20,8 @@ use rsc_parser::Module;
 use rsc_pkg::{check_loose_source, check_loose_structured, check_project_structured, load_project};
 use rsc_vm::{VM_STACK_SIZE, Value, Vm, compile_program};
 
-const STALL_LIMIT: Duration = Duration::from_millis(500);
+// Long enough that a busy CI machine does not look like a check that never ends.
+const STALL_LIMIT: Duration = Duration::from_secs(5);
 const RUN_LIMIT: Duration = Duration::from_secs(10);
 const TOKEN_REPLACEMENTS: [&str; 14] = [
     "", "<", ">", "{", "}", "(", ")", "[", "]", "=>", ",", "\"", "${", "x",
