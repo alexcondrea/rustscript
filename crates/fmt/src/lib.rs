@@ -769,6 +769,16 @@ impl<'a> Formatter<'a> {
             self.push_str(" for ");
         }
         self.push_str(&im.target);
+        if !im.target_args.is_empty() {
+            self.push_char('<');
+            for (i, ty) in im.target_args.iter().enumerate() {
+                if i > 0 {
+                    self.push_str(", ");
+                }
+                self.format_type(ty);
+            }
+            self.push_char('>');
+        }
 
         if im.methods.is_empty() && !self.has_comments_inside(im.span) {
             self.push_str(" {}");

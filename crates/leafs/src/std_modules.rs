@@ -70,14 +70,16 @@ impl StdModule {
 /// The methods the standard modules add to built-in types, as `(module,
 /// type, method)`.
 pub fn std_extension_methods() -> Vec<(String, String, String)> {
-    std_modules()
+    let mut methods: Vec<(String, String, String)> = std_modules()
         .iter()
         .flat_map(|module| {
             module.extensions.iter().map(|(type_name, method)| {
                 (module.path.to_string(), type_name.clone(), method.clone())
             })
         })
-        .collect()
+        .collect();
+    methods.dedup();
+    methods
 }
 
 /// The standard modules in the order of [`list_std_leafs`].
@@ -773,7 +775,7 @@ mod tests {
         assert_eq!(
             added,
             vec![
-                ("std/list", "List", 11),
+                ("std/list", "List", 13),
                 ("std/map", "Map", 4),
                 ("std/text", "String", 10)
             ]

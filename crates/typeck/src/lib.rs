@@ -184,9 +184,15 @@ pub struct ExtensionInfo {
     pub is_pub: bool,
     /// Declared without a body: the VM provides it.
     pub is_native: bool,
-    /// How many type parameters of the `impl` stand for the type arguments
-    /// of the receiver (`impl<T> List` has one).
+    /// How many type parameters the `impl` declares: the first type
+    /// parameters of `info`.
     pub impl_arity: usize,
+    /// The type arguments of the receiver the method is for, written with
+    /// the type parameters of the `impl` (`impl<T> List` has `T`,
+    /// `impl List<Int>` has `Int`); empty for a type without arguments.
+    pub target: Vec<Ty>,
+    /// What the lowering files the method under, see [`extension_owner`].
+    pub owner: String,
     pub info: FnInfo,
 }
 
@@ -196,6 +202,7 @@ pub struct ExtensionCall {
     pub module: String,
     pub type_name: String,
     pub method: String,
+    pub owner: String,
 }
 
 /// The modules a file may use extension methods of: its own module, and
@@ -252,8 +259,8 @@ pub fn is_extendable_type(name: &str) -> bool {
     EXTENDABLE_TYPES.iter().any(|(known, _)| *known == name)
 }
 
-fn extendable_self_type(name: &str, params: &[String]) -> Option<Ty> {
-    let param = |index: usize| Ty::Param(params.get(index).cloned().unwrap_or_default());
+fn extendable_self_type(name: &str, args: &[Ty]) -> Option<Ty> {
+    let arg = |index: usize| args.get(index).cloned().unwrap_or(Ty::Error);
     Some(match name {
         "Bool" => Ty::Bool,
         "Bytes" => Ty::Bytes,
@@ -262,11 +269,144 @@ fn extendable_self_type(name: &str, params: &[String]) -> Option<Ty> {
         "Float" => Ty::Float,
         "Html" => Ty::Html,
         "Int" => Ty::Int,
-        "List" => Ty::List(Box::new(param(0))),
-        "Map" => Ty::Map(Box::new(param(0)), Box::new(param(1))),
+        "List" => Ty::List(Box::new(arg(0))),
+        "Map" => Ty::Map(Box::new(arg(0)), Box::new(arg(1))),
         "String" => Ty::String,
         _ => return None,
     })
+}
+
+/// A built-in type with the type arguments an `impl` is for, as a message
+/// writes it (`List<Int>`).
+fn target_text(type_name: &str, target: &[Ty]) -> String {
+    if target.is_empty() {
+        type_name.to_string()
+    } else {
+        let args: Vec<String> = target.iter().map(Ty::display).collect();
+        format!("{type_name}<{}>", args.join(", "))
+    }
+}
+
+/// Whether some type is covered by both targets, each written with the
+/// type parameters of its own `impl`.
+fn extension_targets_overlap(first: &[Ty], second: &[Ty]) -> bool {
+    fn rename(ty: &Ty, prefix: &str) -> Ty {
+        let mut mapping = HashMap::new();
+        collect_param_names(ty, &mut mapping, prefix);
+        substitute_params(ty, &mapping)
+    }
+    fn collect_param_names(ty: &Ty, found: &mut HashMap<String, Ty>, prefix: &str) {
+        match ty {
+            Ty::Param(name) => {
+                found.insert(name.clone(), Ty::Param(format!("{prefix}{name}")));
+            }
+            Ty::List(inner) | Ty::Option(inner) => collect_param_names(inner, found, prefix),
+            Ty::Map(a, b) | Ty::Result(a, b) => {
+                collect_param_names(a, found, prefix);
+                collect_param_names(b, found, prefix);
+            }
+            Ty::Tuple(parts) | Ty::Struct { args: parts, .. } | Ty::Enum { args: parts, .. } => {
+                for part in parts {
+                    collect_param_names(part, found, prefix);
+                }
+            }
+            _ => {}
+        }
+    }
+    fn substitute_params(ty: &Ty, mapping: &HashMap<String, Ty>) -> Ty {
+        match ty {
+            Ty::Param(name) => mapping.get(name).cloned().unwrap_or_else(|| ty.clone()),
+            Ty::List(inner) => Ty::List(Box::new(substitute_params(inner, mapping))),
+            Ty::Option(inner) => Ty::Option(Box::new(substitute_params(inner, mapping))),
+            Ty::Map(a, b) => Ty::Map(
+                Box::new(substitute_params(a, mapping)),
+                Box::new(substitute_params(b, mapping)),
+            ),
+            Ty::Result(a, b) => Ty::Result(
+                Box::new(substitute_params(a, mapping)),
+                Box::new(substitute_params(b, mapping)),
+            ),
+            Ty::Tuple(parts) => Ty::Tuple(
+                parts
+                    .iter()
+                    .map(|part| substitute_params(part, mapping))
+                    .collect(),
+            ),
+            Ty::Struct { name, args } => Ty::Struct {
+                name: name.clone(),
+                args: args
+                    .iter()
+                    .map(|part| substitute_params(part, mapping))
+                    .collect(),
+            },
+            Ty::Enum { name, args } => Ty::Enum {
+                name: name.clone(),
+                args: args
+                    .iter()
+                    .map(|part| substitute_params(part, mapping))
+                    .collect(),
+            },
+            _ => ty.clone(),
+        }
+    }
+    fn walk(ty: &Ty, subst: &HashMap<String, Ty>) -> Ty {
+        match ty {
+            Ty::Param(name) => match subst.get(name) {
+                Some(next) => walk(next, subst),
+                None => ty.clone(),
+            },
+            _ => ty.clone(),
+        }
+    }
+    fn unify(a: &Ty, b: &Ty, subst: &mut HashMap<String, Ty>) -> bool {
+        let (a, b) = (walk(a, subst), walk(b, subst));
+        match (&a, &b) {
+            (Ty::Param(x), Ty::Param(y)) if x == y => true,
+            (Ty::Param(x), other) | (other, Ty::Param(x)) => {
+                subst.insert(x.clone(), other.clone());
+                true
+            }
+            (Ty::List(x), Ty::List(y)) | (Ty::Option(x), Ty::Option(y)) => unify(x, y, subst),
+            (Ty::Map(xk, xv), Ty::Map(yk, yv)) | (Ty::Result(xk, xv), Ty::Result(yk, yv)) => {
+                unify(xk, yk, subst) && unify(xv, yv, subst)
+            }
+            (Ty::Tuple(x), Ty::Tuple(y)) if x.len() == y.len() => {
+                x.iter().zip(y).all(|(x, y)| unify(x, y, subst))
+            }
+            (Ty::Struct { name: nx, args: x }, Ty::Struct { name: ny, args: y })
+            | (Ty::Enum { name: nx, args: x }, Ty::Enum { name: ny, args: y })
+                if nx == ny && x.len() == y.len() =>
+            {
+                x.iter().zip(y).all(|(x, y)| unify(x, y, subst))
+            }
+            _ => a == b,
+        }
+    }
+    if first.len() != second.len() {
+        return false;
+    }
+    let mut subst = HashMap::new();
+    first
+        .iter()
+        .zip(second)
+        .all(|(x, y)| unify(&rename(x, "a:"), &rename(y, "b:"), &mut subst))
+}
+
+/// What the lowering files the methods of an `impl` of a built-in type
+/// under: the module that adds them, the type and the type arguments as
+/// written (`std/list::List<String>`).
+pub fn extension_owner(imp: &ImplDecl) -> String {
+    let args: Vec<String> = imp
+        .target_args
+        .iter()
+        .map(|arg| rsc_parser::type_text(arg).unwrap_or_else(|| "?".to_string()))
+        .collect();
+    let args = if args.is_empty() {
+        String::new()
+    } else {
+        format!("<{}>", args.join(", "))
+    };
+    format!("{}{}{}{}", imp.module, MODULE_SEPARATOR, imp.target, args)
 }
 
 /// The methods of the built-in types, sorted by name.
@@ -4322,39 +4462,9 @@ impl TypeChecker {
     /// The `impl` of a built-in type: its methods become extension methods
     /// of the module that declares them.
     fn register_extensions(&mut self, imp: &ImplDecl) {
-        let arity = EXTENDABLE_TYPES
-            .iter()
-            .find(|(name, _)| *name == imp.target)
-            .map_or(0, |(_, arity)| *arity);
-        if imp.type_params.len() != arity {
-            let written = if arity == 0 {
-                format!("impl {}", imp.target)
-            } else {
-                let params: Vec<&str> = ["T", "K", "V"]
-                    .into_iter()
-                    .skip(usize::from(arity == 2))
-                    .take(arity)
-                    .collect();
-                format!("impl<{}> {}", params.join(", "), imp.target)
-            };
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "typeck",
-                    format!(
-                        "`impl {}` needs {} type parameter(s), found {}",
-                        imp.target,
-                        arity,
-                        imp.type_params.len()
-                    ),
-                    imp.span,
-                )
-                .with_help(format!(
-                    "write `{written}`: the type parameters stand for the type arguments of `{}`",
-                    imp.target
-                )),
-            );
+        let Some(target) = self.extension_target(imp) else {
             return;
-        }
+        };
         let is_std = imp.module.starts_with("std/");
         let declared: Vec<(&FnSig, bool)> = imp
             .methods
@@ -4403,8 +4513,8 @@ impl TypeChecker {
                 );
                 continue;
             }
-            let base = extendable_self_type(&imp.target, &imp.type_params)
-                .and_then(|ty| builtin_methods(&ty));
+            let base =
+                extendable_self_type(&imp.target, &target).and_then(|ty| builtin_methods(&ty));
             if base.is_some_and(|methods| methods.contains(&sig.name.as_str())) {
                 self.diagnostics.push(
                     Diagnostic::error(
@@ -4420,19 +4530,29 @@ impl TypeChecker {
                 continue;
             }
             let key = (imp.target.clone(), sig.name.clone());
-            let already = self
+            let clash = self
                 .env
                 .extensions
                 .get(&key)
-                .is_some_and(|all| all.iter().any(|known| known.module == imp.module));
-            if already {
-                self.diagnostics.push(
-                    Diagnostic::error(
-                        "typeck",
-                        format!("`{}` is declared twice for `{}`", sig.name, imp.target),
-                        sig.span,
+                .into_iter()
+                .flatten()
+                .filter(|known| known.module == imp.module)
+                .find(|known| extension_targets_overlap(&known.target, &target))
+                .map(|known| known.target.clone());
+            if let Some(known_target) = clash {
+                let written = target_text(&imp.target, &target);
+                let known_written = target_text(&imp.target, &known_target);
+                let message = if written == known_written {
+                    format!("`{}` is declared twice for `{}`", sig.name, imp.target)
+                } else {
+                    format!(
+                        "`{}` is declared for overlapping types `{known_written}` and `{written}`",
+                        sig.name
                     )
-                    .with_help(DUPLICATE_DEFINITION_HELP),
+                };
+                self.diagnostics.push(
+                    Diagnostic::error("typeck", message, sig.span)
+                        .with_help(DUPLICATE_DEFINITION_HELP),
                 );
                 continue;
             }
@@ -4445,25 +4565,28 @@ impl TypeChecker {
                     module: imp.module.clone(),
                     is_pub: sig.is_pub,
                     is_native,
-                    impl_arity: arity,
+                    impl_arity: imp.type_params.len(),
+                    target: target.clone(),
+                    owner: extension_owner(imp),
                     info,
                 });
         }
     }
 
     fn check_extension_bodies(&mut self, imp: &ImplDecl) {
-        let Some(self_ty) = extendable_self_type(&imp.target, &imp.type_params) else {
-            return;
-        };
+        let owner = extension_owner(imp);
         for method in &imp.methods {
             let key = (imp.target.clone(), method.sig.name.clone());
-            let Some(info) = self
+            let Some((info, target)) = self
                 .env
                 .extensions
                 .get(&key)
-                .and_then(|all| all.iter().find(|known| known.module == imp.module))
-                .map(|known| known.info.clone())
+                .and_then(|all| all.iter().find(|known| known.owner == owner))
+                .map(|known| (known.info.clone(), known.target.clone()))
             else {
+                continue;
+            };
+            let Some(self_ty) = extendable_self_type(&imp.target, &target) else {
                 continue;
             };
             if imp.target == "List" {
@@ -4479,7 +4602,110 @@ impl TypeChecker {
                 );
                 self.advise_for_instead_of_defining_a_list_function(method, &with_list);
             }
-            self.check_fn_decl(method, &info, Some((self_ty.clone(), method.sig.receiver)));
+            self.check_fn_decl(method, &info, Some((self_ty, method.sig.receiver)));
+        }
+    }
+
+    /// The type arguments an `impl` of a built-in type is for, written with
+    /// its type parameters; an error says what is wrong with the `impl`.
+    fn extension_target(&mut self, imp: &ImplDecl) -> Option<Vec<Ty>> {
+        let arity = EXTENDABLE_TYPES
+            .iter()
+            .find(|(name, _)| *name == imp.target)
+            .map_or(0, |(_, arity)| *arity);
+        if imp.target_args.is_empty() {
+            if imp.type_params.len() == arity {
+                return Some(imp.type_params.iter().cloned().map(Ty::Param).collect());
+            }
+            let written = if arity == 0 {
+                format!("impl {}", imp.target)
+            } else {
+                let params: Vec<&str> = ["T", "K", "V"]
+                    .into_iter()
+                    .skip(usize::from(arity == 2))
+                    .take(arity)
+                    .collect();
+                format!("impl<{}> {}", params.join(", "), imp.target)
+            };
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "typeck",
+                    format!(
+                        "`impl {}` needs {} type parameter(s), found {}",
+                        imp.target,
+                        arity,
+                        imp.type_params.len()
+                    ),
+                    imp.span,
+                )
+                .with_help(format!(
+                    "write `{written}`: the type parameters stand for the type arguments of `{}`",
+                    imp.target
+                )),
+            );
+            return None;
+        }
+        if imp.target_args.len() != arity {
+            self.diagnostics.push(Diagnostic::error(
+                "typeck",
+                format!(
+                    "`impl {}` needs {} type argument(s), found {}",
+                    imp.target,
+                    arity,
+                    imp.target_args.len()
+                ),
+                imp.span,
+            ));
+            return None;
+        }
+        Some(
+            imp.target_args
+                .iter()
+                .map(|arg| self.lower_type_expr(arg, &imp.type_params))
+                .collect(),
+        )
+    }
+
+    /// Whether the type argument `actual` of a receiver is what `pattern`
+    /// asks for; a type parameter of the `impl` takes any type, the same one
+    /// everywhere it is written. A type that is not known yet fits a type
+    /// parameter only.
+    fn matches_extension_target(
+        &self,
+        pattern: &Ty,
+        actual: &Ty,
+        bound: &mut HashMap<String, Ty>,
+    ) -> bool {
+        let actual = self.resolve(actual);
+        let all = |this: &Self, pairs: Vec<(&Ty, &Ty)>, bound: &mut HashMap<String, Ty>| {
+            pairs
+                .into_iter()
+                .all(|(pattern, actual)| this.matches_extension_target(pattern, actual, bound))
+        };
+        match (pattern, &actual) {
+            (Ty::Param(name), _) => match bound.get(name) {
+                Some(previous) => self.resolve(previous) == actual,
+                None => {
+                    bound.insert(name.clone(), actual);
+                    true
+                }
+            },
+            (Ty::List(p), Ty::List(a)) | (Ty::Option(p), Ty::Option(a)) => {
+                self.matches_extension_target(p, a, bound)
+            }
+            (Ty::Map(pk, pv), Ty::Map(ak, av)) | (Ty::Result(pk, pv), Ty::Result(ak, av)) => {
+                all(self, vec![(pk, ak), (pv, av)], bound)
+            }
+            (Ty::Tuple(p), Ty::Tuple(a)) if p.len() == a.len() => {
+                all(self, p.iter().zip(a.iter()).collect(), bound)
+            }
+            (Ty::Struct { name: pn, args: pa }, Ty::Struct { name: an, args: aa })
+            | (Ty::Enum { name: pn, args: pa }, Ty::Enum { name: an, args: aa })
+                if pn == an && pa.len() == aa.len() =>
+            {
+                all(self, pa.iter().zip(aa.iter()).collect(), bound)
+            }
+            _ => *pattern == actual,
         }
     }
 
@@ -4516,10 +4742,58 @@ impl TypeChecker {
     ) -> Option<Ty> {
         let type_name = extendable_type_name(recv_ty)?;
         let visible = self.visible_extensions(type_name, method, span);
-        let found = match visible.as_slice() {
-            [] => return None,
+        if visible.is_empty() {
+            return None;
+        }
+        let receiver_args: Vec<Ty> = match recv_ty {
+            Ty::List(elem) => vec![*elem.clone()],
+            Ty::Map(key, value) => vec![*key.clone(), *value.clone()],
+            _ => Vec::new(),
+        };
+        let mut matching: Vec<(ExtensionInfo, HashMap<String, Ty>)> = Vec::new();
+        for known in &visible {
+            let mut bound = HashMap::new();
+            let fits = known.target.len() == receiver_args.len()
+                && known
+                    .target
+                    .iter()
+                    .zip(&receiver_args)
+                    .all(|(pattern, actual)| {
+                        self.matches_extension_target(pattern, actual, &mut bound)
+                    });
+            if fits {
+                matching.push((known.clone(), bound));
+            }
+        }
+        let (found, mut bound) = match matching.as_slice() {
+            [] => {
+                for arg in args {
+                    self.check_expr(&arg.value, None);
+                }
+                let mut declared: Vec<String> = Vec::new();
+                for known in &visible {
+                    let written = target_text(type_name, &known.target);
+                    if !declared.contains(&written) {
+                        declared.push(written);
+                    }
+                }
+                let declared: Vec<String> =
+                    declared.iter().map(|text| format!("`{text}`")).collect();
+                let declared = match declared.as_slice() {
+                    [only] => only.clone(),
+                    [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+                    [] => String::new(),
+                };
+                let actual = self.resolve(recv_ty).display();
+                self.diagnostics.push(Diagnostic::error(
+                    "typeck",
+                    format!("`{method}` is a method of {declared}, not of `{actual}`"),
+                    span,
+                ));
+                return Some(Ty::Error);
+            }
             [only] => only.clone(),
-            [first, second, ..] => {
+            [(first, _), (second, _), ..] => {
                 for arg in args {
                     self.check_expr(&arg.value, None);
                 }
@@ -4538,15 +4812,10 @@ impl TypeChecker {
             }
         };
         let m_info = &found.info;
-        let receiver_args: Vec<Ty> = match recv_ty {
-            Ty::List(elem) => vec![*elem.clone()],
-            Ty::Map(key, value) => vec![*key.clone(), *value.clone()],
-            _ => Vec::new(),
-        };
         let mut mapping = HashMap::new();
         for (i, tp) in m_info.type_params.iter().enumerate() {
             let t = if i < found.impl_arity {
-                receiver_args[i].clone()
+                bound.remove(tp).unwrap_or_else(|| self.fresh_var())
             } else {
                 type_args
                     .get(i - found.impl_arity)
@@ -4588,15 +4857,7 @@ impl TypeChecker {
         }
         let ret = self.instantiate(&m_info.ret, &mapping);
         if found.is_native {
-            self.check_native_extension(
-                &found.module,
-                type_name,
-                method,
-                recv_ty,
-                args,
-                &ret,
-                span,
-            );
+            self.check_native_extension(&found.module, type_name, method, args);
         } else {
             self.env.extension_calls.insert(
                 span,
@@ -4604,6 +4865,7 @@ impl TypeChecker {
                     module: found.module.clone(),
                     type_name: type_name.to_string(),
                     method: method.to_string(),
+                    owner: found.owner.clone(),
                 },
             );
         }
@@ -4638,47 +4900,15 @@ impl TypeChecker {
         self.advise_for_instead_of_a_list_function(&with_list, &with_receiver, span);
     }
 
-    /// What the signature of a native extension method cannot say: `sum`
-    /// adds numbers only, `join` joins texts, `split` needs a separator.
-    #[allow(clippy::too_many_arguments)]
+    /// What the signature of a native extension method cannot say: a value
+    /// is not a type, so `split` needs a separator that is not empty.
     fn check_native_extension(
         &mut self,
         module: &str,
         type_name: &str,
         method: &str,
-        recv_ty: &Ty,
         args: &[CallArg],
-        ret: &Ty,
-        span: Span,
     ) {
-        if (module, type_name, method) == ("std/list", "List", "sum") {
-            let inner = self.resolve(ret);
-            if !matches!(inner, Ty::Int | Ty::Float | Ty::Decimal | Ty::Error) {
-                self.diagnostics.push(Diagnostic::error(
-                    "typeck",
-                    format!(
-                        "`.sum()` requires `List<Int>`, `List<Float>`, or `List<Decimal>`, found `List<{}>`",
-                        inner.display()
-                    ),
-                    span,
-                ));
-            }
-        }
-        if (module, type_name, method) == ("std/list", "List", "join")
-            && let Ty::List(elem) = recv_ty
-        {
-            let inner = self.resolve(elem);
-            if !matches!(inner, Ty::String | Ty::Error) {
-                self.diagnostics.push(Diagnostic::error(
-                    "typeck",
-                    format!(
-                        "`.join(sep)` requires `List<String>`, found `List<{}>`",
-                        inner.display()
-                    ),
-                    span,
-                ));
-            }
-        }
         if (module, type_name, method) == ("std/text", "String", "split")
             && let Some(separator) = args.first()
             && matches!(&separator.value, Expr::String(text, _) if text.is_empty())

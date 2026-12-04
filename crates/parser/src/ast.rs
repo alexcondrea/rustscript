@@ -86,6 +86,10 @@ pub struct ImplDecl {
     pub interface: Option<String>,
     pub interface_type_args: Vec<TypeExpr>,
     pub target: String,
+    /// The type arguments written after the target of an `impl` of a
+    /// built-in generic type (`impl List<String>`, `impl<V> Map<String, V>`);
+    /// empty when the type parameters stand for them (`impl<T> List`).
+    pub target_args: Vec<TypeExpr>,
     pub methods: Vec<FnDecl>,
     /// Methods declared without a body: what a native standard module adds
     /// to a built-in type (`pub fn sum(self) -> T`).

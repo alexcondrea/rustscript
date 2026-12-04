@@ -30,10 +30,10 @@ The modules hold no types and no capability, so nothing goes into the braces of 
 | `items.fold(init, fn(acc, x) { ... })` | the value built up over all elements, starting with `init` |
 | `items.group_by(fn(x) { ... })` | `Map<K, List<T>>`: the elements by the key the function returns |
 | `items.is_empty()` | `Bool` |
-| `texts.join(sep)` | `String`: a `List<String>` as one text |
+| `texts.join(sep)` | `String`: a `List<String>` as one text; declared as `impl List<String>` |
 | `items.sort_by(fn(a, b) { ... })` | the list in the order a comparison gives: an `Int`, negative when `a` comes first |
 | `items.sort_by_key(fn(x) { ... })` | the list in the order of one value per element |
-| `numbers.sum()` | the sum of a `List<Int>`, `List<Float>` or `List<Decimal>` |
+| `numbers.sum()` | the sum of a `List<Int>`, `List<Float>` or `List<Decimal>`, with the same element type; declared as one `impl` per type |
 
 ## `std/map`
 

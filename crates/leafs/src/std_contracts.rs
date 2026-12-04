@@ -385,42 +385,14 @@ const LOG_FULL_CONTRACT: &str = r#"pub capability Log {
 }
 "#;
 
-const LIST_CONTRACT: &str = r#"impl<T> List {
-    pub fn all(self, f: fn(T) -> Bool) -> Bool
-    pub fn any(self, f: fn(T) -> Bool) -> Bool
-    pub fn contains(self, x: T) -> Bool
-    pub fn find(self, f: fn(T) -> Bool) -> T?
-    pub fn fold<A>(self, init: A, f: fn(A, T) -> A) -> A
-    pub fn group_by<K>(self, f: fn(T) -> K) -> Map<K, List<T>>
-    pub fn is_empty(self) -> Bool
-    pub fn join(self, sep: String) -> String
-    pub fn sort_by(self, f: fn(T, T) -> Int) -> List<T>
-    pub fn sort_by_key<K>(self, f: fn(T) -> K) -> List<T>
-    pub fn sum(self) -> T
-}
-"#;
+/// The methods `std/list` adds; the VM tests read the same file.
+const LIST_CONTRACT: &str = include_str!("contracts/std_list.rsx");
 
-const MAP_CONTRACT: &str = r#"impl<K, V> Map {
-    pub fn contains_key(self, key: K) -> Bool
-    pub fn is_empty(self) -> Bool
-    pub fn keys(self) -> List<K>
-    pub fn values(self) -> List<V>
-}
-"#;
+/// The methods `std/map` adds; the VM tests read the same file.
+const MAP_CONTRACT: &str = include_str!("contracts/std_map.rsx");
 
-const TEXT_CONTRACT: &str = r#"impl String {
-    pub fn chars(self) -> List<String>
-    pub fn contains(self, part: String) -> Bool
-    pub fn ends_with(self, end: String) -> Bool
-    pub fn is_empty(self) -> Bool
-    pub fn replace(self, from: String, to: String) -> String
-    pub fn split(self, sep: String) -> List<String>
-    pub fn starts_with(self, start: String) -> Bool
-    pub fn to_lower(self) -> String
-    pub fn to_upper(self) -> String
-    pub fn trim(self) -> String
-}
-"#;
+/// The methods `std/text` adds; the VM tests read the same file.
+const TEXT_CONTRACT: &str = include_str!("contracts/std_text.rsx");
 
 /// What tells [`crate::parse_std_preamble`] which module a function of the
 /// preamble belongs to: several modules have a function of the same name

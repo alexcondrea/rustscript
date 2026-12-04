@@ -78,7 +78,9 @@ fn sum_of_a_list_of_texts_is_an_error() {
 
     assert_eq!(
         messages(source),
-        ["`.sum()` requires `List<Int>`, `List<Float>`, or `List<Decimal>`, found `List<String>`"]
+        [
+            "`sum` is a method of `List<Int>`, `List<Float>` and `List<Decimal>`, not of `List<String>`"
+        ]
     );
 }
 

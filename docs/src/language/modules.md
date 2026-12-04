@@ -86,8 +86,16 @@ impl<T> List {
     }
 }
 
+impl List<String> {
+    pub fn shout_all(self) -> List<String> {
+        for text in self {
+            "${text}!"
+        }
+    }
+}
+
 pub fn main() {
-    println("${"hi".shout()} ${[1, 2, 3].second() ?? 0}")
+    println("${"hi".shout()} ${[1, 2, 3].second() ?? 0} ${["a", "b"].shout_all().len()}")
 }
 ```
 
@@ -95,6 +103,7 @@ pub fn main() {
 - **`pub` decides what leaves the folder:** a method without `pub` is for the files of its own module.
 - **The base wins:** a module cannot declare a method the base keeps (`len`, `push`, `pop` of a list, `len`, `remove` of a map, `len` of a text, ...): that is an error at the declaration.
 - **Two modules, one method:** if a file imports two modules that add the same method to the same type, a call is an error that names both. There is no renaming; leave one `use` out.
+- **One instantiation of a generic type:** an `impl` can name type arguments, `impl List<String>` or `impl Map<String, Int>`; a type parameter takes the places it stands for (`impl<V> Map<String, V>`). The same method can be declared for several instantiations, and a call picks the `impl` whose type matches the receiver. Two `impl`s of one module that cover a common type (`impl<T> List` and `impl List<Int>`, both with `sum`) are an error at the declaration; two imported modules clash at a call only when both match the receiver. A receiver that none matches is the error `` `sum` is a method of `List<Int>`, `List<Float>` and `List<Decimal>`, not of `List<String>` ``; a list whose element type is not known yet (`[]` without annotation) matches only an `impl` with a type parameter.
 - **The receiver is `self`:** a method takes `self` first and cannot change it (no `mut self`); it returns the new value.
 - **The standard modules do it this way:** `std/list`, `std/map` and `std/text` add the methods of [Lists, Maps & Texts](../standard-leafs/lists-maps-and-texts.md).
 

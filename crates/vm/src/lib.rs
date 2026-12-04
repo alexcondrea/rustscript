@@ -3164,39 +3164,13 @@ mod tests {
 
     /// The methods of `std/list`, `std/map` and `std/text`, which the VM
     /// provides; the checker takes them from the standard modules, which this
-    /// crate does not depend on.
-    const STD_COLLECTION_METHODS: &str = r#"impl<T> List {
-    pub fn all(self, f: fn(T) -> Bool) -> Bool
-    pub fn any(self, f: fn(T) -> Bool) -> Bool
-    pub fn contains(self, x: T) -> Bool
-    pub fn find(self, f: fn(T) -> Bool) -> T?
-    pub fn fold<A>(self, init: A, f: fn(A, T) -> A) -> A
-    pub fn group_by<K>(self, f: fn(T) -> K) -> Map<K, List<T>>
-    pub fn is_empty(self) -> Bool
-    pub fn join(self, sep: String) -> String
-    pub fn sort_by(self, f: fn(T, T) -> Int) -> List<T>
-    pub fn sort_by_key<K>(self, f: fn(T) -> K) -> List<T>
-    pub fn sum(self) -> T
-}
-impl<K, V> Map {
-    pub fn contains_key(self, key: K) -> Bool
-    pub fn is_empty(self) -> Bool
-    pub fn keys(self) -> List<K>
-    pub fn values(self) -> List<V>
-}
-impl String {
-    pub fn chars(self) -> List<String>
-    pub fn contains(self, part: String) -> Bool
-    pub fn ends_with(self, end: String) -> Bool
-    pub fn is_empty(self) -> Bool
-    pub fn replace(self, from: String, to: String) -> String
-    pub fn split(self, sep: String) -> List<String>
-    pub fn starts_with(self, start: String) -> Bool
-    pub fn to_lower(self) -> String
-    pub fn to_upper(self) -> String
-    pub fn trim(self) -> String
-}
-"#;
+    /// crate does not depend on, so the tests read the files the contracts of
+    /// those modules are made of.
+    const STD_COLLECTION_METHODS: &str = concat!(
+        include_str!("../../leafs/src/contracts/std_list.rsx"),
+        include_str!("../../leafs/src/contracts/std_map.rsx"),
+        include_str!("../../leafs/src/contracts/std_text.rsx"),
+    );
 
     fn run_rsx_tests(src: &str) -> Vec<TestOutcome> {
         let (mut module, p_diags) = parse_source(0, src);

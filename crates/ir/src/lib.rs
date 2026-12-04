@@ -1572,12 +1572,7 @@ impl<'a> Lowerer<'a> {
             && !self.env.structs.contains_key(&imp.target)
             && !self.env.enums.contains_key(&imp.target)
         {
-            format!(
-                "{}{}{}",
-                imp.module,
-                rsc_diagnostics::MODULE_SEPARATOR,
-                imp.target
-            )
+            rsc_typeck::extension_owner(imp)
         } else {
             imp.target.clone()
         }
@@ -1593,18 +1588,14 @@ impl<'a> Lowerer<'a> {
         span: rsc_diagnostics::Span,
     ) -> Option<IrExpr> {
         let call = self.env.extension_calls.get(&span)?.clone();
-        let owner = format!(
-            "{}{}{}",
-            call.module,
-            rsc_diagnostics::MODULE_SEPARATOR,
-            call.type_name
-        );
-        let &(func_id, _) = self.method_ids.get(&(owner, method.to_string()))?;
+        let &(func_id, _) = self
+            .method_ids
+            .get(&(call.owner.clone(), method.to_string()))?;
         let params = self
             .env
             .extensions
             .get(&(call.type_name, method.to_string()))
-            .and_then(|all| all.iter().find(|known| known.module == call.module))
+            .and_then(|all| all.iter().find(|known| known.owner == call.owner))
             .map(|known| known.info.params.clone());
         let ordered = match params {
             Some(params) => self.order_and_fill_args(&params, args),

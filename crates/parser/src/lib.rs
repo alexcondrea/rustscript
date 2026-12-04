@@ -99,7 +99,7 @@ fn ends_a_tuple_of_one(tokens: &[Token], comma: usize) -> bool {
 }
 
 /// A type as it is written, for a help that shows the author's own type.
-fn type_text(ty: &TypeExpr) -> Option<String> {
+pub fn type_text(ty: &TypeExpr) -> Option<String> {
     match ty {
         TypeExpr::Unit(_) => Some("()".to_string()),
         TypeExpr::Named { name, args, .. } if args.is_empty() => Some(name.clone()),
@@ -914,6 +914,7 @@ impl<'a> Parser<'a> {
             target_args_span = Some(first_args_start.merge(end));
         }
 
+        let mut target_args = Vec::new();
         let (interface, interface_type_args, target) = if self.eat(&TokenKind::For) {
             target_args_span = None;
             let (target_name, _) = self.expect_ident("target type name");
@@ -924,6 +925,10 @@ impl<'a> Parser<'a> {
             }
             (Some(first_name), first_type_args, target_name)
         } else {
+            if BUILT_IN_TYPE_NAMES.contains(&first_name.as_str()) {
+                target_args = std::mem::take(&mut first_type_args);
+                target_args_span = None;
+            }
             (None, Vec::new(), first_name)
         };
         if let Some(span) = target_args_span {
@@ -996,6 +1001,7 @@ impl<'a> Parser<'a> {
             interface,
             interface_type_args,
             target,
+            target_args,
             methods,
             native,
             module: String::new(),
