@@ -2,6 +2,8 @@
 
 All commands accept either a single `.rsx` file or a project directory containing `rsc.toml` (defaulting to `.`).
 
+A **warning** (phase `lint`) is advice about a program that is valid: `check`, `run`, `test`, `dev` and `build` print it and carry on, and `check --json` lists it with `"severity":"warning"`.
+
 | Command | Description |
 | :--- | :--- |
 | `rsc init [dir]` | Initialize a new `rsc.toml` project with `src/main.rsx`. |
@@ -9,7 +11,7 @@ All commands accept either a single `.rsx` file or a project directory containin
 | `rsc run [file.rsx\|dir]` | Lex, parse, typecheck, and execute `main()` in memory (`<10ms`). |
 | `rsc test [file.rsx\|dir]` | Discover and run all inline `test "..."` blocks with deterministic Leaf mocks. |
 | `rsc check [--json] [file.rsx\|dir]` | Typecheck `.rsx` sources and packages without executing. Pass `--json` for machine-readable diagnostics (ideal for IDEs and LLMs). |
-| `rsc fix [file.rsx\|dir]` | Automatically apply unambiguous compiler fixes (such as adding missing `!Capabilities` to function signatures). |
+| `rsc fix [file.rsx\|dir]` | Automatically apply unambiguous compiler fixes of errors and warnings (such as adding missing `!Capabilities` to function signatures). |
 | `rsc fmt [--check\|--stdin] [file\|dir]` | Format `.rsx` sources in canonical zero-config style. Use `--check` in CI or `--stdin` from editors. |
 | `rsc symbols [--json] [file.rsx\|dir]` | Index project symbols, types, and spans for IDE hover and go-to-definition. |
 | `rsc dev [file.rsx\|dir] [options]` | Start live-reload HTTP server and keep `.rsc/types.d.ts` synced on every save. |
