@@ -85,7 +85,7 @@ impl Notifier for WebhookNotifier {
 
 ### Conditions on Arguments
 
-A method of an interface can declare `requires` lines. They hold for every implementation: they are checked at a call through the interface type and at a call on a concrete type that implements it, at compile time for constants and when the call runs otherwise, however the method is reached.
+A method of an interface can declare `requires` lines. They hold for every implementation: they are checked at a call through the interface type and at a call on a concrete type that implements it, at compile time for constants and when the call runs otherwise, however the method is reached. The message names the interface: `` `Shape.scale` requires `factor > 0.0`: a factor is above zero ``.
 
 ```rust
 pub interface Shape {

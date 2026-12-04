@@ -2007,7 +2007,10 @@ impl TypeChecker {
                 Item::Interface(iface) => {
                     let mut methods = BTreeMap::new();
                     for m in &iface.methods {
-                        let fn_info = self.lower_fn_sig(m, &iface.type_params);
+                        let mut fn_info = self.lower_fn_sig(m, &iface.type_params);
+                        if !m.requires.is_empty() {
+                            fn_info.name = format!("{}.{}", iface.name, m.name);
+                        }
                         methods.insert(m.name.clone(), fn_info);
                     }
                     if let Some(info) = self.env.interfaces.get_mut(&iface.name) {
@@ -2072,6 +2075,7 @@ impl TypeChecker {
                     .get_mut(&(imp.target.clone(), m.sig.name.clone()))
                     && info.params.len() == declared.params.len()
                 {
+                    info.name = declared.name;
                     info.requires = declared.requires;
                     info.requires_names = declared.requires_names;
                 }

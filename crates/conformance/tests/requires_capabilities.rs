@@ -122,7 +122,7 @@ fn call_through_the_interface_with_a_constant_that_breaks_a_condition_is_an_erro
     assert_eq!(
         (messages(&source), helps(&source)),
         (
-            vec!["`scale` requires `factor > 0.0`".to_string()],
+            vec!["`Shape.scale` requires `factor > 0.0`".to_string()],
             vec!["a factor is above zero".to_string()]
         )
     );
@@ -134,7 +134,7 @@ fn call_on_the_concrete_type_with_a_constant_that_breaks_a_condition_is_an_error
 
     assert_eq!(
         messages(&source),
-        vec!["`scale` requires `factor > 0.0`".to_string()]
+        vec!["`Shape.scale` requires `factor > 0.0`".to_string()]
     );
 }
 
@@ -146,7 +146,7 @@ fn call_through_the_interface_with_a_variable_fails_when_it_runs() {
 
     assert_eq!(
         run_source(&source),
-        Err("`scale` requires `factor > 0.0`: a factor is above zero".to_string())
+        Err("`Shape.scale` requires `factor > 0.0`: a factor is above zero".to_string())
     );
 }
 
@@ -158,7 +158,7 @@ fn call_on_the_concrete_type_with_a_variable_fails_when_it_runs() {
 
     assert_eq!(
         run_source(&source),
-        Err("`scale` requires `factor > 0.0`: a factor is above zero".to_string())
+        Err("`Shape.scale` requires `factor > 0.0`: a factor is above zero".to_string())
     );
 }
 
@@ -194,7 +194,7 @@ fn impl_that_names_the_parameter_differently_is_checked_with_the_interface_names
 
     assert_eq!(
         run_source(source),
-        Err("`scale` requires `factor > 0.0`: a factor is above zero".to_string())
+        Err("`Shape.scale` requires `factor > 0.0`: a factor is above zero".to_string())
     );
 }
 
