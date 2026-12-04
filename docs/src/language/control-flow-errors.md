@@ -111,6 +111,36 @@ count = next(count)
 # }
 ```
 
+## Conditions on Arguments (`requires`)
+
+A function or method says what its arguments must satisfy with `requires` lines after its signature, before the body. Each line is its own condition with its own message:
+
+```rust
+pub fn page(items: List<Int>, size: Int) -> Int
+    requires size > 0 else "a page holds at least one item"
+{
+    items.len() / size
+}
+```
+
+A condition is a `Bool` made only of the parameters of the function (`self` included), literals, `==` `!=` `<` `<=` `>` `>=` `&&` `||` `!` `+` `-` `*` `/` `%`, parentheses, fields of parameters and `len()`. It calls nothing else, has no effect and no closure, and the message is a plain string literal. Anything else is an error at the declaration. The methods of a `capability` or an `interface` cannot have `requires` lines.
+
+A call whose arguments are all constants, that is a literal, a negative number literal, or a list, map or struct literal of constants, is checked when the program is checked. A call that breaks a condition is an error at the call, and the message of the declaration is its help:
+
+```rust,compile_fail
+# pub fn page(items: List<Int>, size: Int) -> Int
+#     requires size > 0 else "a page holds at least one item"
+# {
+#     items.len() / size
+# }
+# fn main() {
+println("${page([1, 2], 0)}")
+# }
+```
+<!-- error: `page` requires `size > 0` -->
+
+Any other call is checked when it runs, before the body, and stops with the same text and the message: `` `page` requires `size > 0`: a page holds at least one item ``. The check belongs to the callee, so it holds however the function is called, through a closure value too. The standard modules declare their rules the same way: `text.split(sep)` has `requires sep != "" else ...`.
+
 ## Recursion Depth
 
 Calls nest at most 1000 deep; recursion through closures, methods and `concurrent` tasks counts too, and the limit holds in `rsc run`, `rsc test` and for every request to `rsc dev`. A deeper recursion stops with the runtime error `call depth exceeded 1000 nested calls in ...` instead of crashing the process. Write deep iterations as `for` loops or `.fold(...)`.

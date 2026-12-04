@@ -333,6 +333,23 @@ A `Result` cannot be dropped silently: a statement such as `Sql.execute("DELETE 
 
 Calls nest at most 1000 deep (recursion, closures, methods and `concurrent` tasks all count), in `rsc run`, `rsc test`, a request to `rsc dev` and an embedded VM alike. A deeper recursion stops the program with the runtime error `call depth exceeded 1000 nested calls in ...`; write it as a `for` loop or `.fold(...)` instead.
 
+### Conditions on Arguments (`requires`)
+
+A function or method declares what its arguments must satisfy with zero or more `requires <condition> else "<message>"` lines after its signature (after the return type and effects), before the body. `requires` is a keyword. A bodiless method of a standard contract can have them too, as in `impl String { pub fn split(self, sep: String) -> List<String> requires sep != "" else "..." }`. The methods of a `capability` or an `interface` cannot.
+
+```rust
+pub fn page(items: List<Int>, size: Int) -> Int
+    requires size > 0 else "a page holds at least one item"
+{
+    items.len() / size
+}
+```
+
+- **Condition:** a `Bool` made only of the parameters (`self` included), literals, `==` `!=` `<` `<=` `>` `>=` `&&` `||` `!` `+` `-` `*` `/` `%`, parentheses, fields of parameters and the method `len()`. No other call, no effect, no closure; the message is a plain string literal. Each line has its own condition and message. Anything else is an error at the declaration.
+- **Compile time:** at a call where every parameter a condition reads is a constant expression (a literal, a negative number literal, a list, map or struct literal of constants), the condition is evaluated. If it is false the call is an error `` `page` requires `size > 0` ``, written as in the declaration, and its help is the message. If a read parameter is not constant, nothing is decided at compile time.
+- **Run time:** every call checks the lines in order before the body, or before the native code, and stops with `` `page` requires `size > 0`: a page holds at least one item ``. The check belongs to the callee, so calls through closure values are covered.
+- The compiler knows nothing about particular library functions: the standard modules declare their rules with `requires`, like any package.
+
 ---
 
 ## 4. Strings, Inline SQL & Native `<Html>` Views
@@ -377,7 +394,7 @@ let end = 3
 ```
 
 - `for c in text` is a compile error that names `for c in text.chars()`.
-- `text.split(separator)` needs a separator that is not empty. `text.split("")` is a compile error and an empty separator that only shows up at run time is a runtime error; both point to `.chars()`.
+- `text.split(separator)` `requires sep != ""` (see Conditions on Arguments). `text.split("")` is a compile error and an empty separator that only shows up at run time is a runtime error; both point to `text.chars()`.
 - A part of a string is the line above: a range of positions, mapped to characters and joined. Positions past the end add nothing, so the line never fails.
 
 ### Built-in `<Html>` Expressions

@@ -53,7 +53,7 @@ The modules hold no types and no capability, so nothing goes into the braces of 
 | `text.ends_with(end)` | `Bool` |
 | `text.is_empty()` | `Bool` |
 | `text.replace(from, to)` | the text with every occurrence of `from` replaced |
-| `text.split(sep)` | `List<String>`: the pieces between the separator, which is not empty |
+| `text.split(sep)` | `List<String>`: the pieces between the separator; it `requires sep != ""`, so `text.split("")` is a compile error and an empty separator that only shows up at run time stops the call (the characters of a text are `text.chars()`) |
 | `text.starts_with(start)` | `Bool` |
 | `text.to_lower()`, `text.to_upper()` | the text in lower or upper case |
 | `text.trim()` | the text without white space at both ends |
