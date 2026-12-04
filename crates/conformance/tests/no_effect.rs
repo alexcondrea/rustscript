@@ -47,8 +47,6 @@ fn accepted(source: &str) {
     assert_eq!(messages, Vec::<String>::new());
 }
 
-const POINT: &str = "struct Point {\n    x: Int,\n    y: Int,\n}\n\n";
-
 // --- a binding that is never read is `_` ---
 
 #[test]
@@ -92,12 +90,10 @@ fn binding_of_a_for_loop_that_is_never_read_is_one_warning() {
 
 #[test]
 fn field_of_a_struct_pattern_that_is_never_read_is_one_warning() {
-    let source = format!(
-        "{POINT}fn left(point: Point) -> Int {{\n    let Point {{ x, y }} = point\n    x\n}}\n"
-    );
+    let source = "enum Shape {\n    Rect { x: Int, y: Int },\n}\n\nfn left(shape: Shape) -> Int {\n    match shape {\n        Shape::Rect { x, y } => x,\n    }\n}\n";
 
     assert_eq!(
-        only_warning(&source),
+        only_warning(source),
         pair(
             "`y` is bound but never read",
             "leave `y` out of the pattern: a struct pattern need not name every field"

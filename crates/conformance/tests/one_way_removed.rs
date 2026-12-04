@@ -798,3 +798,82 @@ fn parameter_with_a_default_before_one_without_is_one_error() {
 fn parameters_with_defaults_last_are_accepted() {
     accepted("fn area(h: Int, w: Int = 1, d: Int = 2) -> Int {\n    w * h * d\n}\n");
 }
+
+// --- a struct is not taken apart by a pattern ---
+
+const MESSAGE_OF_STRUCT_PATTERN: &str =
+    "a struct is read by its fields, not taken apart by a pattern";
+
+#[test]
+fn let_that_takes_a_struct_apart_is_one_error() {
+    let source = format!(
+        "{POINT}fn left(point: Point) -> Int {{\n    let Point {{ x }} = point\n    x\n}}\n"
+    );
+
+    assert_eq!(
+        only(&source),
+        pair(MESSAGE_OF_STRUCT_PATTERN, "write `point.x`")
+    );
+}
+
+#[test]
+fn let_that_takes_several_fields_apart_names_each_one() {
+    let source = format!(
+        "{POINT}fn sum(point: Point) -> Int {{\n    let Point {{ x, y }} = point\n    x + y\n}}\n"
+    );
+
+    assert_eq!(
+        only(&source),
+        pair(MESSAGE_OF_STRUCT_PATTERN, "write `point.x`, `point.y`")
+    );
+}
+
+#[test]
+fn match_arm_that_takes_a_struct_apart_is_one_error() {
+    let source = format!(
+        "{POINT}fn left(point: Point) -> Int {{\n    match point {{\n        Point {{ x }} => x,\n        _ => 0,\n    }}\n}}\n"
+    );
+
+    assert_eq!(
+        only(&source),
+        pair(MESSAGE_OF_STRUCT_PATTERN, "write `point.x`")
+    );
+}
+
+#[test]
+fn struct_inside_a_tuple_pattern_is_one_error() {
+    let source = format!(
+        "{POINT}fn left(point: Point, n: Int) -> Int {{\n    let (Point {{ x }}, m) = (point, n)\n    x + m\n}}\n"
+    );
+
+    assert_eq!(
+        only(&source),
+        pair(MESSAGE_OF_STRUCT_PATTERN, "write `value.x`")
+    );
+}
+
+#[test]
+fn enum_struct_variant_in_a_match_is_accepted() {
+    accepted(
+        "enum OrderStatus {\n    Pending,\n    Paid { receipt_id: String },\n}\n\nfn describe(status: OrderStatus) -> String {\n    match status {\n        OrderStatus::Pending => \"open\",\n        OrderStatus::Paid { receipt_id } => receipt_id,\n    }\n}\n",
+    );
+}
+
+#[test]
+fn let_else_on_an_optional_is_accepted() {
+    accepted(
+        "fn first(found: Int?) -> Int {\n    let Some(x) = found else { return 0 }\n    x\n}\n",
+    );
+}
+
+#[test]
+fn for_over_the_entries_of_a_map_is_accepted() {
+    accepted(
+        "fn total(m: Map<String, Int>) -> Int {\n    var sum = 0\n    for (k, v) in m {\n        sum = sum + v + k.len()\n    }\n    sum\n}\n",
+    );
+}
+
+#[test]
+fn tuple_pattern_is_accepted() {
+    accepted("fn sum(pair: (Int, Int)) -> Int {\n    let (a, b) = pair\n    a + b\n}\n");
+}

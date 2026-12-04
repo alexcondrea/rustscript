@@ -791,13 +791,13 @@ fn empty_else_that_is_an_empty_map_is_accepted() {
 
 #[test]
 fn two_dots_in_a_struct_pattern_are_one_error() {
-    let source = "struct Point {\n    x: Int,\n    y: Int,\n}\n\nfn left(point: Point) -> Int {\n    let Point { x, .. } = point\n    x\n}\n";
+    let source = "enum Shape {\n    Rect { x: Int, y: Int },\n}\n\nfn left(shape: Shape) -> Int {\n    match shape {\n        Shape::Rect { x, .. } => x,\n    }\n}\n";
 
     assert_eq!(
         only(source),
         pair(
             "a struct pattern need not name every field",
-            "remove `..`: `Point { x }`"
+            "remove `..`: `Shape::Rect { x }`"
         )
     );
     formatted_checks_clean(source);
@@ -862,7 +862,7 @@ fn block_with_one_value_on_one_line_is_accepted() {
 
 #[test]
 fn field_pattern_bound_to_its_own_name_is_one_error() {
-    let source = "struct Point {\n    x: Int,\n    y: Int,\n}\n\nfn left(point: Point) -> Int {\n    let Point { x: x, y } = point\n    x + y\n}\n";
+    let source = "enum Shape {\n    Rect { x: Int, y: Int },\n}\n\nfn left(shape: Shape) -> Int {\n    match shape {\n        Shape::Rect { x: x, y } => x + y,\n    }\n}\n";
 
     assert_eq!(
         only(source),
@@ -874,7 +874,7 @@ fn field_pattern_bound_to_its_own_name_is_one_error() {
 #[test]
 fn field_pattern_bound_to_another_name_is_accepted() {
     accepted(
-        "struct Point {\n    x: Int,\n    y: Int,\n}\n\nfn left(point: Point) -> Int {\n    let Point { x: column, y } = point\n    column + y\n}\n",
+        "enum Shape {\n    Rect { x: Int, y: Int },\n}\n\nfn left(shape: Shape) -> Int {\n    match shape {\n        Shape::Rect { x: column, y } => column + y,\n    }\n}\n",
     );
 }
 

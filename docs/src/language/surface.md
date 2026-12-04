@@ -90,7 +90,7 @@ Everything a program can write without an import, with what each entry is for. T
 | `0`, `"GET"` | match one value |
 | `(a, b)` | match each part of a tuple |
 | `[first, second]`, `[first, ..]` | match a list by its elements |
-| `Some(x)`, `Shape::Circle(r)`, `Rect { w, h }` | match one variant and name its data |
+| `Some(x)`, `Shape::Circle(r)`, `Shape::Rect { w, h }` | match one variant and name its data |
 
 ## Types
 

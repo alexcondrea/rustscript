@@ -15,7 +15,7 @@ This document defines the concrete v0.3 syntax, type system, capability model, a
 > - parentheses around the condition of `if` or the list of `for`, `value.method::<T>()`, a spread behind a field (`Point { x: 1, ...base }`), a field without its value (`Point { x }`), `[first, ...]` in a pattern
 > - `1_000`, `007`, `1.50` (a `Decimal` keeps its digits: `1.50d`), `"\$5"`
 > - `<br></br>` for `<br />`, `class=${"x"}` for `class="x"`, `${"text"}` for `"text"` as a child, `disabled=${true}` for `disabled` and `disabled=${false}` for leaving it out
-> - `-> ()` on a function that returns nothing, `Open()` for `Open` (a variant without data), `return total` as the last line of a function (and `return` or `()` as the last line of a function without a result), a `,` behind a `match` arm that is a block, a list, map or argument list broken over several lines without a `,` after its last element, a `mock` whose body is only another `mock`, `else {}`, `!Store` on a method of `capability Store`, `Point { x, .. }` and `Point { x: x }` in a pattern for `Point { x }`
+> - `-> ()` on a function that returns nothing, `Open()` for `Open` (a variant without data), `return total` as the last line of a function (and `return` or `()` as the last line of a function without a result), a `,` behind a `match` arm that is a block, a list, map or argument list broken over several lines without a `,` after its last element, a `mock` whose body is only another `mock`, `else {}`, `!Store` on a method of `capability Store`, `Shape::Rect { x, .. }` and `Shape::Rect { x: x }` in a pattern for `Shape::Rect { x }`
 >
 > The type checker rejects the same way, as an error, what only types can tell: a struct built like a call (`Point(1, 2)` for `Point { x: 1, y: 2 }`), a variant in a pattern without its enum (`Open =>` for `Status::Open =>`), `println(count)` for `println("${count}")` (`println` and `print` take one `String`), `.clone()`, `+` on two texts for `"${a}${b}"` and `s += "b"` for `s = "${s}b"`, a list method that does not exist (`items.map(...)`, `items.filter(...)`: a list is changed with `for`), and a `main` with a result (it prints with `println` and returns nothing, or a `Result<(), E>`).
 >
@@ -324,6 +324,8 @@ fn route(req: Request) -> Result<Response, Error> {
     }
 }
 ```
+
+A pattern takes apart an enum variant (`OrderStatus::Paid { receipt_id }`), a tuple, a list, `Some`, `Ok` and `Err`; a plain struct is read by its fields. `let Point { x } = point` is a compile error whose help is `point.x`.
 
 A guard (`Some(n) if n > 5 => ...`) adds a condition to a pattern that can fail; when it fails, the next arm is tried. A guard on a binding or `_` (`x if x > 5 => ...`) is a compile error, because it is an `if`: write `if x > 5 { ... } else { ... }`.
 

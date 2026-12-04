@@ -400,9 +400,6 @@ pub enum IrPattern {
     OptionNone,
     ResultOk(Box<IrPattern>),
     ResultErr(Box<IrPattern>),
-    Struct {
-        fields: Vec<(String, IrPattern)>,
-    },
     Enum {
         enum_name: Option<String>,
         variant: String,
@@ -1993,23 +1990,6 @@ impl<'a> Lowerer<'a> {
                         }
                         _ => {}
                     }
-
-                    if self.env.structs.contains_key(&path[0])
-                        && let ast::VariantPatternKind::Struct { fields, .. } = kind
-                    {
-                        let fs = fields
-                            .iter()
-                            .map(|fp| {
-                                let sub = fp
-                                    .pattern
-                                    .as_ref()
-                                    .map(|p| self.lower_pattern(p))
-                                    .unwrap_or_else(|| IrPattern::Bind(fp.name.clone()));
-                                (fp.name.clone(), sub)
-                            })
-                            .collect();
-                        return IrPattern::Struct { fields: fs };
-                    }
                 }
 
                 let (enum_name, variant) = if path.len() == 2 {
@@ -2058,11 +2038,6 @@ fn collect_pattern_bindings(pat: &IrPattern) -> Vec<String> {
             }
             IrPattern::OptionSome(sub) | IrPattern::ResultOk(sub) | IrPattern::ResultErr(sub) => {
                 rec(sub, out)
-            }
-            IrPattern::Struct { fields } => {
-                for (_, sub) in fields {
-                    rec(sub, out);
-                }
             }
             IrPattern::Enum { payload, .. } => match payload {
                 IrEnumPatternPayload::Unit => {}

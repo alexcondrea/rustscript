@@ -2713,6 +2713,7 @@ impl TypeChecker {
                             .with_help("add `return ...` inside the `else { ... }` block"),
                         );
                     }
+                    self.report_struct_pattern(pattern, expr_text(value));
                     self.bind_pattern(pattern, &final_ty, false);
                 } else {
                     if self.is_refutable_pattern(pattern, &final_ty) {
@@ -2725,6 +2726,7 @@ impl TypeChecker {
                             .with_help("write `let Pattern = expr else { return ... }`"),
                         );
                     }
+                    self.report_struct_pattern(pattern, expr_text(value));
                     self.bind_pattern(pattern, &final_ty, false);
                 }
                 Ty::Unit
@@ -3319,6 +3321,7 @@ impl TypeChecker {
                 });
 
                 self.push_scope();
+                self.report_struct_pattern(binding, None);
                 self.bind_pattern(binding, &elem_ty, false);
                 self.loop_depth += 1;
                 let body_ty = self.check_block(body, exp_elem.as_ref());
@@ -3364,6 +3367,7 @@ impl TypeChecker {
 
                 for arm in arms {
                     self.push_scope();
+                    self.report_struct_pattern(&arm.pattern, expr_text(scrutinee));
                     self.bind_pattern(&arm.pattern, &scrut_ty, false);
                     if let Some(guard) = &arm.guard {
                         let g_ty = self.check_expr(guard, Some(&Ty::Bool));
@@ -6263,6 +6267,65 @@ impl TypeChecker {
                 // Single-variant struct/enum destructuring is irrefutable; multi-variant is refutable
                 !(path.len() == 1 && self.env.structs.contains_key(&path[0]))
             }
+        }
+    }
+
+    /// A plain struct is read by its fields: a pattern that takes one apart
+    /// is one error whose help names the fields. A variant of an enum with
+    /// named fields keeps its pattern, it is how the variant is told apart.
+    /// `subject` is the value a pattern at the top is matched against.
+    fn report_struct_pattern(&mut self, pat: &Pattern, subject: Option<String>) {
+        match pat {
+            Pattern::Variant {
+                path,
+                kind: VariantPatternKind::Struct { fields },
+                span,
+            } if path.len() == 1 && self.env.structs.contains_key(&path[0]) => {
+                let value = subject.unwrap_or_else(|| "value".to_string());
+                let reads: Vec<String> = fields
+                    .iter()
+                    .map(|field| format!("`{value}.{}`", field.name))
+                    .collect();
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        "a struct is read by its fields, not taken apart by a pattern",
+                        *span,
+                    )
+                    .with_help(format!("write {}", reads.join(", "))),
+                );
+                for field in fields {
+                    if let Some(inner) = &field.pattern {
+                        self.report_struct_pattern(inner, None);
+                    }
+                }
+            }
+            Pattern::Variant { kind, .. } => match kind {
+                VariantPatternKind::Unit => {}
+                VariantPatternKind::Tuple(parts) => {
+                    for part in parts {
+                        self.report_struct_pattern(part, None);
+                    }
+                }
+                VariantPatternKind::Struct { fields } => {
+                    for field in fields {
+                        if let Some(inner) = &field.pattern {
+                            self.report_struct_pattern(inner, None);
+                        }
+                    }
+                }
+            },
+            Pattern::Tuple(parts, _) => {
+                for part in parts {
+                    self.report_struct_pattern(part, None);
+                }
+            }
+            Pattern::List { elements, .. } => {
+                for element in elements {
+                    self.report_struct_pattern(element, None);
+                }
+            }
+            Pattern::Wildcard(_) | Pattern::Ident(..) | Pattern::Literal(_) => {}
         }
     }
 

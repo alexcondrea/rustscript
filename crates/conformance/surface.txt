@@ -78,7 +78,7 @@ pattern:ident | `x` | match anything and name it
 pattern:literal | `0`, `"GET"` | match one value
 pattern:tuple | `(a, b)` | match each part of a tuple
 pattern:list | `[first, second]`, `[first, ..]` | match a list by its elements
-pattern:variant | `Some(x)`, `Shape::Circle(r)`, `Rect { w, h }` | match one variant and name its data
+pattern:variant | `Some(x)`, `Shape::Circle(r)`, `Shape::Rect { w, h }` | match one variant and name its data
 
 # ---- types ----
 typeform:unit | `()` | the type of "nothing"

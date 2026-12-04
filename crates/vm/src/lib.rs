@@ -1377,11 +1377,6 @@ fn pattern_bind_order(pat: &IrPattern) -> Vec<String> {
             IrPattern::OptionSome(sub) | IrPattern::ResultOk(sub) | IrPattern::ResultErr(sub) => {
                 rec(sub, out)
             }
-            IrPattern::Struct { fields } => {
-                for (_, sub) in fields {
-                    rec(sub, out);
-                }
-            }
             IrPattern::Enum { payload, .. } => match payload {
                 IrEnumPatternPayload::Unit => {}
                 IrEnumPatternPayload::Tuple(ps) => {
@@ -2926,18 +2921,6 @@ fn match_pattern(val: &Value, pat: &IrPattern, out: &mut Vec<Value>) -> bool {
             } = val
             {
                 match_pattern(inner, sub, out)
-            } else {
-                false
-            }
-        }
-        IrPattern::Struct { fields } => {
-            if let Value::Struct(s) = val {
-                fields.iter().all(|(fname, sub_pat)| {
-                    s.fields
-                        .iter()
-                        .find(|(k, _)| k == fname)
-                        .is_some_and(|(_, fv)| match_pattern(fv, sub_pat, out))
-                })
             } else {
                 false
             }

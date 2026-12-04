@@ -37,4 +37,3 @@ shorthand | stmt:let | `let Some(x) = found else { return 0 }` | `match found { 
 two mechanisms | item:impl | `point.label()` | a function that takes the value, `label(point)` | kept: a method belongs to its type, an interface needs it
 two mechanisms | op:+ | `items + [x]` | `items.push(x)` on a `var` | kept: `+` joins two lists into a new one, `push` changes a `var`
 two mechanisms | value:None | `found != None` | `match found { Some(_) => true, None => false }` | kept: the one way to ask whether an optional has a value
-two mechanisms | pattern:variant | `let Point { x } = point` | `point.x` | open
