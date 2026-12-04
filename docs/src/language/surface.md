@@ -216,8 +216,6 @@ Everything a program can write without an import, with what each entry is for. T
 | `items.contains(x)` | whether a value is one of the elements |
 | `items.push(x)` | add an element at the end of a `var` list |
 | `items.pop()` | take the last element off a `var` list |
-| `items.map(fn(x) { ... })` | a list with every element changed |
-| `items.filter(fn(x) { ... })` | the elements a condition holds for |
 | `items.find(fn(x) { ... })` | the first element a condition holds for, as an optional |
 | `items.any(fn(x) { ... })` | whether a condition holds for at least one element |
 | `items.all(fn(x) { ... })` | whether a condition holds for every element |

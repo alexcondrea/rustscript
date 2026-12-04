@@ -2637,36 +2637,6 @@ impl Vm {
                     other => Err(format!("cannot call sum() on list of `{other}`")),
                 }
             }
-            (Value::List(items), "map") => {
-                let Value::Closure(cl) = &args[0] else {
-                    return Err("List.map expects a closure".into());
-                };
-                let snapshot = items.clone();
-                let mut out = Vec::with_capacity(snapshot.len());
-                for item in snapshot.iter() {
-                    out.push(self.call_func(
-                        cl.func_id,
-                        std::slice::from_ref(item),
-                        &cl.captures,
-                    )?);
-                }
-                Ok((false, Value::List(Arc::new(out))))
-            }
-            (Value::List(items), "filter") => {
-                let Value::Closure(cl) = &args[0] else {
-                    return Err("List.filter expects a closure".into());
-                };
-                let snapshot = items.clone();
-                let mut out = Vec::new();
-                for item in snapshot.iter() {
-                    if self.call_func(cl.func_id, std::slice::from_ref(item), &cl.captures)?
-                        == Value::Bool(true)
-                    {
-                        out.push(item.clone());
-                    }
-                }
-                Ok((false, Value::List(Arc::new(out))))
-            }
             (Value::List(items), "group_by") => {
                 let Value::Closure(cl) = &args[0] else {
                     return Err("List.group_by expects a closure".into());

@@ -198,14 +198,12 @@ const LIST_METHODS: &[&str] = &[
     "all",
     "any",
     "contains",
-    "filter",
     "find",
     "fold",
     "group_by",
     "is_empty",
     "join",
     "len",
-    "map",
     "pop",
     "push",
     "sort_by",
@@ -669,6 +667,27 @@ fn expr_text(expr: &Expr) -> Option<String> {
             Some(format!("{}.{method}()", expr_text(receiver)?))
         }
         _ => None,
+    }
+}
+
+const LIST_FUNCTION_MESSAGE: &str = "the usual way to change a list is `for`";
+
+fn is_list_function_name(name: &str) -> bool {
+    matches!(name, "map" | "filter")
+}
+
+/// The text of an expression that is safe to copy into a help: one operator
+/// between operands that need no parentheses, or a name or a field.
+fn simple_expression_text(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::Binary { lhs, rhs, .. }
+            if !matches!(lhs.as_ref(), Expr::Binary { .. })
+                && !matches!(rhs.as_ref(), Expr::Binary { .. }) =>
+        {
+            condition_text(expr)
+        }
+        Expr::Binary { .. } => None,
+        other => condition_text(other),
     }
 }
 
@@ -1324,6 +1343,100 @@ impl TypeChecker {
             .iter()
             .rposition(|scope| scope.contains_key(name))
             .is_some_and(|depth| depth < floor)
+    }
+
+    /// A call of a function named `map` or `filter` that takes a list and a
+    /// function: `for` is the usual way to change a list.
+    fn advise_for_instead_of_a_list_function(
+        &mut self,
+        fn_info: &FnInfo,
+        args: &[CallArg],
+        span: Span,
+    ) {
+        let name = rsc_diagnostics::display_name(&fn_info.name);
+        if !is_list_function_name(name)
+            || !fn_info
+                .params
+                .iter()
+                .any(|param| matches!(param.ty, Ty::List(_)))
+            || !fn_info
+                .params
+                .iter()
+                .any(|param| matches!(param.ty, Ty::Fn { .. }))
+        {
+            return;
+        }
+        let argument_of = |wanted: fn(&Ty) -> bool| {
+            fn_info
+                .params
+                .iter()
+                .enumerate()
+                .find(|(_, param)| wanted(&param.ty))
+                .and_then(|(index, param)| {
+                    args.iter()
+                        .enumerate()
+                        .find(|(position, arg)| match &arg.label {
+                            Some(label) => *label == param.name,
+                            None => *position == index,
+                        })
+                        .map(|(_, arg)| &arg.value)
+                })
+        };
+        let items = argument_of(|ty| matches!(ty, Ty::List(_)))
+            .and_then(expr_text)
+            .unwrap_or_else(|| "items".to_string());
+        let change = argument_of(|ty| matches!(ty, Ty::Fn { .. }));
+        let (variable, body) = match change {
+            Some(Expr::Closure { params, body, .. }) => (
+                params
+                    .first()
+                    .map_or_else(|| "x".to_string(), |param| param.name.clone()),
+                body.tail
+                    .as_deref()
+                    .filter(|_| body.stmts.is_empty())
+                    .and_then(simple_expression_text),
+            ),
+            Some(Expr::Ident(function, _)) => ("x".to_string(), Some(format!("{function}(x)"))),
+            _ => ("x".to_string(), None),
+        };
+        let rewrite = if name == "filter" {
+            format!(
+                "for {variable} in {items} {{ if !({}) {{ continue }} {variable} }}",
+                body.unwrap_or_else(|| "cond".to_string())
+            )
+        } else {
+            format!(
+                "for {variable} in {items} {{ {} }}",
+                body.unwrap_or_else(|| "body".to_string())
+            )
+        };
+        self.warnings.push(
+            Diagnostic::warning(LIST_FUNCTION_MESSAGE, span)
+                .with_help(format!("write `{rewrite}` instead of calling `{name}`")),
+        );
+    }
+
+    /// The definition of a function named `map` or `filter` whose first
+    /// parameter is a list and that takes a function.
+    fn advise_for_instead_of_defining_a_list_function(&mut self, decl: &FnDecl, info: &FnInfo) {
+        let name = rsc_diagnostics::display_name(&info.name);
+        if !is_list_function_name(name)
+            || !matches!(
+                info.params.first().map(|param| &param.ty),
+                Some(Ty::List(_))
+            )
+            || !info
+                .params
+                .iter()
+                .any(|param| matches!(param.ty, Ty::Fn { .. }))
+        {
+            return;
+        }
+        self.warnings.push(
+            Diagnostic::warning(LIST_FUNCTION_MESSAGE, decl.sig.span).with_help(format!(
+                "leave `{name}` out and let the caller write `for x in items {{ body }}` (`for x in items {{ if !(cond) {{ continue }} x }}` to keep some elements)"
+            )),
+        );
     }
 
     fn report_closure_mutation(&mut self, name: &str, span: Span) {
@@ -2017,6 +2130,7 @@ impl TypeChecker {
         self.skipped_part = false;
         let tracked_before = self.tracked.len();
         let diagnostics_before = self.diagnostics.len();
+        self.advise_for_instead_of_defining_a_list_function(decl, info);
 
         self.push_scope();
         if let Some((self_ty, recv)) = receiver {
@@ -4138,6 +4252,8 @@ impl TypeChecker {
             ));
         }
 
+        self.advise_for_instead_of_a_list_function(fn_info, args, span);
+
         for (i, arg) in args.iter().enumerate() {
             let param = if let Some(lbl) = &arg.label {
                 fn_info.params.iter().find(|p| &p.name == lbl)
@@ -4616,28 +4732,6 @@ impl TypeChecker {
                 }
                 inner
             }
-            (Ty::List(elem), "map") => {
-                let out_ty = type_args
-                    .first()
-                    .map(|te| self.lower_type_expr(te, &[]))
-                    .unwrap_or_else(|| self.fresh_var());
-                let fn_ty = Ty::Fn {
-                    params: vec![*elem.clone()],
-                    ret: Box::new(out_ty.clone()),
-                    caps: BTreeSet::new(),
-                };
-                self.expect_arg_types("map", args, &[fn_ty], span);
-                Ty::List(Box::new(self.resolve(&out_ty)))
-            }
-            (Ty::List(elem), "filter") => {
-                let fn_ty = Ty::Fn {
-                    params: vec![*elem.clone()],
-                    ret: Box::new(Ty::Bool),
-                    caps: BTreeSet::new(),
-                };
-                self.expect_arg_types("filter", args, &[fn_ty], span);
-                Ty::List(elem.clone())
-            }
             (Ty::List(elem), "group_by") => {
                 let key_ty = type_args
                     .first()
@@ -5077,7 +5171,7 @@ impl TypeChecker {
                     None => ("items".to_string(), "item"),
                 };
                 Some(format!(
-                    "a list is used directly, with no `.iter()` before and no `.collect()` after: `for {item} in {items} {{ ... }}`, `{items}.map(fn(x) {{ ... }})`, `{items}.filter(fn(x) {{ ... }})`"
+                    "a list is used directly, with no `.iter()` before and no `.collect()` after: `for {item} in {items} {{ ... }}`"
                 ))
             }
             Ty::List(_) if method == "enumerate" => {

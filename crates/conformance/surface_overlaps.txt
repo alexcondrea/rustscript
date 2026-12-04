@@ -46,7 +46,6 @@ shorthand | expr:try | `load()?` | `match load() { Ok(x) => x, Err(e) => return 
 shorthand | stmt:let | `let Some(x) = found else { return 0 }` | `match found { Some(x) => ..., None => return 0 }` | kept: the one way to unwrap and leave early
 
 # ---- two mechanisms ----
-two mechanisms | expr:for | `for x in items { if x < 0 { continue } x * 10 }` | `items.filter(fn(x) { x >= 0 }).map(fn(x) { x * 10 })` | open
 two mechanisms | method:List.fold | `items.fold(0, fn(sum, x) { sum + x })` | a `for` loop that changes a `var` | open
 two mechanisms | expr:if | `if n > 5 { a } else { b }` | `match n { x if x > 5 => a, _ => b }` | open
 two mechanisms | item:impl | `point.label()` | a function that takes the value, `label(point)` | kept: a method belongs to its type, an interface needs it

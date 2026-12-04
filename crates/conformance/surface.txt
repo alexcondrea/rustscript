@@ -181,8 +181,6 @@ method:List.is_empty | `items.is_empty()` | whether it has no elements
 method:List.contains | `items.contains(x)` | whether a value is one of the elements
 method:List.push | `items.push(x)` | add an element at the end of a `var` list
 method:List.pop | `items.pop()` | take the last element off a `var` list
-method:List.map | `items.map(fn(x) { ... })` | a list with every element changed
-method:List.filter | `items.filter(fn(x) { ... })` | the elements a condition holds for
 method:List.find | `items.find(fn(x) { ... })` | the first element a condition holds for, as an optional
 method:List.any | `items.any(fn(x) { ... })` | whether a condition holds for at least one element
 method:List.all | `items.all(fn(x) { ... })` | whether a condition holds for every element

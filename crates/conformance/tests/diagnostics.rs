@@ -2208,7 +2208,7 @@ pub fn demo() -> Int {
     assert_eq!(messages(source), Vec::<String>::new());
 }
 
-const LIST_USED_DIRECTLY_HELP: &str = "a list is used directly, with no `.iter()` before and no `.collect()` after: `for entry in entries { ... }`, `entries.map(fn(x) { ... })`, `entries.filter(fn(x) { ... })`";
+const LIST_USED_DIRECTLY_HELP: &str = "a list is used directly, with no `.iter()` before and no `.collect()` after: `for entry in entries { ... }`";
 
 fn loop_over(header: &str) -> (Vec<String>, String) {
     let source = format!(
@@ -2263,10 +2263,10 @@ fn iter_map_collect_on_a_list_is_one_error() {
 #[test]
 fn collect_on_its_own_gets_the_same_explanation() {
     assert_eq!(
-        loop_over("for name in entries.map(fn(entry) { entry.name }).collect()"),
+        loop_over("for name in entries.collect()"),
         (
-            vec!["type `List<String>` has no method `collect`".to_string()],
-            "a list is used directly, with no `.iter()` before and no `.collect()` after: `for item in items { ... }`, `items.map(fn(x) { ... })`, `items.filter(fn(x) { ... })`".to_string()
+            vec!["type `List<Entry>` has no method `collect`".to_string()],
+            LIST_USED_DIRECTLY_HELP.to_string()
         )
     );
 }
