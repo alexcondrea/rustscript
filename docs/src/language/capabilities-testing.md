@@ -99,6 +99,33 @@ test "purge runs both statements" {
 
 A closure (`fn(x) { ... }`) still captures values and cannot change a variable of the enclosing function; only `mock` handlers share them.
 
+### Mocks Never See Bad Arguments
+
+A method of a capability can declare `requires` lines (see [Conditions on Arguments](control-flow-errors.md#conditions-on-arguments-requires)). They are checked at the call, before it reaches the leaf or the arm of a `mock`, so a test that calls with a bad argument fails the way production does, with the message of the capability, and the arm does not run:
+
+```rust
+capability Store {
+    fn save(key: String) -> Int
+        requires key != "" else "a key names the entry"
+}
+
+test "the arm counts the calls the capability accepts" {
+    var saved = 0
+    mock Store {
+        save(_key) => {
+            saved += 1
+            saved
+        }
+    } in {
+        let _ = Store.save("a")
+        let _ = Store.save("b")
+    }
+    assert_eq(saved, 2)
+}
+```
+
+An arm cannot have a `requires` line of its own: what the capability refuses is refused in every test too.
+
 ### Why This Matters
 
 - Zero global monkey-patching (safe for parallel test execution).

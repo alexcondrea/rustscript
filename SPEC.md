@@ -335,7 +335,7 @@ Calls nest at most 1000 deep (recursion, closures, methods and `concurrent` task
 
 ### Conditions on Arguments (`requires`)
 
-A function or method declares what its arguments must satisfy with zero or more `requires <condition> else "<message>"` lines after its signature (after the return type and effects), before the body. `requires` is a keyword. A bodiless method of a standard contract can have them too, as in `impl String { pub fn split(self, sep: String) -> List<String> requires sep != "" else "..." }`. The methods of a `capability` or an `interface` cannot.
+A function or method declares what its arguments must satisfy with zero or more `requires <condition> else "<message>"` lines after its signature (after the return type and effects), before the body. `requires` is a keyword. A bodiless method of a standard contract can have them too, as in `impl String { pub fn split(self, sep: String) -> List<String> requires sep != "" else "..." }`; so can a method of a `capability` (also in the contract of a leaf) and of an `interface`.
 
 ```rust
 pub fn page(items: List<Int>, size: Int) -> Int
@@ -349,6 +349,8 @@ pub fn page(items: List<Int>, size: Int) -> Int
 - **Compile time:** at a call where every parameter a condition reads is a constant expression (a literal, a negative number literal, a list, map or struct literal of constants), the condition is evaluated. If it is false the call is an error `` `page` requires `size > 0` ``, written as in the declaration, and its help is the message. If a read parameter is not constant, nothing is decided at compile time.
 - **Run time:** every call checks the lines in order before the body, or before the native code, and stops with `` `page` requires `size > 0`: a page holds at least one item ``. The check belongs to the callee, so calls through closure values are covered.
 - The compiler knows nothing about particular library functions: the standard modules declare their rules with `requires`, like any package.
+- **Capability methods:** the lines are checked at `Cap.method(...)` before the call reaches the leaf or the arm of a `mock`: a compile error for constants, a run-time stop otherwise, worded `` `Store.save` requires `key != ""`: a key names the entry ``. A test that calls with a bad argument fails like production and an arm never sees such an argument. An arm of a `mock` cannot have a `requires` line: error ``the conditions of `save` come from capability `Store` ``.
+- **Interface methods:** the lines of the interface hold for every `impl`: they are checked at a call through the interface type and at a call on a concrete type that implements it, at compile time for constants and at run time otherwise, however the method is reached (dynamic dispatch included). They read the parameter names of the interface. A method of `impl Interface for Type` cannot have a `requires` line: error ``the conditions of `scale` come from interface `Shape` ``.
 
 ---
 

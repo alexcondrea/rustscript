@@ -83,6 +83,27 @@ impl Notifier for WebhookNotifier {
 }
 ```
 
+### Conditions on Arguments
+
+A method of an interface can declare `requires` lines. They hold for every implementation: they are checked at a call through the interface type and at a call on a concrete type that implements it, at compile time for constants and when the call runs otherwise, however the method is reached.
+
+```rust
+pub interface Shape {
+    fn scale(self, factor: Float) -> Float
+        requires factor > 0.0 else "a factor is above zero"
+}
+
+pub struct Circle { pub radius: Float }
+
+impl Shape for Circle {
+    fn scale(self, factor: Float) -> Float {
+        self.radius * factor
+    }
+}
+```
+
+A method in `impl Shape for Circle` cannot declare a `requires` line of its own, so no implementation has a stronger or weaker precondition than the interface. See [Conditions on Arguments](control-flow-errors.md#conditions-on-arguments-requires).
+
 ### Pure Test Fakes
 
 An `impl Interface for FakeType` is allowed to declare **fewer or zero `!Capabilities`** than the interface requires—making pure, deterministic test fakes effortless:

@@ -123,7 +123,7 @@ pub fn page(items: List<Int>, size: Int) -> Int
 }
 ```
 
-A condition is a `Bool` made only of the parameters of the function (`self` included), literals, `==` `!=` `<` `<=` `>` `>=` `&&` `||` `!` `+` `-` `*` `/` `%`, parentheses, fields of parameters and `len()`. It calls nothing else, has no effect and no closure, and the message is a plain string literal. Anything else is an error at the declaration. The methods of a `capability` or an `interface` cannot have `requires` lines.
+A condition is a `Bool` made only of the parameters of the function (`self` included), literals, `==` `!=` `<` `<=` `>` `>=` `&&` `||` `!` `+` `-` `*` `/` `%`, parentheses, fields of parameters and `len()`. It calls nothing else, has no effect and no closure, and the message is a plain string literal. Anything else is an error at the declaration.
 
 A call whose arguments are all constants, that is a literal, a negative number literal, or a list, map or struct literal of constants, is checked when the program is checked. A call that breaks a condition is an error at the call, and the message of the declaration is its help:
 
@@ -140,6 +140,26 @@ println("${page([1, 2], 0)}")
 <!-- error: `page` requires `size > 0` -->
 
 Any other call is checked when it runs, before the body, and stops with the same text and the message: `` `page` requires `size > 0`: a page holds at least one item ``. The check belongs to the callee, so it holds however the function is called, through a closure value too. The standard modules declare their rules the same way: `text.split(sep)` has `requires sep != "" else ...`.
+
+### On a capability or an interface
+
+The methods of a `capability` and of an `interface` have `requires` lines too. Here the conditions belong to the declaration, because the code that answers the call is not known where it is made:
+
+```rust
+capability Store {
+    fn save(key: String) -> Int
+        requires key != "" else "a key names the entry"
+}
+
+interface Shape {
+    fn scale(self, factor: Float) -> Float
+        requires factor > 0.0 else "a factor is above zero"
+}
+```
+
+- **A capability** checks its conditions at `Store.save(...)` before the call reaches whatever answers it: the leaf, or the arm of a `mock` in a test. A test that calls with a bad argument fails the same way as production, and an arm never sees an argument its capability refuses. An arm cannot have a `requires` line of its own: the conditions come from the capability.
+- **An interface** passes its conditions to every `impl`. They are checked at a call through the interface type and at a call on a concrete type that implements it, at compile time for constants and when the call runs otherwise, however the method is reached. A method in `impl Shape for Circle` cannot have a `requires` line: one set of conditions holds for every implementation, so none is stronger or weaker than another.
+- The conditions read the parameter names of the declaration, also for an `impl` that names its parameters differently.
 
 ## Recursion Depth
 
