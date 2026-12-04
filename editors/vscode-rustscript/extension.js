@@ -407,10 +407,24 @@ class RustScriptDefinitionProvider {
   }
 }
 
-const BUILTIN_METHODS = [
-  "len", "is_empty", "map", "filter", "sort_by", "sort_by_key",
-  "any", "all", "find", "fold", "group_by", "join", "sum", "to_string", "to_utf8", "render"
-];
+// Methods of the base language, and those a standard module adds to a type
+// in the files that import it.
+const BASE_METHODS = ["len", "push", "pop", "remove", "to_utf8", "render"];
+const STD_MODULE_METHODS = {
+  "std/list": ["all", "any", "contains", "find", "fold", "group_by", "is_empty", "join", "sort_by", "sort_by_key", "sum"],
+  "std/map": ["contains_key", "is_empty", "keys", "values"],
+  "std/text": ["chars", "contains", "ends_with", "is_empty", "replace", "split", "starts_with", "to_lower", "to_upper", "trim"]
+};
+
+/** @param {string} text */
+function availableMethods(text) {
+  const methods = [...BASE_METHODS];
+  for (const [module, names] of Object.entries(STD_MODULE_METHODS)) {
+    const imported = new RegExp(`^use ${module.replace("/", "\\/")}(::|\\s|$)`, "m").test(text);
+    if (imported) methods.push(...names);
+  }
+  return methods;
+}
 
 class RustScriptCompletionProvider {
   provideCompletionItems(document, position) {
@@ -430,7 +444,7 @@ class RustScriptCompletionProvider {
           items.push(item);
         }
       }
-      for (const bm of BUILTIN_METHODS) {
+      for (const bm of availableMethods(document.getText())) {
         if (seen.has(bm)) continue;
         seen.add(bm);
         items.push(new vscode.CompletionItem(bm, vscode.CompletionItemKind.Method));
