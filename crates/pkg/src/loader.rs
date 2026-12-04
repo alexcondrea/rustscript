@@ -643,6 +643,13 @@ fn check_packages(
         return Err(Ok((sm, all_diags)));
     }
     let spelling = std::mem::take(&mut all_diags);
+    // Warnings are advice for the project that is checked, not for its
+    // dependencies: only its own files get them, and only they get fixed.
+    let own_files: std::collections::HashSet<u32> = packages
+        .iter()
+        .filter(|package| package.is_root)
+        .flat_map(|package| package.files.iter().map(|file| file.file_id))
+        .collect();
 
     // 3. Give the functions and types of every module their internal names.
     let mut resolution = resolve(packages).map_err(Err)?;
@@ -717,10 +724,7 @@ fn check_packages(
     }
     let all = all
         .into_iter()
-        .filter(|warning| {
-            sm.get(warning.span.file_id)
-                .is_none_or(|file| file.name != "<std>")
-        })
+        .filter(|warning| own_files.contains(&warning.span.file_id))
         .collect();
 
     Ok(CheckedPackages {

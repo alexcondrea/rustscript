@@ -112,13 +112,13 @@ fn call_with_a_named_function_names_the_call_in_the_help() {
 }
 
 #[test]
-fn definition_of_a_map_function_with_a_list_and_a_function_warns() {
+fn definition_in_a_dependency_gives_the_app_no_warning() {
     let fixture =
         project("use lists\n\nfn main() {\n    println(\"${lists::first_of([4])}\")\n}\n");
 
     assert_eq!(
         (fixture.check().len(), helps(&fixture).len(), fixture.run()),
-        (0, 2, Ok("4".to_string()))
+        (0, 0, Ok("4".to_string()))
     );
 }
 
