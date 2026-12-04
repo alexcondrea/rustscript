@@ -2,8 +2,3 @@
 name = "slug_leaf"
 version = "0.2.0"
 kind = "leaf"
-
-[leaf]
-capability = "Slug"
-contract = "contract.rsx"
-returns_result = false

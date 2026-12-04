@@ -12,8 +12,11 @@ pub struct Item {
     pub note: String? = None,
 }
 
+# fn main() {
 let base = Item { sku: "A1", price: 9.50d }
 let updated = Item { ...base, qty: 3 }
+# println("${updated.qty}")
+# }
 ```
 
 ### Methods (`impl`)
@@ -21,6 +24,7 @@ let updated = Item { ...base, qty: 3 }
 Use `self` for read-only methods and `mut self` for mutating methods (callable only on `var` bindings):
 
 ```rust
+# pub struct Item { pub sku: String, pub price: Decimal, pub qty: Int = 1 }
 impl Item {
     pub fn subtotal(self) -> Decimal {
         self.price * Decimal.from_int(self.qty)
@@ -31,10 +35,16 @@ impl Item {
     }
 }
 
+# fn main() {
 var draft = Item { sku: "B2", price: 4.00d }
 draft.add_qty(2)
 assert_eq(draft.subtotal(), 12.00d)
+# }
 ```
+
+### What Stays in Its Module
+
+A field or a method without `pub` is used only by the files of its own module. In another module, reading or assigning the field, naming it in a struct literal or in a spread update, and calling the method are errors: `` field `x` of `Point` is private to its module `` (help: add `pub` to the field, or use a `pub` method of `Point`) and `` method `Point.norm` is private to its module `` (help: add `pub` to the method). A struct literal outside the module that leaves out a private field without a default is `` `Point` has private fields, so it is built inside its module ``: write a `pub fn` in the module that returns the `Point`. A spread update outside the module that names only `pub` fields is fine, the private fields are copied from the base. This lets a package protect the invariants of its types. The fields of an enum variant have no privacy, and `json::decode`, `json::encode`, the decoding of SQL rows into a struct and the TypeScript types handle every field, `pub` or not. A program in a single file is one module, so everything in it is visible.
 
 ---
 
@@ -61,6 +71,7 @@ Interfaces provide clean structural polymorphism without trait-bound soup or `Bo
 
 ```rust
 use std/http::{Http, Error}
+use std/json::{Json}
 
 pub interface Notifier {
     fn notify(self, msg: String) -> Result<(), Error> !Http
@@ -76,11 +87,38 @@ impl Notifier for WebhookNotifier {
 }
 ```
 
+An interface is implemented by a struct or an enum. The methods of an `impl Shape for Circle` are as visible as `Shape` itself, so `pub` on one is an error (`` a method of `impl Shape for Circle` is as visible as `Shape` ``, help: remove `pub`). A built-in type such as `Int` or `String` cannot implement one: wrap the value in a struct (`struct Meters { value: Int }`) and implement the interface for that. A module can still add plain methods to a built-in type with `impl Int { ... }`.
+
+### Conditions on Arguments
+
+A method of an interface can declare `requires` lines. They hold for every implementation: they are checked at a call through the interface type and at a call on a concrete type that implements it, at compile time for constants and when the call runs otherwise, however the method is reached. The message names the interface: `` `Shape.scale` requires `factor > 0.0`: a factor is above zero ``.
+
+```rust
+pub interface Shape {
+    fn scale(self, factor: Float) -> Float
+        requires factor > 0.0 else "a factor is above zero"
+}
+
+pub struct Circle { pub radius: Float }
+
+impl Shape for Circle {
+    fn scale(self, factor: Float) -> Float {
+        self.radius * factor
+    }
+}
+```
+
+A method in `impl Shape for Circle` cannot declare a `requires` line of its own, so no implementation has a stronger or weaker precondition than the interface. See [Conditions on Arguments](control-flow-errors.md#conditions-on-arguments-requires).
+
 ### Pure Test Fakes
 
 An `impl Interface for FakeType` is allowed to declare **fewer or zero `!Capabilities`** than the interface requires—making pure, deterministic test fakes effortless:
 
 ```rust
+# use std/http::{Http, Error}
+# pub interface Notifier {
+#     fn notify(self, msg: String) -> Result<(), Error> !Http
+# }
 pub struct RecordingNotifier { pub sent: List<String> = [] }
 
 impl Notifier for RecordingNotifier {

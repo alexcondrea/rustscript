@@ -17,6 +17,9 @@ pub enum Item {
     Impl(ImplDecl),
     Capability(CapabilityDecl),
     Fn(FnDecl),
+    /// A function without a body: what the contract of a native leaf declares
+    /// for a function that the leaf's library implements.
+    FnSig(FnSig),
     Test(TestDecl),
 }
 
@@ -83,7 +86,17 @@ pub struct ImplDecl {
     pub interface: Option<String>,
     pub interface_type_args: Vec<TypeExpr>,
     pub target: String,
+    /// The type arguments written after the target of an `impl` of a
+    /// built-in generic type (`impl List<String>`, `impl<V> Map<String, V>`);
+    /// empty when the type parameters stand for them (`impl<T> List`).
+    pub target_args: Vec<TypeExpr>,
     pub methods: Vec<FnDecl>,
+    /// Methods declared without a body: what a native standard module adds
+    /// to a built-in type (`pub fn sum(self) -> T`).
+    pub native: Vec<FnSig>,
+    /// The module whose files declare this `impl`, as a file writes it in a
+    /// `use` line (`std/text`, `billing`); empty until a pass fills it in.
+    pub module: String,
     pub span: Span,
 }
 
@@ -110,6 +123,17 @@ pub struct Param {
     pub span: Span,
 }
 
+/// `requires <condition> else "<message>"` after a signature: what the
+/// arguments of a call must satisfy.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Requirement {
+    pub condition: Expr,
+    /// The condition as it is written in the source.
+    pub text: String,
+    pub message: String,
+    pub span: Span,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct FnSig {
     pub is_pub: bool,
@@ -119,6 +143,7 @@ pub struct FnSig {
     pub params: Vec<Param>,
     pub return_type: Option<TypeExpr>,
     pub capabilities: Vec<String>,
+    pub requires: Vec<Requirement>,
     pub span: Span,
 }
 
@@ -328,6 +353,12 @@ pub enum Expr {
         rhs: Box<Expr>,
         span: Span,
     },
+    /// `start..end`: the `Int`s from `start` up to, not including, `end`.
+    Range {
+        start: Box<Expr>,
+        end: Box<Expr>,
+        span: Span,
+    },
     Field {
         base: Box<Expr>,
         field: String,
@@ -410,6 +441,7 @@ impl Expr {
             | Expr::StructLit { span: s, .. }
             | Expr::Unary { span: s, .. }
             | Expr::Binary { span: s, .. }
+            | Expr::Range { span: s, .. }
             | Expr::Field { span: s, .. }
             | Expr::Index { span: s, .. }
             | Expr::Call { span: s, .. }
@@ -458,10 +490,7 @@ pub enum Pattern {
 pub enum VariantPatternKind {
     Unit,
     Tuple(Vec<Pattern>),
-    Struct {
-        fields: Vec<FieldPattern>,
-        has_rest: bool,
-    },
+    Struct { fields: Vec<FieldPattern> },
 }
 
 impl Pattern {

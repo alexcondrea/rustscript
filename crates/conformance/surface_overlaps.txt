@@ -1,0 +1,37 @@
+# Where the core language has two ways today.
+# One line per overlap: class | entry key (from surface.txt) | one way | the other way | note.
+# An overlap is listed when one way can be rewritten into the other on the spot, without loss, and both compile.
+# Classes: synonym (two spellings of exactly the same thing), no effect (accepted and ignored),
+# shorthand (a short form of one case of a more general form), two mechanisms (two general features that can each do the job).
+# The note says `open` until the overlap is removed (delete the line) or kept on purpose (`kept: why`).
+# Where `rsc fmt` writes one spelling, the compiler rejects the other (tests/one_spelling.rs), and the pair is not listed here.
+# A note that still names the formatter says why that pair is an exception.
+
+# ---- synonym ----
+synonym | expr:string | `"a\nb"` | a `"""` block with a line break | kept: the formatter writes the block, the escape stays for a text on one line
+
+# ---- no effect ----
+
+# ---- shorthand ----
+shorthand | assign:+= | `x += y` | `x = x + y` | kept: names the intent (change a value in place)
+shorthand | assign:-= | `x -= y` | `x = x - y` | kept: names the intent (change a value in place)
+shorthand | assign:*= | `x *= y` | `x = x * y` | kept: names the intent (change a value in place)
+shorthand | assign:/= | `x /= y` | `x = x / y` | kept: names the intent (change a value in place)
+shorthand | fn:println | `println(text)` | `print("${text}\n")` | kept: names the intent
+shorthand | fn:assert_eq | `assert_eq(found, expected)` | `assert(found == expected)` | kept: shows both values when it fails
+shorthand | item:fn | a default value for a parameter, `area(2)` | every argument written out, `area(2, 3)` | kept: a default is part of the signature
+shorthand | stmt:let | `let x = 1` | `let x: Int = 1` | kept: a type is written only where it cannot be found out
+shorthand | expr:call | `pick(2)` | `pick<Int>(2)` | kept: a type is written only where it cannot be found out
+shorthand | expr:struct | `Box { v: 1 }` | `Box<Int> { v: 1 }` | kept: a type is written only where it cannot be found out
+shorthand | expr:closure | `fn(x) { x + 1 }` | `fn(x: Int) -> Int { x + 1 }` | kept: a type is written only where it cannot be found out
+shorthand | expr:if | `else if done { ... }` | `else { if done { ... } }` | kept: the one way to chain conditions
+shorthand | expr:field | `user?.name` | `match user { Some(u) => Some(u.name), None => None }` | kept: names the intent
+shorthand | expr:field | `load()?.name` on a `Result` | `(load()?).name` | kept: parentheses group any expression, the formatter writes the first
+shorthand | op:?? | `found ?? fallback` | `match found { Some(x) => x, None => fallback }` | kept: the one way to give an optional a fallback
+shorthand | expr:try | `load()?` | `match load() { Ok(x) => x, Err(e) => return Err(e) }` | kept: the one way to pass an error on
+shorthand | stmt:let | `let Some(x) = found else { return 0 }` | `match found { Some(x) => ..., None => return 0 }` | kept: the one way to unwrap and leave early
+
+# ---- two mechanisms ----
+two mechanisms | item:impl | `point.label()` | a function that takes the value, `label(point)` | kept: a method belongs to its type, an interface needs it
+two mechanisms | op:+ | `items + [x]` | `items.push(x)` on a `var` | kept: `+` joins two lists into a new one, `push` changes a `var`
+two mechanisms | value:None | `found != None` | `match found { Some(_) => true, None => false }` | kept: the one way to ask whether an optional has a value

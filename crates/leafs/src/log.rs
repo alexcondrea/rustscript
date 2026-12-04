@@ -20,10 +20,7 @@ fn handle_log(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Stri
     };
 
     let Some(Value::String(message)) = args.first() else {
-        return Err(format!(
-            "`Log.{}` expects `message: String`",
-            ctx.method
-        ));
+        return Err(format!("`Log.{}` expects `message: String`", ctx.method));
     };
 
     let fields = match args.get(1) {

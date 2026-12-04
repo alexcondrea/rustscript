@@ -4,7 +4,8 @@ Backed by bundled SQLite (`rusqlite`). Rows automatically decode into any `struc
 
 ## Contract
 
-```rust
+<!-- ignore: the contract of std/sql, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
 use std/sql::{Sql, Error}
 
 pub capability Sql {
@@ -13,6 +14,8 @@ pub capability Sql {
     fn execute(sql: String, params: List<SqlParam> = []) -> Result<Int, Error>
 }
 ```
+
+Transactions are not available yet. Do not issue `BEGIN`/`COMMIT` through `Sql.execute`: `rsc dev` shares one connection between all requests, so statements of other requests would land inside the transaction.
 
 ## Example
 

@@ -1,31 +1,46 @@
 # Types, Values & Copy-on-Write
 
-RustScript is **statically typed** with local type inference, **no implicit coercions**, and **no `null` or `undefined`**. Semicolons are optional (newline-delimited statements).
+RustScript is **statically typed** with local type inference, **no implicit coercions**, and **no `null` or `undefined`**. A statement ends with its line: a `;` is an error, at the end of a line or between two statements, and so are two statements on one line.
 
 ## Built-in Primitives
 
 | Type | Literals & Constructors | Notes |
 | :--- | :--- | :--- |
-| `Int` | `42`, `-7`, `Int.parse("42") -> Int?` | 64-bit signed integer |
-| `Float` | `3.14`, `0.0` | 64-bit IEEE-754 float |
-| `Decimal` | `19.99d`, `0d`, `Decimal.from_int(n)`, `Decimal.parse(s) -> Decimal?` | Exact base-10 arithmetic (never drifts on money/billing) |
+| `Int` | `42`, `-7`, `Int.parse("42") -> Int?`, `Int.from_decimal(d)`, `Int.from_float(f)` | 64-bit signed integer; both conversions cut off the fraction |
+| `Float` | `3.14`, `0.0`, `Float.parse(s) -> Float?`, `Float.from_int(n)`, `Float.from_decimal(d)` | 64-bit IEEE-754 float; `f.round()` is the nearest `Int` (halves away from zero), `f.floor()` the next `Int` down, `f.ceil()` the next `Int` up; a value that does not fit an `Int` is a runtime error |
+| `Decimal` | `19.99d`, `0d`, `Decimal.from_int(n)`, `Decimal.parse(s) -> Decimal?` | Exact base-10 arithmetic (never drifts on money/billing); division truncates to 6 fractional digits (`10d / 3d == 3.333333d`); `d.round(2)` rounds half away from zero **and keeps 2 fractional digits** (`19.9d.round(2)` is `19.90`); `d.floor()` is the next `Int` down and `d.ceil()` the next `Int` up (a value that does not fit an `Int` is a runtime error) |
 | `Bool` | `true`, `false` | Logical `&&`, `||`, `!` |
 | `String` | `"hello ${name}"`, `"""..."""` | UTF-8 strings; `"""` strips common leading indentation automatically |
 | `Bytes` | `Bytes.from_utf8(s)`, `bytes.to_utf8()` | Raw binary buffers (files, multipart uploads, crypto) |
 | `DateTime` | `DateTime.parse("2026-11-28T12:00:00Z") -> DateTime?`, `DateTime.from_unix(sec)` | UTC timestamps |
 | `Html` | `<div>"Hello"</div>` | XSS-safe HTML value (auto-escapes interpolated strings) |
-| `Json` | `Json.parse(raw)` | Dynamic JSON escape hatch |
-| `Unit` | `()` | Empty return type |
+| `Json` | `json::parse(raw)` | Dynamic JSON escape hatch |
+| `()` | `()` | "No value": `-> Result<(), Error>`. A function that returns nothing needs no `->`. There is no `Unit` or `void` name |
+
+`Int.parse`, `Float.parse` and `Decimal.parse` read plain numbers only: an optional `-`, digits and (not for `Int`) an optional `.digits`. Spaces, `+`, `_`, a `d` suffix, `"1."`, `".5"`, exponents, `"inf"` and `"NaN"` give `None`; call `.trim()` first when the text may carry spaces.
+
+Numbers never convert silently and there is no `as` cast: every conversion is `Target.from_source(value)` as listed above. A `Float` becomes a `Decimal` through its text, `Decimal.parse("${f}")`, which returns a `Decimal?`. `amount.round(2)` is the one way to a money amount with two decimals; `places` goes from 0 to 18.
+
+A `Decimal` holds about 38 digits and at most 255 fractional digits. An operation whose result needs more stops the program with a runtime error (`Decimal overflow in ...`); it never returns a wrong number. Comparisons work for every pair of values.
+
+A value becomes text by interpolation, `"${count}"`; there is no `.to_string()` on numbers, `Bool` or `String`.
+
+The base `String` has one method, `.len()` (characters). With `use std/text` a file also has `.is_empty()`, `.trim()`, `.to_upper()`, `.to_lower()`, `.contains(s)`, `.starts_with(s)`, `.ends_with(s)`, `.replace(from, to)`, `.split(sep)` and `.chars()`; see [Lists, Maps & Texts](../standard-leafs/lists-maps-and-texts.md).
+
+- `text.chars()` is a `List<String>` with one one-character `String` per character (`"héllo".chars().len() == 5`). It is the one way through the characters: `for c in text.chars() { ... }`. `for c in text` is a compile error.
+- `text.split(sep)` needs a non-empty separator; `split("")` is an error that points to `.chars()`.
+- A part of a string: `let chars = text.chars()`, then `let part = for i in start..end { chars[i] ?? "" }` and `part.join("")`.
 
 ---
 
 ## Collections (Safe Indexing!)
 
-Indexing a `List<T>` or `Map<K, V>` **never panics**—it always returns `Option<T>` (`T?`).
+Indexing a `List<T>` or `Map<K, V>` **never panics**—it always returns an optional, `T?`.
 
 ### `List<T>`
 
 ```rust
+# fn main() {
 let nums = [1, 2, 3]
 let first: Int? = nums[0]          // Some(1)
 let missing: Int = nums[99] ?? 0   // 0
@@ -33,25 +48,36 @@ let missing: Int = nums[99] ?? 0   // 0
 var mutable_list: List<String> = []
 mutable_list.push("a")
 mutable_list.push("b")
+# println("${first} ${missing} ${mutable_list}")
+# }
 ```
 
+A range `start..end` is a `List<Int>` too (end not included): `0..3` is `[0, 1, 2]`. See [Control Flow](control-flow-errors.md).
+
 Common methods:
-- `.len()`, `.is_empty()`, `.contains(x)`, `.join(sep)` (on `List<String>`), `.sum()`
-- `.push(x)`, `.pop()` (on `var` bindings)
-- Higher-order: `.map(fn(x) { ... })`, `.filter(fn(x) { ... })`, `.find(fn(x) { ... })`, `.any(fn(x) { ... })`, `.all(fn(x) { ... })`, `.fold(init, fn(acc, x) { ... })`, `.sort_by(fn(a, b) { ... })`, `.sort_by_key(fn(x) { ... })`, `.group_by(fn(x) { ... })`
+- `.len()`, `.push(x)` and `.pop()` (on `var` bindings) are the base methods
+- With `use std/list`: `.is_empty()`, `.contains(x)`, `.join(sep)` (on `List<String>`), `.sum()`
+- A list is changed with `for`, not with a method: `for x in items { x * 2 }` is the list of the body values and `continue` leaves an element out.
+- Higher-order, also from `std/list`: `.find(fn(x) { ... })`, `.any(fn(x) { ... })`, `.all(fn(x) { ... })`, `.fold(init, fn(acc, x) { ... })`, `.sort_by(fn(a, b) { ... })`, `.sort_by_key(fn(x) { ... })`, `.group_by(fn(x) { ... })`
+- The function given to `.sort_by` returns an `Int`: negative when `a` comes first, positive when `b` comes first, `0` to keep their order (`fn(a, b) { a.price - b.price }`). To sort by one value, `.sort_by_key(fn(x) { x.name })` is shorter.
 
 ### `Map<K, V>`
 
 ```rust
+# fn main() {
 let headers = { "content-type": "application/json" }
 let ct: String? = headers["content-type"]
 
 var counts: Map<String, Int> = {}
 counts["apples"] = 3
-counts.insert("pears", 5)
+counts["pears"] = 5
+# println("${ct} ${counts}")
+# }
 ```
 
-Common methods: `.len()`, `.get(k)`, `.contains_key(k)`, `.keys()`, `.values()`.
+Base methods: `.len()` and `.remove(k)`. With `use std/map`: `.is_empty()`, `.contains_key(k)`, `.keys()`, `.values()`. Reading is the index, `counts[k]`, which returns a `V?`; there is no `.get(k)`. Writing is the index assignment, `counts[k] = v`, on a `var`; there is no `.insert(k, v)`.
+
+Walk a map with `for (key, value) in counts { ... }`: every key with its value, in insertion order (`for (key, _) in counts` when only the keys are needed; `counts.keys()` and `counts.values()` are lists, for a place that needs one). Lists and maps have no `.iter()` and no `.collect()`.
 
 ---
 
@@ -64,15 +90,18 @@ RustScript has **no `&` references, no borrow checker, and no aliased mutable st
 - Assigning or passing a `struct`, `List`, or `Map` behaves as an independent **value** (backed by reference-counted Copy-on-Write buffers in the VM so copies are O(1) until mutated).
 
 ```rust
+# fn main() {
 let a = [1, 2, 3]
 var b = a        // O(1) CoW share
 b.push(4)        // Copies only on mutation; `a` is still [1, 2, 3]
 assert_eq(a.len(), 3)
 assert_eq(b.len(), 4)
+# }
 ```
 
 > **Coming from Rust?** Remember:
 > - Use `var x = ...`, **not** `let mut x = ...`.
 > - No `&` or `&mut` in signatures—just pass values (or `mut self` on methods).
 > - Use `[]` and `{}`, **not** `Vec::new()` or `HashMap::new()`.
+> - Rust type names are not types: write `List<T>`, `Map<K, V>`, `T?`, `Int`, `Float`, `Bool`, `String` for `Vec<T>`, `HashMap<K, V>`, `Option<T>`, `i64`, `f64`, `bool`, `&str`. The compiler names the RustScript type in the error.
 > - Use `assert_eq(a, b)` (regular function), **not** `assert_eq!(a, b)`.

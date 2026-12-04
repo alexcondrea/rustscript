@@ -3,6 +3,7 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use rsc_diagnostics::display_name;
 use rsc_ir::{Decimal, Ty};
 use rsc_vm::{CapabilityCallCtx, CompiledProgram, HostCapabilityHandler, StructVal, Value};
 use rusqlite::types::{Value as SqlVal, ValueRef};
@@ -61,7 +62,10 @@ fn handle_sql(
     args: &[Value],
 ) -> Result<Value, String> {
     let Some(Value::String(sql)) = args.first() else {
-        return Err(format!("`Sql.{}` expects `sql: String` as first argument", ctx.method));
+        return Err(format!(
+            "`Sql.{}` expects `sql: String` as first argument",
+            ctx.method
+        ));
     };
     let raw_params = match args.get(1) {
         Some(Value::List(ps)) => ps.as_slice(),
@@ -103,8 +107,11 @@ fn handle_sql(
                 Ok(s) => s,
                 Err(e) => return Ok(make_sql_err(ctx.program, e.to_string())),
             };
-            let col_names: Vec<String> =
-                stmt.column_names().iter().map(|s| (*s).to_string()).collect();
+            let col_names: Vec<String> = stmt
+                .column_names()
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect();
             let mut rows = match stmt.query(rusqlite::params_from_iter(sql_params.iter())) {
                 Ok(r) => r,
                 Err(e) => return Ok(make_sql_err(ctx.program, e.to_string())),
@@ -130,8 +137,11 @@ fn handle_sql(
                 Ok(s) => s,
                 Err(e) => return Ok(make_sql_err(ctx.program, e.to_string())),
             };
-            let col_names: Vec<String> =
-                stmt.column_names().iter().map(|s| (*s).to_string()).collect();
+            let col_names: Vec<String> = stmt
+                .column_names()
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect();
             let mut rows = match stmt.query(rusqlite::params_from_iter(sql_params.iter())) {
                 Ok(r) => r,
                 Err(e) => return Ok(make_sql_err(ctx.program, e.to_string())),
@@ -202,19 +212,17 @@ fn decode_row(
 ) -> Result<Value, String> {
     match ty {
         Ty::Struct { name, .. } => {
+            let shown = display_name(name);
             let Some(struct_def) = program.structs.get(name) else {
-                return Err(format!("unknown struct `{name}` in Sql query"));
+                return Err(format!("unknown struct `{shown}` in Sql query"));
             };
             let mut fields = Vec::with_capacity(struct_def.fields.len());
             for f in &struct_def.fields {
-                let col_idx = col_names
-                    .iter()
-                    .position(|c| c == &f.name)
-                    .or_else(|| {
-                        col_names
-                            .iter()
-                            .position(|c| c.eq_ignore_ascii_case(&f.name))
-                    });
+                let col_idx = col_names.iter().position(|c| c == &f.name).or_else(|| {
+                    col_names
+                        .iter()
+                        .position(|c| c.eq_ignore_ascii_case(&f.name))
+                });
 
                 let fv = if let Some(idx) = col_idx {
                     let cell = row
@@ -225,7 +233,7 @@ fn decode_row(
                             Value::Option(None)
                         } else if let Some(def_expr) = &f.default {
                             eval_simple_ir_default(def_expr).ok_or_else(|| {
-                                format!("NULL value for non-optional field `{}.{}`", name, f.name)
+                                format!("NULL value for non-optional field `{}.{}`", shown, f.name)
                             })?
                         } else {
                             return Err(format!(
@@ -240,14 +248,11 @@ fn decode_row(
                     Value::Option(None)
                 } else if let Some(def_expr) = &f.default {
                     eval_simple_ir_default(def_expr).ok_or_else(|| {
-                        format!(
-                            "SQL result missing column `{}` for `{name}`",
-                            f.name
-                        )
+                        format!("SQL result missing column `{}` for `{shown}`", f.name)
                     })?
                 } else {
                     return Err(format!(
-                        "SQL result missing column `{}` for `{name}`",
+                        "SQL result missing column `{}` for `{shown}`",
                         f.name
                     ));
                 };
@@ -348,10 +353,7 @@ fn cell_to_rsc(cell: ValueRef<'_>, ty: &Ty) -> Result<Value, String> {
             }
             other => Err(format!("expected DateTime SQL cell, got {other:?}")),
         },
-        other => Err(format!(
-            "cannot decode SQL cell into `{}`",
-            other.display()
-        )),
+        other => Err(format!("cannot decode SQL cell into `{}`", other.display())),
     }
 }
 

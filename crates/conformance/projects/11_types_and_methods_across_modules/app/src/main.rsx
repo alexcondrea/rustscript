@@ -1,0 +1,19 @@
+// expect: #7 open, #8 paid, 7, circle 3, Named(#7)
+use billing::{Invoice, Status, Named}
+use shapes::{Shape}
+
+fn label(named: Named) -> String {
+    "Named(${named.name()})"
+}
+
+pub fn main() {
+    let first = Invoice.open(7)
+    var second = Invoice.open(8)
+    second.pay()
+    let id = first.id
+    let shape = match shapes::unit() {
+        Shape::Circle(radius) => "circle ${radius}",
+        Shape::Square { side } => "square ${side}",
+    }
+    println("${first.describe()}, ${second.describe()}, ${id}, ${shape}, ${label(first)}")
+}

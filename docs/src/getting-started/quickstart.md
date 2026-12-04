@@ -19,7 +19,7 @@ Replace `src/main.rsx` with a small HTTP + SQL service:
 
 ```rust
 use std/sql::{Sql}
-use std/http::{Http, Method, Request, Response, Error}
+use std/http::{Method, Request, Response, Error}
 
 pub struct Task {
     pub id: Int,
@@ -31,21 +31,21 @@ pub fn routes(req: Request) -> Result<Response, Error> !Sql {
     match (req.method, req.segments) {
         (Method::Get, ["tasks"]) => {
             let rows = Sql.query<Task>("SELECT id, title, done FROM tasks ORDER BY id")?
-            Ok(Http.json(rows))
+            Ok(http::json(rows))
         }
         (Method::Get, ["tasks", raw_id]) => {
             let Some(id) = Int.parse(raw_id) else {
-                return Ok(Http.bad_request("invalid task id"))
+                return Ok(http::bad_request("invalid task id"))
             }
             let Some(task) = Sql.query_optional<Task>(
                 "SELECT id, title, done FROM tasks WHERE id = ?",
                 [id],
             )? else {
-                return Ok(Http.not_found("task not found"))
+                return Ok(http::not_found("task not found"))
             }
-            Ok(Http.json(task))
+            Ok(http::json(task))
         }
-        _ => Ok(Http.not_found()),
+        _ => Ok(http::not_found()),
     }
 }
 

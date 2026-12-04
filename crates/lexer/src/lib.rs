@@ -26,6 +26,7 @@ pub enum TokenKind {
     Match,
     Test,
     Mock,
+    Requires,
     True,
     False,
     SelfKw,
@@ -87,11 +88,42 @@ pub enum TokenKind {
     SlashEq,
     Percent,
     AmpAmp,
+    Amp,
     PipePipe,
     Pipe,
 
     Eof,
 }
+
+/// The reserved words, each with its token. The lexer reads a word as a
+/// keyword only when it is listed here.
+pub const KEYWORDS: &[(&str, TokenKind)] = &[
+    ("pub", TokenKind::Pub),
+    ("fn", TokenKind::Fn),
+    ("struct", TokenKind::Struct),
+    ("enum", TokenKind::Enum),
+    ("interface", TokenKind::Interface),
+    ("impl", TokenKind::Impl),
+    ("capability", TokenKind::Capability),
+    ("use", TokenKind::Use),
+    ("let", TokenKind::Let),
+    ("var", TokenKind::Var),
+    ("if", TokenKind::If),
+    ("else", TokenKind::Else),
+    ("for", TokenKind::For),
+    ("in", TokenKind::In),
+    ("continue", TokenKind::Continue),
+    ("break", TokenKind::Break),
+    ("return", TokenKind::Return),
+    ("match", TokenKind::Match),
+    ("test", TokenKind::Test),
+    ("mock", TokenKind::Mock),
+    ("requires", TokenKind::Requires),
+    ("true", TokenKind::True),
+    ("false", TokenKind::False),
+    ("self", TokenKind::SelfKw),
+    ("mut", TokenKind::Mut),
+];
 
 impl TokenKind {
     pub fn describe(&self) -> &'static str {
@@ -116,6 +148,7 @@ impl TokenKind {
             TokenKind::Match => "`match`",
             TokenKind::Test => "`test`",
             TokenKind::Mock => "`mock`",
+            TokenKind::Requires => "`requires`",
             TokenKind::True => "`true`",
             TokenKind::False => "`false`",
             TokenKind::SelfKw => "`self`",
@@ -168,6 +201,7 @@ impl TokenKind {
             TokenKind::SlashEq => "`/=`",
             TokenKind::Percent => "`%`",
             TokenKind::AmpAmp => "`&&`",
+            TokenKind::Amp => "`&`",
             TokenKind::PipePipe => "`||`",
             TokenKind::Pipe => "`|`",
             TokenKind::Eof => "end of file",
@@ -407,6 +441,10 @@ impl<'a> Lexer<'a> {
                     self.pos += 2;
                     self.push(TokenKind::AmpAmp, start, self.pos);
                 }
+                b'&' => {
+                    self.pos += 1;
+                    self.push(TokenKind::Amp, start, self.pos);
+                }
                 b'|' => {
                     if self.peek_at(1) == Some(b'|') {
                         self.pos += 2;
@@ -441,13 +479,8 @@ impl<'a> Lexer<'a> {
                         self.span(start, self.pos),
                     );
                     if ch == '\'' {
-                        diag = diag.with_help(
-                            "RustScript uses double quotes `\"...\"` for all strings",
-                        );
-                    } else if ch == '&' {
-                        diag = diag.with_help(
-                            "RustScript has Copy-on-Write value semantics and no `&` references; pass values directly (`x` instead of `&x`)",
-                        );
+                        diag = diag
+                            .with_help("RustScript uses double quotes `\"...\"` for all strings");
                     }
                     self.diagnostics.push(diag);
                 }
@@ -534,33 +567,13 @@ impl<'a> Lexer<'a> {
             }
         }
         let word = &self.src[start..self.pos];
-        let kind = match word {
-            "pub" => TokenKind::Pub,
-            "fn" => TokenKind::Fn,
-            "struct" => TokenKind::Struct,
-            "enum" => TokenKind::Enum,
-            "interface" => TokenKind::Interface,
-            "impl" => TokenKind::Impl,
-            "capability" => TokenKind::Capability,
-            "use" => TokenKind::Use,
-            "let" => TokenKind::Let,
-            "var" => TokenKind::Var,
-            "if" => TokenKind::If,
-            "else" => TokenKind::Else,
-            "for" => TokenKind::For,
-            "in" => TokenKind::In,
-            "continue" => TokenKind::Continue,
-            "break" => TokenKind::Break,
-            "return" => TokenKind::Return,
-            "match" => TokenKind::Match,
-            "test" => TokenKind::Test,
-            "mock" => TokenKind::Mock,
-            "true" => TokenKind::True,
-            "false" => TokenKind::False,
-            "self" => TokenKind::SelfKw,
-            "mut" => TokenKind::Mut,
-            _ => TokenKind::Ident(word.to_string()),
-        };
+        let kind = KEYWORDS
+            .iter()
+            .find(|(keyword, _)| *keyword == word)
+            .map_or_else(
+                || TokenKind::Ident(word.to_string()),
+                |(_, kind)| kind.clone(),
+            );
         self.push(kind, start, self.pos);
     }
 
@@ -575,9 +588,7 @@ impl<'a> Lexer<'a> {
         }
 
         let mut is_float = false;
-        if self.peek() == Some(b'.')
-            && self.peek_at(1).is_some_and(|n| n.is_ascii_digit())
-        {
+        if self.peek() == Some(b'.') && self.peek_at(1).is_some_and(|n| n.is_ascii_digit()) {
             is_float = true;
             self.pos += 1;
             while let Some(b) = self.peek() {
@@ -589,8 +600,12 @@ impl<'a> Lexer<'a> {
             }
         }
 
+        let is_decimal =
+            self.peek() == Some(b'd') && !self.peek_at(1).is_some_and(is_ident_continue);
+        self.report_other_spelling_of_number(start, is_float, is_decimal);
+
         // Check `d` suffix for exact Decimal literals (`19.99d`, `0d`)
-        if self.peek() == Some(b'd') && !self.peek_at(1).is_some_and(is_ident_continue) {
+        if is_decimal {
             let num_raw: String = self.src[start..self.pos]
                 .chars()
                 .filter(|&c| c != '_')
@@ -630,6 +645,53 @@ impl<'a> Lexer<'a> {
                 ),
             }
         }
+    }
+
+    /// A number has one spelling: no `_` between digits, no zeros in front,
+    /// and for a `Float` no zero at the end of the fraction (`1.5`, not
+    /// `1.50`). A `Decimal` keeps the digits of its fraction, they are part of
+    /// its value. The token is still produced, so the line is parsed.
+    fn report_other_spelling_of_number(&mut self, start: usize, is_float: bool, is_decimal: bool) {
+        let written = &self.src[start..self.pos];
+        let suffix = if is_decimal { "d" } else { "" };
+        let end = self.pos + suffix.len();
+        let plain: String = written.chars().filter(|&c| c != '_').collect();
+        let (whole, fraction) = match plain.split_once('.') {
+            Some((whole, fraction)) => (whole, Some(fraction)),
+            None => (plain.as_str(), None),
+        };
+        let whole_without_zeros = match whole.trim_start_matches('0') {
+            "" => "0",
+            rest => rest,
+        };
+        let fraction_without_zeros = fraction.map(|fraction| {
+            if is_float && !is_decimal {
+                match fraction.trim_end_matches('0') {
+                    "" => "0",
+                    rest => rest,
+                }
+            } else {
+                fraction
+            }
+        });
+        let one_way = match fraction_without_zeros {
+            Some(fraction) => format!("{whole_without_zeros}.{fraction}{suffix}"),
+            None => format!("{whole_without_zeros}{suffix}"),
+        };
+
+        let message = if written.contains('_') {
+            format!("`{written}{suffix}` is written without `_`")
+        } else if whole != whole_without_zeros {
+            format!("`{written}{suffix}` is written without zeros in front")
+        } else if fraction != fraction_without_zeros {
+            format!("`{written}{suffix}` is written without the zero at the end")
+        } else {
+            return;
+        };
+        self.diagnostics.push(
+            Diagnostic::error("spelling", message, self.span(start, end))
+                .with_help(format!("write `{one_way}`")),
+        );
     }
 
     fn lex_double_string(&mut self) {
@@ -678,7 +740,21 @@ impl<'a> Lexer<'a> {
                             b't' => buf.push('\t'),
                             b'"' => buf.push('"'),
                             b'\\' => buf.push('\\'),
-                            b'$' => buf.push('$'),
+                            b'$' => {
+                                if self.peek() != Some(b'{') {
+                                    self.diagnostics.push(
+                                        Diagnostic::error(
+                                            "spelling",
+                                            "`\\$` is written `$`",
+                                            self.span(self.pos - 2, self.pos),
+                                        )
+                                        .with_help(
+                                            "remove the `\\`: a `$` needs it only before `{`, as in `\\${name}`",
+                                        ),
+                                    );
+                                }
+                                buf.push('$');
+                            }
                             _ => {
                                 self.diagnostics.push(
                                     Diagnostic::error(
@@ -765,6 +841,18 @@ impl<'a> Lexer<'a> {
 
         // If no unescaped `${`, emit a single StringLit; otherwise re-lex as an interpolated string!
         if !contains_unescaped_interp(&dedented) {
+            if has_needless_dollar_escape(&dedented) {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "spelling",
+                        "`\\$` is written `$`",
+                        self.span(str_start, self.pos),
+                    )
+                    .with_help(
+                        "remove the `\\`: a `$` needs it only before `{`, as in `\\${name}`",
+                    ),
+                );
+            }
             self.push(
                 TokenKind::StringLit(unescape_multiline(&dedented)),
                 str_start,
@@ -807,14 +895,13 @@ fn dedent_triple_quoted(raw: &str) -> String {
 
     // Swift-style: if the final line before `"""` is whitespace-only, its length defines the base indent
     // and that trailing newline before `"""` is stripped.
-    let (content_lines, closing_indent) = if lines.len() >= 2
-        && lines.last().is_some_and(|l| l.trim().is_empty())
-    {
-        let indent = lines.last().unwrap().len();
-        (&lines[..lines.len() - 1], Some(indent))
-    } else {
-        (&lines[..], None)
-    };
+    let (content_lines, closing_indent) =
+        if lines.len() >= 2 && lines.last().is_some_and(|l| l.trim().is_empty()) {
+            let indent = lines.last().unwrap().len();
+            (&lines[..lines.len() - 1], Some(indent))
+        } else {
+            (&lines[..], None)
+        };
 
     let min_indent = closing_indent.unwrap_or_else(|| {
         content_lines
@@ -850,6 +937,23 @@ fn contains_unescaped_interp(s: &str) -> bool {
         }
         if bytes[i] == b'$' && bytes.get(i + 1) == Some(&b'{') {
             return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether a text has a `\\$` that is not followed by `{`.
+fn has_needless_dollar_escape(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            if bytes.get(i + 1) == Some(&b'$') && bytes.get(i + 2) != Some(&b'{') {
+                return true;
+            }
+            i += 2;
+            continue;
         }
         i += 1;
     }
@@ -896,7 +1000,7 @@ mod tests {
 
     #[test]
     fn lexes_decimals_ints_and_floats() {
-        let (tokens, diags) = tokenize(0, "42 1_000 3.14 19.99d 0d");
+        let (tokens, diags) = tokenize(0, "42 1000 2.5 19.99d 0d");
         assert!(diags.is_empty(), "{diags:?}");
         let kinds: Vec<_> = tokens.into_iter().map(|t| t.kind).collect();
         assert_eq!(
@@ -904,7 +1008,7 @@ mod tests {
             vec![
                 TokenKind::IntLit(42),
                 TokenKind::IntLit(1000),
-                TokenKind::FloatLit(3.14),
+                TokenKind::FloatLit(2.5),
                 TokenKind::DecimalLit("19.99".into()),
                 TokenKind::DecimalLit("0".into()),
                 TokenKind::Eof,

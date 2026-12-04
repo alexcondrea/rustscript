@@ -6,11 +6,13 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
+use rsc_diagnostics::{display_name, strip_module_prefixes};
 use rsc_ir::{
     Decimal, FuncId, IrBinOp, IrEnumDef, IrEnumPatternPayload, IrEnumPayload, IrExpr, IrFunction,
     IrHtmlChild, IrLValue, IrMatchArm, IrPattern, IrProgram, IrStmt, IrStructDef, IrUnaryOp, Ty,
+    is_plain_number,
 };
 
 pub type Reg = u16;
@@ -100,7 +102,17 @@ impl HtmlNode {
 fn is_void_tag(tag: &str) -> bool {
     matches!(
         tag,
-        "area" | "base" | "br" | "col" | "embed" | "hr" | "img" | "input" | "link" | "meta" | "source"
+        "area"
+            | "base"
+            | "br"
+            | "col"
+            | "embed"
+            | "hr"
+            | "img"
+            | "input"
+            | "link"
+            | "meta"
+            | "source"
     )
 }
 
@@ -188,22 +200,25 @@ impl fmt::Display for Value {
                     .iter()
                     .map(|(k, v)| format!("{k}: {}", v.debug_str()))
                     .collect();
-                write!(f, "{} {{ {} }}", s.name, fs.join(", "))
+                write!(f, "{} {{ {} }}", display_name(&s.name), fs.join(", "))
             }
-            Value::Enum(e) => match &e.data {
-                EnumData::Unit => write!(f, "{}::{}", e.enum_name, e.variant),
-                EnumData::Tuple(vs) => {
-                    let ps: Vec<_> = vs.iter().map(|v| v.debug_str()).collect();
-                    write!(f, "{}::{}({})", e.enum_name, e.variant, ps.join(", "))
+            Value::Enum(e) => {
+                let enum_name = display_name(&e.enum_name);
+                match &e.data {
+                    EnumData::Unit => write!(f, "{enum_name}::{}", e.variant),
+                    EnumData::Tuple(vs) => {
+                        let ps: Vec<_> = vs.iter().map(|v| v.debug_str()).collect();
+                        write!(f, "{enum_name}::{}({})", e.variant, ps.join(", "))
+                    }
+                    EnumData::Struct(fs) => {
+                        let ps: Vec<_> = fs
+                            .iter()
+                            .map(|(k, v)| format!("{k}: {}", v.debug_str()))
+                            .collect();
+                        write!(f, "{enum_name}::{} {{ {} }}", e.variant, ps.join(", "))
+                    }
                 }
-                EnumData::Struct(fs) => {
-                    let ps: Vec<_> = fs
-                        .iter()
-                        .map(|(k, v)| format!("{k}: {}", v.debug_str()))
-                        .collect();
-                    write!(f, "{}::{} {{ {} }}", e.enum_name, e.variant, ps.join(", "))
-                }
-            },
+            }
             Value::Closure(c) => write!(f, "<fn#{}>", c.func_id),
         }
     }
@@ -333,6 +348,12 @@ pub enum Instr {
         dst: Reg,
         elems: Vec<Reg>,
     },
+    /// The `Int`s from `start` up to, not including, `end`, as a list.
+    MakeRange {
+        dst: Reg,
+        start: Reg,
+        end: Reg,
+    },
     ListPush {
         list_reg: Reg,
         val_reg: Reg,
@@ -451,11 +472,35 @@ pub enum Instr {
     PushMock {
         capability: String,
         handlers: Vec<(String, Reg)>,
+        /// Per handler, the register of this function that each of its
+        /// captures was copied from (`None` for a name without a register).
+        capture_sources: Vec<Vec<Option<Reg>>>,
+        /// Registers of this function that a handler changes.
+        shared: Vec<Reg>,
     },
     PopMock,
     Return {
         src: Reg,
     },
+}
+
+impl Instr {
+    /// For an instruction that may run other RustScript code (and with it a
+    /// mock handler): the registers it writes itself once that code is done.
+    fn registers_written_by_a_call(&self) -> Option<[Option<Reg>; 2]> {
+        match self {
+            Instr::CallFn { dst, .. }
+            | Instr::CallValue { dst, .. }
+            | Instr::CallCapability { dst, .. } => Some([Some(*dst), None]),
+            Instr::CallBuiltin {
+                dst, writeback_reg, ..
+            }
+            | Instr::CallMethodByName {
+                dst, writeback_reg, ..
+            } => Some([Some(*dst), writeback_reg.as_ref().map(|(reg, _)| *reg)]),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -824,6 +869,17 @@ impl FnCompiler {
                     IrUnaryOp::Not => self.emit(Instr::UnaryNot { dst, src: sr }),
                 };
             }
+            IrExpr::Range { start, end } => {
+                let start_reg = self.alloc_reg();
+                self.compile_expr(start, start_reg);
+                let end_reg = self.alloc_reg();
+                self.compile_expr(end, end_reg);
+                self.emit(Instr::MakeRange {
+                    dst,
+                    start: start_reg,
+                    end: end_reg,
+                });
+            }
             IrExpr::Binary { op, lhs, rhs } => {
                 // Short-circuit `&&` and `||`
                 if *op == IrBinOp::And {
@@ -1063,22 +1119,38 @@ impl FnCompiler {
             IrExpr::Mock {
                 capability,
                 handlers,
+                shared,
                 body,
             } => {
                 let mut h_regs = Vec::with_capacity(handlers.len());
+                let mut capture_sources = Vec::with_capacity(handlers.len());
                 for (m_name, cl_expr) in handlers {
                     let r = self.alloc_reg();
                     self.compile_expr(cl_expr, r);
                     h_regs.push((m_name.clone(), r));
+                    capture_sources.push(match cl_expr {
+                        IrExpr::MakeClosure { captures, .. } => {
+                            captures.iter().map(|name| self.lookup_var(name)).collect()
+                        }
+                        _ => Vec::new(),
+                    });
                 }
                 self.emit(Instr::PushMock {
                     capability: capability.clone(),
                     handlers: h_regs,
+                    capture_sources,
+                    shared: shared
+                        .iter()
+                        .filter_map(|name| self.lookup_var(name))
+                        .collect(),
                 });
                 self.compile_expr(body, dst);
                 self.emit(Instr::PopMock);
             }
-            IrExpr::Try { expr: inner, in_test } => {
+            IrExpr::Try {
+                expr: inner,
+                in_test,
+            } => {
                 let sr = self.alloc_reg();
                 self.compile_expr(inner, sr);
                 self.emit(Instr::TryUnwrap {
@@ -1125,19 +1197,28 @@ impl FnCompiler {
         collect_list: bool,
         dst: Reg,
     ) {
+        // A loop over `start..end` counts from `start` to `end` itself, so no
+        // list is built however far apart the two are. Any other iterable is
+        // walked by index from 0 to its length.
         let iter_reg = self.alloc_reg();
-        self.compile_expr(iter, iter_reg);
         let len_reg = self.alloc_reg();
-        self.emit(Instr::ListLen {
-            dst: len_reg,
-            list_reg: iter_reg,
-        });
-
         let idx_reg = self.alloc_reg();
-        self.emit(Instr::LoadConst {
-            dst: idx_reg,
-            val: Value::Int(0),
-        });
+        let counts_a_range = if let IrExpr::Range { start, end } = iter {
+            self.compile_expr(start, idx_reg);
+            self.compile_expr(end, len_reg);
+            true
+        } else {
+            self.compile_expr(iter, iter_reg);
+            self.emit(Instr::ListLen {
+                dst: len_reg,
+                list_reg: iter_reg,
+            });
+            self.emit(Instr::LoadConst {
+                dst: idx_reg,
+                val: Value::Int(0),
+            });
+            false
+        };
         let one_reg = self.alloc_reg();
         self.emit(Instr::LoadConst {
             dst: one_reg,
@@ -1170,11 +1251,18 @@ impl FnCompiler {
         });
 
         let elem_reg = self.alloc_reg();
-        self.emit(Instr::ListGetRaw {
-            dst: elem_reg,
-            list_reg: iter_reg,
-            idx_reg,
-        });
+        if counts_a_range {
+            self.emit(Instr::Move {
+                dst: elem_reg,
+                src: idx_reg,
+            });
+        } else {
+            self.emit(Instr::ListGetRaw {
+                dst: elem_reg,
+                list_reg: iter_reg,
+                idx_reg,
+            });
+        }
 
         self.push_scope();
         let bind_names = pattern_bind_order(binding);
@@ -1286,13 +1374,8 @@ fn pattern_bind_order(pat: &IrPattern) -> Vec<String> {
                     rec(sub, out);
                 }
             }
-            IrPattern::OptionSome(sub)
-            | IrPattern::ResultOk(sub)
-            | IrPattern::ResultErr(sub) => rec(sub, out),
-            IrPattern::Struct { fields } => {
-                for (_, sub) in fields {
-                    rec(sub, out);
-                }
+            IrPattern::OptionSome(sub) | IrPattern::ResultOk(sub) | IrPattern::ResultErr(sub) => {
+                rec(sub, out)
             }
             IrPattern::Enum { payload, .. } => match payload {
                 IrEnumPatternPayload::Unit => {}
@@ -1328,12 +1411,98 @@ pub struct CapabilityCallCtx<'a> {
 pub type HostCapabilityHandler =
     Arc<dyn Fn(&CapabilityCallCtx<'_>, &[Value]) -> Result<Value, String> + Send + Sync>;
 
+/// A handler of an active `mock`, with the shared variables behind the
+/// captures it changes or that another handler changes: `(capture, variable)`.
+#[derive(Debug, Clone)]
+struct MockHandler {
+    closure: Value,
+    shared: Vec<(usize, SharedVarId)>,
+}
+
+type SharedVarId = u64;
+
+/// Variables that the handlers of a `mock` share with the function the
+/// `mock` is written in. A handler runs far down the call stack, so the
+/// current value lives here while either side runs.
+#[derive(Debug, Default)]
+struct SharedVars {
+    next_id: SharedVarId,
+    values: HashMap<SharedVarId, Value>,
+}
+
+/// The shared variables of one running function: which of its registers
+/// stand for one, and which of them it introduced itself.
+#[derive(Debug, Default)]
+struct FrameSharedVars {
+    bound: Vec<(Reg, SharedVarId)>,
+    introduced: Vec<SharedVarId>,
+    /// Set while a call runs: the registers the call itself writes, which
+    /// keep their value when the shared variables are read back afterwards.
+    reload_except: Option<[Option<Reg>; 2]>,
+}
+
 pub struct Vm {
     program: Arc<CompiledProgram>,
-    mock_stack: Vec<(String, HashMap<String, Value>)>,
+    mock_stack: Vec<(String, HashMap<String, MockHandler>)>,
+    shared_vars: Arc<Mutex<SharedVars>>,
+    /// Held while a handler that uses shared variables runs, so that two
+    /// `concurrent` tasks cannot both read a counter before either adds to it.
+    shared_handler_lock: Arc<Mutex<()>>,
+    in_shared_handler: bool,
     host_caps: HashMap<String, HostCapabilityHandler>,
     builtin_ext: Option<HostCapabilityHandler>,
+    call_depth: usize,
     pub stdout: Vec<String>,
+}
+
+/// How deep RustScript calls may nest before the VM stops with a runtime
+/// error instead of overflowing the native stack.
+pub const MAX_CALL_DEPTH: usize = 1_000;
+
+/// How many elements a range may have when it is used as a list. A larger one
+/// stops the program with a runtime error instead of allocating until the
+/// machine is out of memory. A `for` loop over a range builds no list and has
+/// no such limit.
+pub const MAX_RANGE_LIST_LEN: i64 = 10_000_000;
+
+/// Native stack for a thread that runs a VM. One RustScript call takes up to
+/// about 35 KiB of native stack in a debug build (a method call; about 3 KiB
+/// in a release build), so `MAX_CALL_DEPTH` calls fit with room to spare. The
+/// 2 MiB of a default spawned thread would overflow after about 60 calls.
+pub const VM_STACK_SIZE: usize = 64 * 1024 * 1024;
+
+thread_local! {
+    /// Whether this thread was started with `VM_STACK_SIZE` of native stack.
+    static ON_VM_STACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `work` on a fresh thread with `VM_STACK_SIZE` of native stack.
+pub fn on_vm_stack<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    std::thread::Builder::new()
+        .stack_size(VM_STACK_SIZE)
+        .spawn(|| {
+            ON_VM_STACK.set(true);
+            work()
+        })
+        .expect("failed to spawn a VM thread")
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+/// A `Float` without a fraction as an `Int`; `None` for `NaN`, an infinity
+/// and a value outside the `Int` range.
+fn float_to_int(whole: f64) -> Option<i64> {
+    // -2^63 and 2^63 are exact as `f64`; `i64::MAX as f64` is 2^63.
+    (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0)
+        .contains(&whole)
+        .then_some(whole as i64)
+}
+
+fn call_depth_error(function: &str) -> String {
+    let function = strip_module_prefixes(function.to_string());
+    format!(
+        "call depth exceeded {MAX_CALL_DEPTH} nested calls in `{function}`; turn the recursion into a `for` loop or `.fold(...)`"
+    )
 }
 
 #[derive(Debug, Clone)]
@@ -1352,8 +1521,12 @@ impl Vm {
         Self {
             program,
             mock_stack: Vec::new(),
+            shared_vars: Arc::default(),
+            shared_handler_lock: Arc::default(),
+            in_shared_handler: false,
             host_caps: HashMap::new(),
             builtin_ext: None,
+            call_depth: 0,
             stdout: Vec::new(),
         }
     }
@@ -1362,7 +1535,11 @@ impl Vm {
         &self.program
     }
 
-    pub fn register_capability(&mut self, cap_name: impl Into<String>, handler: HostCapabilityHandler) {
+    pub fn register_capability(
+        &mut self,
+        cap_name: impl Into<String>,
+        handler: HostCapabilityHandler,
+    ) {
         self.host_caps.insert(cap_name.into(), handler);
     }
 
@@ -1374,25 +1551,54 @@ impl Vm {
         self.program.fn_by_name.contains_key(name)
     }
 
+    /// Runs `work` where `MAX_CALL_DEPTH` nested calls fit on the native
+    /// stack: here when this thread was started for a VM, otherwise on a
+    /// thread of its own. Every way into the VM from outside goes through
+    /// this, so the call depth limit is reached before the stack ends no
+    /// matter which thread the caller is on.
+    fn on_a_stack_for_the_call_depth<T: Send>(
+        &mut self,
+        work: impl FnOnce(&mut Self) -> T + Send,
+    ) -> T {
+        if ON_VM_STACK.get() {
+            return work(self);
+        }
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(VM_STACK_SIZE)
+                .spawn_scoped(scope, || {
+                    ON_VM_STACK.set(true);
+                    work(self)
+                })
+                .expect("failed to spawn a VM thread")
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        })
+    }
+
     pub fn call_named(&mut self, name: &str, args: &[Value]) -> Result<Value, String> {
         let Some(&fid) = self.program.fn_by_name.get(name) else {
-            return Err(format!("function `{name}` is not defined"));
+            return Err(format!("function `{}` is not defined", display_name(name)));
         };
-        self.call_func(fid, args, &[])
+        self.on_a_stack_for_the_call_depth(|vm| vm.call_func(fid, args, &[]))
     }
 
     pub fn call_closure(&mut self, cl: &ClosureVal, args: &[Value]) -> Result<Value, String> {
-        self.call_func(cl.func_id, args, &cl.captures)
+        self.on_a_stack_for_the_call_depth(|vm| vm.call_func(cl.func_id, args, &cl.captures))
     }
 
     pub fn run_main(&mut self) -> Result<Value, String> {
         let Some(entry) = self.program.entry_fn else {
             return Ok(Value::Unit);
         };
-        self.call_func(entry, &[], &[])
+        self.on_a_stack_for_the_call_depth(|vm| vm.call_func(entry, &[], &[]))
     }
 
     pub fn run_tests(&mut self) -> Vec<TestOutcome> {
+        self.on_a_stack_for_the_call_depth(Self::run_tests_here)
+    }
+
+    fn run_tests_here(&mut self) -> Vec<TestOutcome> {
         let tests = self.program.tests.clone();
         let mut results = Vec::with_capacity(tests.len());
         for (name, fid) in tests {
@@ -1430,6 +1636,34 @@ impl Vm {
         args: &[Value],
         captures: &[Value],
     ) -> Result<(Option<Value>, Value), String> {
+        if self.call_depth >= MAX_CALL_DEPTH {
+            return Err(call_depth_error(&self.program.chunks[func_id].name));
+        }
+        self.call_depth += 1;
+        let result = self.run_chunk(func_id, args, captures);
+        self.call_depth -= 1;
+        result
+    }
+
+    fn run_chunk(
+        &mut self,
+        func_id: FuncId,
+        args: &[Value],
+        captures: &[Value],
+    ) -> Result<(Option<Value>, Value), String> {
+        self.run_frame(func_id, args, captures, Vec::new())
+    }
+
+    /// Runs `func_id` with some of its registers standing for shared
+    /// variables (`bound`): they are read when the function starts and
+    /// written back when it ends, however it ends.
+    fn run_frame(
+        &mut self,
+        func_id: FuncId,
+        args: &[Value],
+        captures: &[Value],
+        bound: Vec<(Reg, SharedVarId)>,
+    ) -> Result<(Option<Value>, Value), String> {
         let chunk = self.program.chunks[func_id].clone();
         let cap_offset = chunk.param_count;
         let mut regs = vec![Value::Unit; chunk.num_regs.max(cap_offset + captures.len() + 1)];
@@ -1440,12 +1674,73 @@ impl Vm {
             regs[cap_offset + i] = c.clone();
         }
 
+        let mut shared = FrameSharedVars {
+            bound,
+            ..FrameSharedVars::default()
+        };
+        self.read_shared_vars(&shared.bound, &mut regs, [None, None]);
+        let result = self.run_code(&chunk, &mut regs, &mut shared);
+        if !shared.bound.is_empty() {
+            if let Some(except) = shared.reload_except.take() {
+                self.read_shared_vars(&shared.bound, &mut regs, except);
+            }
+            self.write_shared_vars(&shared.bound, &regs);
+            let mut store = self.shared_vars.lock().unwrap_or_else(|e| e.into_inner());
+            for id in &shared.introduced {
+                store.values.remove(id);
+            }
+        }
+        result
+    }
+
+    fn read_shared_vars(
+        &self,
+        bound: &[(Reg, SharedVarId)],
+        regs: &mut [Value],
+        except: [Option<Reg>; 2],
+    ) {
+        if bound.is_empty() {
+            return;
+        }
+        let store = self.shared_vars.lock().unwrap_or_else(|e| e.into_inner());
+        for (reg, id) in bound {
+            if !except.contains(&Some(*reg))
+                && let Some(value) = store.values.get(id)
+            {
+                regs[*reg as usize] = value.clone();
+            }
+        }
+    }
+
+    fn write_shared_vars(&self, bound: &[(Reg, SharedVarId)], regs: &[Value]) {
+        let mut store = self.shared_vars.lock().unwrap_or_else(|e| e.into_inner());
+        for (reg, id) in bound {
+            store.values.insert(*id, regs[*reg as usize].clone());
+        }
+    }
+
+    fn run_code(
+        &mut self,
+        chunk: &BytecodeChunk,
+        regs: &mut [Value],
+        shared: &mut FrameSharedVars,
+    ) -> Result<(Option<Value>, Value), String> {
         let mock_depth_on_entry = self.mock_stack.len();
         let mut ip = 0usize;
 
         while ip < chunk.code.len() {
             let instr = &chunk.code[ip];
             ip += 1;
+
+            if !shared.bound.is_empty() {
+                if let Some(except) = shared.reload_except.take() {
+                    self.read_shared_vars(&shared.bound, regs, except);
+                }
+                if let Some(written) = instr.registers_written_by_a_call() {
+                    self.write_shared_vars(&shared.bound, regs);
+                    shared.reload_except = Some(written);
+                }
+            }
 
             match instr {
                 Instr::LoadConst { dst, val } => regs[*dst as usize] = val.clone(),
@@ -1457,7 +1752,10 @@ impl Vm {
                                 .ok_or_else(|| "integer overflow in unary `-`".to_string())?,
                         ),
                         Value::Float(v) => Value::Float(-v),
-                        Value::Decimal(d) => Value::Decimal(d.neg()),
+                        Value::Decimal(d) => Value::Decimal(
+                            d.checked_neg()
+                                .ok_or_else(|| "Decimal overflow in unary `-`".to_string())?,
+                        ),
                         other => return Err(format!("cannot negate `{other}`")),
                     };
                 }
@@ -1483,6 +1781,22 @@ impl Vm {
                 Instr::MakeList { dst, elems } => {
                     let vs = elems.iter().map(|&r| regs[r as usize].clone()).collect();
                     regs[*dst as usize] = Value::List(Arc::new(vs));
+                }
+                Instr::MakeRange { dst, start, end } => {
+                    let (Value::Int(start), Value::Int(end)) =
+                        (&regs[*start as usize], &regs[*end as usize])
+                    else {
+                        return Err("expected Int range bounds".into());
+                    };
+                    let (start, end) = (*start, *end);
+                    let len = (end as i128 - start as i128).max(0);
+                    if len > MAX_RANGE_LIST_LEN as i128 {
+                        return Err(format!(
+                            "range `{start}..{end}` has {len} elements; as a list it may have at most {MAX_RANGE_LIST_LEN} (a `for` loop over a range builds no list)"
+                        ));
+                    }
+                    regs[*dst as usize] =
+                        Value::List(Arc::new((start..end).map(Value::Int).collect()));
                 }
                 Instr::ListPush { list_reg, val_reg } => {
                     let val = regs[*val_reg as usize].clone();
@@ -1562,9 +1876,8 @@ impl Vm {
                     }));
                 }
                 Instr::MakeOption { dst, inner } => {
-                    regs[*dst as usize] = Value::Option(
-                        inner.map(|r| Box::new(regs[r as usize].clone())),
-                    );
+                    regs[*dst as usize] =
+                        Value::Option(inner.map(|r| Box::new(regs[r as usize].clone())));
                 }
                 Instr::MakeResult { dst, is_ok, val } => {
                     regs[*dst as usize] = Value::Result {
@@ -1583,7 +1896,9 @@ impl Vm {
                         match &regs[*r as usize] {
                             Value::Bool(false) | Value::Option(None) => {}
                             Value::Bool(true) => r_attrs.push((k.clone(), String::new())),
-                            Value::Option(Some(inner)) => r_attrs.push((k.clone(), inner.to_string())),
+                            Value::Option(Some(inner)) => {
+                                r_attrs.push((k.clone(), inner.to_string()))
+                            }
                             other => r_attrs.push((k.clone(), other.to_string())),
                         }
                     }
@@ -1609,10 +1924,7 @@ impl Vm {
                     func_id,
                     captures,
                 } => {
-                    let caps = captures
-                        .iter()
-                        .map(|&r| regs[r as usize].clone())
-                        .collect();
+                    let caps = captures.iter().map(|&r| regs[r as usize].clone()).collect();
                     regs[*dst as usize] = Value::Closure(Arc::new(ClosureVal {
                         func_id: *func_id,
                         captures: caps,
@@ -1625,7 +1937,9 @@ impl Vm {
                             .iter()
                             .find(|(k, _)| k == field)
                             .map(|(_, v)| v.clone())
-                            .ok_or_else(|| format!("missing field `{field}` on `{}`", s.name))?,
+                            .ok_or_else(|| {
+                                format!("missing field `{field}` on `{}`", display_name(&s.name))
+                            })?,
                         other => return Err(format!("cannot read field `{field}` on `{other}`")),
                     };
                 }
@@ -1635,7 +1949,9 @@ impl Vm {
                         .iter()
                         .map(|s| match s {
                             LValueStep::Field(f) => ResolvedStep::Field(f.clone()),
-                            LValueStep::Index(ir) => ResolvedStep::Index(regs[*ir as usize].clone()),
+                            LValueStep::Index(ir) => {
+                                ResolvedStep::Index(regs[*ir as usize].clone())
+                            }
                         })
                         .collect();
                     mutate_cow_path(&mut regs[*obj_reg as usize], &resolved_steps, new_val)?;
@@ -1676,7 +1992,7 @@ impl Vm {
                 } => {
                     let mut extracted = Vec::with_capacity(bind_regs.len());
                     if match_pattern(&regs[*scrut as usize], pattern, &mut extracted) {
-                        for (&r, v) in bind_regs.iter().zip(extracted.into_iter()) {
+                        for (&r, v) in bind_regs.iter().zip(extracted) {
                             regs[r as usize] = v;
                         }
                     } else {
@@ -1694,13 +2010,7 @@ impl Vm {
                         }
                         self.mock_stack.truncate(mock_depth_on_entry);
                         let self_out = chunk.mutates_self.then(|| regs[0].clone());
-                        return Ok((
-                            self_out,
-                            Value::Result {
-                                is_ok: false,
-                                val,
-                            },
-                        ));
+                        return Ok((self_out, Value::Result { is_ok: false, val }));
                     }
                     Value::Option(None) => {
                         if *in_test {
@@ -1752,26 +2062,24 @@ impl Vm {
                     let (mutated_recv, ret) =
                         self.exec_method_by_name(&mut recv_val, method, &call_args)?;
                     regs[*dst as usize] = ret;
-                    if mutated_recv {
-                        if let Some((root_reg, steps)) = writeback_reg {
-                            if steps.is_empty() {
-                                regs[*root_reg as usize] = recv_val;
-                            } else {
-                                let resolved_steps: Vec<ResolvedStep> = steps
-                                    .iter()
-                                    .map(|s| match s {
-                                        LValueStep::Field(f) => ResolvedStep::Field(f.clone()),
-                                        LValueStep::Index(ir) => {
-                                            ResolvedStep::Index(regs[*ir as usize].clone())
-                                        }
-                                    })
-                                    .collect();
-                                mutate_cow_path(
-                                    &mut regs[*root_reg as usize],
-                                    &resolved_steps,
-                                    recv_val,
-                                )?;
-                            }
+                    if mutated_recv && let Some((root_reg, steps)) = writeback_reg {
+                        if steps.is_empty() {
+                            regs[*root_reg as usize] = recv_val;
+                        } else {
+                            let resolved_steps: Vec<ResolvedStep> = steps
+                                .iter()
+                                .map(|s| match s {
+                                    LValueStep::Field(f) => ResolvedStep::Field(f.clone()),
+                                    LValueStep::Index(ir) => {
+                                        ResolvedStep::Index(regs[*ir as usize].clone())
+                                    }
+                                })
+                                .collect();
+                            mutate_cow_path(
+                                &mut regs[*root_reg as usize],
+                                &resolved_steps,
+                                recv_val,
+                            )?;
                         }
                     }
                 }
@@ -1790,10 +2098,41 @@ impl Vm {
                 Instr::PushMock {
                     capability,
                     handlers,
+                    capture_sources,
+                    shared: shared_regs,
                 } => {
+                    for reg in shared_regs {
+                        if shared.bound.iter().any(|(bound, _)| bound == reg) {
+                            continue;
+                        }
+                        let mut store = self.shared_vars.lock().unwrap_or_else(|e| e.into_inner());
+                        let id = store.next_id;
+                        store.next_id += 1;
+                        store.values.insert(id, regs[*reg as usize].clone());
+                        shared.bound.push((*reg, id));
+                        shared.introduced.push(id);
+                    }
                     let mut map = HashMap::new();
-                    for (m_name, r) in handlers {
-                        map.insert(m_name.clone(), regs[*r as usize].clone());
+                    for ((m_name, r), sources) in handlers.iter().zip(capture_sources) {
+                        let handler_shared = sources
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(capture, source)| {
+                                let source = (*source)?;
+                                shared
+                                    .bound
+                                    .iter()
+                                    .find(|(reg, _)| *reg == source)
+                                    .map(|(_, id)| (capture, *id))
+                            })
+                            .collect();
+                        map.insert(
+                            m_name.clone(),
+                            MockHandler {
+                                closure: regs[*r as usize].clone(),
+                                shared: handler_shared,
+                            },
+                        );
                     }
                     self.mock_stack.push((capability.clone(), map));
                 }
@@ -1822,8 +2161,12 @@ impl Vm {
     ) -> Result<Value, String> {
         for (mock_cap, handlers) in self.mock_stack.iter().rev() {
             if mock_cap == cap {
-                if let Some(Value::Closure(cl)) = handlers.get(method).cloned() {
-                    return self.call_func(cl.func_id, args, &cl.captures);
+                if let Some(MockHandler {
+                    closure: Value::Closure(cl),
+                    shared,
+                }) = handlers.get(method).cloned()
+                {
+                    return self.call_mock_handler(&cl, args, &shared);
                 } else if !self.host_caps.contains_key(cap) {
                     return Err(format!(
                         "`mock {cap}` did not provide a handler for `{cap}.{method}`"
@@ -1843,6 +2186,36 @@ impl Vm {
         Err(format!(
             "capability `{cap}.{method}` called without an active `mock {cap}` or host provider"
         ))
+    }
+
+    fn call_mock_handler(
+        &mut self,
+        handler: &ClosureVal,
+        args: &[Value],
+        shared: &[(usize, SharedVarId)],
+    ) -> Result<Value, String> {
+        if shared.is_empty() {
+            return self.call_func(handler.func_id, args, &handler.captures);
+        }
+        if self.call_depth >= MAX_CALL_DEPTH {
+            return Err(call_depth_error(&self.program.chunks[handler.func_id].name));
+        }
+        let first_capture = self.program.chunks[handler.func_id].param_count;
+        let bound = shared
+            .iter()
+            .map(|(capture, id)| ((first_capture + capture) as Reg, *id))
+            .collect();
+
+        let lock = self.shared_handler_lock.clone();
+        let guard = (!self.in_shared_handler)
+            .then(|| lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+        let was_in_shared_handler = std::mem::replace(&mut self.in_shared_handler, true);
+        self.call_depth += 1;
+        let result = self.run_frame(handler.func_id, args, &handler.captures, bound);
+        self.call_depth -= 1;
+        self.in_shared_handler = was_in_shared_handler;
+        drop(guard);
+        result.map(|(_, value)| value)
     }
 
     fn exec_builtin(
@@ -1867,6 +2240,10 @@ impl Vm {
                     Err("assertion failed: `assert(false)`".into())
                 }
             }
+            ("Core", "requires_failed") => Err(args
+                .first()
+                .map(|message| message.to_string())
+                .unwrap_or_default()),
             ("Core", "assert_eq") => {
                 if args.len() == 2 && args[0] == args[1] {
                     Ok(Value::Unit)
@@ -1901,6 +2278,12 @@ impl Vm {
 
                 let prog = self.program.clone();
                 let mocks = self.mock_stack.clone();
+                let shared_vars = self.shared_vars.clone();
+                let shared_handler_lock = self.shared_handler_lock.clone();
+                let in_shared_handler = self.in_shared_handler;
+                // A task continues the call chain of its parent, so recursion
+                // through `concurrent` reaches the limit like any other.
+                let call_depth = self.call_depth;
                 let caps = self.host_caps.clone();
                 let ext = self.builtin_ext.clone();
 
@@ -1910,23 +2293,36 @@ impl Vm {
                         .map(|cl| {
                             let prog = prog.clone();
                             let mocks = mocks.clone();
+                            let shared_vars = shared_vars.clone();
+                            let shared_handler_lock = shared_handler_lock.clone();
                             let caps = caps.clone();
                             let ext = ext.clone();
-                            s.spawn(move || {
-                                let mut sub_vm = Vm {
-                                    program: prog,
-                                    mock_stack: mocks,
-                                    host_caps: caps,
-                                    builtin_ext: ext,
-                                    stdout: Vec::new(),
-                                };
-                                sub_vm.call_func(cl.func_id, &[], &cl.captures)
-                            })
+                            std::thread::Builder::new()
+                                .stack_size(VM_STACK_SIZE)
+                                .spawn_scoped(s, move || {
+                                    let mut sub_vm = Vm {
+                                        program: prog,
+                                        mock_stack: mocks,
+                                        shared_vars,
+                                        shared_handler_lock,
+                                        in_shared_handler,
+                                        host_caps: caps,
+                                        builtin_ext: ext,
+                                        call_depth,
+                                        stdout: Vec::new(),
+                                    };
+                                    ON_VM_STACK.set(true);
+                                    sub_vm.call_func(cl.func_id, &[], &cl.captures)
+                                })
+                                .expect("failed to spawn a concurrent VM thread")
                         })
                         .collect();
                     handles
                         .into_iter()
-                        .map(|h| h.join().unwrap_or_else(|_| Err("concurrent task panicked".into())))
+                        .map(|h| {
+                            h.join()
+                                .unwrap_or_else(|_| Err("concurrent task panicked".into()))
+                        })
                         .collect()
                 });
 
@@ -1951,28 +2347,53 @@ impl Vm {
                 let Value::String(s) = &args[0] else {
                     return Ok(Value::Option(None));
                 };
-                Ok(Value::Option(
-                    s.trim().parse::<i64>().ok().map(|n| Box::new(Value::Int(n))),
-                ))
+                let number = (is_plain_number(s) && !s.contains('.'))
+                    .then(|| s.parse::<i64>().ok())
+                    .flatten();
+                Ok(Value::Option(number.map(|n| Box::new(Value::Int(n)))))
             }
             ("Float", "parse") => {
                 let Value::String(s) = &args[0] else {
                     return Ok(Value::Option(None));
                 };
-                Ok(Value::Option(
-                    s.trim()
-                        .parse::<f64>()
-                        .ok()
-                        .map(|n| Box::new(Value::Float(n))),
-                ))
+                let number = is_plain_number(s).then(|| s.parse::<f64>().ok()).flatten();
+                Ok(Value::Option(number.map(|n| Box::new(Value::Float(n)))))
             }
             ("Decimal", "parse") => {
                 let Value::String(s) = &args[0] else {
                     return Ok(Value::Option(None));
                 };
                 Ok(Value::Option(
-                    Decimal::parse(s).map(|d| Box::new(Value::Decimal(d))),
+                    Decimal::parse_text(s).map(|d| Box::new(Value::Decimal(d))),
                 ))
+            }
+            ("Int", "from_decimal") => {
+                let Value::Decimal(d) = args[0] else {
+                    return Err("Int.from_decimal expects Decimal".into());
+                };
+                d.trunc_to_int()
+                    .map(Value::Int)
+                    .ok_or_else(|| format!("`Int.from_decimal`: {d} does not fit into an `Int`"))
+            }
+            ("Int", "from_float") => {
+                let Value::Float(f) = args[0] else {
+                    return Err("Int.from_float expects Float".into());
+                };
+                float_to_int(f.trunc())
+                    .map(Value::Int)
+                    .ok_or_else(|| format!("`Int.from_float`: {f} does not fit into an `Int`"))
+            }
+            ("Float", "from_int") => {
+                let Value::Int(n) = args[0] else {
+                    return Err("Float.from_int expects Int".into());
+                };
+                Ok(Value::Float(n as f64))
+            }
+            ("Float", "from_decimal") => {
+                let Value::Decimal(d) = args[0] else {
+                    return Err("Float.from_decimal expects Decimal".into());
+                };
+                Ok(Value::Float(d.to_float()))
             }
             ("Decimal", "from_int") => {
                 let Value::Int(n) = args[0] else {
@@ -2028,24 +2449,23 @@ impl Vm {
             Value::Enum(e) => Some(e.enum_name.clone()),
             _ => None,
         };
-        if let Some(ty_name) = user_type_name {
-            if let Some(&(fid, mutates)) = self
+        if let Some(ty_name) = user_type_name
+            && let Some(&(fid, mutates)) = self
                 .program
                 .method_lookup
                 .get(&(ty_name.clone(), method.to_string()))
-            {
-                let mut full_args = Vec::with_capacity(1 + args.len());
-                full_args.push(recv.clone());
-                full_args.extend_from_slice(args);
-                let (new_self, ret) = self.call_func_with_self(fid, &full_args, &[])?;
-                if mutates {
-                    if let Some(updated) = new_self {
-                        *recv = updated;
-                    }
-                    return Ok((true, ret));
+        {
+            let mut full_args = Vec::with_capacity(1 + args.len());
+            full_args.push(recv.clone());
+            full_args.extend_from_slice(args);
+            let (new_self, ret) = self.call_func_with_self(fid, &full_args, &[])?;
+            if mutates {
+                if let Some(updated) = new_self {
+                    *recv = updated;
                 }
-                return Ok((false, ret));
+                return Ok((true, ret));
             }
+            return Ok((false, ret));
         }
 
         if method == "clone" {
@@ -2053,17 +2473,50 @@ impl Vm {
         }
         // Built-in value methods
         match (recv, method) {
-            (v @ (Value::Int(_) | Value::Float(_) | Value::Decimal(_) | Value::Bool(_)), "to_string") => {
-                Ok((false, Value::String(Arc::new(v.to_string()))))
-            }
             (Value::Int(n), "abs") => Ok((false, Value::Int(n.abs()))),
-            (Value::Float(v), "round") => Ok((false, Value::Int(v.round() as i64))),
+            (Value::Float(v), "ceil" | "floor" | "round") => {
+                let whole = match method {
+                    "ceil" => v.ceil(),
+                    "floor" => v.floor(),
+                    _ => v.round(),
+                };
+                float_to_int(whole)
+                    .map(|n| (false, Value::Int(n)))
+                    .ok_or_else(|| format!("`{method}`: {v} does not fit into an `Int`"))
+            }
+            (Value::Decimal(d), "ceil" | "floor") => {
+                let whole = if method == "ceil" {
+                    d.ceil_to_int()
+                } else {
+                    d.floor_to_int()
+                };
+                whole
+                    .map(|n| (false, Value::Int(n)))
+                    .ok_or_else(|| format!("`{method}`: {d} does not fit into an `Int`"))
+            }
+            (Value::Decimal(d), "round") => {
+                let Value::Int(places) = args[0] else {
+                    return Err("round expects Int".into());
+                };
+                let digits = u8::try_from(places)
+                    .ok()
+                    .filter(|digits| *digits <= Decimal::MAX_ROUND_PLACES)
+                    .ok_or_else(|| {
+                        format!(
+                            "`round` needs a number of fractional digits from 0 to {}, found {places}",
+                            Decimal::MAX_ROUND_PLACES
+                        )
+                    })?;
+                let rounded = d.round(digits).ok_or("Decimal overflow in `round`")?;
+                Ok((false, Value::Decimal(rounded)))
+            }
 
             // String
-            (Value::String(s), "to_string") => Ok((false, Value::String(s.clone()))),
             (Value::String(s), "len") => Ok((false, Value::Int(s.chars().count() as i64))),
             (Value::String(s), "is_empty") => Ok((false, Value::Bool(s.is_empty()))),
-            (Value::String(s), "trim") => Ok((false, Value::String(Arc::new(s.trim().to_string())))),
+            (Value::String(s), "trim") => {
+                Ok((false, Value::String(Arc::new(s.trim().to_string()))))
+            }
             (Value::String(s), "to_upper") => {
                 Ok((false, Value::String(Arc::new(s.to_uppercase()))))
             }
@@ -2087,6 +2540,13 @@ impl Vm {
                     return Ok((false, Value::Bool(false)));
                 };
                 Ok((false, Value::Bool(s.ends_with(pat.as_str()))))
+            }
+            (Value::String(s), "chars") => {
+                let characters = s
+                    .chars()
+                    .map(|character| Value::String(Arc::new(character.to_string())))
+                    .collect();
+                Ok((false, Value::List(Arc::new(characters))))
             }
             (Value::String(s), "split") => {
                 let Value::String(sep) = &args[0] else {
@@ -2179,32 +2639,6 @@ impl Vm {
                     }
                     other => Err(format!("cannot call sum() on list of `{other}`")),
                 }
-            }
-            (Value::List(items), "map") => {
-                let Value::Closure(cl) = &args[0] else {
-                    return Err("List.map expects a closure".into());
-                };
-                let snapshot = items.clone();
-                let mut out = Vec::with_capacity(snapshot.len());
-                for item in snapshot.iter() {
-                    out.push(self.call_func(cl.func_id, std::slice::from_ref(item), &cl.captures)?);
-                }
-                Ok((false, Value::List(Arc::new(out))))
-            }
-            (Value::List(items), "filter") => {
-                let Value::Closure(cl) = &args[0] else {
-                    return Err("List.filter expects a closure".into());
-                };
-                let snapshot = items.clone();
-                let mut out = Vec::new();
-                for item in snapshot.iter() {
-                    if self.call_func(cl.func_id, std::slice::from_ref(item), &cl.captures)?
-                        == Value::Bool(true)
-                    {
-                        out.push(item.clone());
-                    }
-                }
-                Ok((false, Value::List(Arc::new(out))))
             }
             (Value::List(items), "group_by") => {
                 let Value::Closure(cl) = &args[0] else {
@@ -2324,16 +2758,10 @@ impl Vm {
             // Map<K, V>
             (Value::Map(entries), "len") => Ok((false, Value::Int(entries.len() as i64))),
             (Value::Map(entries), "is_empty") => Ok((false, Value::Bool(entries.is_empty()))),
-            (Value::Map(entries), "get") => {
-                let found = entries
-                    .iter()
-                    .find(|(k, _)| k == &args[0])
-                    .map(|(_, v)| Box::new(v.clone()));
-                Ok((false, Value::Option(found)))
-            }
-            (Value::Map(entries), "contains_key") => {
-                Ok((false, Value::Bool(entries.iter().any(|(k, _)| k == &args[0]))))
-            }
+            (Value::Map(entries), "contains_key") => Ok((
+                false,
+                Value::Bool(entries.iter().any(|(k, _)| k == &args[0])),
+            )),
             (Value::Map(entries), "keys") => {
                 let ks = entries.iter().map(|(k, _)| k.clone()).collect();
                 Ok((false, Value::List(Arc::new(ks))))
@@ -2341,17 +2769,6 @@ impl Vm {
             (Value::Map(entries), "values") => {
                 let vs = entries.iter().map(|(_, v)| v.clone()).collect();
                 Ok((false, Value::List(Arc::new(vs))))
-            }
-            (Value::Map(entries), "insert") => {
-                let vec_mut = Arc::make_mut(entries);
-                let k = args[0].clone();
-                let v = args[1].clone();
-                if let Some(existing) = vec_mut.iter_mut().find(|(ek, _)| ek == &k) {
-                    existing.1 = v;
-                } else {
-                    vec_mut.push((k, v));
-                }
-                Ok((true, Value::Unit))
             }
             (Value::Map(entries), "remove") => {
                 let vec_mut = Arc::make_mut(entries);
@@ -2362,42 +2779,6 @@ impl Vm {
                     Ok((true, Value::Option(None)))
                 }
             }
-
-            // Option & Result
-            (Value::Option(opt), "is_some") => Ok((false, Value::Bool(opt.is_some()))),
-            (Value::Option(opt), "is_none") => Ok((false, Value::Bool(opt.is_none()))),
-            (Value::Option(opt), "unwrap_or") => Ok((
-                false,
-                opt.as_ref()
-                    .map(|v| *v.clone())
-                    .unwrap_or_else(|| args[0].clone()),
-            )),
-            (Value::Option(opt), "ok_or") => match opt {
-                Some(v) => Ok((
-                    false,
-                    Value::Result {
-                        is_ok: true,
-                        val: v.clone(),
-                    },
-                )),
-                None => Ok((
-                    false,
-                    Value::Result {
-                        is_ok: false,
-                        val: Box::new(args[0].clone()),
-                    },
-                )),
-            },
-            (Value::Result { is_ok, .. }, "is_ok") => Ok((false, Value::Bool(*is_ok))),
-            (Value::Result { is_ok, .. }, "is_err") => Ok((false, Value::Bool(!*is_ok))),
-            (Value::Result { is_ok, val }, "unwrap_or") => Ok((
-                false,
-                if *is_ok {
-                    *val.clone()
-                } else {
-                    args[0].clone()
-                },
-            )),
 
             (other, _) => Err(format!("no method `{method}` on value `{other}`")),
         }
@@ -2461,7 +2842,10 @@ fn mutate_cow_path(
             let l_mut = Arc::make_mut(arc_l);
             let i = *idx as usize;
             if i >= l_mut.len() {
-                return Err(format!("list index {idx} out of bounds (len {})", l_mut.len()));
+                return Err(format!(
+                    "list index {idx} out of bounds (len {})",
+                    l_mut.len()
+                ));
             }
             mutate_cow_path(&mut l_mut[i], rest, new_val)
         }
@@ -2530,27 +2914,23 @@ fn match_pattern(val: &Value, pat: &IrPattern, out: &mut Vec<Value>) -> bool {
             }
         }
         IrPattern::ResultOk(sub) => {
-            if let Value::Result { is_ok: true, val: inner } = val {
+            if let Value::Result {
+                is_ok: true,
+                val: inner,
+            } = val
+            {
                 match_pattern(inner, sub, out)
             } else {
                 false
             }
         }
         IrPattern::ResultErr(sub) => {
-            if let Value::Result { is_ok: false, val: inner } = val {
+            if let Value::Result {
+                is_ok: false,
+                val: inner,
+            } = val
+            {
                 match_pattern(inner, sub, out)
-            } else {
-                false
-            }
-        }
-        IrPattern::Struct { fields } => {
-            if let Value::Struct(s) = val {
-                fields.iter().all(|(fname, sub_pat)| {
-                    s.fields
-                        .iter()
-                        .find(|(k, _)| k == fname)
-                        .is_some_and(|(_, fv)| match_pattern(fv, sub_pat, out))
-                })
             } else {
                 false
             }
@@ -2561,8 +2941,7 @@ fn match_pattern(val: &Value, pat: &IrPattern, out: &mut Vec<Value>) -> bool {
             payload,
         } => {
             if let Value::Enum(e) = val {
-                if enum_name.as_ref().is_some_and(|en| en != &e.enum_name)
-                    || &e.variant != variant
+                if enum_name.as_ref().is_some_and(|en| en != &e.enum_name) || &e.variant != variant
                 {
                     false
                 } else {
@@ -2602,16 +2981,14 @@ fn eval_binary(op: IrBinOp, lhs: &Value, rhs: &Value) -> Result<Value, String> {
         IrBinOp::Eq => Ok(Value::Bool(lhs == rhs)),
         IrBinOp::NotEq => Ok(Value::Bool(lhs != rhs)),
         IrBinOp::Add => match (lhs, rhs) {
-            (Value::Int(a), Value::Int(b)) => Ok(Value::Int(
-                a.checked_add(*b).ok_or("Int overflow in `+`")?,
-            )),
+            (Value::Int(a), Value::Int(b)) => {
+                Ok(Value::Int(a.checked_add(*b).ok_or("Int overflow in `+`")?))
+            }
             (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a + b)),
             (Value::Decimal(a), Value::Decimal(b)) => Ok(Value::Decimal(
                 a.checked_add(*b).ok_or("Decimal overflow in `+`")?,
             )),
-            (Value::String(a), Value::String(b)) => {
-                Ok(Value::String(Arc::new(format!("{a}{b}"))))
-            }
+            (Value::String(a), Value::String(b)) => Ok(Value::String(Arc::new(format!("{a}{b}")))),
             (Value::List(a), Value::List(b)) => {
                 let mut combined = (**a).clone();
                 combined.extend(b.iter().cloned());
@@ -2620,9 +2997,9 @@ fn eval_binary(op: IrBinOp, lhs: &Value, rhs: &Value) -> Result<Value, String> {
             _ => Err(format!("invalid `+` between `{lhs}` and `{rhs}`")),
         },
         IrBinOp::Sub => match (lhs, rhs) {
-            (Value::Int(a), Value::Int(b)) => Ok(Value::Int(
-                a.checked_sub(*b).ok_or("Int overflow in `-`")?,
-            )),
+            (Value::Int(a), Value::Int(b)) => {
+                Ok(Value::Int(a.checked_sub(*b).ok_or("Int overflow in `-`")?))
+            }
             (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a - b)),
             (Value::Decimal(a), Value::Decimal(b)) => Ok(Value::Decimal(
                 a.checked_sub(*b).ok_or("Decimal overflow in `-`")?,
@@ -2630,9 +3007,9 @@ fn eval_binary(op: IrBinOp, lhs: &Value, rhs: &Value) -> Result<Value, String> {
             _ => Err(format!("invalid `-` between `{lhs}` and `{rhs}`")),
         },
         IrBinOp::Mul => match (lhs, rhs) {
-            (Value::Int(a), Value::Int(b)) => Ok(Value::Int(
-                a.checked_mul(*b).ok_or("Int overflow in `*`")?,
-            )),
+            (Value::Int(a), Value::Int(b)) => {
+                Ok(Value::Int(a.checked_mul(*b).ok_or("Int overflow in `*`")?))
+            }
             (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a * b)),
             (Value::Decimal(a), Value::Decimal(b)) => Ok(Value::Decimal(
                 a.checked_mul(*b).ok_or("Decimal overflow in `*`")?,
@@ -2641,18 +3018,23 @@ fn eval_binary(op: IrBinOp, lhs: &Value, rhs: &Value) -> Result<Value, String> {
         },
         IrBinOp::Div => match (lhs, rhs) {
             (Value::Int(_), Value::Int(0)) => Err("division by zero".into()),
-            (Value::Int(a), Value::Int(b)) => Ok(Value::Int(
-                a.checked_div(*b).ok_or("Int overflow in `/`")?,
-            )),
+            (Value::Int(a), Value::Int(b)) => {
+                Ok(Value::Int(a.checked_div(*b).ok_or("Int overflow in `/`")?))
+            }
             (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a / b)),
+            (Value::Decimal(_), Value::Decimal(b)) if *b == Decimal::from_int(0) => {
+                Err("division by zero".into())
+            }
             (Value::Decimal(a), Value::Decimal(b)) => Ok(Value::Decimal(
-                a.checked_div(*b).ok_or("Decimal division by zero or overflow")?,
+                a.checked_div(*b).ok_or("Decimal overflow in `/`")?,
             )),
             _ => Err(format!("invalid `/` between `{lhs}` and `{rhs}`")),
         },
         IrBinOp::Rem => match (lhs, rhs) {
             (Value::Int(_), Value::Int(0)) => Err("remainder by zero".into()),
-            (Value::Int(a), Value::Int(b)) => Ok(Value::Int(a % b)),
+            // `wrapping_rem` only differs for the smallest `Int` and `-1`,
+            // where the remainder is 0 and the plain `%` would panic.
+            (Value::Int(a), Value::Int(b)) => Ok(Value::Int(a.wrapping_rem(*b))),
             (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a % b)),
             _ => Err(format!("invalid `%` between `{lhs}` and `{rhs}`")),
         },
@@ -2732,9 +3114,71 @@ mod tests {
     use rsc_parser::parse_source;
     use rsc_typeck::check_module;
 
+    /// What the pass over the standard modules does with `json::name(...)`
+    /// before the type checker sees a program.
+    fn call_json_functions(module: &mut rsc_parser::ast::Module) {
+        use rsc_parser::ast::Expr;
+        for item in &mut module.items {
+            rsc_parser::visit::for_each_expr_mut(item, &mut |expr| {
+                let Expr::Call {
+                    callee,
+                    type_args,
+                    args,
+                    span,
+                } = expr
+                else {
+                    return;
+                };
+                let Expr::Path(segments, _) = callee.as_ref() else {
+                    return;
+                };
+                let [module, function] = segments.as_slice() else {
+                    return;
+                };
+                if module != "json" {
+                    return;
+                }
+                *expr = Expr::MethodCall {
+                    receiver: Box::new(Expr::Ident(
+                        rsc_diagnostics::JSON_FUNCTIONS.to_string(),
+                        *span,
+                    )),
+                    method: function.clone(),
+                    optional: false,
+                    type_args: std::mem::take(type_args),
+                    args: std::mem::take(args),
+                    span: *span,
+                };
+            });
+        }
+    }
+
+    /// The methods of `std/list`, `std/map` and `std/text`, which the VM
+    /// provides; the checker takes them from the standard modules, which this
+    /// crate does not depend on, so the tests read the files the contracts of
+    /// those modules are made of.
+    const STD_COLLECTION_METHODS: &str = concat!(
+        include_str!("../../leafs/src/contracts/std_list.rsx"),
+        include_str!("../../leafs/src/contracts/std_map.rsx"),
+        include_str!("../../leafs/src/contracts/std_text.rsx"),
+    );
+
     fn run_rsx_tests(src: &str) -> Vec<TestOutcome> {
-        let (module, p_diags) = parse_source(0, src);
+        let (mut module, p_diags) = parse_source(0, src);
         assert!(p_diags.is_empty(), "parse errors: {p_diags:#?}");
+        let (std_methods, _) = parse_source(1, STD_COLLECTION_METHODS);
+        for item in std_methods.items {
+            if let rsc_parser::ast::Item::Impl(mut decl) = item {
+                decl.module = match decl.target.as_str() {
+                    "List" => "std/list",
+                    "Map" => "std/map",
+                    _ => "std/text",
+                }
+                .to_string();
+                module.items.push(rsc_parser::ast::Item::Impl(decl));
+            }
+        }
+        call_json_functions(&mut module);
         let (env, t_diags) = check_module(&module);
         assert!(t_diags.is_empty(), "type errors: {t_diags:#?}");
         let ir = lower_module(&module, &env);
@@ -2743,9 +3187,140 @@ mod tests {
         vm.run_tests()
     }
 
+    fn run_rsx_tests_on_vm_stack(src: &'static str) -> Vec<TestOutcome> {
+        on_vm_stack(move || run_rsx_tests(src))
+    }
+
+    fn first_error(outcomes: &[TestOutcome]) -> String {
+        outcomes[0].error.clone().unwrap_or_default()
+    }
+
+    #[test]
+    fn runaway_recursion_ends_with_a_call_depth_error() {
+        let outcomes = run_rsx_tests_on_vm_stack(
+            "fn depth(n: Int) -> Int { if n == 0 { 0 } else { 1 + depth(n - 1) } }\ntest \"t\" { assert_eq(depth(1000000), 1000000) }",
+        );
+
+        assert!(
+            first_error(&outcomes).contains("call depth exceeded"),
+            "{outcomes:?}"
+        );
+    }
+
+    #[test]
+    fn recursion_through_a_method_reaches_the_limit_without_overflowing() {
+        let outcomes = run_rsx_tests_on_vm_stack(
+            "pub struct S { pub k: Int }\nimpl S { pub fn d(self, n: Int) -> Int { if n == 0 { 0 } else { 1 + self.d(n - 1) } } }\ntest \"t\" { assert_eq(S { k: 1 }.d(1000000), 0) }",
+        );
+
+        assert!(
+            first_error(&outcomes).contains("call depth exceeded"),
+            "{outcomes:?}"
+        );
+    }
+
+    #[test]
+    fn recursion_through_a_closure_reaches_the_limit_without_overflowing() {
+        let outcomes = run_rsx_tests_on_vm_stack(
+            "use std/list\n\nfn depth(n: Int) -> Int { if n == 0 { 0 } else { [n].fold(0, fn(sum, x) { sum + 1 + depth(x - 1) }) } }\ntest \"t\" { assert_eq(depth(1000000), 0) }",
+        );
+
+        assert!(
+            first_error(&outcomes).contains("call depth exceeded"),
+            "{outcomes:?}"
+        );
+    }
+
+    const RUNAWAY: &str = "fn depth(n: Int) -> Int { if n == 0 { 0 } else { 1 + depth(n - 1) } }\npub fn main() { let _ = depth(1000000) }\npub fn routes(n: Int) -> Int { depth(n) }\ntest \"t\" { assert_eq(depth(1000000), 0) }";
+
+    /// What a caller that knows nothing about the VM gives it: the stack of
+    /// an ordinary spawned thread, far too small for 1000 nested calls.
+    fn on_a_small_stack<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(work)
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    fn compiled(src: &str) -> CompiledProgram {
+        let (module, _) = parse_source(0, src);
+        let (env, _) = check_module(&module);
+        compile_program(&lower_module(&module, &env))
+    }
+
+    #[test]
+    fn runaway_recursion_in_main_ends_with_an_error_on_a_small_stack() {
+        let outcome = on_a_small_stack(|| Vm::new(compiled(RUNAWAY)).run_main());
+
+        assert!(
+            outcome.clone().unwrap_err().contains("call depth exceeded"),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn runaway_recursion_in_a_test_ends_with_an_error_on_a_small_stack() {
+        let outcomes = on_a_small_stack(|| Vm::new(compiled(RUNAWAY)).run_tests());
+
+        assert!(
+            first_error(&outcomes).contains("call depth exceeded"),
+            "{outcomes:?}"
+        );
+    }
+
+    #[test]
+    fn runaway_recursion_in_a_called_function_ends_with_an_error_on_a_small_stack() {
+        let outcome = on_a_small_stack(|| {
+            Vm::new(compiled(RUNAWAY)).call_named("routes", &[Value::Int(1_000_000)])
+        });
+
+        assert!(
+            outcome.clone().unwrap_err().contains("call depth exceeded"),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn recursion_through_concurrent_tasks_reaches_the_limit() {
+        let outcome = on_a_small_stack(|| {
+            Vm::new(compiled(
+                "fn idle() -> Int { 0 }\nfn chain(n: Int) -> Int { let pair = concurrent(chain(n + 1), idle())\n n }\npub fn main() { let _ = chain(0) }",
+            ))
+            .run_main()
+        });
+
+        assert!(
+            outcome.clone().unwrap_err().contains("call depth exceeded"),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn recursion_below_the_limit_completes() {
+        let outcomes = run_rsx_tests_on_vm_stack(
+            "fn depth(n: Int) -> Int { if n == 0 { 0 } else { 1 + depth(n - 1) } }\ntest \"t\" { assert_eq(depth(990), 990) }",
+        );
+
+        assert!(outcomes[0].passed, "{outcomes:?}");
+    }
+
+    #[test]
+    fn call_depth_starts_over_after_a_test_hit_the_limit() {
+        let outcomes = run_rsx_tests_on_vm_stack(
+            "fn depth(n: Int) -> Int { if n == 0 { 0 } else { 1 + depth(n - 1) } }\ntest \"a\" { assert_eq(depth(1000000), 0) }\ntest \"b\" { assert_eq(depth(990), 990) }",
+        );
+
+        assert!(outcomes[1].passed, "{outcomes:?}");
+    }
+
     #[test]
     fn executes_cow_value_semantics_spread_enums_for_comprehensions_html_and_mocks() {
-        let src = r#"
+        let src = r#"use std/list
+use std/text
+
+
 pub capability Sql {
     fn query<T>(sql: String, params: List<Int> = []) -> Result<List<T>, String>
 }
@@ -2829,11 +3404,11 @@ test "CoW value semantics never mutate original value" {
 }
 
 test "Decimal exact money math and flat TS discriminated union JSON" {
-    let total = (0.10d + 0.20d) * Decimal.from_int(3)
+    let total = (0.10d + 0.20d) * 3d
     assert_eq(total, 0.90d)
 
     let st = OrderStatus::Paid { receipt_id: "rcpt_42" }
-    assert_eq(Json.encode(st), "{\"type\":\"Paid\",\"receipt_id\":\"rcpt_42\"}")
+    assert_eq(json::encode(st), "{\"type\":\"Paid\",\"receipt_id\":\"rcpt_42\"}")
 }
 
 test "in-code SQL join, mut self, and XSS-safe <Html> rendering" {
@@ -2876,7 +3451,7 @@ test "in-code SQL join, mut self, and XSS-safe <Html> rendering" {
     fn executes_interfaces_and_pure_test_fakes_polymorphically() {
         let src = r#"
 pub capability Http {
-    fn post(url: String, body: String) -> Result<Int, String> !Http
+    fn post(url: String, body: String) -> Result<Int, String>
 }
 
 pub interface Mailer {
@@ -2888,7 +3463,7 @@ pub struct Postmark {
 }
 
 impl Mailer for Postmark {
-    pub fn send(self, to: String, body: Html) -> Result<String, String> !Http {
+    fn send(self, to: String, body: Html) -> Result<String, String> !Http {
         let code = Http.post("https://api.postmarkapp.com/email", body.render())?
         Ok("postmark:${self.sender}->${to}:${code}")
     }
@@ -2900,7 +3475,7 @@ pub struct FakeMailer {
 
 // Pure fake (0 capabilities!) satisfies effectful `Mailer` (`!Http`) cleanly!
 impl Mailer for FakeMailer {
-    pub fn send(self, to: String, body: Html) -> Result<String, String> {
+    fn send(self, to: String, body: Html) -> Result<String, String> {
         Ok("fake(${self.tag})->${to}:${body.render()}")
     }
 }
@@ -2934,7 +3509,7 @@ test "polymorphic interface dispatch works for both !Http impl and pure FakeMail
     fn executes_closures_higher_order_list_ops_and_parallel_concurrent() {
         let src = r#"
 pub capability Http {
-    fn fetch_tag(key: String) -> String !Http
+    fn fetch_tag(key: String) -> String
 }
 
 pub struct Player {

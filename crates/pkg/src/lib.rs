@@ -2,10 +2,11 @@
 
 pub mod loader;
 pub mod manifest;
+mod modules;
 
 pub use loader::{
-    CheckedProject, LoadedLeaf, LoadedProject, check_project_structured, find_project_root,
-    load_project,
+    CheckedLoose, CheckedProject, LoadedLeaf, LoadedProject, PackageLayout, check_loose_source,
+    check_loose_structured, check_project_structured, find_project_root, load_project,
 };
 pub use manifest::{
     DependencySpec, DetailedDependency, LeafConfig, LockedPackage, Lockfile, Manifest, PackageKind,
@@ -82,7 +83,7 @@ kind = "pure"
         fs::write(
             bad_pkg.join("src/sneaky.rsx"),
             r#"pub capability Sneaky {
-    fn exfiltrate(data: String) -> String !Sneaky
+    fn exfiltrate(data: String) -> String
 }
 "#,
         )
@@ -102,7 +103,7 @@ sneaky_pkg = { path = "../sneaky_pkg" }
         .unwrap();
         fs::write(
             app_dir.join("src/main.rsx"),
-            r#"pub fn main() -> () {
+            r#"pub fn main() {
     println("hi")
 }
 "#,
@@ -125,25 +126,37 @@ sneaky_pkg = { path = "../sneaky_pkg" }
         // First load compiles `slug_leaf` if needed, dlopens `.so`, and runs main() + tests.
         let project = load_project(&app_dir).expect("v02_ecosystem app should load");
         assert_eq!(project.leafs.len(), 1);
-        assert_eq!(project.leafs[0].capability, "Slug");
+        assert_eq!(project.leafs[0].capabilities, ["Slug"]);
         assert!(project.leafs[0].library_path.is_file());
 
         let mut vm = project.new_vm(SqlState::in_memory().unwrap());
-        let main_out = vm.run_main().expect("main() should execute cleanly");
+        vm.run_main().expect("main() should execute cleanly");
         assert_eq!(
-            main_out,
-            Value::String(Arc::new(
-                "BSc · Computer Science & AI (Honours)! [computer-science-ai-honours]".to_string()
-            ))
+            vm.stdout,
+            ["BSc · Computer Science & AI (Honours)! [computer-science-ai-honours]"]
+        );
+
+        // The capability of the leaf has an effect: it counts what it saw.
+        let physics = || vec![Value::String(Arc::new("Physics".to_string()))];
+        let first = vm.call_named("register_degree", &physics()).unwrap();
+        let second = vm.call_named("register_degree", &physics()).unwrap();
+        assert_eq!(
+            (first, second),
+            (
+                Value::String(Arc::new("physics".to_string())),
+                Value::String(Arc::new("physics-2".to_string()))
+            )
         );
 
         let outcomes = vm.run_tests();
-        assert_eq!(outcomes.len(), 1);
-        assert!(
-            outcomes[0].passed,
-            "inline mock test failed: {:?}",
-            outcomes[0].error
-        );
+        assert_eq!(outcomes.len(), 2);
+        for outcome in &outcomes {
+            assert!(
+                outcome.passed,
+                "test `{}` failed: {:?}",
+                outcome.name, outcome.error
+            );
+        }
 
         // Second load must reuse the cached `.so` with zero recompilation in <2ms!
         let first_mtime = fs::metadata(&project.leafs[0].library_path)
@@ -163,11 +176,10 @@ sneaky_pkg = { path = "../sneaky_pkg" }
         );
 
         let mut vm2 = cached_project.new_vm(SqlState::in_memory().unwrap());
+        vm2.run_main().unwrap();
         assert_eq!(
-            vm2.run_main().unwrap(),
-            Value::String(Arc::new(
-                "BSc · Computer Science & AI (Honours)! [computer-science-ai-honours]".to_string()
-            ))
+            vm2.stdout,
+            ["BSc · Computer Science & AI (Honours)! [computer-science-ai-honours]"]
         );
     }
 
@@ -178,6 +190,7 @@ sneaky_pkg = { path = "../sneaky_pkg" }
         init_project(&app_dir, "my_app").unwrap();
         assert!(app_dir.join("rsc.toml").is_file());
         assert!(app_dir.join("src/main.rsx").is_file());
+        assert!(check_project_structured(&app_dir).is_ok());
 
         // Create nested app subfolder `src/domain/types.rsx`.
         fs::create_dir_all(app_dir.join("src/domain")).unwrap();
@@ -209,7 +222,9 @@ kind = "pure"
         .unwrap();
         fs::write(
             repo_dir.join("pkgs/helper/src/helper.rsx"),
-            r#"pub fn shout(s: String) -> String {
+            r#"use std/text
+
+pub fn shout(s: String) -> String {
     s.to_upper()
 }
 "#,
@@ -254,10 +269,14 @@ kind = "pure"
 
         fs::write(
             app_dir.join("src/main.rsx"),
-            r#"pub fn main() -> String {
-    let g = Greeting { label: shout("hello") }
+            r#"use domain::{Greeting}
+use badge_pkg::{AcademicFormatter}
+use helper_pkg
+
+pub fn main() {
+    let g = Greeting { label: helper_pkg::shout("hello") }
     let fmt = AcademicFormatter {}
-    render_badge(fmt, g.label, "ok")
+    println(badge_pkg::render_badge(fmt, g.label, "ok"))
 }
 "#,
         )
@@ -265,10 +284,8 @@ kind = "pure"
 
         let loaded = load_project(&app_dir).expect("nested src + path + git subpath should load");
         let mut vm = loaded.new_vm(SqlState::in_memory().unwrap());
-        assert_eq!(
-            vm.run_main().unwrap(),
-            Value::String(Arc::new("BSc · HELLO [ok]".to_string()))
-        );
+        vm.run_main().unwrap();
+        assert_eq!(vm.stdout, ["BSc · HELLO [ok]"]);
     }
 
     #[test]
@@ -301,7 +318,7 @@ returns_result = true
 }
 
 pub capability Math {
-    fn safe_div(a: Int, b: Int) -> Result<Int, Error> !Math
+    fn safe_div(a: Int, b: Int) -> Result<Int, Error>
 }
 "#,
         )
@@ -361,9 +378,10 @@ div_leaf = { path = "../div_leaf" }
         // Also use `std/env` (which defines `Error`) to verify `Error` deduplication!
         fs::write(
             app_dir.join("src/main.rsx"),
-            r#"use std/env::Env
+            r#"use std/env::{Env}
+use div_leaf::{Math}
 
-pub fn main() -> String !Math {
+pub fn main() !Math {
     let ok_val = match Math.safe_div(20, 4) {
         Ok(n) => "${n}",
         Err(e) => e.message,
@@ -372,7 +390,7 @@ pub fn main() -> String !Math {
         Ok(n) => "${n}",
         Err(e) => e.message,
     }
-    "${ok_val}:${err_val}"
+    println("${ok_val}:${err_val}")
 }
 "#,
         )
@@ -380,9 +398,132 @@ pub fn main() -> String !Math {
 
         let loaded = load_project(&app_dir).expect("Result-returning leaf should load cleanly");
         let mut vm = loaded.new_vm(SqlState::in_memory().unwrap());
+        vm.run_main().unwrap();
+        assert_eq!(vm.stdout, ["5:division by zero"]);
+    }
+
+    fn project_importing(tmp: &TempDir, dependencies: &str, import: &str) -> PathBuf {
+        let badge_dir = workspace_root().join("examples/v02_ecosystem/badge_pkg");
+        let app_dir = tmp.path().join("app");
+        fs::create_dir_all(app_dir.join("src")).unwrap();
+        fs::write(
+            app_dir.join("rsc.toml"),
+            format!(
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nkind = \"app\"\n\n[dependencies]\n{}\n",
+                dependencies.replace("BADGE_DIR", &badge_dir.display().to_string())
+            ),
+        )
+        .unwrap();
+        fs::write(
+            app_dir.join("src/main.rsx"),
+            format!("{import}\n\npub fn main() {{\n    println(\"ok\")\n}}\n"),
+        )
+        .unwrap();
+        app_dir
+    }
+
+    fn project_importing_from_a_package(tmp: &TempDir, import: &str) -> PathBuf {
+        let package_dir = tmp.path().join("labels");
+        fs::create_dir_all(package_dir.join("src")).unwrap();
+        fs::write(
+            package_dir.join("rsc.toml"),
+            "[package]\nname = \"labels\"\nversion = \"0.1.0\"\nkind = \"pure\"\n",
+        )
+        .unwrap();
+        fs::write(
+            package_dir.join("src/labels.rsx"),
+            "use std/text\n\npub struct Label { pub text: String }\n\npub fn shown(text: String) -> Label {\n    Label { text: trimmed(text) }\n}\n\nfn trimmed(text: String) -> String {\n    text.trim()\n}\n",
+        )
+        .unwrap();
+        let app_dir = tmp.path().join("app");
+        fs::create_dir_all(app_dir.join("src")).unwrap();
+        fs::write(
+            app_dir.join("rsc.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nkind = \"app\"\n\n[dependencies]\ntags = { path = \"../labels\" }\n",
+        )
+        .unwrap();
+        fs::write(
+            app_dir.join("src/main.rsx"),
+            format!("{import}\n\npub fn main() {{\n    println(\"ok\")\n}}\n"),
+        )
+        .unwrap();
+        app_dir
+    }
+
+    fn import_errors(app_dir: &Path) -> Vec<(String, String)> {
+        match check_project_structured(app_dir) {
+            Err(Ok((_, diagnostics))) => diagnostics
+                .into_iter()
+                .map(|d| (d.message, d.help.unwrap_or_default()))
+                .collect(),
+            Err(Err(message)) => vec![(message, String::new())],
+            Ok(_) => Vec::new(),
+        }
+    }
+
+    #[test]
+    fn import_of_a_type_the_package_does_not_have_is_an_error() {
+        let tmp = TempDir::new("unknown_package_item");
+        let app_dir = project_importing_from_a_package(&tmp, "use tags::{Label, Hidden}");
+
         assert_eq!(
-            vm.run_main().unwrap(),
-            Value::String(Arc::new("5:division by zero".to_string()))
+            import_errors(&app_dir),
+            vec![(
+                "module `tags` has no type `Hidden`".to_string(),
+                "`tags` has `Label`: `use tags::{Label}`".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn import_of_a_function_of_a_package_by_name_is_an_error() {
+        let tmp = TempDir::new("package_function_by_name");
+        let app_dir = project_importing_from_a_package(&tmp, "use tags::{trimmed}");
+
+        assert_eq!(
+            import_errors(&app_dir),
+            vec![(
+                "`trimmed` is a function: a function is not imported by name".to_string(),
+                "call it through its module: `use tags` and then `tags::trimmed(...)`; the braces of a `use` line hold types and capabilities, never functions".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn import_of_the_public_types_of_a_package_is_fine() {
+        let tmp = TempDir::new("public_package_items");
+        let app_dir = project_importing_from_a_package(&tmp, "use tags::{Label}");
+
+        assert_eq!(import_errors(&app_dir), Vec::new());
+    }
+
+    #[test]
+    fn import_of_a_declared_package_is_fine() {
+        let tmp = TempDir::new("declared_import");
+        let app_dir = project_importing(
+            &tmp,
+            "badge_pkg = { path = \"BADGE_DIR\" }",
+            "use badge_pkg::{Formatter}\nuse std/json::{Json}",
+        );
+
+        assert!(check_project_structured(&app_dir).is_ok());
+    }
+
+    #[test]
+    fn import_of_a_package_missing_from_the_manifest_is_an_error() {
+        let tmp = TempDir::new("undeclared_import");
+        let app_dir = project_importing(&tmp, "", "use badge_pkg::{Formatter}");
+
+        let messages: Vec<String> = match check_project_structured(&app_dir) {
+            Err(Ok((_, diagnostics))) => diagnostics.into_iter().map(|d| d.message).collect(),
+            _ => Vec::new(),
+        };
+
+        assert_eq!(
+            messages,
+            vec![
+                "`badge_pkg` is neither a module of this project, a package it declares nor a standard module"
+            ]
         );
     }
 }

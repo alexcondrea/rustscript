@@ -1,5 +1,8 @@
 use std/sql::{Sql}
-use std/http::{Http, Method, Request, Response, Error}
+use std/http::{Method, Request, Response, Error}
+use std/json
+use std/list
+use std/text
 
 pub struct DegreeRow {
     pub id: Int,
@@ -24,7 +27,7 @@ pub struct CountRow {
     pub count: Int?,
 }
 
-pub fn boot() -> Result<Unit, Error> !Sql {
+pub fn boot() -> Result<(), Error> !Sql {
     Sql.execute(
         """
         CREATE TABLE IF NOT EXISTS degree (
@@ -32,7 +35,7 @@ pub fn boot() -> Result<Unit, Error> !Sql {
             code TEXT NOT NULL,
             years INTEGER NOT NULL DEFAULT 3
         )
-        """
+        """,
     )?
 
     Sql.execute(
@@ -42,17 +45,17 @@ pub fn boot() -> Result<Unit, Error> !Sql {
             lang TEXT NOT NULL,
             label TEXT NOT NULL
         )
-        """
+        """,
     )?
 
     let count_rows = Sql.query<CountRow>(
-        "SELECT COUNT(*) as count FROM degree"
+        "SELECT COUNT(*) as count FROM degree",
     )?
     let count = count_rows[0]?.count ?? 0
 
     if count == 0 {
         Sql.execute(
-            "INSERT INTO degree (id, code, years) VALUES (1, 'BSC-CS', 3), (2, 'MSC-AI', 2), (3, 'PHD-ML', 4)"
+            "INSERT INTO degree (id, code, years) VALUES (1, 'BSC-CS', 3), (2, 'MSC-AI', 2), (3, 'PHD-ML', 4)",
         )?
         Sql.execute(
             """
@@ -63,7 +66,7 @@ pub fn boot() -> Result<Unit, Error> !Sql {
             (2, 'ro', 'Master în Inteligență Artificială'),
             (3, 'en', 'PhD in Machine Learning'),
             (3, 'ro', 'Doctorat în Învățare Automată')
-            """
+            """,
         )?
     }
 
@@ -91,14 +94,14 @@ fn load_all_degrees() -> Result<List<Degree>, Error> !Sql {
         SELECT id, code, years
         FROM degree
         ORDER BY code ASC
-        """
+        """,
     )?
 
     let label_rows = Sql.query<DegreeLabelRow>(
         """
         SELECT degree_id, lang, label
         FROM degree_label
-        """
+        """,
     )?
 
     let by_degree = label_rows.group_by(fn(r) { r.degree_id })
@@ -152,36 +155,36 @@ pub fn routes(req: Request) -> Result<Response, Error> !Sql {
             let lang = req.query["lang"] ?? "en"
 
             if req.accepts_html() {
-                Ok(Http.html(DegreeList(degrees, lang)))
+                Ok(http::html(DegreeList(degrees, lang)))
             } else {
-                Ok(Http.json(degrees))
+                Ok(http::json(degrees))
             }
         }
 
         (Method::Get, ["degrees", raw_id]) => {
             let Some(id) = Int.parse(raw_id) else {
-                return Ok(Http.bad_request("Invalid degree id: ${raw_id}"))
+                return Ok(http::bad_request("Invalid degree id: ${raw_id}"))
             }
 
             let Some(degree) = load_degree_by_id(id)? else {
-                return Ok(Http.not_found("Degree ${id} not found"))
+                return Ok(http::not_found("Degree ${id} not found"))
             }
 
-            Ok(Http.json(degree))
+            Ok(http::json(degree))
         }
 
         (Method::Post, ["degrees"]) => {
-            let Ok(new_deg) = Json.decode<DegreeRow>(req.body) else {
-                return Ok(Http.bad_request("Invalid degree JSON payload"))
+            let Ok(new_deg) = json::decode<DegreeRow>(req.body) else {
+                return Ok(http::bad_request("Invalid degree JSON payload"))
             }
             Sql.execute(
                 "INSERT INTO degree (code, years) VALUES (?, ?)",
                 [new_deg.code, new_deg.years],
             )?
-            Ok(Http.json(new_deg, status: 201))
+            Ok(http::json(new_deg, 201))
         }
 
-        _ => Ok(Http.not_found("Not found")),
+        _ => Ok(http::not_found("Not found")),
     }
 }
 

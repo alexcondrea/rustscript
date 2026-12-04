@@ -12,6 +12,7 @@ members = [
     "crates/pkg",
     "crates/fmt",
     "crates/cli",
+    "crates/conformance",
 ]
 
 [workspace.package]

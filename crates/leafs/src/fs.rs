@@ -44,8 +44,7 @@ fn handle_fs(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Strin
             }
         }
         "write_bytes" => {
-            let (Some(Value::String(path)), Some(Value::Bytes(data))) =
-                (args.first(), args.get(1))
+            let (Some(Value::String(path)), Some(Value::Bytes(data))) = (args.first(), args.get(1))
             else {
                 return Err("`Fs.write_bytes` expects `(path: String, data: Bytes)`".into());
             };

@@ -5,6 +5,7 @@
 //! (`[sha256: 32B][archive_len: u64 LE][b"RSC_STANDALONE03"]`) onto a copy of the
 //! `rsc` native runtime binary.
 
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -14,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use rsc_leafs::{SqlState, attach_std_leafs, serve_http};
-use rsc_pkg::{Manifest, PackageKind, find_project_root, load_project};
+use rsc_pkg::{Manifest, PackageLayout, find_project_root, load_project};
 use rsc_vm::{Value, Vm};
 use sha2::{Digest, Sha256};
 
@@ -131,45 +132,84 @@ fn collect_dir_entries_into(
 }
 
 /// Collects all transitive pure & prebuilt leaf packages for an `rsc.toml` project into self-contained archive entries.
-fn package_rsc_project(proj_root: &Path, entries: &mut Vec<ArchiveEntry>) -> Result<String, String> {
+fn package_rsc_project(
+    proj_root: &Path,
+    entries: &mut Vec<ArchiveEntry>,
+) -> Result<String, String> {
     // First run `load_project` so all diagnostics are checked AND any missing `.so` Leafs are compiled!
     let loaded = load_project(proj_root)?;
+    for warning in &loaded.warnings {
+        eprintln!("{}", loaded.source_map.render(warning));
+    }
     let app_name = loaded.manifest.package.name.clone();
 
-    // Bundle each native Leaf into `deps/<pkg_name>/{rsc.toml, contract.rsx, prebuilt/<lib_file>}`
-    let mut bundled_deps_toml = String::new();
+    // Every package the project uses gets a folder of its own under `deps/`,
+    // so a bundle keeps the packages and their modules apart as on disk.
+    let mut bundle_names: HashMap<PathBuf, String> = HashMap::new();
+    let mut taken: HashSet<String> = HashSet::new();
+    let dependency_dirs = loaded
+        .packages
+        .iter()
+        .flat_map(|package| package.dependencies.iter().map(|(_, dir)| dir));
+    for dir in dependency_dirs {
+        let canonical = fs::canonicalize(dir).unwrap_or_else(|_| dir.clone());
+        if bundle_names.contains_key(&canonical) {
+            continue;
+        }
+        let base = Manifest::from_dir(dir)
+            .map(|manifest| manifest.package.name)
+            .unwrap_or_else(|_| "package".to_string());
+        let mut name = base.clone();
+        let mut copy = 2;
+        while !taken.insert(name.clone()) {
+            name = format!("{base}_{copy}");
+            copy += 1;
+        }
+        bundle_names.insert(canonical, name);
+    }
+    let bundle_name = |dir: &Path| {
+        let canonical = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        bundle_names.get(&canonical).cloned()
+    };
+    // The `[dependencies]` of a bundled package: every name it uses, with
+    // the folder of that dependency in the bundle (`deps/` is `up` from it).
+    let dependencies_toml = |package: &PackageLayout, up: &str| {
+        let mut lines: Vec<String> = package
+            .dependencies
+            .iter()
+            .filter_map(|(name, dir)| {
+                Some(format!(
+                    "{name} = {{ path = \"{up}/{}\" }}\n",
+                    bundle_name(dir)?
+                ))
+            })
+            .collect();
+        lines.sort();
+        if lines.is_empty() {
+            String::new()
+        } else {
+            format!("\n[dependencies]\n{}", lines.concat())
+        }
+    };
 
+    // Bundle each native leaf into `deps/<name>/`: its `rsc.toml`, its contracts and
+    // `prebuilt/<lib_file>`.
     for leaf in &loaded.leafs {
         let lib_file = leaf
             .library_path
             .file_name()
             .and_then(|n| n.to_str())
             .ok_or_else(|| format!("invalid library filename `{}`", leaf.library_path.display()))?;
-        let lib_bytes = fs::read(&leaf.library_path)
-            .map_err(|e| format!("failed to read leaf library `{}`: {e}", leaf.library_path.display()))?;
+        let lib_bytes = fs::read(&leaf.library_path).map_err(|e| {
+            format!(
+                "failed to read leaf library `{}`: {e}",
+                leaf.library_path.display()
+            )
+        })?;
 
-        // Locate original leaf contract file from `loaded.loaded_files` or leaf_dir
-        let leaf_dir = leaf
-            .library_path
-            .parent()
-            .and_then(|p| {
-                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                if name == "prebuilt" {
-                    p.parent()
-                } else {
-                    // `target/release` -> parent.parent
-                    p.parent().and_then(|t| t.parent())
-                }
-            })
-            .ok_or_else(|| format!("cannot determine leaf root for `{}`", leaf.package_name))?;
-
+        let leaf_dir = leaf.dir.as_path();
         let orig_manifest = Manifest::from_dir(leaf_dir)?;
-        let leaf_cfg = orig_manifest
-            .leaf
-            .as_ref()
-            .ok_or_else(|| format!("leaf `{}` missing `[leaf]` section", leaf.package_name))?;
-        let contract_bytes = fs::read(leaf_dir.join(&leaf_cfg.contract))
-            .map_err(|e| format!("failed reading contract for `{}`: {e}", leaf.package_name))?;
+        let leaf_cfg = orig_manifest.leaf_config();
 
         let crate_stem = lib_file
             .strip_prefix("lib")
@@ -177,67 +217,97 @@ fn package_rsc_project(proj_root: &Path, entries: &mut Vec<ArchiveEntry>) -> Res
             .split('.')
             .next()
             .unwrap_or(&leaf.package_name);
+        let capability = leaf_cfg
+            .capability
+            .as_ref()
+            .map(|capability| format!("capability = \"{capability}\"\n"))
+            .unwrap_or_default();
         let returns_res = leaf_cfg
             .returns_result
             .map(|b| format!("returns_result = {b}\n"))
             .unwrap_or_default();
 
         let leaf_toml = format!(
-            "[package]\nname = \"{}\"\nversion = \"{}\"\nkind = \"leaf\"\n\n[leaf]\ncapability = \"{}\"\ncontract = \"contract.rsx\"\ncrate_name = \"{}\"\n{}",
-            leaf.package_name, orig_manifest.package.version, leaf.capability, crate_stem, returns_res
+            "[package]\nname = \"{}\"\nversion = \"{}\"\nkind = \"leaf\"\n\n[leaf]\n{}contract = \"{}\"\ncrate_name = \"{}\"\n{}",
+            leaf.package_name,
+            orig_manifest.package.version,
+            capability,
+            leaf_cfg.contract,
+            crate_stem,
+            returns_res
         );
 
-        let dep_prefix = format!("deps/{}", leaf.package_name);
+        let dep_prefix = format!(
+            "deps/{}",
+            bundle_name(leaf_dir).unwrap_or_else(|| leaf.package_name.clone())
+        );
         entries.push(ArchiveEntry {
             rel_path: format!("{dep_prefix}/rsc.toml"),
             data: leaf_toml.into_bytes(),
         });
-        entries.push(ArchiveEntry {
-            rel_path: format!("{dep_prefix}/contract.rsx"),
-            data: contract_bytes,
-        });
+        // Every contract keeps its place: the root contract and one file per
+        // module in the folder next to it.
+        for (contract_path, relative) in &leaf.contracts {
+            let contract_bytes = fs::read(contract_path).map_err(|e| {
+                format!(
+                    "failed reading contract `{relative}` of `{}`: {e}",
+                    leaf.package_name
+                )
+            })?;
+            entries.push(ArchiveEntry {
+                rel_path: format!("{dep_prefix}/{relative}"),
+                data: contract_bytes,
+            });
+        }
         entries.push(ArchiveEntry {
             rel_path: format!("{dep_prefix}/prebuilt/{lib_file}"),
             data: lib_bytes,
         });
-
-        bundled_deps_toml.push_str(&format!(
-            "{} = {{ path = \"../deps/{}\" }}\n",
-            leaf.package_name, leaf.package_name
-        ));
     }
 
-    // Bundle all `.rsx` source files (excluding leaf `contract.rsx` files, keeping pure + root `.rsx` files under `app/src/`!)
-    let mut idx = 0usize;
-    for file_path in &loaded.loaded_files {
-        let fname = file_path.file_name().and_then(|n| n.to_str()).unwrap_or("mod.rsx");
-        // Skip leaf contract files (already bundled inside `deps/<leaf>/contract.rsx`)
-        if let Some(parent) = file_path.parent() {
-            if parent.join("rsc.toml").is_file() {
-                if let Ok(m) = Manifest::from_dir(parent) {
-                    if m.package.kind == PackageKind::Leaf {
-                        continue;
-                    }
-                }
-            }
+    // The `.rsx` files of the project go to `app/src/`, those of each package
+    // to `deps/<name>/src/`, each in the folder it has on disk: a folder is a
+    // module.
+    for (index, package) in loaded.packages.iter().enumerate() {
+        let prefix = if index == 0 {
+            "app".to_string()
+        } else {
+            let Some(name) = bundle_name(&package.dir) else {
+                continue;
+            };
+            let manifest = &package.manifest.package;
+            entries.push(ArchiveEntry {
+                rel_path: format!("deps/{name}/rsc.toml"),
+                data: format!(
+                    "[package]\nname = \"{}\"\nversion = \"{}\"\nkind = \"pure\"\n{}",
+                    manifest.name,
+                    manifest.version,
+                    dependencies_toml(package, "..")
+                )
+                .into_bytes(),
+            });
+            format!("deps/{name}")
+        };
+        for file_path in &package.files {
+            let relative = file_path
+                .strip_prefix(&package.source_dir)
+                .map_err(|_| format!("`{}` is outside its package", file_path.display()))?
+                .to_string_lossy()
+                .replace('\\', "/");
+            let data = fs::read(file_path)
+                .map_err(|e| format!("failed reading `{}`: {e}", file_path.display()))?;
+            entries.push(ArchiveEntry {
+                rel_path: format!("{prefix}/src/{relative}"),
+                data,
+            });
         }
-        let data = fs::read(file_path)
-            .map_err(|e| format!("failed reading `{}`: {e}", file_path.display()))?;
-        entries.push(ArchiveEntry {
-            rel_path: format!("app/src/{idx:03}_{fname}"),
-            data,
-        });
-        idx += 1;
     }
 
-    let mut app_toml = format!(
-        "[package]\nname = \"{app_name}\"\nversion = \"{}\"\nkind = \"app\"\n",
-        loaded.manifest.package.version
+    let app_toml = format!(
+        "[package]\nname = \"{app_name}\"\nversion = \"{}\"\nkind = \"app\"\n{}",
+        loaded.manifest.package.version,
+        dependencies_toml(&loaded.packages[0], "../deps")
     );
-    if !bundled_deps_toml.is_empty() {
-        app_toml.push_str("\n[dependencies]\n");
-        app_toml.push_str(&bundled_deps_toml);
-    }
     entries.push(ArchiveEntry {
         rel_path: "app/rsc.toml".to_string(),
         data: app_toml.into_bytes(),
@@ -295,9 +365,8 @@ pub fn cmd_build(
             return ExitCode::FAILURE;
         }
 
-        let app_toml = format!(
-            "[package]\nname = \"{stem}\"\nversion = \"0.1.0\"\nkind = \"app\"\n"
-        );
+        let app_toml =
+            format!("[package]\nname = \"{stem}\"\nversion = \"0.1.0\"\nkind = \"app\"\n");
         entries.push(ArchiveEntry {
             rel_path: "app/rsc.toml".to_string(),
             data: app_toml.into_bytes(),
@@ -323,13 +392,12 @@ pub fn cmd_build(
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| PathBuf::from(format!("./{}", default_name.replace('_', "-"))));
 
-    if let Some(parent) = out_path.parent() {
-        if !parent.as_os_str().is_empty() {
-            if let Err(e) = fs::create_dir_all(parent) {
-                eprintln!("error: failed to create `{}`: {e}", parent.display());
-                return ExitCode::FAILURE;
-            }
-        }
+    if let Some(parent) = out_path.parent()
+        && !parent.as_os_str().is_empty()
+        && let Err(e) = fs::create_dir_all(parent)
+    {
+        eprintln!("error: failed to create `{}`: {e}", parent.display());
+        return ExitCode::FAILURE;
     }
 
     let host_bin = match read_clean_host_binary() {
@@ -375,8 +443,8 @@ pub fn cmd_build(
         return ExitCode::FAILURE;
     }
 
-    let total_mb = (host_bin.len() + archive_bytes.len() + TRAILER_LEN as usize) as f64
-        / (1024.0 * 1024.0);
+    let total_mb =
+        (host_bin.len() + archive_bytes.len() + TRAILER_LEN as usize) as f64 / (1024.0 * 1024.0);
     let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
     println!(
         "ok: built standalone executable `{}` ({total_mb:.2} MB, {} bundled file(s), {elapsed_ms:.1}ms)",
@@ -451,11 +519,11 @@ pub fn maybe_run_standalone() -> Option<ExitCode> {
         let _ = fs::remove_dir_all(&staging);
         for entry in entries {
             let out_file = staging.join(&entry.rel_path);
-            if let Some(parent) = out_file.parent() {
-                if let Err(e) = fs::create_dir_all(parent) {
-                    eprintln!("error: failed extracting bundle dir: {e}");
-                    return Some(ExitCode::FAILURE);
-                }
+            if let Some(parent) = out_file.parent()
+                && let Err(e) = fs::create_dir_all(parent)
+            {
+                eprintln!("error: failed extracting bundle dir: {e}");
+                return Some(ExitCode::FAILURE);
             }
             if let Err(e) = fs::write(&out_file, &entry.data) {
                 eprintln!("error: failed extracting `{}`: {e}", entry.rel_path);
@@ -501,17 +569,12 @@ fn execute_extracted_bundle(bundle_root: &Path) -> ExitCode {
         };
 
         let mut vm = proj.new_vm(sql_state);
-        return match vm.run_main() {
+        return match rsc_vm::on_vm_stack(move || vm.run_main()) {
             Ok(Value::Result { is_ok: false, val }) => {
                 eprintln!("runtime error: main() returned Err({})", val.debug_str());
                 ExitCode::FAILURE
             }
-            Ok(val) => {
-                if val != Value::Unit {
-                    println!("{val}");
-                }
-                ExitCode::SUCCESS
-            }
+            Ok(_) => ExitCode::SUCCESS,
             Err(err) => {
                 eprintln!("runtime error: {err}");
                 ExitCode::FAILURE
@@ -572,7 +635,7 @@ fn execute_extracted_bundle(bundle_root: &Path) -> ExitCode {
 
         if proj.program.fn_by_name.contains_key("boot") {
             let mut boot_vm = proj.new_vm(sql_state.clone());
-            match boot_vm.call_named("boot", &[]) {
+            match rsc_vm::on_vm_stack(move || boot_vm.call_named("boot", &[])) {
                 Ok(Value::Result { is_ok: false, val }) => {
                     eprintln!("error: `boot()` returned Err({})", val.debug_str());
                     return ExitCode::FAILURE;
@@ -586,10 +649,7 @@ fn execute_extracted_bundle(bundle_root: &Path) -> ExitCode {
         }
 
         let addr = format!("0.0.0.0:{port}");
-        println!(
-            "{} listening on http://{addr} (sqlite: `{resolved_db}`)",
-            proj.manifest.package.name
-        );
+        let name = proj.manifest.package.name.clone();
 
         let prog = proj.program.clone();
         let leafs = Arc::new(Mutex::new(proj.leafs));
@@ -599,13 +659,16 @@ fn execute_extracted_bundle(bundle_root: &Path) -> ExitCode {
             attach_std_leafs(&mut vm, sql_clone.clone());
             if let Ok(guard) = leafs.lock() {
                 for leaf in guard.iter() {
-                    vm.register_capability(leaf.capability.clone(), leaf.handler.clone());
+                    leaf.attach(&mut vm);
                 }
             }
             Ok(vm)
         });
 
-        if let Err(e) = serve_http(&addr, static_dir, make_vm) {
+        let announce = move |bound: std::net::SocketAddr| {
+            println!("{name} listening on http://{bound} (sqlite: `{resolved_db}`)");
+        };
+        if let Err(e) = serve_http(&addr, static_dir, make_vm, announce) {
             eprintln!("server error: {e}");
             return ExitCode::FAILURE;
         }

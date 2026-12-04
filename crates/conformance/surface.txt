@@ -1,0 +1,208 @@
+# The surface of the core language: everything a program can write without an import.
+# One line per entry: key | how it is written | what it is for.
+# The keys come from the compiler (crates/conformance/tests/surface.rs compares both ways),
+# so an entry cannot be added to the language without a line here, and a line cannot outlive its entry.
+# Two ways to do one thing are listed in surface_overlaps.txt, not here.
+# The page docs/src/language/surface.md is generated from this file: UPDATE_SURFACE=1 cargo test -p rsc-conformance --test surface
+# Standard modules, leafs and capabilities are not part of this list.
+
+# ---- declarations ----
+item:use | `use billing::{Invoice}` | make a module, and the types it names, usable in this file
+item:struct | `struct Point { x: Int, y: Int = 0 }` | a record type with named fields; a field without `pub` is read, written and built only inside its module
+item:enum | `enum Shape { Dot, Circle(Float) }` | a type that is one of several named variants
+item:interface | `interface Shape { fn area(self) -> Float; }` | a set of methods several types can provide
+item:impl | `impl Point { ... }`, `impl Shape for Circle { ... }`, `impl String { pub fn shout(self) -> String { ... } }` | the methods of a type, or how it provides an interface; a method without `pub` is called only inside its module, and a method of an interface impl is as visible as the interface; on a built-in type a module adds methods that only files importing the module have
+item:capability | `capability Mailer { fn send(to: String) }` | a named group of calls into the outside world, tracked as `!Mailer`
+item:fn | `fn add(a: Int, b: Int = 1) -> Int { a + b }` | a function
+item:fn-declaration | `pub fn slugify(title: String) -> String` | a function a native leaf provides, declared in its contract only
+item:test | `test "adds" { ... }` | a test next to the code it checks
+
+variant:unit | `Dot` | a variant without data
+variant:tuple | `Circle(Float)` | a variant with positional data
+variant:struct | `Rect { w: Float, h: Float }` | a variant with named data
+
+# ---- parts of a declaration or a call ----
+part:type-parameters | `fn first<T>(items: List<T>) -> T?`, `struct Box<T> { value: T }` | a function or a type that works for any type put in its place
+part:receiver | `fn area(self) -> Float` | the value a method is called on
+part:return-type | `-> Int` | the type of what a function gives back; without it, nothing
+part:effects | `fn load() -> Int !Sql` | the capabilities a function uses, which its callers must name too
+part:requires | `fn page(size: Int) -> Int requires size > 0 else "a page holds at least one item"` | what the arguments of a call must satisfy; a call with constant arguments (literals, or a `let` of a constant) that break it is an error, any other call is checked when it runs
+part:default-argument | `fn area(w: Int, h: Int = 1)` | the value of a parameter when a call leaves it out; it comes after every parameter without one, and an argument is passed by position
+part:field-default | `y: Int = 0` | the value of a field when a struct value leaves it out
+part:match-guard | `Some(n) if n > 5 => "many"` | a further condition on a pattern that can fail; a failing guard goes on with the next arm
+part:tail-expression | `fn double(n: Int) -> Int { n * 2 }` | the last expression of a block is its value
+
+# ---- statements ----
+stmt:let | `let x = 1`, `let Some(x) = found else { return 0 }` | bind a value that does not change; with `else`, leave when the pattern does not match
+stmt:var | `var count = 0` | bind a value that later statements may change
+stmt:assign | `count = 5`, `point.x = 2`, `totals[key] = 1` | change a `var`, one of its fields or one of its elements
+stmt:expr | `log(x)` | evaluate an expression for what it does
+
+# ---- expressions ----
+expr:unit | `()` | the value of "nothing"
+expr:int | `42` | a whole number
+expr:float | `3.14` | a floating-point number
+expr:decimal | `19.99d` | an exact decimal number
+expr:bool | `true`, `false` | a truth value
+expr:string | `"text"`, `"""several lines"""` | a text
+expr:interpolated | `"total: ${sum}"` | a text with values put into it
+expr:self | `self` | the value a method was called on
+expr:ident | `count` | the value of a name
+expr:path | `Shape::Dot`, `billing::total` | a variant of an enum, or a function of a module
+expr:tuple | `(a, b)` | several values as one
+expr:list | `[1, 2, 3]` | a list
+expr:map | `{"a": 1}` | a map
+expr:struct | `Point { x: 1 }`, `Point { ...base, x: 1 }` | a struct value, optionally copied from another with fields replaced
+expr:unary | `-x`, `!done` | a value with a prefix operator
+expr:binary | `a + b`, `a == b`, `a ?? b` | two values with an operator between them
+expr:range | `0..n` | the whole numbers from the start up to, not including, the end
+expr:field | `point.x`, `user?.name` | a field of a value; with `?.`, `None` when the value is `None`
+expr:index | `items[0]`, `totals[key]` | an element of a list or a map, as an optional
+expr:call | `add(1, 2)` | call a function
+expr:method-call | `items.len()`, `user?.label()` | call a method of a value
+expr:try | `load()?` | take the `Ok` value, or return the `Err` from this function
+expr:block | `{ let x = 1; x + 1 }` | several statements with the value of the last expression
+expr:if | `if x > 0 { 1 } else { 2 }` | choose between two branches by a condition
+expr:for | `for item in items { ... }` | run a body once per element; as an expression, the list of the body's values
+expr:match | `match shape { Shape::Dot => 0.0, Shape::Circle(r) => r }` | choose a branch by the shape of a value, with every case covered
+expr:closure | `fn(x) { x + 1 }` | a function as a value
+expr:mock | `mock Sql { query(sql, params) => Ok([]) } in { ... }` | replace a capability for a block, in tests
+expr:html | `<p class="x">${name}</p>` | an escaped piece of HTML
+expr:return | `return x` | leave the function with a value
+expr:break | `break` | leave the loop
+expr:continue | `continue` | go to the next element of the loop
+
+# ---- patterns ----
+pattern:wildcard | `_` | match anything and name nothing
+pattern:ident | `x` | match anything and name it
+pattern:literal | `0`, `"GET"` | match one value
+pattern:tuple | `(a, b)` | match each part of a tuple
+pattern:list | `[first, second]`, `[first, ..]` | match a list by its elements
+pattern:variant | `Some(x)`, `Shape::Circle(r)`, `Shape::Rect { w, h }` | match one variant and name its data
+
+# ---- types ----
+typeform:unit | `()` | the type of "nothing"
+typeform:named | `Int`, `List<Int>`, `Invoice` | a built-in or declared type
+typeform:optional | `Int?` | a value or `None`
+typeform:tuple | `(Int, String)` | several types as one
+typeform:fn | `fn(Int) -> Int` | the type of a function value
+
+type:Bool | `Bool` | true or false
+type:Int | `Int` | a whole number (64 bit)
+type:Float | `Float` | a floating-point number
+type:Decimal | `Decimal` | an exact decimal number, for money
+type:String | `String` | a text
+type:Bytes | `Bytes` | raw bytes
+type:DateTime | `DateTime` | a point in time
+type:Html | `Html` | escaped HTML built with `<tag>`
+type:Json | `Json` | a JSON value of unknown shape
+type:List | `List<T>` | an ordered list
+type:Map | `Map<K, V>` | keys with values, in insertion order
+type:Result | `Result<T, E>` | a value (`Ok`) or an error (`Err`)
+type:SqlParam | `SqlParam` | a value passed to an SQL statement
+
+# ---- operators ----
+op:+ | `a + b` | add numbers, join lists
+op:- | `a - b` | subtract
+op:* | `a * b` | multiply
+op:/ | `a / b` | divide
+op:% | `a % b` | remainder
+op:== | `a == b` | equal
+op:!= | `a != b` | not equal
+op:< | `a < b` | less than
+op:<= | `a <= b` | less than or equal
+op:> | `a > b` | greater than
+op:>= | `a >= b` | greater than or equal
+op:&& | `a && b` | both
+op:|| | `a || b` | at least one
+op:?? | `a ?? b` | the value of an optional, or a fallback when it is `None`
+unary:- | `-x` | negate a number
+unary:! | `!done` | negate a truth value
+assign:= | `x = y` | set
+assign:+= | `x += y` | add to
+assign:-= | `x -= y` | subtract from
+assign:*= | `x *= y` | multiply by
+assign:/= | `x /= y` | divide by
+
+# ---- built-in values and functions ----
+value:None | `None` | the missing value of an optional
+ctor:Some | `Some(x)` | a present value of an optional
+ctor:Ok | `Ok(x)` | the success of a `Result`
+ctor:Err | `Err(e)` | the failure of a `Result`
+fn:print | `print(text)` | write a `String` to standard output
+fn:println | `println(text)` | write a `String` to standard output, followed by a line break
+fn:assert | `assert(done)` | fail the test or the program when a condition is false
+fn:assert_eq | `assert_eq(found, expected)` | fail, showing both values, when two values differ
+fn:concurrent | `concurrent(a(), b())` | run several calls at the same time and get all their results
+
+# ---- methods of every value ----
+
+# ---- Int, Float, Decimal ----
+method:Int.abs | `n.abs()` | the number without its sign
+static:Int.parse | `Int.parse(text)` | read a whole number from a text, as an optional
+static:Int.from_decimal | `Int.from_decimal(d)` | a decimal as a whole number, fraction cut off
+static:Int.from_float | `Int.from_float(f)` | a float as a whole number, fraction cut off
+method:Float.ceil | `f.ceil()` | the next whole number upwards, as an `Int`
+method:Float.floor | `f.floor()` | the next whole number downwards, as an `Int`
+method:Float.round | `f.round()` | the nearest whole number, as an `Int`
+static:Float.parse | `Float.parse(text)` | read a float from a text, as an optional
+static:Float.from_int | `Float.from_int(n)` | a whole number as a float
+static:Float.from_decimal | `Float.from_decimal(d)` | a decimal as a float
+method:Decimal.ceil | `d.ceil()` | the next whole number upwards, as an `Int`; one that does not fit is a run-time error
+method:Decimal.floor | `d.floor()` | the next whole number downwards, as an `Int`; one that does not fit is a run-time error
+method:Decimal.round | `d.round(2)` | the decimal with exactly that many fractional digits
+static:Decimal.parse | `Decimal.parse(text)` | read a decimal from a text, as an optional
+static:Decimal.from_int | `Decimal.from_int(n)` | a whole number as a decimal
+
+# ---- String ----
+method:String.len | `text.len()` | the number of characters
+
+# ---- Bytes, DateTime, Html ----
+method:Bytes.len | `data.len()` | the number of bytes
+method:Bytes.to_utf8 | `data.to_utf8()` | the bytes as a text
+static:Bytes.from_utf8 | `Bytes.from_utf8(text)` | a text as bytes
+method:DateTime.to_iso | `at.to_iso()` | the time as ISO 8601 text
+method:DateTime.unix | `at.unix()` | the time as seconds since 1970
+static:DateTime.from_unix | `DateTime.from_unix(seconds)` | the time of a count of seconds since 1970
+static:DateTime.parse | `DateTime.parse(text)` | read a time from ISO 8601 text, as an optional
+method:Html.render | `view.render()` | the HTML as a text
+
+# ---- List ----
+method:List.len | `items.len()` | the number of elements
+method:List.push | `items.push(x)` | add an element at the end of a `var` list
+method:List.pop | `items.pop()` | take the last element off a `var` list
+
+# ---- Map ----
+method:Map.len | `totals.len()` | the number of keys
+method:Map.remove | `totals.remove(k)` | take a key and its value out of a `var` map
+
+# ---- comments ----
+comment:line | `// note` | a note to the end of the line
+comment:block | `/* note */` | a note between two marks
+
+# ---- reserved words ----
+keyword:pub | `pub` | make a declaration, a field or a method visible outside its module
+keyword:fn | `fn` | starts a function, a closure or a function type
+keyword:struct | `struct` | starts a struct
+keyword:enum | `enum` | starts an enum
+keyword:interface | `interface` | starts an interface
+keyword:impl | `impl` | starts the methods of a type
+keyword:capability | `capability` | starts a capability
+keyword:use | `use` | starts an import
+keyword:let | `let` | starts a binding that does not change
+keyword:var | `var` | starts a binding that may change
+keyword:if | `if` | starts a choice by a condition
+keyword:else | `else` | starts the other branch of `if` or `let`, or the message of `requires`
+keyword:for | `for` | starts a loop
+keyword:in | `in` | separates the binding of a loop, or the arms of a `mock`, from what follows
+keyword:continue | `continue` | goes to the next element
+keyword:break | `break` | leaves the loop
+keyword:return | `return` | leaves the function
+keyword:match | `match` | starts a choice by the shape of a value
+keyword:test | `test` | starts a test
+keyword:mock | `mock` | starts the replacement of a capability
+keyword:requires | `requires` | starts a condition on the arguments of a function, after its signature
+keyword:true | `true` | the truth value
+keyword:false | `false` | the other truth value
+keyword:self | `self` | the receiver of a method
+keyword:mut | `mut self` | marks a method that changes its receiver

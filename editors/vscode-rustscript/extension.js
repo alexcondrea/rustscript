@@ -173,15 +173,23 @@ function updateStatusBar(doc, result) {
   }
 
   const diags = Array.isArray(result.diagnostics) ? result.diagnostics : [];
-  if (result.ok && diags.length === 0) {
+  const errorCount = diags.filter((d) => !d.severity || d.severity === "error").length;
+  const warningCount = diags.filter((d) => d.severity === "warning").length;
+  const plural = (count, word) => (count === 1 ? `1 ${word}` : `${count} ${word}s`);
+  if (result.ok && errorCount === 0) {
     const timing = formatElapsedMs(result.elapsed_ms);
-    statusBarItem.text = timing ? `$(check) rsc ${timing}` : "$(check) rsc";
-    statusBarItem.tooltip = `RustScript typecheck passed${timing ? ` in ${result.elapsed_ms}ms` : ""}`;
+    const icon = warningCount > 0 ? "$(warning)" : "$(check)";
+    const warnings = warningCount > 0 ? ` (${plural(warningCount, "warning")})` : "";
+    statusBarItem.text = `${icon} rsc${timing ? ` ${timing}` : ""}${warnings}`;
+    statusBarItem.tooltip = `RustScript typecheck passed${timing ? ` in ${result.elapsed_ms}ms` : ""}${
+      warningCount > 0 ? ` with ${plural(warningCount, "warning")}` : ""
+    }`;
   } else {
-    const errorCount = diags.filter((d) => !d.severity || d.severity === "error").length || diags.length;
-    const label = errorCount === 1 ? "1 error" : `${errorCount} errors`;
-    statusBarItem.text = `$(error) rsc (${label})`;
-    statusBarItem.tooltip = `RustScript typecheck found ${label}. Click to re-check.`;
+    // A failed check without any diagnostic still shows as one error.
+    const label = plural(Math.max(errorCount, 1), "error");
+    const warnings = warningCount > 0 ? `, ${plural(warningCount, "warning")}` : "";
+    statusBarItem.text = `$(error) rsc (${label}${warnings})`;
+    statusBarItem.tooltip = `RustScript typecheck found ${label}${warnings}. Click to re-check.`;
   }
   statusBarItem.show();
 }
@@ -399,10 +407,24 @@ class RustScriptDefinitionProvider {
   }
 }
 
-const BUILTIN_METHODS = [
-  "len", "is_empty", "map", "filter", "sort_by", "sort_by_key",
-  "any", "all", "find", "fold", "group_by", "join", "sum", "to_string", "to_utf8", "render"
-];
+// Methods of the base language, and those a standard module adds to a type
+// in the files that import it.
+const BASE_METHODS = ["len", "push", "pop", "remove", "to_utf8", "render"];
+const STD_MODULE_METHODS = {
+  "std/list": ["all", "any", "contains", "find", "fold", "group_by", "is_empty", "join", "sort_by", "sort_by_key", "sum"],
+  "std/map": ["contains_key", "is_empty", "keys", "values"],
+  "std/text": ["chars", "contains", "ends_with", "is_empty", "replace", "split", "starts_with", "to_lower", "to_upper", "trim"]
+};
+
+/** @param {string} text */
+function availableMethods(text) {
+  const methods = [...BASE_METHODS];
+  for (const [module, names] of Object.entries(STD_MODULE_METHODS)) {
+    const imported = new RegExp(`^use ${module.replace("/", "\\/")}(::|\\s|$)`, "m").test(text);
+    if (imported) methods.push(...names);
+  }
+  return methods;
+}
 
 class RustScriptCompletionProvider {
   provideCompletionItems(document, position) {
@@ -422,7 +444,7 @@ class RustScriptCompletionProvider {
           items.push(item);
         }
       }
-      for (const bm of BUILTIN_METHODS) {
+      for (const bm of availableMethods(document.getText())) {
         if (seen.has(bm)) continue;
         seen.add(bm);
         items.push(new vscode.CompletionItem(bm, vscode.CompletionItemKind.Method));

@@ -15,6 +15,8 @@
 - [Control Flow, Errors & Concurrency](./language/control-flow-errors.md)
 - [XSS-Safe `<Html>` Views](./language/html-views.md)
 - [Capabilities & Deterministic Testing](./language/capabilities-testing.md)
+- [Modules & `use`](./language/modules.md)
+- [The Language Surface](./language/surface.md)
 
 # Standard Capability Leafs
 
@@ -22,6 +24,7 @@
 - [SQL (`std/sql`)](./standard-leafs/sql.md)
 - [HTTP & JSON (`std/http`, `std/json`)](./standard-leafs/http-and-json.md)
 - [System Leafs (`crypto`, `fs`, `env`, `clock`, `proc`, `log`)](./standard-leafs/system-leafs.md)
+- [Lists, Maps & Texts (`std/list`, `std/map`, `std/text`)](./standard-leafs/lists-maps-and-texts.md)
 
 # Ecosystem & Production
 

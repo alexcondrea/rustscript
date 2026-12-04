@@ -17,7 +17,7 @@ RustScript enforces local reasoning structurally:
 
 - **Honest Signatures:** Every input, output, error path, and external capability is declared up front:
   ```rust
-  pub fn checkout(cart: List<Item>, user: User) -> Result<OrderStatus, Error> !Sql, Http
+  pub fn checkout(cart: List<Item>, user: User) -> Result<OrderStatus, Error> !Sql, !Http
   ```
   If a function does not list `!Sql` or `!Http`, it **cannot** touch the database or network. Period.
 - **Zero Spooky Action at a Distance:**

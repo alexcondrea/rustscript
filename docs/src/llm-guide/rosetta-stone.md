@@ -7,22 +7,23 @@ Copy-paste this compact reference into any LLM system prompt or `AGENTS.md` to g
 ```markdown
 # RustScript (`.rsx`) — 100-Line Rosetta Stone
 
-## 1. Imports, Types & Literals (No Semicolons Needed)
+## 1. Imports (ONLY these `std/...` modules, `rsc.toml` packages or folders of the project; any other `use` line is an error), Types & Literals (NO `;`)
 use std/sql::{Sql}
-use std/http::{Http, Method, Request, Response, SseEvent, MultipartPart, Error}
-use std/json::{Json}
-use std/crypto::{Crypto}
+use std/http::{Method, Request, Response, SseEvent, MultipartPart, Error}
+use std/json
+use std/crypto
 use std/fs::{Fs}
 use std/env::{Env}
 use std/clock::{Clock}
 use std/proc::{Proc, ProcOutput}
 use std/log::{Log}
 
-- Primitives: `Int` (`42`), `Float` (`3.14`), `Decimal` (`19.99d`, `0d`, `Decimal.from_int(n)`, `Decimal.parse(s) -> Decimal?`), `Bool`, `String` (`"hi ${x}"`, auto-dedented `"""..."""`), `Bytes` (`Bytes.from_utf8(s)`, `bytes.to_utf8()`), `DateTime` (`DateTime.parse(...) -> DateTime?`, `DateTime.from_unix(sec)`), `Html`, `Json`, `Unit` (`()`).
-- Optionals & Results: `T?` (`Some(v)` / `None`), `x?.field`, `x?.method()`, `a ?? b ?? fallback`. `Result<T, E>` (`Ok(v)` / `Err(e)`), `?` early-return unwrap. Automatic closure `!Capability` inference & `concurrent(fn() { ... }, fn() { ... })`.
+- Modules (projects with folders): a folder under `src/` is a module; its files see each other. From another module: `use billing` then `billing::total(x)` (functions go through the module with `::`), `use billing::{Invoice}` (types by name), nested `use billing/tax` then `tax::rate()`, package `use labels` then `labels::shown(x)`. A native leaf package is used the same way, and its capability is imported by name too (`use slug_leaf::{Slug}`). Only `pub` leaves a folder: a function, a type, a field (`pub id: Int`) and a method; a struct with private fields is built by a `pub fn` of its module; `pub` is an error on a method of `impl Shape for Circle`. Files directly in `src/` cannot be imported.
+- Primitives: `Int` (`42`; `Int.from_decimal(d)`, `Int.from_float(f)` cut off the fraction), `Float` (`3.14`, `Float.from_int(n)`, `Float.from_decimal(d)`; `f.round()`/`f.floor()`/`f.ceil()` return an `Int`), `Decimal` (`19.99d`, `0d`, `Decimal.from_int(n)`, `Decimal.parse(s) -> Decimal?` (every `parse` reads plain digits only: `"-19.99"` yes, `" 7"`/`"+7"`/`"5d"` are `None`), `d.round(2)` rounds AND keeps 2 digits: `"${19.9d.round(2)}" == "19.90"`; `d.floor()`/`d.ceil()` return an `Int`), NO `as` casts, NO `.to_int()`/`.to_float()`/`.to_fixed()`, `Bool`, `String` (`"hi ${x}"` is the ONLY way from a value to text: NO `.to_string()`; auto-dedented `"""..."""`, `s.chars() -> List<String>` is the ONLY way through its characters: NO `for c in s`, NO `s.split("")`), `Bytes` (`Bytes.from_utf8(s)`, `bytes.to_utf8()`), `DateTime` (`DateTime.parse(...) -> DateTime?`, `DateTime.from_unix(sec)`), `Html` (`view.render() -> String`), `Json`, `()` (no value: `-> Result<(), Error>`; NO `Unit`/`void`).
+- Optionals & Results: `T?` (`Some(v)` / `None`), `x?.field`, `x?.method()`, `a ?? b ?? fallback`, `x != None`. `Result<T, E>` (`Ok(v)` / `Err(e)`), `?` early-return unwrap. NO methods on `T?`/`Result` (no `unwrap_or`, `is_some`, `ok_or`, `is_ok`, `map`): use `??`, `let ... else`, `?`, `match`. A `Result` statement must be used (`?`, `match`, or `let _ = ...`), also as the last line of a `test`. Automatic closure `!Capability` inference & `concurrent(fn() { ... }, fn() { ... })`.
 - Collections (Safe Indexing — returns `T?` / `V?`):
-  - `List<T>` (`[1, 2]`): `items[i] -> T?`. Methods: `.len()`, `.is_empty()`, `.contains(x)`, `.join(sep)`, `.sum()`, `.push(x)`/`.pop()` (on `var`), `.map(fn(x) { ... })`, `.filter(fn(x) { ... })`, `.sort_by(fn(a, b) { ... })`, `.sort_by_key(fn(x) { ... })`, `.any(...)`, `.all(...)`, `.find(...)`, `.fold(init, fn(acc, x) { ... })`, `.group_by(fn(x) { ... })`.
-  - `Map<K, V>` (`{"k": v}`, empty `{}`): `m[k] -> V?`. Mutate `var m: Map<String, Int> = {}` via `m[k] = v` or `m.insert(k, v)`. Methods: `.len()`, `.get(k)`, `.contains_key(k)`, `.keys()`, `.values()`.
+  - `List<T>` (`[1, 2]`): `items[i] -> T?`. Base methods: `.len()`, `.push(x)`/`.pop()` (on `var`), NO `.map`/`.filter`: change a list with `for` (`continue` skips an element). `use std/list` adds `.is_empty()`, `.contains(x)`, `.join(sep)`, `.sum()`, `.sort_by(fn(a, b) { a.n - b.n })` (returns an `Int`: negative when `a` comes first), `.sort_by_key(fn(x) { ... })`, `.any(...)`, `.all(...)`, `.find(...)`, `.fold(init, fn(acc, x) { ... })`, `.group_by(fn(x) { ... })`; without the `use`, they are "no method" errors.
+  - `Map<K, V>` (`{"k": v}`, empty `{}`): `m[k] -> V?`. Mutate `var m: Map<String, Int> = {}` via `m[k] = v` (NO `.insert`). Base methods: `.len()`, `.remove(k)`; `use std/map` adds `.contains_key(k)`, `.is_empty()`, `.keys()`, `.values()`. NO `.get(k)` on maps or lists: index. Walk it ONLY with `for (k, v) in m { ... }` (insertion order; `for (k, _) in m` for keys; `.keys()` and `.values()` are lists). NO `.iter()`/`.into_iter()`/`.collect()` on lists or maps: use them directly.
 
 ## 2. Structs, Enums, `interface`, `impl` & CoW (`let` vs `var`)
 pub struct Item { pub sku: String, pub price: Decimal, pub qty: Int = 1, pub note: String? = None }
@@ -32,17 +33,20 @@ impl Item {
     pub fn subtotal(self) -> Decimal { self.price * Decimal.from_int(self.qty) }
     pub fn add_qty(mut self, extra: Int) { self.qty += extra }
 }
-- NOT Rust: NO `&` references/borrows, NO `let mut` (always use `var`), NO `|x|` closures (always use `fn(x) { ... }`), NO `assert_eq!` macros (call `assert_eq(a, b)`), NO `::new()` on `List`/`Map` (use `[]` and `{}`).
+- One spelling, others are errors: `use x::{Name}` (braces), `!A, !B` (a `!` each), commas between fields, variants and `match` arms, NO `,` right before `)`/`]`/`}`, `if n > 1 {` and `for x in xs {` (no parentheses), `Point { x: x }` in a struct value (no shorthand), `Point { x: x }` in a pattern (write `Point { x }`), a `main` with a result (print with `println`), `+` and `+=` on texts (write `"${a}${b}"`, `s = "${s}b"`), two statements on one line, `1000`/`1.5` (no `_`, no `1.50`), `fn(Int) -> ()`, `impl<T> Box {` (no `<T>` on the type).
+- Warnings are advice and the program still runs: `done == true` (write `done`), `match` on a `Bool` (write `if`), `Decimal.from_int(1)` (write `1d`), `fn(x) { double(x) }` (write `double`), `p = Point { ...p, x: 2 }` (write `p.x = 2`), a binding that is never read (write `_`), a `var` that is never changed, an effect that is never used, a function named `map`/`filter` over a list and a function (write `for`).
+- NOT Rust: NO `&` references/borrows, NO `let mut` (always use `var`), NO `|x|` closures (always use `fn(x) { ... }`), NO `assert_eq!` macros (call `assert_eq(a, b)`), NO `::new()` on `List`/`Map`/`String` (use `[]`, `{}`, `""` with the type on the binding: `var m: Map<String, Int> = {}`), NO Rust type names (`Vec<T>`/`HashMap<K, V>`/`Option<T>`/`i64`/`bool` are `List<T>`/`Map<K, V>`/`T?`/`Int`/`Bool`), NO changing an outer `var` inside a closure (closures capture values: return the new value or use `.fold`).
 let base = Item { sku: "A1", price: 9.50d }
 var draft = Item { ...base, qty: 2 }
 draft.add_qty(1)
 
 ## 3. Control Flow & `<Html>` Views (Quote Static Text in `<Html>`!)
+// `for` is the ONLY loop (NO `while`, NO `loop`): `for i in 0..n { ... }` repeats n times (the range `0..n` is a `List<Int>`, end NOT included).
 let lines: List<String> = for it in cart {
     if it.qty <= 0 { continue }
     "${it.sku}: ${it.subtotal()}"
 }
-let Some(id) = Int.parse(raw_id) else { return Ok(Http.bad_request("invalid id")) }
+let Some(id) = Int.parse(raw_id) else { return Ok(http::bad_request("invalid id")) }
 
 pub fn CartView(items: List<Item>) -> Html {
     <section class="cart">
@@ -51,12 +55,13 @@ pub fn CartView(items: List<Item>) -> Html {
     </section>
 }
 
-## 4. Standard Capability Leafs (`!Cap` Required on Callers Unless Discharged by `mock`)
+## 4. Standard Modules: `Cap.method(...)` = Effect (`!Cap` on Callers Unless Discharged by `mock`), `module::function(...)` = NO Effect (NEVER `Http.json`, `Json.encode`)
 - `Error`: `pub struct Error { pub message: String }` (shared across `Sql`, `Http`, `Crypto`, `Fs`, `Env`, `Proc`).
 - `Sql` (`!Sql`): `query<T>(sql, params = [])`, `query_optional<T>(sql, params = [])`, `execute(sql, params = [])`.
-- `Http`: pure builders `json`, `html`, `text`, `bytes`, `sse`, `sse_stream`, `parse_multipart`, `bad_request`, `not_found`, `redirect`, `static_file`; `!Http`: `get`, `post_json<T, R>`.
-- `Json` (pure): `encode(val)`, `decode<T>(raw)`, `parse(raw)`.
-- `Crypto`: pure `sha256`, `hmac_sha256`, `verify_password`; `!Crypto`: `hash_password`, `random_token(bytes = 32)`.
+- `std/http`: `http::json`, `html`, `text`, `bytes`, `sse`, `sse_stream`, `parse_multipart`, `bad_request`, `not_found`, `redirect`, `parse_query`; `!Http`: `Http.get`, `Http.post_json<T, R>`, `Http.static_file`.
+- `std/json`: `json::encode(val)`, `json::decode<T>(raw)`, `json::parse(raw)`.
+- `std/crypto`: `crypto::sha256`, `hmac_sha256`, `verify_password`; `!Crypto`: `Crypto.hash_password`, `Crypto.random_token(bytes = 32)`.
+- `std/list`, `std/map`, `std/text` add methods to `List`, `Map`, `String` (see section 1); a file says `use std/text` to call `s.trim()`; a `String` has only `.len()` without it.
 - `Fs` (`!Fs`): `read_text`, `read_bytes`, `write_text`, `write_bytes`, `exists`, `list_dir`, `create_dir_all`, `remove`, `temp_dir`.
 - `Env` (`!Env`): `get`, `require`, `args`, `cwd`. `Clock` (`!Clock`): `now`, `unix_ms`, `sleep_ms`.
 - `Proc` (`!Proc`): `run(prog, args = [])`. `Log` (`!Log`): `info`, `warn`, `error`, `debug`.
@@ -65,13 +70,13 @@ pub fn CartView(items: List<Item>) -> Html {
 pub fn routes(req: Request) -> Result<Response, Error> !Sql {
     match (req.method, req.segments) {
         (Method::Get, ["items", raw]) => {
-            let Some(id) = Int.parse(raw) else { return Ok(Http.bad_request("bad id")) }
+            let Some(id) = Int.parse(raw) else { return Ok(http::bad_request("bad id")) }
             let Some(row) = Sql.query_optional<Item>("SELECT sku, price, qty FROM item WHERE id = ?", [id])? else {
-                return Ok(Http.not_found())
+                return Ok(http::not_found())
             }
-            Ok(Http.json(row))
+            Ok(http::json(row))
         }
-        _ => Ok(Http.not_found()),
+        _ => Ok(http::not_found()),
     }
 }
 test "GET /items/:id" {
@@ -82,4 +87,5 @@ test "GET /items/:id" {
         assert_eq(routes(Request.get("/items/9"))?.status, 404)
     }
 }
+- A `mock` handler may change a `var` of the test to count or record calls (`var calls = 0` before the `mock`, `calls += 1` in the handler, `assert_eq(calls, 2)` after it). A closure `fn(x) { ... }` may not.
 ```

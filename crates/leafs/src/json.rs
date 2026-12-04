@@ -1,18 +1,19 @@
-//! Typed JSON decoder (`Json.decode<T>`) & dynamic JSON parser (`Json.parse`).
+//! Typed JSON decoder (`json::decode<T>`) & dynamic JSON parser (`json::parse`).
 
 use std::sync::Arc;
 
+use rsc_diagnostics::display_name;
 use rsc_ir::{Decimal, IrExpr, IrUnaryOp, Ty};
 use rsc_parser::ast::Expr as AstExpr;
 use rsc_typeck::VariantInfo;
 use rsc_vm::{CapabilityCallCtx, CompiledProgram, EnumData, EnumVal, StructVal, Value};
 
-/// Handles `Json.decode<T>` and `Json.parse` VM builtin extension calls.
+/// Handles `json::decode<T>` and `json::parse` VM builtin extension calls.
 pub fn handle_json_builtin(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, String> {
     match (ctx.cap, ctx.method) {
         ("Json", "decode") => {
             let Some(Value::String(raw)) = args.first() else {
-                return Err("Json.decode expects a String argument".into());
+                return Err("json::decode expects a String argument".into());
             };
             let parsed: serde_json::Value = match serde_json::from_str(raw) {
                 Ok(v) => v,
@@ -28,7 +29,7 @@ pub fn handle_json_builtin(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Resul
         }
         ("Json", "parse") => {
             let Some(Value::String(raw)) = args.first() else {
-                return Err("Json.parse expects a String argument".into());
+                return Err("json::parse expects a String argument".into());
             };
             match serde_json::from_str::<serde_json::Value>(raw) {
                 Ok(v) => Ok(ok_val(json_to_dynamic_value(&v))),
@@ -152,7 +153,9 @@ pub fn json_value_to_rsc(
                 .as_i64()
                 .map(Value::DateTime)
                 .ok_or_else(|| format!("invalid unix timestamp `{n}`")),
-            other => Err(format!("expected DateTime ISO string or unix int, got {other}")),
+            other => Err(format!(
+                "expected DateTime ISO string or unix int, got {other}"
+            )),
         },
         Ty::Json | Ty::Dynamic => Ok(json_to_dynamic_value(val)),
         Ty::Option(inner) => match val {
@@ -253,11 +256,14 @@ fn decode_struct(
     name: &str,
     program: &CompiledProgram,
 ) -> Result<Value, String> {
+    let shown = display_name(name);
     let Some(struct_def) = program.structs.get(name) else {
-        return Err(format!("unknown struct `{name}`"));
+        return Err(format!("unknown struct `{shown}`"));
     };
     let serde_json::Value::Object(obj) = val else {
-        return Err(format!("expected JSON object for struct `{name}`, got {val}"));
+        return Err(format!(
+            "expected JSON object for struct `{shown}`, got {val}"
+        ));
     };
 
     let mut fields = Vec::with_capacity(struct_def.fields.len());
@@ -267,11 +273,13 @@ fn decode_struct(
         } else if matches!(f.ty, Ty::Option(_)) {
             Value::Option(None)
         } else if let Some(def_expr) = &f.default {
-            eval_simple_ir_default(def_expr).ok_or_else(|| {
-                format!("missing field `{}` on struct `{name}`", f.name)
-            })?
+            eval_simple_ir_default(def_expr)
+                .ok_or_else(|| format!("missing field `{}` on struct `{shown}`", f.name))?
         } else {
-            return Err(format!("missing required field `{}` on struct `{name}`", f.name));
+            return Err(format!(
+                "missing required field `{}` on struct `{shown}`",
+                f.name
+            ));
         };
         fields.push((f.name.clone(), fv));
     }
@@ -287,34 +295,35 @@ fn decode_enum(
     name: &str,
     program: &CompiledProgram,
 ) -> Result<Value, String> {
+    let shown = display_name(name);
     let Some(enum_def) = program.enums.get(name) else {
-        return Err(format!("unknown enum `{name}`"));
+        return Err(format!("unknown enum `{shown}`"));
     };
     let serde_json::Value::Object(obj) = val else {
         return Err(format!(
-            "expected JSON object with `\"type\"` tag for enum `{name}`, got {val}"
+            "expected JSON object with `\"type\"` tag for enum `{shown}`, got {val}"
         ));
     };
     let variant = obj
         .get("type")
         .and_then(|v| v.as_str())
-        .ok_or_else(|| format!("missing `\"type\"` discriminator for enum `{name}`"))?;
+        .ok_or_else(|| format!("missing `\"type\"` discriminator for enum `{shown}`"))?;
 
     let Some(v_info) = enum_def.variants.get(variant) else {
-        return Err(format!("enum `{name}` has no variant `{variant}`"));
+        return Err(format!("enum `{shown}` has no variant `{variant}`"));
     };
 
     let data = match v_info {
         VariantInfo::Unit => EnumData::Unit,
         VariantInfo::Tuple(tys) => {
             let raw_val = obj.get("value").ok_or_else(|| {
-                format!("missing `\"value\"` field for tuple variant `{name}::{variant}`")
+                format!("missing `\"value\"` field for tuple variant `{shown}::{variant}`")
             })?;
             let items = match raw_val {
                 serde_json::Value::Array(arr) => {
                     if arr.len() != tys.len() {
                         return Err(format!(
-                            "variant `{name}::{variant}` expected {} payload items, got {}",
+                            "variant `{shown}::{variant}` expected {} payload items, got {}",
                             tys.len(),
                             arr.len()
                         ));
@@ -330,7 +339,7 @@ fn decode_enum(
                 }
                 other => {
                     return Err(format!(
-                        "expected array payload for `{name}::{variant}`, got {other}"
+                        "expected array payload for `{shown}::{variant}`, got {other}"
                     ));
                 }
             };
@@ -346,13 +355,13 @@ fn decode_enum(
                 } else if let Some(def_ast) = &fi.default_expr {
                     eval_simple_ast_default(def_ast).ok_or_else(|| {
                         format!(
-                            "missing field `{}` on variant `{name}::{variant}`",
+                            "missing field `{}` on variant `{shown}::{variant}`",
                             fi.name
                         )
                     })?
                 } else {
                     return Err(format!(
-                        "missing required field `{}` on variant `{name}::{variant}`",
+                        "missing required field `{}` on variant `{shown}::{variant}`",
                         fi.name
                     ));
                 };
@@ -379,9 +388,9 @@ pub fn eval_simple_ir_default(expr: &IrExpr) -> Option<Value> {
         IrExpr::Decimal(d) => Some(Value::Decimal(*d)),
         IrExpr::String(s) => Some(Value::String(Arc::new(s.clone()))),
         IrExpr::MakeOption(None) => Some(Value::Option(None)),
-        IrExpr::MakeOption(Some(inner)) => {
-            Some(Value::Option(Some(Box::new(eval_simple_ir_default(inner)?))))
-        }
+        IrExpr::MakeOption(Some(inner)) => Some(Value::Option(Some(Box::new(
+            eval_simple_ir_default(inner)?,
+        )))),
         IrExpr::MakeList(elems) => {
             let mut out = Vec::with_capacity(elems.len());
             for e in elems {
@@ -419,7 +428,7 @@ pub fn eval_simple_ir_default(expr: &IrExpr) -> Option<Value> {
         } => match eval_simple_ir_default(inner)? {
             Value::Int(n) => n.checked_neg().map(Value::Int),
             Value::Float(f) => Some(Value::Float(-f)),
-            Value::Decimal(d) => Some(Value::Decimal(d.neg())),
+            Value::Decimal(d) => d.checked_neg().map(Value::Decimal),
             _ => None,
         },
         _ => None,
@@ -455,7 +464,10 @@ fn eval_simple_ast_default(expr: &AstExpr) -> Option<Value> {
 /// Minimal civil-calendar UTC ISO-8601 parser (`YYYY-MM-DDTHH:MM:SSZ` or `+00:00` or `YYYY-MM-DD`).
 pub fn parse_iso_unix(raw: &str) -> Option<i64> {
     let trimmed = raw.trim();
-    if let Some(date_only) = trimmed.strip_suffix('Z').or_else(|| trimmed.strip_suffix("+00:00")) {
+    if let Some(date_only) = trimmed
+        .strip_suffix('Z')
+        .or_else(|| trimmed.strip_suffix("+00:00"))
+    {
         let (date_s, time_s) = date_only.split_once('T')?;
         let (year, month, day) = parse_ymd(date_s)?;
         let mut tp = time_s.split(':');

@@ -17,7 +17,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
     match ctx.method {
         "json" => {
             let Some(data) = args.first() else {
-                return Err("`Http.json` expects data argument".into());
+                return Err("`http::json` expects data argument".into());
             };
             let status = match args.get(1) {
                 Some(Value::Int(s)) => *s,
@@ -31,7 +31,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
         }
         "html" => {
             let Some(markup) = args.first() else {
-                return Err("`Http.html` expects markup argument".into());
+                return Err("`http::html` expects markup argument".into());
             };
             let status = match args.get(1) {
                 Some(Value::Int(s)) => *s,
@@ -49,7 +49,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
         }
         "text" => {
             let Some(Value::String(body)) = args.first() else {
-                return Err("`Http.text` expects String body".into());
+                return Err("`http::text` expects String body".into());
             };
             let status = match args.get(1) {
                 Some(Value::Int(s)) => *s,
@@ -63,7 +63,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
         }
         "bytes" => {
             let Some(Value::Bytes(data)) = args.first() else {
-                return Err("`Http.bytes` expects `data: Bytes`".into());
+                return Err("`http::bytes` expects `data: Bytes`".into());
             };
             let content_type = match args.get(1) {
                 Some(Value::String(ct)) => ct.as_str(),
@@ -82,7 +82,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
         }
         "sse" => {
             let Some(Value::List(events)) = args.first() else {
-                return Err("`Http.sse` expects `events: List<SseEvent>`".into());
+                return Err("`http::sse` expects `events: List<SseEvent>`".into());
             };
             let mut body = String::new();
             for ev in events.iter() {
@@ -100,7 +100,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
         }
         "sse_stream" => {
             let Some(Value::Closure(cl)) = args.first() else {
-                return Err("`Http.sse_stream` expects `producer: fn(Int) -> SseEvent?`".into());
+                return Err("`http::sse_stream` expects `producer: fn(Int) -> SseEvent?`".into());
             };
             let hdr_entries = vec![
                 (
@@ -127,9 +127,15 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
                 ],
             })))
         }
+        "parse_query" => {
+            let Some(Value::String(raw)) = args.first() else {
+                return Err("`http::parse_query` expects `query: String`".into());
+            };
+            Ok(query_map(raw))
+        }
         "parse_multipart" => {
             let Some(Value::Struct(req)) = args.first() else {
-                return Err("`Http.parse_multipart` expects `req: Request`".into());
+                return Err("`http::parse_multipart` expects `req: Request`".into());
             };
             match parse_multipart_request(req) {
                 Ok(parts) => Ok(make_http_ok(Value::List(Arc::new(parts)))),
@@ -138,7 +144,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
         }
         "bad_request" => {
             let Some(Value::String(msg)) = args.first() else {
-                return Err("`Http.bad_request` expects String message".into());
+                return Err("`http::bad_request` expects String message".into());
             };
             let body = serde_json::json!({ "error": msg.as_str() }).to_string();
             Ok(make_response(
@@ -161,7 +167,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
         }
         "redirect" => {
             let Some(Value::String(location)) = args.first() else {
-                return Err("`Http.redirect` expects location String".into());
+                return Err("`http::redirect` expects location String".into());
             };
             let status = match args.get(1) {
                 Some(Value::Int(s)) => *s,
@@ -190,8 +196,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
                 })
                 .unwrap_or("/");
             Ok(Value::Option(
-                serve_static_file_response(Path::new(dir.as_str()), req_path, true)
-                    .map(Box::new),
+                serve_static_file_response(Path::new(dir.as_str()), req_path, true).map(Box::new),
             ))
         }
         "get" => {
@@ -228,10 +233,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
                 Ok(r) => r,
                 Err(ureq::Error::Status(code, r)) => {
                     let body_txt = r.into_string().unwrap_or_default();
-                    return Ok(make_http_err(
-                        ctx,
-                        format!("HTTP {code}: {body_txt}"),
-                    ));
+                    return Ok(make_http_err(ctx, format!("HTTP {code}: {body_txt}")));
                 }
                 Err(ureq::Error::Transport(t)) => {
                     return Ok(make_http_err(ctx, t.to_string()));
@@ -256,6 +258,56 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
         }
         other => Err(format!("unknown method `Http.{other}`")),
     }
+}
+
+/// Decodes a URL query string (`a=1&b=x+y`, without the `?`) into a
+/// `Map<String, String>`. Keys and values are percent-decoded and `+` is a
+/// space; a malformed escape stays as written. A repeated key keeps its last
+/// value.
+pub(crate) fn query_map(raw: &str) -> Value {
+    let mut entries: Vec<(Value, Value)> = Vec::new();
+    for pair in raw.split('&').filter(|pair| !pair.is_empty()) {
+        let (raw_key, raw_value) = pair.split_once('=').unwrap_or((pair, ""));
+        let key = decode_query_component(raw_key);
+        if key.is_empty() {
+            continue;
+        }
+        let key = Value::String(Arc::new(key));
+        let value = Value::String(Arc::new(decode_query_component(raw_value)));
+        match entries.iter_mut().find(|(existing, _)| *existing == key) {
+            Some(entry) => entry.1 = value,
+            None => entries.push((key, value)),
+        }
+    }
+    Value::Map(Arc::new(entries))
+}
+
+fn decode_query_component(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let escaped = (bytes[i] == b'%')
+            .then(|| raw.get(i + 1..i + 3))
+            .flatten()
+            .filter(|hex| hex.bytes().all(|digit| digit.is_ascii_hexdigit()))
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        match (bytes[i], escaped) {
+            (_, Some(byte)) => {
+                decoded.push(byte);
+                i += 3;
+            }
+            (b'+', None) => {
+                decoded.push(b' ');
+                i += 1;
+            }
+            (byte, None) => {
+                decoded.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&decoded).into_owned()
 }
 
 fn ureq_resp_to_value(resp: ureq::Response) -> Value {
@@ -396,10 +448,7 @@ fn parse_multipart_request(req: &StructVal) -> Result<Vec<Value>, String> {
 
 fn extract_multipart_boundary(content_type: &str) -> Result<String, String> {
     let segments = split_semicolon_params(content_type);
-    let media_type = segments
-        .first()
-        .map(|s| s.trim())
-        .unwrap_or_default();
+    let media_type = segments.first().map(|s| s.trim()).unwrap_or_default();
     if !media_type.eq_ignore_ascii_case("multipart/form-data") {
         return Err(format!(
             "expected multipart/form-data Content-Type, got `{content_type}`"
@@ -407,12 +456,12 @@ fn extract_multipart_boundary(content_type: &str) -> Result<String, String> {
     }
 
     for param in segments.iter().skip(1) {
-        if let Some((k, v)) = param.split_once('=') {
-            if k.trim().eq_ignore_ascii_case("boundary") {
-                let boundary = unquote_param(v.trim());
-                if !boundary.is_empty() {
-                    return Ok(boundary.to_string());
-                }
+        if let Some((k, v)) = param.split_once('=')
+            && k.trim().eq_ignore_ascii_case("boundary")
+        {
+            let boundary = unquote_param(v.trim());
+            if !boundary.is_empty() {
+                return Ok(boundary.to_string());
             }
         }
     }
@@ -500,7 +549,7 @@ fn find_next_part_boundary(
             if pos >= body_start + 2 && &raw[pos - 2..pos] == b"\r\n" {
                 return Some((pos - 2, pos));
             }
-            if pos >= body_start + 1 && raw[pos - 1] == b'\n' {
+            if pos > body_start && raw[pos - 1] == b'\n' {
                 return Some((pos - 1, pos));
             }
         }
@@ -523,7 +572,8 @@ fn parse_content_disposition(cd: &str) -> Result<(String, Option<String>), Strin
             }
         }
     }
-    let name = name.ok_or_else(|| "multipart part missing Content-Disposition `name`".to_string())?;
+    let name =
+        name.ok_or_else(|| "multipart part missing Content-Disposition `name`".to_string())?;
     Ok((name, filename))
 }
 
@@ -579,8 +629,7 @@ fn parse_multipart_bytes(raw: &[u8], boundary: &str) -> Result<Vec<Value>, Strin
         }
 
         let body_start = cursor;
-        let Some((body_end, next_pos)) =
-            find_next_part_boundary(raw, body_start, &dash_boundary)
+        let Some((body_end, next_pos)) = find_next_part_boundary(raw, body_start, &dash_boundary)
         else {
             return Err("unterminated multipart part: missing closing boundary".to_string());
         };
@@ -656,20 +705,22 @@ pub(crate) fn read_static_file(
         canon_dir.join(&clean_rel)
     };
 
-    if let Ok(canon_target) = std::fs::canonicalize(&candidate) {
-        if canon_target.starts_with(&canon_dir) && canon_target.is_file() {
-            let bytes = std::fs::read(&canon_target).ok()?;
-            return Some((guess_content_type(&canon_target), bytes));
-        }
+    if let Ok(canon_target) = std::fs::canonicalize(&candidate)
+        && canon_target.starts_with(&canon_dir)
+        && canon_target.is_file()
+    {
+        let bytes = std::fs::read(&canon_target).ok()?;
+        return Some((guess_content_type(&canon_target), bytes));
     }
 
     if spa_fallback && !clean_rel.to_string_lossy().contains('.') {
         let index = canon_dir.join("index.html");
-        if let Ok(canon_index) = std::fs::canonicalize(&index) {
-            if canon_index.starts_with(&canon_dir) && canon_index.is_file() {
-                let bytes = std::fs::read(&canon_index).ok()?;
-                return Some((guess_content_type(&canon_index), bytes));
-            }
+        if let Ok(canon_index) = std::fs::canonicalize(&index)
+            && canon_index.starts_with(&canon_dir)
+            && canon_index.is_file()
+        {
+            let bytes = std::fs::read(&canon_index).ok()?;
+            return Some((guess_content_type(&canon_index), bytes));
         }
     }
 

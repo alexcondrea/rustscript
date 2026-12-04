@@ -1,15 +1,36 @@
-//! SDK for wrapping Rust crates as dynamic RustScript Capability Leafs.
+//! SDK for wrapping Rust crates as native RustScript leafs.
 //!
-//! External crates set `[lib] crate-type = ["cdylib"]`, depend on `rsc-leaf-sdk`,
-//! and export their capability methods with [`export_leaf!`]:
+//! A leaf is a package whose code is a Rust library. Its contract
+//! (`contract.rsx`) declares what the library offers: plain functions, which
+//! are pure, and capabilities, whose methods may have an effect. The crate
+//! sets `[lib] crate-type = ["cdylib"]`, depends on `rsc-leaf-sdk`, and
+//! exports both with [`export_leaf!`]:
+//!
+//! ```rust,ignore
+//! rsc_leaf_sdk::export_leaf! {
+//!     // `pub fn slugify(title: String) -> String` in `contract.rsx`, and
+//!     // `pub fn escape(text: String) -> String` in `contract/query.rsx`.
+//!     functions: |name, args| match name {
+//!         "slugify" => Ok(rsc_leaf_sdk::serde_json::json!(slug(args))),
+//!         "query::escape" => Ok(rsc_leaf_sdk::serde_json::json!(escape(args))),
+//!         other => Err(rsc_leaf_sdk::unknown_function(other)),
+//!     },
+//!     // `pub capability Slug { fn unique(title: String) -> String }`.
+//!     capabilities: |capability, method, args| match (capability, method) {
+//!         ("Slug", "unique") => Ok(rsc_leaf_sdk::serde_json::json!(unique(args))),
+//!         _ => Err(rsc_leaf_sdk::unknown_method(capability, method)),
+//!     },
+//! }
+//! ```
+//!
+//! Either part may be left out. A leaf with one capability and no plain
+//! functions can pass the method handler alone, as leafs written for
+//! interface 1 do:
 //!
 //! ```rust,ignore
 //! rsc_leaf_sdk::export_leaf!(|method, args| {
 //!     match method {
-//!         "slugify" => {
-//!             let input = args.first().and_then(|v| v.as_str()).unwrap_or("");
-//!             Ok(rsc_leaf_sdk::serde_json::json!(input.to_lowercase()))
-//!         }
+//!         "unique" => Ok(rsc_leaf_sdk::serde_json::json!(unique(args))),
 //!         _ => Err(format!("unknown method: {method}")),
 //!     }
 //! });
@@ -19,6 +40,49 @@ pub use serde;
 pub use serde_json;
 
 use std::mem::ManuallyDrop;
+
+/// The interface between `rsc` and a leaf library that this SDK speaks. A
+/// library exports it as `rsc_leaf_interface`; one without that symbol
+/// speaks interface 1.
+///
+/// - 1: `rsc_leaf_invoke` is called with the name of a method of the one
+///   capability of the leaf.
+/// - 2: it is called with a target: `Capability.method` for a method of a
+///   capability, and `name` or `module::name` for a plain function of the
+///   root contract or of the contract of a module.
+pub const LEAF_INTERFACE: u32 = 2;
+
+/// What `rsc` calls in a leaf library of interface 2.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target<'a> {
+    /// A plain function: `slugify`, or `query::escape` for one of the
+    /// module `query`.
+    Function(&'a str),
+    /// A method of a capability.
+    Method {
+        capability: &'a str,
+        method: &'a str,
+    },
+}
+
+/// Reads the target that `rsc` passes to `rsc_leaf_invoke`: a capability
+/// method is written with a dot, a plain function without one.
+pub fn parse_target(target: &str) -> Target<'_> {
+    match target.split_once('.') {
+        Some((capability, method)) => Target::Method { capability, method },
+        None => Target::Function(target),
+    }
+}
+
+/// The error of a function handler for a name the leaf does not have.
+pub fn unknown_function(name: &str) -> String {
+    format!("the leaf library has no function `{name}`")
+}
+
+/// The error of a capability handler for a method the leaf does not have.
+pub fn unknown_method(capability: &str, method: &str) -> String {
+    format!("the leaf library has no method `{capability}.{method}`")
+}
 
 /// C ABI byte buffer returned across the dynamic Leaf plugin boundary.
 ///
@@ -104,19 +168,18 @@ where
         }
     };
 
-    let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        handler(method, &args)
-    })) {
-        Ok(res) => res,
-        Err(payload) => {
-            let msg = payload
-                .downcast_ref::<&str>()
-                .copied()
-                .or_else(|| payload.downcast_ref::<String>().map(|s| s.as_str()))
-                .unwrap_or("unknown panic");
-            Err(format!("leaf panicked in `{method}`: {msg}"))
-        }
-    };
+    let result =
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler(method, &args))) {
+            Ok(res) => res,
+            Err(payload) => {
+                let msg = payload
+                    .downcast_ref::<&str>()
+                    .copied()
+                    .or_else(|| payload.downcast_ref::<String>().map(|s| s.as_str()))
+                    .unwrap_or("unknown panic");
+                Err(format!("leaf panicked in `{method}`: {msg}"))
+            }
+        };
 
     into_rsc_buf(result)
 }
@@ -129,26 +192,123 @@ where
     handler
 }
 
-/// Exports the C ABI entrypoints (`rsc_leaf_invoke` and `rsc_leaf_free`) for a
-/// dynamic RustScript Capability Leaf (`cdylib`).
+#[doc(hidden)]
+pub fn __coerce_capabilities<F>(handler: F) -> F
+where
+    F: FnOnce(&str, &str, &[serde_json::Value]) -> Result<serde_json::Value, String>,
+{
+    handler
+}
+
+#[doc(hidden)]
+pub fn __no_functions(
+    name: &str,
+    _args: &[serde_json::Value],
+) -> Result<serde_json::Value, String> {
+    Err(unknown_function(name))
+}
+
+#[doc(hidden)]
+pub fn __no_capabilities(
+    capability: &str,
+    method: &str,
+    _args: &[serde_json::Value],
+) -> Result<serde_json::Value, String> {
+    Err(unknown_method(capability, method))
+}
+
+/// Calls the handler that the target of an invocation names. Used by
+/// [`export_leaf!`].
+///
+/// # Safety
+/// The same as for [`dispatch_raw_invocation`].
+pub unsafe fn dispatch_target<F, C>(
+    target_ptr: *const u8,
+    target_len: usize,
+    args_ptr: *const u8,
+    args_len: usize,
+    functions: F,
+    capabilities: C,
+) -> RscBuf
+where
+    F: FnOnce(&str, &[serde_json::Value]) -> Result<serde_json::Value, String>,
+    C: FnOnce(&str, &str, &[serde_json::Value]) -> Result<serde_json::Value, String>,
+{
+    unsafe {
+        dispatch_raw_invocation(
+            target_ptr,
+            target_len,
+            args_ptr,
+            args_len,
+            |target, args| match parse_target(target) {
+                Target::Function(name) => functions(name, args),
+                Target::Method { capability, method } => capabilities(capability, method, args),
+            },
+        )
+    }
+}
+
+/// Exports the C ABI entry points of a native RustScript leaf (`cdylib`):
+/// `rsc_leaf_invoke`, `rsc_leaf_free` and `rsc_leaf_interface`.
+///
+/// `functions` handles the plain functions of the contract by name
+/// (`"slugify"`, `"query::escape"`), `capabilities` the methods of its
+/// capabilities. A single closure handles the methods of a leaf that has one
+/// capability, whatever the capability is called.
 #[macro_export]
 macro_rules! export_leaf {
+    (functions: $functions:expr, capabilities: $capabilities:expr $(,)?) => {
+        $crate::__export_leaf_entry_points!(
+            $crate::__coerce_handler($functions),
+            $crate::__coerce_capabilities($capabilities)
+        );
+    };
+    (capabilities: $capabilities:expr, functions: $functions:expr $(,)?) => {
+        $crate::export_leaf!(functions: $functions, capabilities: $capabilities);
+    };
+    (functions: $functions:expr $(,)?) => {
+        $crate::__export_leaf_entry_points!(
+            $crate::__coerce_handler($functions),
+            $crate::__no_capabilities
+        );
+    };
+    (capabilities: $capabilities:expr $(,)?) => {
+        $crate::__export_leaf_entry_points!(
+            $crate::__no_functions,
+            $crate::__coerce_capabilities($capabilities)
+        );
+    };
     ($handler:expr) => {
+        $crate::__export_leaf_entry_points!($crate::__no_functions, |_capability, method, args| {
+            $crate::__coerce_handler($handler)(method, args)
+        });
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __export_leaf_entry_points {
+    ($functions:expr, $capabilities:expr) => {
+        #[unsafe(no_mangle)]
+        pub extern "C" fn rsc_leaf_interface() -> u32 {
+            $crate::LEAF_INTERFACE
+        }
+
         #[unsafe(no_mangle)]
         pub extern "C" fn rsc_leaf_invoke(
-            method_ptr: *const u8,
-            method_len: usize,
+            target_ptr: *const u8,
+            target_len: usize,
             args_ptr: *const u8,
             args_len: usize,
         ) -> $crate::RscBuf {
-            let handler = $crate::__coerce_handler($handler);
             unsafe {
-                $crate::dispatch_raw_invocation(
-                    method_ptr,
-                    method_len,
+                $crate::dispatch_target(
+                    target_ptr,
+                    target_len,
                     args_ptr,
                     args_len,
-                    handler,
+                    $functions,
+                    $capabilities,
                 )
             }
         }
@@ -166,40 +326,106 @@ macro_rules! export_leaf {
 mod tests {
     use super::*;
 
-    export_leaf!(|method, args| {
-        match method {
+    export_leaf! {
+        functions: |name, args| match name {
             "echo" => Ok(args.first().cloned().unwrap_or(serde_json::Value::Null)),
-            "fail" => Err("boom".to_string()),
-            other => Err(format!("unknown method: {other}")),
+            "text::upper" => Ok(serde_json::json!(
+                args.first().and_then(|v| v.as_str()).unwrap_or("").to_uppercase()
+            )),
+            other => Err(unknown_function(other)),
+        },
+        capabilities: |capability, method, _args| match (capability, method) {
+            ("Counter", "next") => Ok(serde_json::json!(1)),
+            ("Counter", "fail") => Err("boom".to_string()),
+            _ => Err(unknown_method(capability, method)),
+        },
+    }
+
+    fn invoke(target: &str, args: &str) -> serde_json::Value {
+        let buf = rsc_leaf_invoke(target.as_ptr(), target.len(), args.as_ptr(), args.len());
+        unsafe {
+            let slice = std::slice::from_raw_parts(buf.ptr, buf.len);
+            let parsed = serde_json::from_slice(slice).unwrap();
+            rsc_leaf_free(buf);
+            parsed
         }
-    });
+    }
 
     #[test]
-    fn roundtrips_ok_and_err_across_c_abi() {
-        let method = b"echo";
-        let args = br#"["hello"]"#;
-        let buf = rsc_leaf_invoke(method.as_ptr(), method.len(), args.as_ptr(), args.len());
-        let json: serde_json::Value = unsafe {
-            let slice = std::slice::from_raw_parts(buf.ptr, buf.len);
-            let parsed = serde_json::from_slice(slice).unwrap();
-            rsc_leaf_free(buf);
-            parsed
-        };
-        assert_eq!(json, serde_json::json!({ "ok": "hello" }));
+    fn library_reports_the_interface_of_the_sdk() {
+        assert_eq!(rsc_leaf_interface(), LEAF_INTERFACE);
+    }
 
-        let fail_method = b"fail";
-        let buf = rsc_leaf_invoke(
-            fail_method.as_ptr(),
-            fail_method.len(),
-            b"[]".as_ptr(),
-            2,
+    #[test]
+    fn plain_function_is_called_by_its_name() {
+        assert_eq!(
+            invoke("echo", r#"["hello"]"#),
+            serde_json::json!({ "ok": "hello" })
         );
+    }
+
+    #[test]
+    fn plain_function_of_a_module_is_called_through_the_module() {
+        assert_eq!(
+            invoke("text::upper", r#"["hello"]"#),
+            serde_json::json!({ "ok": "HELLO" })
+        );
+    }
+
+    #[test]
+    fn capability_method_is_called_with_its_capability() {
+        assert_eq!(invoke("Counter.next", "[]"), serde_json::json!({ "ok": 1 }));
+    }
+
+    #[test]
+    fn error_of_a_method_crosses_the_boundary() {
+        assert_eq!(
+            invoke("Counter.fail", "[]"),
+            serde_json::json!({ "err": "boom" })
+        );
+    }
+
+    #[test]
+    fn unknown_function_is_an_error_that_names_it() {
+        assert_eq!(
+            invoke("missing", "[]"),
+            serde_json::json!({ "err": "the leaf library has no function `missing`" })
+        );
+    }
+
+    #[test]
+    fn unknown_method_is_an_error_that_names_it() {
+        assert_eq!(
+            invoke("Counter.reset", "[]"),
+            serde_json::json!({ "err": "the leaf library has no method `Counter.reset`" })
+        );
+    }
+
+    #[test]
+    fn single_handler_form_receives_the_method_without_the_capability() {
+        let target = "Slug.unique";
+        let args = r#"["a"]"#;
+        let buf = unsafe {
+            dispatch_target(
+                target.as_ptr(),
+                target.len(),
+                args.as_ptr(),
+                args.len(),
+                __no_functions,
+                |_capability, method, args| {
+                    __coerce_handler(|method: &str, _args: &[serde_json::Value]| {
+                        Ok(serde_json::json!(method))
+                    })(method, args)
+                },
+            )
+        };
         let json: serde_json::Value = unsafe {
             let slice = std::slice::from_raw_parts(buf.ptr, buf.len);
             let parsed = serde_json::from_slice(slice).unwrap();
-            rsc_leaf_free(buf);
+            free_rsc_buf(buf);
             parsed
         };
-        assert_eq!(json, serde_json::json!({ "err": "boom" }));
+
+        assert_eq!(json, serde_json::json!({ "ok": "unique" }));
     }
 }

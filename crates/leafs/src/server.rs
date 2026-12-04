@@ -19,15 +19,29 @@ struct ServerState {
 }
 
 /// Starts a blocking Tokio + Axum HTTP server on `addr`, forwarding requests to `routes(req)`
-/// (or serving matching static files from `static_dir` when present).
+/// (or serving matching static files from `static_dir` when present). `announce` is called
+/// once the server listens, with the address it got (port 0 picks a free one).
 pub fn serve_http(
     addr: &str,
     static_dir: Option<PathBuf>,
     make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>,
+    announce: impl FnOnce(std::net::SocketAddr),
 ) -> Result<(), String> {
-    let rt = tokio::runtime::Runtime::new()
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(rsc_vm::VM_STACK_SIZE)
+        .build()
         .map_err(|e| format!("failed to initialize Tokio runtime: {e}"))?;
-    rt.block_on(serve_http_async(addr, static_dir, make_vm))
+    rt.block_on(async move {
+        let listener = tokio::net::TcpListener::bind(addr)
+            .await
+            .map_err(|e| format!("failed to bind HTTP listener on `{addr}`: {e}"))?;
+        let bound = listener
+            .local_addr()
+            .map_err(|e| format!("failed to read the address of the HTTP listener: {e}"))?;
+        announce(bound);
+        serve_http_on(listener, static_dir, make_vm).await
+    })
 }
 
 /// Async version of [`serve_http`] for callers already running inside a Tokio runtime.
@@ -36,17 +50,24 @@ pub async fn serve_http_async(
     static_dir: Option<PathBuf>,
     make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>,
 ) -> Result<(), String> {
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .map_err(|e| format!("failed to bind HTTP listener on `{addr}`: {e}"))?;
+    serve_http_on(listener, static_dir, make_vm).await
+}
+
+/// Serves on a listener the caller has bound, for a caller that needs the
+/// address before the server runs (port 0 picks a free one).
+pub async fn serve_http_on(
+    listener: tokio::net::TcpListener,
+    static_dir: Option<PathBuf>,
+    make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>,
+) -> Result<(), String> {
     let state = Arc::new(ServerState {
         static_dir,
         make_vm,
     });
-    let app = Router::new()
-        .fallback(handle_request)
-        .with_state(state);
-
-    let listener = tokio::net::TcpListener::bind(addr)
-        .await
-        .map_err(|e| format!("failed to bind HTTP listener on `{addr}`: {e}"))?;
+    let app = Router::new().fallback(handle_request).with_state(state);
 
     axum::serve(listener, app)
         .await
@@ -58,16 +79,14 @@ async fn handle_request(State(state): State<Arc<ServerState>>, req: AxumRequest)
     let req_path = parts.uri.path().to_string();
     let is_get_or_head = matches!(parts.method, HttpMethod::GET | HttpMethod::HEAD);
 
-    if is_get_or_head {
-        if let Some(dir) = &state.static_dir {
-            // Only shadow `routes` when an actual static file matches (not SPA fallback for API paths).
-            if let Some((ctype, bytes)) = read_static_file(dir, &req_path, false) {
-                return AxumResponse::builder()
-                    .status(StatusCode::OK)
-                    .header("content-type", ctype)
-                    .body(Body::from(bytes))
-                    .unwrap_or_else(|_| AxumResponse::new(Body::empty()));
-            }
+    if is_get_or_head && let Some(dir) = &state.static_dir {
+        // Only shadow `routes` when an actual static file matches (not SPA fallback for API paths).
+        if let Some((ctype, bytes)) = read_static_file(dir, &req_path, false) {
+            return AxumResponse::builder()
+                .status(StatusCode::OK)
+                .header("content-type", ctype)
+                .body(Body::from(bytes))
+                .unwrap_or_else(|_| AxumResponse::new(Body::empty()));
         }
     }
 
@@ -137,21 +156,7 @@ pub(crate) fn build_rsc_request(
         .map(|s| Value::String(Arc::new(s.to_string())))
         .collect();
 
-    let mut query_entries: Vec<(Value, Value)> = Vec::new();
-    if let Some(qs) = uri.query() {
-        for pair in qs.split('&') {
-            if pair.is_empty() {
-                continue;
-            }
-            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-            if !k.is_empty() {
-                query_entries.push((
-                    Value::String(Arc::new(k.to_string())),
-                    Value::String(Arc::new(v.to_string())),
-                ));
-            }
-        }
-    }
+    let query = crate::http::query_map(uri.query().unwrap_or(""));
 
     let hdr_entries: Vec<(Value, Value)> = headers
         .iter()
@@ -170,7 +175,7 @@ pub(crate) fn build_rsc_request(
             ("method".to_string(), method_val),
             ("path".to_string(), Value::String(Arc::new(path))),
             ("segments".to_string(), Value::List(Arc::new(segments))),
-            ("query".to_string(), Value::Map(Arc::new(query_entries))),
+            ("query".to_string(), query),
             ("headers".to_string(), Value::Map(Arc::new(hdr_entries))),
             ("body".to_string(), Value::String(Arc::new(body))),
             ("raw_body".to_string(), Value::Bytes(Arc::new(raw_body))),
@@ -239,13 +244,13 @@ fn rsc_response_to_axum(
     let mut builder = AxumResponse::builder().status(status_code);
     if let Some((_, Value::Map(hdrs))) = s.fields.iter().find(|(k, _)| k == "headers") {
         for (k, v) in hdrs.iter() {
-            if let (Value::String(ks), Value::String(vs)) = (k, v) {
-                if let (Ok(hk), Ok(hv)) = (
+            if let (Value::String(ks), Value::String(vs)) = (k, v)
+                && let (Ok(hk), Ok(hv)) = (
                     HeaderName::from_bytes(ks.as_bytes()),
                     HeaderValue::from_str(vs),
-                ) {
-                    builder = builder.header(hk, hv);
-                }
+                )
+            {
+                builder = builder.header(hk, hv);
             }
         }
     }
@@ -280,17 +285,15 @@ fn rsc_response_to_axum(
                             }
                         }
                         Err(e) => {
-                            let frame =
-                                format!("event: error\ndata: {}\n\n", e.replace('\n', " "));
+                            let frame = format!("event: error\ndata: {}\n\n", e.replace('\n', " "));
                             let _ = tx.blocking_send(Ok(frame.into_bytes()));
                             break;
                         }
                     },
                     Ok(Value::Option(None)) => break,
                     Ok(other) => {
-                        let frame = format!(
-                            "event: error\ndata: expected SseEvent?, got {other}\n\n"
-                        );
+                        let frame =
+                            format!("event: error\ndata: expected SseEvent?, got {other}\n\n");
                         let _ = tx.blocking_send(Ok(frame.into_bytes()));
                         break;
                     }
@@ -310,14 +313,12 @@ fn rsc_response_to_axum(
             });
     }
 
-    if let Some((_, Value::Option(Some(inner)))) = s.fields.iter().find(|(k, _)| k == "raw_body") {
-        if let Value::Bytes(b) = inner.as_ref() {
-            return builder
-                .body(Body::from((**b).clone()))
-                .unwrap_or_else(|e| {
-                    json_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
-                });
-        }
+    if let Some((_, Value::Option(Some(inner)))) = s.fields.iter().find(|(k, _)| k == "raw_body")
+        && let Value::Bytes(b) = inner.as_ref()
+    {
+        return builder.body(Body::from((**b).clone())).unwrap_or_else(|e| {
+            json_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+        });
     }
 
     let body = s

@@ -11,7 +11,10 @@ const INDENT_SPACES: usize = 4;
 /// Returns `Err(diags)` immediately if `src` fails to lex or parse so invalid
 /// files are never clobbered.
 pub fn format_source(src: &str) -> Result<String, Vec<Diagnostic>> {
-    let (module, diags) = rsc_parser::parse_source(0, src);
+    let (module, mut diags) = rsc_parser::parse_source(0, src);
+    // A spelling the compiler rejects is still read here: writing the one
+    // spelling in its place is what formatting is for.
+    diags.retain(|diagnostic| diagnostic.phase != rsc_diagnostics::SPELLING);
     if !diags.is_empty() {
         return Err(diags);
     }
@@ -104,6 +107,10 @@ fn extract_comments(src: &str) -> Vec<Comment> {
                         });
                     }
                     b'/' if self.peek_at(1) == Some(b'*') => {
+                        let start = self.pos;
+                        let is_standalone = self.src[self.line_start..start]
+                            .bytes()
+                            .all(|c| c == b' ' || c == b'\t' || c == b'\r');
                         self.pos += 2;
                         let mut depth = 1usize;
                         while self.pos < self.bytes.len() && depth > 0 {
@@ -121,6 +128,13 @@ fn extract_comments(src: &str) -> Vec<Comment> {
                                 self.pos += 1;
                             }
                         }
+                        self.comments.push(Comment {
+                            start: start as u32,
+                            end: self.pos as u32,
+                            line: self.line,
+                            text: self.src[start..self.pos].to_string(),
+                            is_standalone,
+                        });
                     }
                     b'"' => {
                         if self.peek_at(1) == Some(b'"') && self.peek_at(2) == Some(b'"') {
@@ -502,6 +516,7 @@ impl<'a> Formatter<'a> {
             Item::Impl(im) => self.format_impl(im),
             Item::Capability(c) => self.format_capability(c),
             Item::Fn(f) => self.format_fn_decl(f),
+            Item::FnSig(sig) => self.format_fn_sig(sig, true),
             Item::Test(t) => self.format_test(t),
         }
     }
@@ -511,10 +526,6 @@ impl<'a> Formatter<'a> {
         self.push_str(&u.path.join("/"));
         match u.symbols.len() {
             0 => {}
-            1 => {
-                self.push_str("::");
-                self.push_str(&u.symbols[0]);
-            }
             _ => {
                 let mut syms = u.symbols.clone();
                 syms.sort();
@@ -758,8 +769,18 @@ impl<'a> Formatter<'a> {
             self.push_str(" for ");
         }
         self.push_str(&im.target);
+        if !im.target_args.is_empty() {
+            self.push_char('<');
+            for (i, ty) in im.target_args.iter().enumerate() {
+                if i > 0 {
+                    self.push_str(", ");
+                }
+                self.format_type(ty);
+            }
+            self.push_char('>');
+        }
 
-        if im.methods.is_empty() && !self.has_comments_inside(im.span) {
+        if im.methods.is_empty() && im.native.is_empty() && !self.has_comments_inside(im.span) {
             self.push_str(" {}");
             return;
         }
@@ -769,22 +790,39 @@ impl<'a> Formatter<'a> {
         self.push_char('\n');
         self.indent += INDENT_SPACES;
 
+        let mut members: Vec<(u32, u32, Option<&FnDecl>, &FnSig)> = im
+            .methods
+            .iter()
+            .map(|m| (m.span.start, m.span.end, Some(m), &m.sig))
+            .chain(im.native.iter().map(|sig| {
+                let end = sig
+                    .requires
+                    .last()
+                    .map_or(sig.span.end, |last| last.span.end);
+                (sig.span.start, end, None, sig)
+            }))
+            .collect();
+        members.sort_by_key(|member| member.0);
+
         let mut prev_end_line = None;
-        for (idx, m) in im.methods.iter().enumerate() {
+        for (idx, (start, end, method, sig)) in members.into_iter().enumerate() {
             if idx > 0 {
                 self.push_char('\n');
                 prev_end_line = None;
             }
-            let start_line = self.line_of(m.span.start);
-            self.emit_comments_before(m.span.start, &mut prev_end_line);
+            let start_line = self.line_of(start);
+            self.emit_comments_before(start, &mut prev_end_line);
             if let Some(last_c) = prev_end_line
                 && last_c + 1 < start_line
             {
                 self.push_char('\n');
             }
             self.push_indent();
-            self.format_fn_decl(m);
-            let end_line = self.line_of(m.span.end);
+            match method {
+                Some(m) => self.format_fn_decl(m),
+                None => self.format_fn_sig(sig, true),
+            }
+            let end_line = self.line_of(end);
             self.emit_trailing_comment_on_line(end_line);
             self.push_char('\n');
             prev_end_line = Some(end_line);
@@ -798,8 +836,27 @@ impl<'a> Formatter<'a> {
 
     fn format_fn_decl(&mut self, f: &FnDecl) {
         self.format_fn_sig(&f.sig, true);
-        self.push_char(' ');
+        if f.sig.requires.is_empty() {
+            self.push_char(' ');
+        } else {
+            self.push_char('\n');
+            self.push_indent();
+        }
         self.format_block(&f.body, false);
+    }
+
+    fn format_requirements(&mut self, sig: &FnSig) {
+        self.indent += INDENT_SPACES;
+        for requirement in &sig.requires {
+            self.push_char('\n');
+            self.push_indent();
+            self.push_str("requires ");
+            self.format_expr(&requirement.condition, true);
+            self.push_str(" else \"");
+            self.push_str(&escape_double_string(&requirement.message));
+            self.push_char('"');
+        }
+        self.indent -= INDENT_SPACES;
     }
 
     fn format_fn_sig(&mut self, sig: &FnSig, allow_pub: bool) {
@@ -865,6 +922,7 @@ impl<'a> Formatter<'a> {
             self.push_char(')');
             self.format_fn_ret_and_caps(sig);
         }
+        self.format_requirements(sig);
     }
 
     fn format_fn_ret_and_caps(&mut self, sig: &FnSig) {
@@ -874,7 +932,7 @@ impl<'a> Formatter<'a> {
         }
         if !sig.capabilities.is_empty() {
             self.push_str(" !");
-            self.push_str(&sig.capabilities.join(", "));
+            self.push_str(&sig.capabilities.join(", !"));
         }
     }
 
@@ -951,7 +1009,7 @@ impl<'a> Formatter<'a> {
                 self.format_type(ret);
                 if !capabilities.is_empty() {
                     self.push_str(" !");
-                    self.push_str(&capabilities.join(", "));
+                    self.push_str(&capabilities.join(", !"));
                 }
             }
         }
@@ -965,8 +1023,7 @@ impl<'a> Formatter<'a> {
     }
 
     fn format_block(&mut self, block: &Block, allow_single_line_ctrl: bool) {
-        if block.stmts.is_empty() && block.tail.is_none() && !self.has_comments_inside(block.span)
-        {
+        if block.stmts.is_empty() && block.tail.is_none() && !self.has_comments_inside(block.span) {
             self.push_str("{}");
             return;
         }
@@ -1074,7 +1131,9 @@ impl<'a> Formatter<'a> {
                     self.format_block(eb, false);
                 }
             }
-            Stmt::Var { name, ty, value, .. } => {
+            Stmt::Var {
+                name, ty, value, ..
+            } => {
                 self.push_str("var ");
                 self.push_str(name);
                 if let Some(t) = ty {
@@ -1097,6 +1156,25 @@ impl<'a> Formatter<'a> {
                 };
                 self.push_str(op_str);
                 self.format_expr(value, true);
+            }
+            Stmt::Expr(Expr::If {
+                cond,
+                then_branch,
+                else_branch: Some(else_branch),
+                span,
+            }) if matches!(
+                else_branch.as_ref(),
+                Expr::Block(block) if block.stmts.is_empty() && block.tail.is_none()
+            ) =>
+            {
+                // The value of a statement is dropped, so an `else {}` behind it does nothing.
+                let without_else = Expr::If {
+                    cond: cond.clone(),
+                    then_branch: then_branch.clone(),
+                    else_branch: None,
+                    span: *span,
+                };
+                self.format_expr(&without_else, true);
             }
             Stmt::Expr(expr) => {
                 self.format_expr(expr, true);
@@ -1335,14 +1413,19 @@ impl<'a> Formatter<'a> {
                     self.push_char(')');
                 }
             }
-            Expr::Unary { op, expr: inner, .. } => {
+            Expr::Unary {
+                op, expr: inner, ..
+            } => {
                 match op {
                     UnaryOp::Neg => self.push_char('-'),
                     UnaryOp::Not => self.push_char('!'),
                 }
                 let needs_parens = matches!(
                     **inner,
-                    Expr::Binary { .. } | Expr::Unary { .. } | Expr::Return(_, _)
+                    Expr::Binary { .. }
+                        | Expr::Range { .. }
+                        | Expr::Unary { .. }
+                        | Expr::Return(_, _)
                 );
                 if needs_parens {
                     self.push_char('(');
@@ -1361,7 +1444,7 @@ impl<'a> Formatter<'a> {
                         let lp = binop_prec(*lop);
                         if is_right_assoc { lp <= p } else { lp < p }
                     }
-                    Expr::Return(_, _) => true,
+                    Expr::Range { .. } | Expr::Return(_, _) => true,
                     _ => false,
                 };
                 if lhs_parens {
@@ -1381,7 +1464,7 @@ impl<'a> Formatter<'a> {
                         let rp = binop_prec(*rop);
                         if is_right_assoc { rp < p } else { rp <= p }
                     }
-                    Expr::Return(_, _) => true,
+                    Expr::Range { .. } | Expr::Return(_, _) => true,
                     _ => false,
                 };
                 if rhs_parens {
@@ -1391,6 +1474,11 @@ impl<'a> Formatter<'a> {
                 if rhs_parens {
                     self.push_char(')');
                 }
+            }
+            Expr::Range { start, end, .. } => {
+                self.format_range_bound(start, allow_struct_lit);
+                self.push_str("..");
+                self.format_range_bound(end, allow_struct_lit);
             }
             Expr::Field {
                 base,
@@ -1549,7 +1637,8 @@ impl<'a> Formatter<'a> {
                 self.push_str("mock ");
                 self.format_mock_clause(capability, arms, *span);
 
-                // Check if parser chained multiple `mock A { ... }, B { ... } in { ... }` clauses.
+                // `mock A { ... }, B { ... } in { ... }` is the one way to write a mock whose
+                // body is only another mock.
                 let mut current_body = body;
                 while current_body.stmts.is_empty()
                     && let Some(tail) = &current_body.tail
@@ -1559,10 +1648,6 @@ impl<'a> Formatter<'a> {
                         body: next_body,
                         span: next_span,
                     } = tail.as_ref()
-                    && !self
-                        .src
-                        .get(current_body.span.start as usize..)
-                        .is_some_and(|s| s.starts_with('{'))
                 {
                     self.push_str(", ");
                     self.format_mock_clause(next_cap, next_arms, *next_span);
@@ -1585,11 +1670,30 @@ impl<'a> Formatter<'a> {
         }
     }
 
+    /// A range binds looser than arithmetic and tighter than everything else
+    /// with two operands, so only arithmetic goes into a bound without
+    /// parentheses.
+    fn format_range_bound(&mut self, bound: &Expr, allow_struct_lit: bool) {
+        let needs_parens = match bound {
+            Expr::Binary { op, .. } => binop_prec(*op) < binop_prec(BinOp::Add),
+            Expr::Range { .. } | Expr::Return(_, _) => true,
+            _ => false,
+        };
+        if needs_parens {
+            self.push_char('(');
+            self.format_expr(bound, true);
+            self.push_char(')');
+        } else {
+            self.format_expr(bound, allow_struct_lit);
+        }
+    }
+
     fn format_postfix_base(&mut self, base: &Expr, allow_struct_lit: bool) {
         let needs_parens = matches!(
             base,
             Expr::Unary { .. }
                 | Expr::Binary { .. }
+                | Expr::Range { .. }
                 | Expr::Return(_, _)
                 | Expr::If { .. }
                 | Expr::For { .. }
@@ -1663,6 +1767,7 @@ impl<'a> Formatter<'a> {
             self.indent += INDENT_SPACES;
             self.push_indent();
             self.format_call_arg(&args[0]);
+            self.push_char(',');
             let end_line = self.line_of(args[0].span.end);
             self.emit_trailing_comment_on_line(end_line);
             self.push_char('\n');
@@ -1730,7 +1835,7 @@ impl<'a> Formatter<'a> {
         }
         if !capabilities.is_empty() {
             self.push_str(" !");
-            self.push_str(&capabilities.join(", "));
+            self.push_str(&capabilities.join(", !"));
         }
     }
 
@@ -1868,7 +1973,11 @@ impl<'a> Formatter<'a> {
     fn format_html_element(&mut self, el: &HtmlElement) {
         self.push_char('<');
         self.push_str(&el.tag);
-        for attr in &el.attrs {
+        for attr in el
+            .attrs
+            .iter()
+            .filter(|attr| !matches!(attr.value, Expr::Bool(false, _)))
+        {
             self.push_char(' ');
             self.format_html_attr(attr);
         }
@@ -1921,13 +2030,7 @@ impl<'a> Formatter<'a> {
     }
 
     fn format_html_attr(&mut self, attr: &HtmlAttr) {
-        let is_bare_bool = matches!(attr.value, Expr::Bool(true, _))
-            && self
-                .src
-                .get(attr.span.start as usize..attr.span.end as usize)
-                .is_some_and(|raw| !raw.contains('='));
-
-        if is_bare_bool {
+        if matches!(attr.value, Expr::Bool(true, _)) {
             self.push_str(&attr.name);
             return;
         }
@@ -1951,6 +2054,7 @@ impl<'a> Formatter<'a> {
             HtmlChild::Element(el) => self.format_html_element(el),
             HtmlChild::Expr(expr) => match expr {
                 Expr::Interpolated(parts, sp) => self.format_interpolated(parts, *sp),
+                Expr::String(s, sp) => self.format_string_lit(s, *sp),
                 other => {
                     self.push_str("${");
                     self.format_expr(other, true);
@@ -2012,7 +2116,7 @@ impl<'a> Formatter<'a> {
                         }
                         self.push_char(')');
                     }
-                    VariantPatternKind::Struct { fields, has_rest } => {
+                    VariantPatternKind::Struct { fields } => {
                         self.push_str(" { ");
                         let mut need_comma = false;
                         for f in fields {
@@ -2025,12 +2129,6 @@ impl<'a> Formatter<'a> {
                                 self.format_pattern(p);
                             }
                             need_comma = true;
-                        }
-                        if *has_rest {
-                            if need_comma {
-                                self.push_str(", ");
-                            }
-                            self.push_str("..");
                         }
                         self.push_str(" }");
                     }
@@ -2049,6 +2147,7 @@ fn item_span(item: &Item) -> Span {
         Item::Impl(im) => im.span,
         Item::Capability(c) => c.span,
         Item::Fn(f) => f.span,
+        Item::FnSig(sig) => sig.span,
         Item::Test(t) => t.span,
     }
 }
@@ -2081,7 +2180,7 @@ fn expr_starts_with_neg(expr: &Expr) -> bool {
         Expr::Unary {
             op: UnaryOp::Neg, ..
         } => true,
-        Expr::Binary { lhs, .. } => expr_starts_with_neg(lhs),
+        Expr::Binary { lhs, .. } | Expr::Range { start: lhs, .. } => expr_starts_with_neg(lhs),
         Expr::Field { base, .. } | Expr::Index { base, .. } | Expr::Try(base, _) => {
             expr_starts_with_neg(base)
         }
@@ -2093,10 +2192,7 @@ fn expr_starts_with_neg(expr: &Expr) -> bool {
 
 fn is_huggable_arg(expr: &Expr) -> bool {
     match expr {
-        Expr::List(_, _)
-        | Expr::Map(_, _)
-        | Expr::StructLit { .. }
-        | Expr::Closure { .. } => true,
+        Expr::List(_, _) | Expr::Map(_, _) | Expr::StructLit { .. } | Expr::Closure { .. } => true,
         Expr::Call { args, .. } if args.len() == 1 && args[0].label.is_none() => {
             is_huggable_arg(&args[0].value)
         }
@@ -2182,6 +2278,135 @@ fn escape_triple_string(s: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn import_of_one_name_is_written_with_braces() {
+        assert_eq!(
+            format_source("use std/http::Response\n").unwrap(),
+            "use std/http::{Response}\n"
+        );
+    }
+
+    #[test]
+    fn every_effect_is_written_with_its_own_mark() {
+        let src = "fn tick(run: fn(Int) -> Int !Clock, Log) -> Int !Clock, Log {\n    let stamp = fn() -> Int !Clock, Log { 1 }\n    run(stamp())\n}\n";
+        let formatted = assert_idempotent(src);
+        assert_eq!(formatted.matches("!Clock, !Log").count(), 3, "{formatted}");
+    }
+
+    fn comment_texts(src: &str) -> Vec<String> {
+        extract_comments(src).into_iter().map(|c| c.text).collect()
+    }
+
+    const COMMENTED: &str = r#"/* header */
+use std/http::{Response}
+
+/* about the struct */
+struct Point {
+    x: Int, /* the x */
+    /* before y */
+    y: Int,
+}
+
+fn area(w: Int /* width */, h: Int) -> Int {
+    /* first */
+    let a = w * /* inside */ h // tail
+    let items = [
+        1, /* one */
+        2,
+    ]
+    /* several
+       lines */
+    match a {
+        /* arm */
+        0 => 0, /* zero */
+        _ => a,
+    }
+}
+
+fn empty() {
+    /* only this */
+}
+/* end */
+"#;
+
+    #[test]
+    fn block_comments_survive_formatting() {
+        let formatted = format_source(COMMENTED).unwrap();
+        assert_eq!(
+            comment_texts(&formatted),
+            comment_texts(COMMENTED),
+            "{formatted}"
+        );
+        assert_eq!(
+            formatted.matches("/*").count(),
+            COMMENTED.matches("/*").count()
+        );
+    }
+
+    #[test]
+    fn block_comment_stays_at_the_end_of_its_line() {
+        let formatted = format_source("struct P {\n    x: Int, /* the x */\n}\n").unwrap();
+        assert_eq!(formatted, "struct P {\n    x: Int, /* the x */\n}\n");
+    }
+
+    #[test]
+    fn block_comment_inside_an_expression_is_kept() {
+        let formatted =
+            format_source("fn f(w: Int, h: Int) -> Int {\n    w * /* inside */ h\n}\n").unwrap();
+        assert!(formatted.contains("/* inside */"), "{formatted}");
+    }
+
+    #[test]
+    fn formatting_block_comments_twice_changes_nothing() {
+        let once = format_source(COMMENTED).unwrap();
+        assert_eq!(format_source(&once).unwrap(), once);
+    }
+
+    #[test]
+    fn formatted_program_with_block_comments_still_means_the_same() {
+        let formatted = format_source(COMMENTED).unwrap();
+        let (before, _) = rsc_parser::parse_source(0, COMMENTED);
+        let (after, diagnostics) = rsc_parser::parse_source(0, &formatted);
+        assert!(diagnostics.is_empty(), "{formatted}");
+        assert_eq!(before.items.len(), after.items.len());
+    }
+
+    fn rsx_files_under(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if path.file_name().is_some_and(|name| name != "target") {
+                    rsx_files_under(&path, out);
+                }
+            } else if path.extension().is_some_and(|ext| ext == "rsx") {
+                out.push(path);
+            }
+        }
+    }
+
+    #[test]
+    fn formatting_keeps_every_comment_of_the_examples_and_conformance_programs() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut files = Vec::new();
+        rsx_files_under(&root.join("examples"), &mut files);
+        rsx_files_under(&root.join("crates/conformance"), &mut files);
+        assert!(files.len() > 50, "found only {} files", files.len());
+        let mut lost = Vec::new();
+        for file in files {
+            let src = std::fs::read_to_string(&file).unwrap();
+            let Ok(formatted) = format_source(&src) else {
+                continue;
+            };
+            if comment_texts(&formatted) != comment_texts(&src) {
+                lost.push(file.display().to_string());
+            }
+        }
+        assert_eq!(lost, Vec::<String>::new());
+    }
+
     fn assert_idempotent(src: &str) -> String {
         let formatted = format_source(src).expect("initial format_source should succeed");
         let (_, diags) = rsc_parser::parse_source(0, &formatted);
@@ -2196,6 +2421,18 @@ mod tests {
             "formatter is not idempotent!\n--- FIRST ---\n{formatted}\n--- SECOND ---\n{formatted_twice}"
         );
         formatted
+    }
+
+    #[test]
+    fn keeps_functions_without_a_body_in_a_leaf_contract() {
+        let messy = "pub   fn slugify( title:String )->String\n\n\n// counts per process\npub capability Slug {\n fn unique(title: String) -> String !Slug\n}\npub fn words(title: String, limit: Int = 3) -> List<String>\n";
+
+        let out = assert_idempotent(messy);
+
+        assert_eq!(
+            out,
+            "pub fn slugify(title: String) -> String\n\n// counts per process\npub capability Slug {\n    fn unique(title: String) -> String\n}\n\npub fn words(title: String, limit: Int = 3) -> List<String>\n"
+        );
     }
 
     #[test]
@@ -2230,7 +2467,7 @@ pub struct Empty {}
 "#;
         let expected = r#"// Header comment
 use std/http::{Http, Method, Request, Response}
-use std/sql::Sql
+use std/sql::{Sql}
 
 pub struct Degree {
     pub id: Int,
@@ -2314,7 +2551,9 @@ pub fn greet(name: String) -> String {
 
     #[test]
     fn formats_html_match_mock_closures_and_multiline_strings() {
-        let messy = r#"
+        let messy = r#"use std/list
+
+
 pub fn View(items: List<String>, active: Bool) -> Html {
 <div class="card" data-count=${"${items.len()}"}>
 <h1>"Title"</h1>
@@ -2329,7 +2568,7 @@ if x == "" { continue }
 
 pub fn handle(v: Int?) -> Int {
 let base = v ?? 10
-let doubled = [1, 2, 3].map(fn(x: Int) { x * 2 })
+let doubled = [1, 2, 3].sort_by_key(fn(x: Int) { x * 2 })
 match base {
 0 => 1,
 n if n > 10 => {
@@ -2352,7 +2591,7 @@ Ok([q])
 } in {
 let f = 3.0
 let d = 19.99d
-let t = (1,)
+let t = (1, 2)
 assert_eq(f, 3.0)
 }
 }
@@ -2364,8 +2603,10 @@ assert_eq(f, 3.0)
         assert!(out.contains("fn(x: Int) { x * 2 }"));
         assert!(out.contains("let f = 3.0"));
         assert!(out.contains("let d = 19.99d"));
-        assert!(out.contains("let t = (1,)"));
-        assert!(out.contains("let q = \"\"\"\n            SELECT id\n            FROM degree\n            \"\"\""));
+        assert!(out.contains("let t = (1, 2)"));
+        assert!(out.contains(
+            "let q = \"\"\"\n            SELECT id\n            FROM degree\n            \"\"\""
+        ));
     }
 
     #[test]
@@ -2376,7 +2617,7 @@ pub interface Formatter<T> {
 }
 
 impl<T> Formatter<T> for Box {
-    pub fn format(self, item: T) -> String {
+    fn format(self, item: T) -> String {
         let x = 1 + 2 * 3
         let y = (1 + 2) * 3
         let z = a - (b - c)
@@ -2461,7 +2702,35 @@ use std/sql::{Sql}
 use std/http::{Response, Http}
 "#;
         let out = assert_idempotent(src);
-        assert!(out.starts_with("use std/sql::Sql\nuse std/http::{Http, Response}\n\npub fn a() -> Int {"));
+        assert!(out.starts_with(
+            "use std/sql::{Sql}\nuse std/http::{Http, Response}\n\npub fn a() -> Int {"
+        ));
+    }
+
+    #[test]
+    fn formats_ranges_without_spaces_and_keeps_their_grouping() {
+        let messy = r#"
+pub fn main() -> Int {
+    let n = 4
+    let indexes = 0 .. n-1
+    let doubled = ( 0..3 ).sort_by_key(fn(i) { i })
+    let same = (0..2) == [0, 1]
+    let longer = (0..2) + [2]
+    let upto = 0..(if same { 1 } else { n })
+    for i in  1..n+1 { print("${i}") }
+    indexes.len() + doubled.len() + longer.len() + upto.len()
+}
+"#;
+        let out = assert_idempotent(messy);
+
+        assert!(out.contains("let indexes = 0..n - 1\n"), "{out}");
+        assert!(
+            out.contains("let doubled = (0..3).sort_by_key(fn(i) { i })\n"),
+            "{out}"
+        );
+        assert!(out.contains("let same = (0..2) == [0, 1]\n"), "{out}");
+        assert!(out.contains("let longer = (0..2) + [2]\n"), "{out}");
+        assert!(out.contains("for i in 1..n + 1 {"), "{out}");
     }
 
     #[test]
@@ -2479,7 +2748,23 @@ use std/http::{Response, Http}
         let src = std::fs::read_to_string("../../examples/degrees/app.rsx")
             .expect("examples/degrees/app.rsx should exist");
         let out = assert_idempotent(&src);
-        assert!(out.starts_with("use std/sql::Sql\nuse std/http::{Error, Http, Method, Request, Response}\n"));
+        assert!(out.starts_with(
+            "use std/sql::{Sql}\nuse std/http::{Error, Method, Request, Response}\nuse std/json\n"
+        ));
+    }
+
+    #[test]
+    fn keeps_module_imports_and_calls_as_written() {
+        let src = "use billing\nuse billing/tax::{Bracket, Rate}\nuse labels/render\nuse std/list\n\npub fn gross(net: Int, bracket: Bracket) -> Int {\n    let invoice = billing::first()\n    let scale = tax::scaled\n    net + tax::rate(bracket) + [1, 2].sort_by_key(tax::scaled).sum() + scale(invoice.amount)\n}\n";
+
+        assert_eq!(assert_idempotent(src), src);
+    }
+
+    #[test]
+    fn keeps_calls_into_standard_modules_as_written() {
+        let src = "use std/http::{Request, Response}\nuse std/json\nuse std/crypto\nuse std/list\n\npub fn page(req: Request) -> Response {\n    let raw = json::encode(req.path)\n    let digests = [raw].sort_by_key(crypto::sha256)\n    match json::decode<String>(raw) {\n        Ok(path) => http::json(path, 201),\n        Err(message) => http::bad_request(\"${message} ${digests.len()}\"),\n    }\n}\n";
+
+        assert_eq!(assert_idempotent(src), src);
     }
 
     #[test]
@@ -2487,7 +2772,8 @@ use std/http::{Response, Http}
         let src = std::fs::read_to_string("../../examples/v02_ecosystem/app/src/main.rsx")
             .expect("examples/v02_ecosystem/app/src/main.rsx should exist");
         let out = assert_idempotent(&src);
-        assert!(out.contains("use badge_pkg::{AcademicFormatter, Formatter, render_badge}"));
-        assert!(out.contains("use slug_leaf::Slug"));
+        assert!(out.contains("use badge_pkg::{AcademicFormatter, Formatter}"));
+        assert!(out.contains("    badge_pkg::render_badge(fmt, title, slug)\n"));
+        assert!(out.contains("use slug_leaf::{Slug}"));
     }
 }

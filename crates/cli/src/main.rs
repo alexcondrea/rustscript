@@ -16,15 +16,14 @@ use rsc_diagnostics::{Diagnostic, SourceMap, Span};
 use rsc_fmt::format_source;
 use rsc_ir::lower_module;
 use rsc_leafs::{
-    SqlState, attach_std_leafs, emit_typescript_dts, leaf_contract, list_std_leafs,
-    preamble_for_imports, serve_http,
+    SqlState, attach_std_leafs, emit_typescript_dts, leaf_contract, list_std_leafs, serve_http,
 };
-use rsc_parser::{Module, parse_source};
+use rsc_parser::Module;
 use rsc_pkg::{
-    LoadedLeaf, add_dependency, check_project_structured, find_project_root, init_project,
-    load_project,
+    LoadedLeaf, add_dependency, check_loose_structured, check_project_structured,
+    find_project_root, init_project, load_project,
 };
-use rsc_typeck::{TypeEnv, check_module};
+use rsc_typeck::TypeEnv;
 use rsc_vm::{CompiledProgram, Value, Vm, compile_program};
 
 fn main() -> ExitCode {
@@ -37,6 +36,12 @@ fn main() -> ExitCode {
         print_usage();
         return ExitCode::SUCCESS;
     };
+
+    // Only directly after the command: later arguments of `rsc run` belong to the program.
+    if matches!(args.get(1).map(|s| s.as_str()), Some("-h" | "--help")) {
+        print_usage();
+        return ExitCode::SUCCESS;
+    }
 
     match cmd {
         "init" => cmd_init(&args[1..]),
@@ -128,12 +133,9 @@ fn cmd_build_cli(args: &[String]) -> ExitCode {
         i += 1;
     }
 
-    bundle::cmd_build(
-        &target,
-        out_opt.as_deref(),
-        static_dir.as_deref(),
-        |p| load_and_check(p).map(|_| ()),
-    )
+    bundle::cmd_build(&target, out_opt.as_deref(), static_dir.as_deref(), |p| {
+        load_and_check(p).map(|_| ())
+    })
 }
 
 fn cmd_fmt(args: &[String]) -> ExitCode {
@@ -145,7 +147,12 @@ fn cmd_fmt(args: &[String]) -> ExitCode {
             "--check" => check_only = true,
             "--stdin" => stdin_mode = true,
             other if !other.starts_with('-') => target_str = other,
-            _ => {}
+            other => {
+                eprintln!(
+                    "error: `rsc fmt` has no flag `{other}`; it takes `--check` or `--stdin` and a file or folder"
+                );
+                return ExitCode::FAILURE;
+            }
         }
     }
 
@@ -256,7 +263,10 @@ fn cmd_init(args: &[String]) -> ExitCode {
 
     match init_project(&dir, &name) {
         Ok(()) => {
-            println!("ok: initialized RustScript package `{name}` in `{}`", dir.display());
+            println!(
+                "ok: initialized RustScript package `{name}` in `{}`",
+                dir.display()
+            );
             ExitCode::SUCCESS
         }
         Err(e) => {
@@ -361,6 +371,17 @@ struct CheckedBundle {
     full_module: Module,
     env: TypeEnv,
     latest_mtime: Option<SystemTime>,
+    warnings: Vec<Diagnostic>,
+    source_map: SourceMap,
+}
+
+fn render_all(sm: &SourceMap, diagnostics: &[Diagnostic]) -> String {
+    let mut rendered = String::new();
+    for d in diagnostics {
+        rendered.push_str(&sm.render(d));
+        rendered.push('\n');
+    }
+    rendered
 }
 
 struct CheckFailure {
@@ -387,6 +408,8 @@ fn load_and_check_structured(target: &Path) -> Result<CheckedBundle, Result<Chec
                     full_module: checked.full_module,
                     env: checked.env,
                     latest_mtime,
+                    warnings: checked.warnings,
+                    source_map: checked.source_map,
                 })
             }
             Err(Ok((sm, diagnostics))) => Err(Ok(CheckFailure { sm, diagnostics })),
@@ -394,81 +417,28 @@ fn load_and_check_structured(target: &Path) -> Result<CheckedBundle, Result<Chec
         };
     }
 
-    let mut files = Vec::new();
-    if let Err(e) = collect_rsx_files(target, &mut files) {
-        return Err(Err(e));
+    match check_loose_structured(target) {
+        Ok(checked) => Ok(CheckedBundle {
+            user_module: checked.user_module,
+            full_module: checked.full_module,
+            env: checked.env,
+            latest_mtime: latest_mtime_of(&checked.loaded_files),
+            warnings: checked.warnings,
+            source_map: checked.source_map,
+        }),
+        Err(Ok((sm, diagnostics))) => Err(Ok(CheckFailure { sm, diagnostics })),
+        Err(Err(msg)) => Err(Err(msg)),
     }
-    if files.is_empty() {
-        return Err(Err(format!("no `.rsx` files found in `{}`", target.display())));
-    }
-
-    let mut sm = SourceMap::new();
-    let mut user_items = Vec::new();
-    let mut all_diags: Vec<Diagnostic> = Vec::new();
-    let latest_mtime = latest_mtime_of(&files);
-
-    for file_path in &files {
-        let src = match fs::read_to_string(file_path) {
-            Ok(s) => s,
-            Err(e) => return Err(Err(format!("failed to read `{}`: {e}", file_path.display()))),
-        };
-        let display = file_path.to_string_lossy().to_string();
-        let fid = sm.add_file(display, &src);
-        let (module, p_diags) = parse_source(fid, &src);
-        all_diags.extend(p_diags);
-        user_items.extend(module.items);
-    }
-
-    let user_module = Module {
-        items: user_items.clone(),
-        span: Span::new(0, 0, 0),
-    };
-
-    let preamble_src = preamble_for_imports(&user_module);
-    let mut full_items = Vec::new();
-    if !preamble_src.is_empty() {
-        let std_fid = sm.add_file("<std>", &preamble_src);
-        let (std_mod, std_diags) = parse_source(std_fid, &preamble_src);
-        all_diags.extend(std_diags);
-        full_items.extend(std_mod.items);
-    }
-    full_items.extend(user_items);
-
-    let full_module = Module {
-        items: full_items,
-        span: Span::new(0, 0, 0),
-    };
-
-    if all_diags.is_empty() {
-        let (env, tc_diags) = check_module(&full_module);
-        if tc_diags.is_empty() {
-            return Ok(CheckedBundle {
-                user_module,
-                full_module,
-                env,
-                latest_mtime,
-            });
-        }
-        all_diags.extend(tc_diags);
-    }
-
-    Err(Ok(CheckFailure {
-        sm,
-        diagnostics: all_diags,
-    }))
 }
 
+/// Checks `target`; the warnings are printed to stderr and do not fail it.
 fn load_and_check(target: &Path) -> Result<CheckedBundle, String> {
     match load_and_check_structured(target) {
-        Ok(b) => Ok(b),
-        Err(Ok(fail)) => {
-            let mut rendered = String::new();
-            for d in &fail.diagnostics {
-                rendered.push_str(&fail.sm.render(d));
-                rendered.push('\n');
-            }
-            Err(rendered)
+        Ok(b) => {
+            eprint!("{}", render_all(&b.source_map, &b.warnings));
+            Ok(b)
         }
+        Err(Ok(fail)) => Err(render_all(&fail.sm, &fail.diagnostics)),
         Err(Err(msg)) => Err(msg),
     }
 }
@@ -487,7 +457,7 @@ impl ExecutableBundle {
         let mut vm = Vm::from_arc(self.program.clone());
         attach_std_leafs(&mut vm, sql_state);
         for leaf in &self.leafs {
-            vm.register_capability(leaf.capability.clone(), leaf.handler.clone());
+            leaf.attach(&mut vm);
         }
         vm
     }
@@ -496,6 +466,7 @@ impl ExecutableBundle {
 fn load_executable(target: &Path) -> Result<ExecutableBundle, String> {
     if let Some(proj_root) = find_project_root(target) {
         let proj = load_project(&proj_root)?;
+        eprint!("{}", render_all(&proj.source_map, &proj.warnings));
         let latest_mtime = latest_mtime_of(&proj.loaded_files);
         return Ok(ExecutableBundle {
             user_module: proj.user_module,
@@ -592,36 +563,37 @@ fn cmd_check(args: &[String]) -> ExitCode {
         None
     };
 
-    match load_and_check_structured(target) {
-        Ok(_) => {
+    let shown = match load_and_check_structured(target) {
+        Ok(bundle) => Ok((bundle.source_map, bundle.warnings)),
+        Err(Ok(fail)) => Ok((fail.sm, fail.diagnostics)),
+        Err(Err(err_msg)) => Err(err_msg),
+    };
+    match shown {
+        Ok((sm, diagnostics)) => {
             let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
-            println!(
-                "{{\"ok\":true,\"elapsed_ms\":{elapsed_ms:.3},\"diagnostics\":[]}}"
-            );
-            ExitCode::SUCCESS
-        }
-        Err(Ok(fail)) => {
-            let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
-            let items: Vec<String> = fail
-                .diagnostics
+            let shown_diagnostics: Vec<&Diagnostic> = diagnostics
                 .iter()
                 .filter(|d| {
                     let Some(ref target_canon) = canon_target_file else {
                         return true;
                     };
-                    let Some(f) = fail.sm.get(d.span.file_id) else {
+                    let Some(f) = sm.get(d.span.file_id) else {
                         return true;
                     };
                     fs::canonicalize(&f.name)
                         .map(|c| &c == target_canon)
                         .unwrap_or(true)
                 })
+                .collect();
+            let ok_filtered = !shown_diagnostics.iter().any(|d| d.is_error());
+            let items: Vec<String> = shown_diagnostics
+                .iter()
                 .map(|d| {
                     let sev = match d.severity {
                         rsc_diagnostics::Severity::Error => "error",
                         rsc_diagnostics::Severity::Warning => "warning",
                     };
-                    let (file_name, sl, sc, el, ec) = if let Some(f) = fail.sm.get(d.span.file_id) {
+                    let (file_name, sl, sc, el, ec) = if let Some(f) = sm.get(d.span.file_id) {
                         let (sl, sc) = f.line_col(d.span.start);
                         let (el, ec) = f.line_col(d.span.end);
                         (f.name.as_str(), sl, sc, el, ec)
@@ -629,7 +601,7 @@ fn cmd_check(args: &[String]) -> ExitCode {
                         (target_str, 1, 1, 1, 2)
                     };
                     let fix_json = if let Some(fx) = &d.fix {
-                        if let Some(f) = fail.sm.get(fx.span.file_id) {
+                        if let Some(f) = sm.get(fx.span.file_id) {
                             let (fsl, fsc) = f.line_col(fx.span.start);
                             let (fel, fec) = f.line_col(fx.span.end);
                             format!(
@@ -642,8 +614,21 @@ fn cmd_check(args: &[String]) -> ExitCode {
                     } else {
                         "null".to_string()
                     };
+                    let related_json = d
+                        .related
+                        .as_ref()
+                        .and_then(|related| {
+                            let f = sm.get(related.span.file_id)?;
+                            let (line, col) = f.line_col(related.span.start);
+                            Some(format!(
+                                "{{\"label\":{},\"file\":{},\"line\":{line},\"col\":{col}}}",
+                                json_escape(&related.label),
+                                json_escape(&f.name)
+                            ))
+                        })
+                        .unwrap_or_else(|| "null".to_string());
                     format!(
-                        "{{\"severity\":{},\"phase\":{},\"message\":{},\"file\":{},\"start_line\":{sl},\"start_col\":{sc},\"end_line\":{el},\"end_col\":{ec},\"expected\":{},\"found\":{},\"help\":{},\"fix\":{fix_json}}}",
+                        "{{\"severity\":{},\"phase\":{},\"message\":{},\"file\":{},\"start_line\":{sl},\"start_col\":{sc},\"end_line\":{el},\"end_col\":{ec},\"expected\":{},\"found\":{},\"help\":{},\"fix\":{fix_json},\"related\":{related_json}}}",
                         json_escape(sev),
                         json_escape(d.phase),
                         json_escape(&d.message),
@@ -654,7 +639,6 @@ fn cmd_check(args: &[String]) -> ExitCode {
                     )
                 })
                 .collect();
-            let ok_filtered = items.is_empty();
             println!(
                 "{{\"ok\":{ok_filtered},\"elapsed_ms\":{elapsed_ms:.3},\"diagnostics\":[{}]}}",
                 items.join(",")
@@ -665,7 +649,7 @@ fn cmd_check(args: &[String]) -> ExitCode {
                 ExitCode::FAILURE
             }
         }
-        Err(Err(err_msg)) => {
+        Err(err_msg) => {
             let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
             println!(
                 "{{\"ok\":false,\"elapsed_ms\":{elapsed_ms:.3},\"diagnostics\":[{{\"severity\":\"error\",\"phase\":\"io\",\"message\":{},\"file\":{},\"start_line\":1,\"start_col\":1,\"end_line\":1,\"end_col\":2,\"expected\":null,\"found\":null,\"help\":null,\"fix\":null}}]}}",
@@ -697,7 +681,7 @@ fn merge_same_span_edits(edits: Vec<rsc_diagnostics::TextEdit>) -> Vec<rsc_diagn
                 if idx == 0 {
                     combined.push_str(&part);
                 } else if let Some(cap) = part.strip_prefix(" !") {
-                    combined.push_str(", ");
+                    combined.push_str(", !");
                     combined.push_str(cap);
                 } else {
                     combined.push_str(&part);
@@ -710,7 +694,7 @@ fn merge_same_span_edits(edits: Vec<rsc_diagnostics::TextEdit>) -> Vec<rsc_diagn
         })
         .collect();
 
-    merged.sort_by(|a, b| b.span.start.cmp(&a.span.start));
+    merged.sort_by_key(|edit| std::cmp::Reverse(edit.span.start));
     merged
 }
 
@@ -723,31 +707,41 @@ fn cmd_fix(args: &[String]) -> ExitCode {
 
     for _pass in 0..8 {
         let fail = match load_and_check_structured(target) {
-            Ok(_) => {
-                if total_applied == 0 {
-                    println!("ok: no fixes needed in `{}`", target.display());
-                } else {
-                    println!(
-                        "ok: applied {total_applied} automatic fix(es) across {} file(s) in `{}`",
-                        touched_files.len(),
-                        target.display()
-                    );
-                }
-                return ExitCode::SUCCESS;
-            }
+            Ok(bundle) => CheckFailure {
+                sm: bundle.source_map,
+                diagnostics: bundle.warnings,
+            },
             Err(Ok(f)) => f,
             Err(Err(msg)) => {
                 eprintln!("error: {msg}");
                 return ExitCode::FAILURE;
             }
         };
+        let has_error = fail.diagnostics.iter().any(Diagnostic::is_error);
 
         let mut edits_by_file: std::collections::BTreeMap<u32, Vec<rsc_diagnostics::TextEdit>> =
             std::collections::BTreeMap::new();
         for d in &fail.diagnostics {
             if let Some(fx) = &d.fix {
-                edits_by_file.entry(fx.span.file_id).or_default().push(fx.clone());
+                edits_by_file
+                    .entry(fx.span.file_id)
+                    .or_default()
+                    .push(fx.clone());
             }
+        }
+
+        if edits_by_file.is_empty() && !has_error {
+            if total_applied == 0 {
+                println!("ok: no fixes needed in `{}`", target.display());
+            } else {
+                println!(
+                    "ok: applied {total_applied} automatic fix(es) across {} file(s) in `{}`",
+                    touched_files.len(),
+                    target.display()
+                );
+            }
+            eprint!("{}", render_all(&fail.sm, &fail.diagnostics));
+            return ExitCode::SUCCESS;
         }
 
         if edits_by_file.is_empty() {
@@ -833,17 +827,12 @@ fn cmd_run(target: &Path) -> ExitCode {
 
     let mut vm = exec.make_vm(sql_state);
 
-    match vm.run_main() {
+    match rsc_vm::on_vm_stack(move || vm.run_main()) {
         Ok(Value::Result { is_ok: false, val }) => {
             eprintln!("runtime error: main() returned Err({})", val.debug_str());
             ExitCode::FAILURE
         }
-        Ok(val) => {
-            if val != Value::Unit {
-                println!("{val}");
-            }
-            ExitCode::SUCCESS
-        }
+        Ok(_) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("runtime error: {err}");
             ExitCode::FAILURE
@@ -870,7 +859,7 @@ fn cmd_test(target: &Path) -> ExitCode {
     };
 
     let mut vm = exec.make_vm(sql_state);
-    let outcomes = vm.run_tests();
+    let outcomes = rsc_vm::on_vm_stack(move || vm.run_tests());
     let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
     let mut passed = 0usize;
@@ -959,10 +948,10 @@ fn cmd_types(args: &[String]) -> ExitCode {
 
     let dts = emit_typescript_dts(&bundle.user_module, &bundle.env);
     if let Some(path) = out_path {
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                let _ = fs::create_dir_all(parent);
-            }
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            let _ = fs::create_dir_all(parent);
         }
         if let Err(e) = fs::write(&path, &dts) {
             eprintln!("error: failed to write `{}`: {e}", path.display());
@@ -1035,10 +1024,10 @@ fn cmd_dev(args: &[String]) -> ExitCode {
 
     // Emit initial `.rsc/types.d.ts` automatically!
     let dts = emit_typescript_dts(&exec.user_module, &exec.env);
-    if let Some(parent) = dts_path.parent() {
-        if !parent.as_os_str().is_empty() {
-            let _ = fs::create_dir_all(parent);
-        }
+    if let Some(parent) = dts_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        let _ = fs::create_dir_all(parent);
     }
     let _ = fs::write(&dts_path, dts);
 
@@ -1068,7 +1057,7 @@ fn cmd_dev(args: &[String]) -> ExitCode {
     // Run `boot()` once at startup if defined!
     if exec.program.fn_by_name.contains_key("boot") {
         let mut boot_vm = exec.make_vm(sql_state.clone());
-        match boot_vm.call_named("boot", &[]) {
+        match rsc_vm::on_vm_stack(move || boot_vm.call_named("boot", &[])) {
             Ok(Value::Result { is_ok: false, val }) => {
                 eprintln!("error: `boot()` returned Err({})", val.debug_str());
                 return ExitCode::FAILURE;
@@ -1083,11 +1072,8 @@ fn cmd_dev(args: &[String]) -> ExitCode {
 
     let startup_ms = t0.elapsed().as_secs_f64() * 1000.0;
     let addr = format!("127.0.0.1:{port}");
-    println!(
-        "rsc dev ready in {startup_ms:.2}ms -> http://{addr}\n  \
-           module: `{}`\n  \
-           sqlite: `{resolved_db}`\n  \
-           types:  `{}`",
+    let ready = format!(
+        "module: `{}`\n  sqlite: `{resolved_db}`\n  types:  `{}`",
         target.display(),
         dts_path.display()
     );
@@ -1127,12 +1113,15 @@ fn cmd_dev(args: &[String]) -> ExitCode {
         let mut vm = Vm::from_arc(prog);
         attach_std_leafs(&mut vm, sql_clone.clone());
         for leaf in &leafs {
-            vm.register_capability(leaf.capability.clone(), leaf.handler.clone());
+            leaf.attach(&mut vm);
         }
         Ok(vm)
     });
 
-    if let Err(e) = serve_http(&addr, static_dir, make_vm) {
+    let announce = move |bound: std::net::SocketAddr| {
+        println!("rsc dev ready in {startup_ms:.2}ms -> http://{bound}\n  {ready}");
+    };
+    if let Err(e) = serve_http(&addr, static_dir, make_vm, announce) {
         eprintln!("server error: {e}");
         return ExitCode::FAILURE;
     }
