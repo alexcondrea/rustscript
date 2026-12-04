@@ -59,7 +59,7 @@ pub fn main() {
 - **`billing::total(...)`** calls a function of the module. `::` goes into a module, `.` is a call on a value, a type or a capability. The call says where the function lives, and a local value may have the name of a module: `let user = user::find(id)?`, then `user.name`.
 - **The braces hold types and capabilities:** structs, enums, interfaces, and the capabilities of a leaf or a standard module. Methods come with the type and need no import. A function is never imported by name.
 - **A nested folder** is imported with its path and called by the last part: `use billing/tax`, then `tax::rate()`.
-- **A function as a value** is written the same way: `for amount in amounts { maths::double(amount) }`.
+- **A function as a value** is written the same way: `amounts.sort_by_key(maths::double)`.
 
 ## What Leaves a Folder
 

@@ -4843,6 +4843,7 @@ impl TypeChecker {
                         for c in &m_info.caps {
                             self.require_capability(c, span);
                         }
+                        self.advise_for_instead_of_a_list_function(&m_info, args, span);
                         let min_args = m_info.params.iter().filter(|p| !p.has_default).count();
                         let max_args = m_info.params.len();
                         if args.len() < min_args || args.len() > max_args {
@@ -4900,6 +4901,7 @@ impl TypeChecker {
                     for c in &m_info.caps {
                         self.require_capability(c, span);
                     }
+                    self.advise_for_instead_of_a_list_function(&m_info, args, span);
                     let min_args = m_info.params.iter().filter(|p| !p.has_default).count();
                     let max_args = m_info.params.len();
                     if args.len() < min_args || args.len() > max_args {

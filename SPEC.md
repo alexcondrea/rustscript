@@ -434,7 +434,7 @@ pub fn main() {
 }
 ```
 
-- **A Function Is Called Through Its Module:** `billing::total(...)` after `use billing`. `::` goes into a module, `.` is a call on a value, a type or a capability, so the call says where the function lives, and a local value may have the name of a module (`let user = user::find(id)?`, then `user.name`). A function is passed as a value the same way: `items.map(maths::double)`.
+- **A Function Is Called Through Its Module:** `billing::total(...)` after `use billing`. `::` goes into a module, `.` is a call on a value, a type or a capability, so the call says where the function lives, and a local value may have the name of a module (`let user = user::find(id)?`, then `user.name`). A function is passed as a value the same way: `items.sort_by_key(maths::double)`.
 - **A Type Is Imported by Name:** `use billing::{Invoice, Status}`, then `Invoice` and `Status::Paid`. The braces hold types, enums, interfaces and capabilities, never functions. Methods come with the type and need no import.
 - **One `use` Line per Module and File:** `use billing` or `use billing::{Invoice}`; either makes `billing::` usable. A `use` line counts for the file it is in.
 - **`pub` Means Visible Outside Its Folder:** the files of one folder see each other's functions and types without `use` and without `pub`; another module sees only what is `pub`. Inside `billing`, its own function is `total()`, not `billing::total()`.

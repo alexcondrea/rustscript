@@ -154,3 +154,16 @@ fn function_with_another_name_that_takes_a_list_and_a_function_is_not_advised_ag
 
     assert_eq!(fixture.warnings().len(), 0);
 }
+
+#[test]
+fn method_named_map_with_a_list_and_a_function_warns_where_it_is_defined_and_called() {
+    let fixture = ProjectFixture::new(&[(
+        "app/src/main.rsx",
+        "struct Tools {\n    n: Int,\n}\n\nimpl Tools {\n    fn map(self, items: List<Int>, change: fn(Int) -> Int) -> List<Int> {\n        for item in items {\n            change(item)\n        }\n    }\n}\n\nfn main() {\n    let tools = Tools { n: 1 }\n    let doubled = tools.map([1, 2], fn(x) { x * 2 })\n    println(\"${doubled.sum()}\")\n}\n",
+    )]);
+
+    assert_eq!(
+        (fixture.check().len(), helps(&fixture).len(), fixture.run()),
+        (0, 2, Ok("6".to_string()))
+    );
+}
