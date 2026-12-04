@@ -18,7 +18,7 @@ use rsc_parser::ast::{
     Block, CallArg, CapabilityDecl, Expr, FnDecl, FnSig, Item, Module, TypeExpr,
 };
 use rsc_parser::parse_source;
-use rsc_typeck::{TypeEnv, check_module};
+use rsc_typeck::{TypeEnv, check_module_scoped};
 use rsc_vm::{CompiledProgram, HostCapabilityHandler, StructVal, Value, Vm, compile_program};
 
 use crate::manifest::{
@@ -709,7 +709,9 @@ fn check_packages(
         return Err(Ok((sm, all_diags)));
     }
 
-    let (env, tc_diags) = check_module(&full_module);
+    let mut extension_scopes = std::mem::take(&mut resolution.extension_scopes);
+    extension_scopes.standard_methods = rsc_leafs::std_extension_methods();
+    let (env, tc_diags) = check_module_scoped(&full_module, extension_scopes);
     import_diags.extend(
         tc_diags
             .into_iter()

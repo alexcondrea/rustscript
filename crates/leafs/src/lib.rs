@@ -28,7 +28,9 @@ pub use std_contracts::{
     Export, check_imports, exports_of, leaf_contract, list_std_leafs, preamble_for_imports,
     std_exports,
 };
-pub use std_modules::{parse_std_preamble, resolve_std_calls, std_function_qualifiers};
+pub use std_modules::{
+    parse_std_preamble, resolve_std_calls, std_extension_methods, std_function_qualifiers,
+};
 
 /// Attaches all standard Capability Leafs (`Sql`, `Http`, `Crypto`, `Fs`,
 /// `Env`, `Clock`, `Proc`, `Log`) and the `Json` builtin extension

@@ -29,6 +29,7 @@ use rsc_diagnostics::{Diagnostic, MODULE_SEPARATOR};
 use rsc_leafs::{resolve_std_calls, std_exports};
 use rsc_parser::ast::{Item, Module, UseDecl};
 use rsc_parser::parse_source;
+use rsc_typeck::{ExtensionScopes, FileExtensions};
 
 use names::Resolver;
 
@@ -68,6 +69,8 @@ pub(crate) struct Resolution {
     pub diagnostics: Vec<Diagnostic>,
     project: Project,
     scopes: HashMap<u32, FileScope>,
+    /// The modules whose extension methods each file can use.
+    pub extension_scopes: ExtensionScopes,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -207,6 +210,7 @@ pub(crate) fn resolve(packages: Vec<PackageInput>) -> Result<Resolution, String>
     let project = Project::build(&packages)?;
     let mut diagnostics = Vec::new();
     let mut scopes = HashMap::new();
+    let mut extension_scopes = ExtensionScopes::default();
     let mut items = Vec::with_capacity(packages.len());
 
     for (package_index, package) in packages.into_iter().enumerate() {
@@ -233,6 +237,25 @@ pub(crate) fn resolve(packages: Vec<PackageInput>) -> Result<Resolution, String>
                             .module_called(package_index, name, Some(module))
                             .is_some())
             }));
+            let own_label = project.module_label(module);
+            let mut imported: std::collections::BTreeSet<String> = scope
+                .qualifiers
+                .values()
+                .map(|&module| project.module_label(module))
+                .collect();
+            imported.extend(scope.standard_symbols.keys().cloned());
+            extension_scopes.files.insert(
+                file.file_id,
+                FileExtensions {
+                    own: own_label.clone(),
+                    imported,
+                },
+            );
+            for item in &mut ast.items {
+                if let Item::Impl(decl) = item {
+                    decl.module = own_label.clone();
+                }
+            }
             let mut resolver = Resolver::new(&project, &scope, &mut diagnostics);
             for item in &mut ast.items {
                 resolver.item(item);
@@ -259,6 +282,7 @@ pub(crate) fn resolve(packages: Vec<PackageInput>) -> Result<Resolution, String>
         diagnostics,
         project,
         scopes,
+        extension_scopes,
     })
 }
 
@@ -410,6 +434,22 @@ impl Project {
             })
             .collect();
         Ok(project)
+    }
+
+    /// How a module is written in a `use` line and in a message: the folder
+    /// path in the project, the package name and the folder path in a
+    /// dependency, empty for the root module of the project.
+    fn module_label(&self, module: usize) -> String {
+        let info = &self.modules[module];
+        let package = &self.packages[info.package];
+        let path = info.path.join("/");
+        if package.is_root {
+            path
+        } else if path.is_empty() {
+            package.name.clone()
+        } else {
+            format!("{}/{path}", package.name)
+        }
     }
 
     fn check_folder(package: &PackageInput, file: &FileInput) -> Result<(), String> {

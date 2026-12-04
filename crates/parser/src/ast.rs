@@ -87,6 +87,12 @@ pub struct ImplDecl {
     pub interface_type_args: Vec<TypeExpr>,
     pub target: String,
     pub methods: Vec<FnDecl>,
+    /// Methods declared without a body: what a native standard module adds
+    /// to a built-in type (`pub fn sum(self) -> T`).
+    pub native: Vec<FnSig>,
+    /// The module whose files declare this `impl`, as a file writes it in a
+    /// `use` line (`std/text`, `billing`); empty until a pass fills it in.
+    pub module: String,
     pub span: Span,
 }
 

@@ -34,6 +34,8 @@ pub struct StdModule {
     pub functions: Vec<FnSig>,
     /// Its capabilities, each with the names of its methods.
     pub capabilities: Vec<(String, Vec<String>)>,
+    /// The methods it adds to built-in types, each with the type.
+    pub extensions: Vec<(String, String)>,
 }
 
 impl StdModule {
@@ -65,6 +67,19 @@ impl StdModule {
     }
 }
 
+/// The methods the standard modules add to built-in types, as `(module,
+/// type, method)`.
+pub fn std_extension_methods() -> Vec<(String, String, String)> {
+    std_modules()
+        .iter()
+        .flat_map(|module| {
+            module.extensions.iter().map(|(type_name, method)| {
+                (module.path.to_string(), type_name.clone(), method.clone())
+            })
+        })
+        .collect()
+}
+
 /// The standard modules in the order of [`list_std_leafs`].
 pub fn std_modules() -> &'static [StdModule] {
     static MODULES: OnceLock<Vec<StdModule>> = OnceLock::new();
@@ -76,8 +91,16 @@ pub fn std_modules() -> &'static [StdModule] {
                 let (module, _) = parse_source(0, contract);
                 let mut functions = Vec::new();
                 let mut capabilities = Vec::new();
+                let mut extensions = Vec::new();
                 for item in module.items {
                     match item {
+                        Item::Impl(decl) => extensions.extend(
+                            decl.native
+                                .iter()
+                                .map(|sig| sig.name.clone())
+                                .chain(decl.methods.iter().map(|method| method.sig.name.clone()))
+                                .map(|method| (decl.target.clone(), method)),
+                        ),
                         Item::FnSig(sig) => functions.push(sig),
                         Item::Capability(capability) => capabilities.push((
                             capability.name,
@@ -95,6 +118,7 @@ pub fn std_modules() -> &'static [StdModule] {
                     qualifier: path.rsplit('/').next().unwrap_or(path),
                     functions,
                     capabilities,
+                    extensions,
                 }
             })
             .collect()
@@ -135,6 +159,17 @@ pub fn parse_std_preamble(file_id: u32, src: &str) -> (Module, Vec<Diagnostic>) 
     let sections = section_owners(src);
 
     for item in std::mem::take(&mut module.items) {
+        if let Item::Impl(mut decl) = item {
+            if let Some((_, owner)) = sections
+                .iter()
+                .rev()
+                .find(|(start, _)| *start <= decl.span.start as usize)
+            {
+                decl.module = owner.path.to_string();
+            }
+            items.push(Item::Impl(decl));
+            continue;
+        }
         let Item::FnSig(sig) = item else {
             items.push(item);
             continue;

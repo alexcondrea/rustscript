@@ -958,12 +958,24 @@ impl<'a> Parser<'a> {
 
         self.expect(&TokenKind::LBrace);
         let mut methods = Vec::new();
+        let mut native = Vec::new();
         while self.kind() != &TokenKind::RBrace && self.kind() != &TokenKind::Eof {
             let before = self.pos;
             let m_start = self.cur().span;
             let m_pub = self.eat(&TokenKind::Pub);
             if self.kind() == &TokenKind::Fn {
-                methods.push(self.parse_fn(m_pub, m_start, true));
+                let sig = self.parse_fn_sig(m_pub, m_start, true);
+                if matches!(
+                    self.kind(),
+                    TokenKind::RBrace | TokenKind::Fn | TokenKind::Pub | TokenKind::Eof
+                ) {
+                    native.push(sig);
+                } else {
+                    let mut body = self.parse_block();
+                    self.normalise_function_end(sig.return_type.is_some(), false, &mut body);
+                    let span = m_start.merge(body.span);
+                    methods.push(FnDecl { sig, body, span });
+                }
             } else {
                 let cur = self.cur().clone();
                 self.report(Diagnostic::error(
@@ -985,6 +997,8 @@ impl<'a> Parser<'a> {
             interface_type_args,
             target,
             methods,
+            native,
+            module: String::new(),
             span: start.merge(end),
         }
     }
@@ -1092,14 +1106,6 @@ impl<'a> Parser<'a> {
         self.normalise_function_end(sig.return_type.is_some(), false, &mut body);
         let span = start.merge(body.span);
         Item::Fn(FnDecl { sig, body, span })
-    }
-
-    fn parse_fn(&mut self, is_pub: bool, start: Span, allow_self: bool) -> FnDecl {
-        let sig = self.parse_fn_sig(is_pub, start, allow_self);
-        let mut body = self.parse_block();
-        self.normalise_function_end(sig.return_type.is_some(), false, &mut body);
-        let span = start.merge(body.span);
-        FnDecl { sig, body, span }
     }
 
     fn parse_fn_sig(&mut self, is_pub: bool, start: Span, allow_self: bool) -> FnSig {

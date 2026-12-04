@@ -170,6 +170,105 @@ pub struct TypeEnv {
     pub try_chain_spans: BTreeSet<Span>,
     /// Spans of direct value arguments to `concurrent(e1, e2)` that should be auto-wrapped into 0-arg thunks.
     pub concurrent_thunk_spans: BTreeSet<Span>,
+    /// The methods that modules add to built-in types, by the name of the
+    /// type (`String`, `List`) and the method.
+    pub extensions: HashMap<(String, String), Vec<ExtensionInfo>>,
+    /// The calls of an extension method that has a body, by the span of the
+    /// call, so that lowering can call the function directly.
+    pub extension_calls: BTreeMap<Span, ExtensionCall>,
+}
+
+/// A method that a module adds to a built-in type.
+#[derive(Debug, Clone)]
+pub struct ExtensionInfo {
+    /// The module that declares it, as a `use` line writes it.
+    pub module: String,
+    pub is_pub: bool,
+    /// Declared without a body: the VM provides it.
+    pub is_native: bool,
+    /// How many type parameters of the `impl` stand for the type arguments
+    /// of the receiver (`impl<T> List` has one).
+    pub impl_arity: usize,
+    pub info: FnInfo,
+}
+
+/// A call of an extension method that has a body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtensionCall {
+    pub module: String,
+    pub type_name: String,
+    pub method: String,
+}
+
+/// The modules a file may use extension methods of: its own module, and
+/// every module it has a `use` line for.
+#[derive(Debug, Clone, Default)]
+pub struct FileExtensions {
+    pub own: String,
+    pub imported: BTreeSet<String>,
+}
+
+/// Which extension methods each file can use.
+#[derive(Debug, Clone, Default)]
+pub struct ExtensionScopes {
+    pub files: HashMap<u32, FileExtensions>,
+    /// The methods of the standard modules, as `(module, type, method)`, for
+    /// the help that says which module to import.
+    pub standard_methods: Vec<(String, String, String)>,
+}
+
+/// The built-in types that modules can add methods to, with the number of
+/// type arguments each has.
+const EXTENDABLE_TYPES: &[(&str, usize)] = &[
+    ("Bool", 0),
+    ("Bytes", 0),
+    ("DateTime", 0),
+    ("Decimal", 0),
+    ("Float", 0),
+    ("Html", 0),
+    ("Int", 0),
+    ("List", 1),
+    ("Map", 2),
+    ("String", 0),
+];
+
+/// The name under which extension methods of `ty` are kept.
+pub fn extendable_type_name(ty: &Ty) -> Option<&'static str> {
+    Some(match ty {
+        Ty::Bool => "Bool",
+        Ty::Bytes => "Bytes",
+        Ty::DateTime => "DateTime",
+        Ty::Decimal => "Decimal",
+        Ty::Float => "Float",
+        Ty::Html => "Html",
+        Ty::Int => "Int",
+        Ty::List(_) => "List",
+        Ty::Map(_, _) => "Map",
+        Ty::String => "String",
+        _ => return None,
+    })
+}
+
+/// Whether `name` is a built-in type that modules can add methods to.
+pub fn is_extendable_type(name: &str) -> bool {
+    EXTENDABLE_TYPES.iter().any(|(known, _)| *known == name)
+}
+
+fn extendable_self_type(name: &str, params: &[String]) -> Option<Ty> {
+    let param = |index: usize| Ty::Param(params.get(index).cloned().unwrap_or_default());
+    Some(match name {
+        "Bool" => Ty::Bool,
+        "Bytes" => Ty::Bytes,
+        "DateTime" => Ty::DateTime,
+        "Decimal" => Ty::Decimal,
+        "Float" => Ty::Float,
+        "Html" => Ty::Html,
+        "Int" => Ty::Int,
+        "List" => Ty::List(Box::new(param(0))),
+        "Map" => Ty::Map(Box::new(param(0)), Box::new(param(1))),
+        "String" => Ty::String,
+        _ => return None,
+    })
 }
 
 /// The methods of the built-in types, sorted by name.
@@ -771,7 +870,13 @@ const DUPLICATE_DEFINITION_HELP: &str = "give one of the two another name";
 
 /// The errors, then the warnings, of the module.
 pub fn check_module(module: &Module) -> (TypeEnv, Vec<Diagnostic>) {
+    check_module_scoped(module, ExtensionScopes::default())
+}
+
+/// [`check_module`] for files that import the modules `scopes` lists.
+pub fn check_module_scoped(module: &Module, scopes: ExtensionScopes) -> (TypeEnv, Vec<Diagnostic>) {
     let mut checker = TypeChecker::new();
+    checker.extension_scopes = scopes;
     checker.collect_declarations(module);
     checker.check_bodies(module);
     let mut diagnostics = checker.diagnostics;
@@ -807,6 +912,7 @@ struct TrackedBinding {
 
 struct TypeChecker {
     env: TypeEnv,
+    extension_scopes: ExtensionScopes,
     subst: HashMap<u32, Ty>,
     next_var: u32,
     scopes: Vec<HashMap<String, LocalBinding>>,
@@ -871,7 +977,10 @@ impl TypeChecker {
                 list_for_spans: BTreeSet::new(),
                 try_chain_spans: BTreeSet::new(),
                 concurrent_thunk_spans: BTreeSet::new(),
+                extensions: HashMap::new(),
+                extension_calls: BTreeMap::new(),
             },
+            extension_scopes: ExtensionScopes::default(),
             subst: HashMap::new(),
             next_var: 0,
             scopes: vec![HashMap::new()],
@@ -1838,6 +1947,7 @@ impl TypeChecker {
                     let info = self.lower_fn_sig(sig, &[]);
                     self.env.functions.entry(sig.name.clone()).or_insert(info);
                 }
+                Item::Impl(imp) if self.is_extension_impl(imp) => self.register_extensions(imp),
                 Item::Impl(imp) => {
                     if let Some(iface_name) = &imp.interface {
                         self.env
@@ -1933,6 +2043,9 @@ impl TypeChecker {
                         }
                         self.check_fn_decl(f, &info, None);
                     }
+                }
+                Item::Impl(imp) if self.is_extension_impl(imp) => {
+                    self.check_extension_bodies(imp);
                 }
                 Item::Impl(imp) => {
                     let self_ty = if self.env.structs.contains_key(&imp.target) {
@@ -4278,6 +4391,424 @@ impl TypeChecker {
         self.instantiate(&fn_info.ret, &mapping)
     }
 
+    fn is_extension_impl(&self, imp: &ImplDecl) -> bool {
+        is_extendable_type(&imp.target)
+            && !self.env.structs.contains_key(&imp.target)
+            && !self.env.enums.contains_key(&imp.target)
+    }
+
+    /// The `impl` of a built-in type: its methods become extension methods
+    /// of the module that declares them.
+    fn register_extensions(&mut self, imp: &ImplDecl) {
+        let arity = EXTENDABLE_TYPES
+            .iter()
+            .find(|(name, _)| *name == imp.target)
+            .map_or(0, |(_, arity)| *arity);
+        if imp.type_params.len() != arity {
+            let written = if arity == 0 {
+                format!("impl {}", imp.target)
+            } else {
+                let params: Vec<&str> = ["T", "K", "V"]
+                    .into_iter()
+                    .skip(usize::from(arity == 2))
+                    .take(arity)
+                    .collect();
+                format!("impl<{}> {}", params.join(", "), imp.target)
+            };
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "typeck",
+                    format!(
+                        "`impl {}` needs {} type parameter(s), found {}",
+                        imp.target,
+                        arity,
+                        imp.type_params.len()
+                    ),
+                    imp.span,
+                )
+                .with_help(format!(
+                    "write `{written}`: the type parameters stand for the type arguments of `{}`",
+                    imp.target
+                )),
+            );
+            return;
+        }
+        let is_std = imp.module.starts_with("std/");
+        let declared: Vec<(&FnSig, bool)> = imp
+            .methods
+            .iter()
+            .map(|method| (&method.sig, false))
+            .chain(imp.native.iter().map(|sig| (sig, true)))
+            .collect();
+        for (sig, is_native) in declared {
+            if is_native && !is_std {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        format!("method `{}` has no body", sig.name),
+                        sig.span,
+                    )
+                    .with_help("only the standard modules declare methods the VM provides"),
+                );
+                continue;
+            }
+            if sig.receiver == Receiver::None {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        format!(
+                            "`{}` adds no method to `{}`: it has no `self`",
+                            sig.name, imp.target
+                        ),
+                        sig.span,
+                    )
+                    .with_help(
+                        "an extension method takes `self` first, as in `fn shout(self) -> String`",
+                    ),
+                );
+                continue;
+            }
+            if sig.receiver == Receiver::MutSelf {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        format!("method `{}` cannot change its receiver", sig.name),
+                        sig.span,
+                    )
+                    .with_help(
+                        "an extension method returns the new value: write `self` without `mut`",
+                    ),
+                );
+                continue;
+            }
+            let base = extendable_self_type(&imp.target, &imp.type_params)
+                .and_then(|ty| builtin_methods(&ty));
+            if !is_std && base.is_some_and(|methods| methods.contains(&sig.name.as_str())) {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        format!(
+                            "`{}` is a method of `{}` in the base language: a module cannot declare it again",
+                            sig.name, imp.target
+                        ),
+                        sig.span,
+                    )
+                    .with_help("give the method another name"),
+                );
+                continue;
+            }
+            let key = (imp.target.clone(), sig.name.clone());
+            let already = self
+                .env
+                .extensions
+                .get(&key)
+                .is_some_and(|all| all.iter().any(|known| known.module == imp.module));
+            if already {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        format!("`{}` is declared twice for `{}`", sig.name, imp.target),
+                        sig.span,
+                    )
+                    .with_help(DUPLICATE_DEFINITION_HELP),
+                );
+                continue;
+            }
+            let info = self.lower_fn_sig(sig, &imp.type_params);
+            self.env
+                .extensions
+                .entry(key)
+                .or_default()
+                .push(ExtensionInfo {
+                    module: imp.module.clone(),
+                    is_pub: sig.is_pub,
+                    is_native,
+                    impl_arity: arity,
+                    info,
+                });
+        }
+    }
+
+    fn check_extension_bodies(&mut self, imp: &ImplDecl) {
+        let Some(self_ty) = extendable_self_type(&imp.target, &imp.type_params) else {
+            return;
+        };
+        for method in &imp.methods {
+            let key = (imp.target.clone(), method.sig.name.clone());
+            let Some(info) = self
+                .env
+                .extensions
+                .get(&key)
+                .and_then(|all| all.iter().find(|known| known.module == imp.module))
+                .map(|known| known.info.clone())
+            else {
+                continue;
+            };
+            if imp.target == "List" {
+                let mut with_list = info.clone();
+                with_list.params.insert(
+                    0,
+                    ParamInfo {
+                        name: "self".to_string(),
+                        ty: Ty::List(Box::new(Ty::Error)),
+                        has_default: false,
+                        default_expr: None,
+                    },
+                );
+                self.advise_for_instead_of_defining_a_list_function(method, &with_list);
+            }
+            self.check_fn_decl(method, &info, Some((self_ty.clone(), method.sig.receiver)));
+        }
+    }
+
+    /// The extension methods of `name` on `type_name` that the file of
+    /// `span` can use.
+    fn visible_extensions(&self, type_name: &str, method: &str, span: Span) -> Vec<ExtensionInfo> {
+        let scope = self.extension_scopes.files.get(&span.file_id);
+        self.env
+            .extensions
+            .get(&(type_name.to_string(), method.to_string()))
+            .map(|all| {
+                all.iter()
+                    .filter(|known| match scope {
+                        Some(scope) => {
+                            known.module == scope.own
+                                || (known.is_pub && scope.imported.contains(&known.module))
+                        }
+                        None => true,
+                    })
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn check_extension_method(
+        &mut self,
+        receiver_expr: &Expr,
+        recv_ty: &Ty,
+        method: &str,
+        type_args: &[TypeExpr],
+        args: &[CallArg],
+        span: Span,
+    ) -> Option<Ty> {
+        let type_name = extendable_type_name(recv_ty)?;
+        let visible = self.visible_extensions(type_name, method, span);
+        let found = match visible.as_slice() {
+            [] => return None,
+            [only] => only.clone(),
+            [first, second, ..] => {
+                for arg in args {
+                    self.check_expr(&arg.value, None);
+                }
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        format!(
+                            "`{method}` of `{type_name}` comes from both `{}` and `{}`",
+                            first.module, second.module
+                        ),
+                        span,
+                    )
+                    .with_help("remove the `use` line of one of the two modules"),
+                );
+                return Some(Ty::Error);
+            }
+        };
+        let m_info = &found.info;
+        let receiver_args: Vec<Ty> = match recv_ty {
+            Ty::List(elem) => vec![*elem.clone()],
+            Ty::Map(key, value) => vec![*key.clone(), *value.clone()],
+            _ => Vec::new(),
+        };
+        let mut mapping = HashMap::new();
+        for (i, tp) in m_info.type_params.iter().enumerate() {
+            let t = if i < found.impl_arity {
+                receiver_args[i].clone()
+            } else {
+                type_args
+                    .get(i - found.impl_arity)
+                    .map(|te| self.lower_type_expr(te, &[]))
+                    .unwrap_or_else(|| self.fresh_var())
+            };
+            mapping.insert(tp.clone(), t);
+        }
+        for c in &m_info.caps {
+            self.require_capability(c, span);
+        }
+        if matches!(recv_ty, Ty::List(_)) {
+            self.advise_extension_list_function(receiver_expr, m_info, args, span);
+        }
+        let min_args = m_info.params.iter().filter(|p| !p.has_default).count();
+        let max_args = m_info.params.len();
+        if args.len() < min_args || args.len() > max_args {
+            self.diagnostics.push(Diagnostic::error(
+                "typeck",
+                format!(
+                    "method `{type_name}.{method}` expects {}, found {}",
+                    expected_arguments(min_args, max_args),
+                    args.len()
+                ),
+                span,
+            ));
+        }
+        for (i, a) in args.iter().enumerate() {
+            let p = if let Some(lbl) = &a.label {
+                m_info.params.iter().find(|p| &p.name == lbl)
+            } else {
+                m_info.params.get(i)
+            };
+            if let Some(p) = p {
+                let exp_t = self.instantiate(&p.ty, &mapping);
+                let act_t = self.check_expr(&a.value, Some(&exp_t));
+                self.unify_value(&exp_t, &act_t, &a.value, a.span);
+            }
+        }
+        let ret = self.instantiate(&m_info.ret, &mapping);
+        if found.is_native {
+            self.check_native_extension(
+                &found.module,
+                type_name,
+                method,
+                recv_ty,
+                args,
+                &ret,
+                span,
+            );
+        } else {
+            self.env.extension_calls.insert(
+                span,
+                ExtensionCall {
+                    module: found.module.clone(),
+                    type_name: type_name.to_string(),
+                    method: method.to_string(),
+                },
+            );
+        }
+        Some(ret)
+    }
+
+    /// The `map` or `filter` method that a module adds to a list: `for` is
+    /// the usual way to change a list.
+    fn advise_extension_list_function(
+        &mut self,
+        receiver_expr: &Expr,
+        info: &FnInfo,
+        args: &[CallArg],
+        span: Span,
+    ) {
+        let mut with_list = info.clone();
+        with_list.params.insert(
+            0,
+            ParamInfo {
+                name: "self".to_string(),
+                ty: Ty::List(Box::new(Ty::Error)),
+                has_default: false,
+                default_expr: None,
+            },
+        );
+        let mut with_receiver = vec![CallArg {
+            label: None,
+            value: receiver_expr.clone(),
+            span: receiver_expr.span(),
+        }];
+        with_receiver.extend(args.iter().cloned());
+        self.advise_for_instead_of_a_list_function(&with_list, &with_receiver, span);
+    }
+
+    /// What the signature of a native extension method cannot say: `sum`
+    /// adds numbers only, `join` joins texts, `split` needs a separator.
+    #[allow(clippy::too_many_arguments)]
+    fn check_native_extension(
+        &mut self,
+        module: &str,
+        type_name: &str,
+        method: &str,
+        recv_ty: &Ty,
+        args: &[CallArg],
+        ret: &Ty,
+        span: Span,
+    ) {
+        if (module, type_name, method) == ("std/list", "List", "sum") {
+            let inner = self.resolve(ret);
+            if !matches!(inner, Ty::Int | Ty::Float | Ty::Decimal | Ty::Error) {
+                self.diagnostics.push(Diagnostic::error(
+                    "typeck",
+                    format!(
+                        "`.sum()` requires `List<Int>`, `List<Float>`, or `List<Decimal>`, found `List<{}>`",
+                        inner.display()
+                    ),
+                    span,
+                ));
+            }
+        }
+        if (module, type_name, method) == ("std/list", "List", "join")
+            && let Ty::List(elem) = recv_ty
+        {
+            let inner = self.resolve(elem);
+            if !matches!(inner, Ty::String | Ty::Error) {
+                self.diagnostics.push(Diagnostic::error(
+                    "typeck",
+                    format!(
+                        "`.join(sep)` requires `List<String>`, found `List<{}>`",
+                        inner.display()
+                    ),
+                    span,
+                ));
+            }
+        }
+        if (module, type_name, method) == ("std/text", "String", "split")
+            && let Some(separator) = args.first()
+            && matches!(&separator.value, Expr::String(text, _) if text.is_empty())
+        {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "typeck",
+                    "`split` needs a separator that is not empty",
+                    separator.span,
+                )
+                .with_help("the characters of a string are `text.chars()`"),
+            );
+        }
+    }
+
+    /// Where a method that the type does not have in this file comes from.
+    fn extension_hint(&self, recv_ty: &Ty, method: &str, span: Span) -> Option<String> {
+        let type_name = extendable_type_name(recv_ty)?;
+        let own = self
+            .extension_scopes
+            .files
+            .get(&span.file_id)
+            .map(|scope| scope.own.as_str());
+        let declared = self
+            .env
+            .extensions
+            .get(&(type_name.to_string(), method.to_string()))
+            .into_iter()
+            .flatten();
+        for known in declared {
+            if known.module.is_empty() || Some(known.module.as_str()) == own {
+                continue;
+            }
+            return Some(if known.is_pub {
+                format!(
+                    "`{method}` comes from `{}`: add `use {}`",
+                    known.module, known.module
+                )
+            } else {
+                format!(
+                    "`{method}` is private to `{}`: declare it `pub` there",
+                    known.module
+                )
+            });
+        }
+        self.extension_scopes
+            .standard_methods
+            .iter()
+            .find(|(_, ty, name)| ty == type_name && name == method)
+            .map(|(module, _, _)| format!("`{method}` comes from `{module}`: add `use {module}`"))
+    }
+
     /// What the signature of a function of `std/list` or `std/text` cannot
     /// say: `sum` adds numbers only, and `split` needs a separator.
     fn check_collection_function(
@@ -4621,6 +5152,11 @@ impl TypeChecker {
             return resolved;
         }
         if builtin_methods(&resolved).is_some_and(|methods| !methods.contains(&method)) {
+            if let Some(ty) =
+                self.check_extension_method(receiver_expr, &resolved, method, type_args, args, span)
+            {
+                return ty;
+            }
             return self.report_no_method(receiver_expr, &resolved, method, args, span);
         }
         match (&resolved, method) {
@@ -5067,7 +5603,8 @@ impl TypeChecker {
             ),
         };
         let help = self
-            .method_hint(receiver_expr, recv_ty, method, args)
+            .extension_hint(recv_ty, method, span)
+            .or_else(|| self.method_hint(receiver_expr, recv_ty, method, args))
             .unwrap_or_else(|| {
                 available_methods_help(&type_name, method, &self.methods_of(recv_ty))
             });

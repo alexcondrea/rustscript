@@ -23,6 +23,7 @@ pub fn for_each_expr_mut(item: &mut Item, visit: &mut dyn FnMut(&mut Expr)) {
         Item::Interface(decl) => signatures(&mut decl.methods, visit),
         Item::Capability(decl) => signatures(&mut decl.methods, visit),
         Item::Impl(decl) => {
+            signatures(&mut decl.native, visit);
             for method in &mut decl.methods {
                 signature(&mut method.sig, visit);
                 block(&mut method.body, visit);

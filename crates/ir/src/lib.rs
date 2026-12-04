@@ -666,12 +666,13 @@ impl<'a> Lowerer<'a> {
                     self.fn_by_name.insert(f.sig.name.clone(), id);
                 }
                 ast::Item::Impl(imp) => {
+                    let owner = self.impl_owner(imp);
                     for m in &imp.methods {
-                        let fq = format!("{}::{}", imp.target, m.sig.name);
+                        let fq = format!("{}::{}", owner, m.sig.name);
                         let id = self.reserve_func(fq.clone());
                         let mutates = m.sig.receiver == Receiver::MutSelf;
                         self.method_ids
-                            .insert((imp.target.clone(), m.sig.name.clone()), (id, mutates));
+                            .insert((owner.clone(), m.sig.name.clone()), (id, mutates));
                         self.fn_by_name.insert(fq, id);
                     }
                 }
@@ -697,9 +698,9 @@ impl<'a> Lowerer<'a> {
                     self.functions[id].body = body;
                 }
                 ast::Item::Impl(imp) => {
+                    let owner = self.impl_owner(imp);
                     for m in &imp.methods {
-                        let (id, mutates) =
-                            self.method_ids[&(imp.target.clone(), m.sig.name.clone())];
+                        let (id, mutates) = self.method_ids[&(owner.clone(), m.sig.name.clone())];
                         self.in_test = false;
                         self.push_scope();
                         let mut params = Vec::new();
@@ -1564,6 +1565,56 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// What `impl` methods are filed under: the type, or for a built-in type
+    /// the module that adds the methods as well.
+    fn impl_owner(&self, imp: &ast::ImplDecl) -> String {
+        if rsc_typeck::is_extendable_type(&imp.target)
+            && !self.env.structs.contains_key(&imp.target)
+            && !self.env.enums.contains_key(&imp.target)
+        {
+            format!(
+                "{}{}{}",
+                imp.module,
+                rsc_diagnostics::MODULE_SEPARATOR,
+                imp.target
+            )
+        } else {
+            imp.target.clone()
+        }
+    }
+
+    /// The call of an extension method that has a body, as a call of its
+    /// function with the receiver first.
+    fn extension_call(
+        &mut self,
+        receiver: IrExpr,
+        method: &str,
+        args: &[ast::CallArg],
+        span: rsc_diagnostics::Span,
+    ) -> Option<IrExpr> {
+        let call = self.env.extension_calls.get(&span)?.clone();
+        let owner = format!(
+            "{}{}{}",
+            call.module,
+            rsc_diagnostics::MODULE_SEPARATOR,
+            call.type_name
+        );
+        let &(func_id, _) = self.method_ids.get(&(owner, method.to_string()))?;
+        let params = self
+            .env
+            .extensions
+            .get(&(call.type_name, method.to_string()))
+            .and_then(|all| all.iter().find(|known| known.module == call.module))
+            .map(|known| known.info.params.clone());
+        let ordered = match params {
+            Some(params) => self.order_and_fill_args(&params, args),
+            None => args.iter().map(|a| self.lower_expr(&a.value)).collect(),
+        };
+        let mut all = vec![receiver];
+        all.extend(ordered);
+        Some(IrExpr::CallFn { func_id, args: all })
+    }
+
     fn lower_method_call(
         &mut self,
         receiver: &ast::Expr,
@@ -1628,6 +1679,13 @@ impl<'a> Lowerer<'a> {
         if optional {
             if self.env.try_chain_spans.contains(&span) {
                 let recv_ir = self.lower_expr(receiver);
+                let tried = IrExpr::Try {
+                    expr: Box::new(recv_ir.clone()),
+                    in_test: self.in_test,
+                };
+                if let Some(call) = self.extension_call(tried, method, args, span) {
+                    return call;
+                }
                 let ir_args = args.iter().map(|a| self.lower_expr(&a.value)).collect();
                 return IrExpr::CallMethodByName {
                     method: method.to_string(),
@@ -1642,13 +1700,17 @@ impl<'a> Lowerer<'a> {
             }
             let v_name = self.fresh_tmp("optm");
             let recv_ir = self.lower_expr(receiver);
-            let inner_call = IrExpr::CallMethodByName {
-                method: method.to_string(),
-                type_arg: first_type_arg,
-                receiver: Box::new(IrExpr::Var(v_name.clone())),
-                writeback: None,
-                args: args.iter().map(|a| self.lower_expr(&a.value)).collect(),
-            };
+            let inner_call =
+                match self.extension_call(IrExpr::Var(v_name.clone()), method, args, span) {
+                    Some(call) => call,
+                    None => IrExpr::CallMethodByName {
+                        method: method.to_string(),
+                        type_arg: first_type_arg,
+                        receiver: Box::new(IrExpr::Var(v_name.clone())),
+                        writeback: None,
+                        args: args.iter().map(|a| self.lower_expr(&a.value)).collect(),
+                    },
+                };
             return IrExpr::Match {
                 scrutinee: Box::new(recv_ir),
                 arms: vec![
@@ -1674,6 +1736,9 @@ impl<'a> Lowerer<'a> {
 
         let writeback = self.lower_lvalue(receiver);
         let recv_ir = self.lower_expr(receiver);
+        if let Some(call) = self.extension_call(recv_ir.clone(), method, args, span) {
+            return call;
+        }
         let ir_args = args.iter().map(|a| self.lower_expr(&a.value)).collect();
 
         IrExpr::CallMethodByName {

@@ -327,6 +327,8 @@ node_parts!(IMPL_PARTS, impl_fields, ImplDecl {
     interface_type_args => [],
     target => [],
     methods => [],
+    native => [],
+    module => [],
     span => [],
 });
 node_parts!(CAPABILITY_PARTS, capability_fields, CapabilityDecl {
