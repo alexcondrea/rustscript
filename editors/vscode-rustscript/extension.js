@@ -173,15 +173,23 @@ function updateStatusBar(doc, result) {
   }
 
   const diags = Array.isArray(result.diagnostics) ? result.diagnostics : [];
-  if (result.ok && diags.length === 0) {
+  const errorCount = diags.filter((d) => !d.severity || d.severity === "error").length;
+  const warningCount = diags.filter((d) => d.severity === "warning").length;
+  const plural = (count, word) => (count === 1 ? `1 ${word}` : `${count} ${word}s`);
+  if (result.ok && errorCount === 0) {
     const timing = formatElapsedMs(result.elapsed_ms);
-    statusBarItem.text = timing ? `$(check) rsc ${timing}` : "$(check) rsc";
-    statusBarItem.tooltip = `RustScript typecheck passed${timing ? ` in ${result.elapsed_ms}ms` : ""}`;
+    const icon = warningCount > 0 ? "$(warning)" : "$(check)";
+    const warnings = warningCount > 0 ? ` (${plural(warningCount, "warning")})` : "";
+    statusBarItem.text = `${icon} rsc${timing ? ` ${timing}` : ""}${warnings}`;
+    statusBarItem.tooltip = `RustScript typecheck passed${timing ? ` in ${result.elapsed_ms}ms` : ""}${
+      warningCount > 0 ? ` with ${plural(warningCount, "warning")}` : ""
+    }`;
   } else {
-    const errorCount = diags.filter((d) => !d.severity || d.severity === "error").length || diags.length;
-    const label = errorCount === 1 ? "1 error" : `${errorCount} errors`;
-    statusBarItem.text = `$(error) rsc (${label})`;
-    statusBarItem.tooltip = `RustScript typecheck found ${label}. Click to re-check.`;
+    // A failed check without any diagnostic still shows as one error.
+    const label = plural(Math.max(errorCount, 1), "error");
+    const warnings = warningCount > 0 ? `, ${plural(warningCount, "warning")}` : "";
+    statusBarItem.text = `$(error) rsc (${label}${warnings})`;
+    statusBarItem.tooltip = `RustScript typecheck found ${label}${warnings}. Click to re-check.`;
   }
   statusBarItem.show();
 }
