@@ -2041,6 +2041,42 @@ impl TypeChecker {
                 _ => {}
             }
         }
+        self.take_conditions_of_interfaces(module);
+    }
+
+    /// A method that implements an interface method has the conditions of the
+    /// interface, read by the names the interface gives the parameters: they
+    /// hold for a call on the concrete type as for a call through the interface.
+    fn take_conditions_of_interfaces(&mut self, module: &Module) {
+        for item in &module.items {
+            let Item::Impl(imp) = item else {
+                continue;
+            };
+            let Some(iface_name) = &imp.interface else {
+                continue;
+            };
+            for m in &imp.methods {
+                let Some(declared) = self
+                    .env
+                    .interfaces
+                    .get(iface_name)
+                    .and_then(|interface| interface.methods.get(&m.sig.name))
+                    .filter(|declared| !declared.requires.is_empty())
+                    .cloned()
+                else {
+                    continue;
+                };
+                if let Some(info) = self
+                    .env
+                    .methods
+                    .get_mut(&(imp.target.clone(), m.sig.name.clone()))
+                    && info.params.len() == declared.params.len()
+                {
+                    info.requires = declared.requires;
+                    info.requires_names = declared.requires_names;
+                }
+            }
+        }
     }
 
     fn lower_fn_sig(&mut self, sig: &FnSig, outer_type_params: &[String]) -> FnInfo {
@@ -2237,6 +2273,21 @@ impl TypeChecker {
                 continue;
             };
 
+            if let Some(own) = impl_decl_m.sig.requires.first() {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        format!(
+                            "the conditions of `{m_name}` come from interface `{iface_name}`"
+                        ),
+                        own.span,
+                    )
+                    .with_help(format!(
+                        "remove the `requires` line here and write it on `{m_name}` in `interface {iface_name}`: one set of conditions holds for every implementation"
+                    )),
+                );
+            }
+
             if act_m.receiver != req_m.receiver {
                 self.diagnostics.push(Diagnostic::error(
                     "typeck",
@@ -2425,39 +2476,40 @@ impl TypeChecker {
         }
     }
 
-    /// The `requires` lines on the methods of a capability, checked like those
-    /// of a function with the parameters in scope. The conditions are what
-    /// every code that answers the call must be given.
+    /// The `requires` lines on the methods of a capability and of an
+    /// interface, checked like those of a function with the parameters in
+    /// scope. The conditions are what every code that answers the call must
+    /// be given.
     fn check_declared_requirements(&mut self, module: &Module) {
         for item in &module.items {
             let (name, methods, self_ty) = match item {
                 Item::Capability(decl) => (&decl.name, &decl.methods, Ty::Dynamic),
-                Item::Interface(decl) => {
-                    if let Some(first) = decl.methods.iter().find_map(|sig| sig.requires.first()) {
-                        self.diagnostics.push(
-                            Diagnostic::error(
-                                "typeck",
-                                "a method of an interface cannot have a `requires` line",
-                                first.span,
-                            )
-                            .with_help(
-                                "write `requires` on a function or on a method of an `impl`",
-                            ),
-                        );
-                    }
-                    continue;
-                }
+                Item::Interface(decl) => (
+                    &decl.name,
+                    &decl.methods,
+                    Ty::Interface {
+                        name: decl.name.clone(),
+                        args: decl.type_params.iter().cloned().map(Ty::Param).collect(),
+                    },
+                ),
                 _ => continue,
             };
             for sig in methods {
                 if sig.requires.is_empty() {
                     continue;
                 }
-                let info = self
-                    .env
-                    .capabilities
-                    .get(name)
-                    .and_then(|all| all.get(&sig.name));
+                let info = match item {
+                    Item::Capability(_) => self
+                        .env
+                        .capabilities
+                        .get(name)
+                        .and_then(|all| all.get(&sig.name)),
+                    _ => self
+                        .env
+                        .interfaces
+                        .get(name)
+                        .and_then(|interface| interface.methods.get(&sig.name)),
+                };
                 if let Some(info) = info.cloned() {
                     self.check_native_requirements(sig, &info, self_ty.clone());
                 }
@@ -5605,6 +5657,7 @@ impl TypeChecker {
                                 self.unify_value(&exp_t, &act_t, &a.value, a.span);
                             }
                         }
+                        self.check_call_requirements(&m_info, Some(receiver_expr), args, span);
                         self.instantiate(&m_info.ret, &mapping)
                     } else {
                         self.report_no_method(receiver_expr, &resolved, method, args, span)

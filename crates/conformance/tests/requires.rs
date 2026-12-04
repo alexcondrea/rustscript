@@ -180,16 +180,6 @@ fn condition_that_uses_a_closure_is_an_error_at_the_declaration() {
 }
 
 #[test]
-fn requires_on_a_method_of_an_interface_is_an_error() {
-    let source = "interface Shape {\n    fn scale(self, factor: Float) -> Float\n        requires factor > 0.0 else \"a factor\"\n}\n";
-
-    assert_eq!(
-        messages(source),
-        vec!["a method of an interface cannot have a `requires` line".to_string()]
-    );
-}
-
-#[test]
 fn requires_without_a_message_is_an_error() {
     let source = "fn f(n: Int) -> Int\n    requires n > 0\n{\n    n\n}\n";
 

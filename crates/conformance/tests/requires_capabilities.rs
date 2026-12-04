@@ -107,6 +107,110 @@ fn mock_arm_with_its_own_requires_is_an_error() {
     );
 }
 
+const SHAPE: &str = "interface Shape {\n    fn scale(self, factor: Float) -> Float\n        requires factor > 0.0 else \"a factor is above zero\"\n}\n\nstruct Circle {\n    radius: Float,\n}\n\nimpl Shape for Circle {\n    fn scale(self, factor: Float) -> Float {\n        self.radius * factor\n    }\n}\n\nfn grow(shape: Shape, factor: Float) -> Float {\n    shape.scale(factor)\n}\n";
+
+fn shape_main(body: &str) -> String {
+    format!("{SHAPE}\npub fn main() {{\n{body}\n}}\n")
+}
+
+#[test]
+fn call_through_the_interface_with_a_constant_that_breaks_a_condition_is_an_error() {
+    let source = shape_main(
+        "    println(\"${grow(Circle { radius: 1.0 }, 1.0)}\")\n    let shape: Shape = Circle { radius: 1.0 }\n    println(\"${shape.scale(0.0)}\")",
+    );
+
+    assert_eq!(
+        (messages(&source), helps(&source)),
+        (
+            vec!["`scale` requires `factor > 0.0`".to_string()],
+            vec!["a factor is above zero".to_string()]
+        )
+    );
+}
+
+#[test]
+fn call_on_the_concrete_type_with_a_constant_that_breaks_a_condition_is_an_error() {
+    let source = shape_main("    println(\"${Circle { radius: 1.0 }.scale(-1.0)}\")");
+
+    assert_eq!(
+        messages(&source),
+        vec!["`scale` requires `factor > 0.0`".to_string()]
+    );
+}
+
+#[test]
+fn call_through_the_interface_with_a_variable_fails_when_it_runs() {
+    let source = shape_main(
+        "    let factor = 1.0 - 1.0\n    println(\"${grow(Circle { radius: 1.0 }, factor)}\")",
+    );
+
+    assert_eq!(
+        run_source(&source),
+        Err("`scale` requires `factor > 0.0`: a factor is above zero".to_string())
+    );
+}
+
+#[test]
+fn call_on_the_concrete_type_with_a_variable_fails_when_it_runs() {
+    let source = shape_main(
+        "    let factor = 1.0 - 1.0\n    println(\"${Circle { radius: 1.0 }.scale(factor)}\")",
+    );
+
+    assert_eq!(
+        run_source(&source),
+        Err("`scale` requires `factor > 0.0`: a factor is above zero".to_string())
+    );
+}
+
+#[test]
+fn call_that_meets_the_conditions_runs_through_the_interface_and_the_type() {
+    let source = shape_main(
+        "    let shape: Shape = Circle { radius: 2.0 }\n    println(\"${shape.scale(1.5)} ${Circle { radius: 2.0 }.scale(0.5)}\")",
+    );
+
+    assert_eq!(run_source(&source), Ok("3 1".to_string()));
+}
+
+#[test]
+fn impl_method_with_its_own_requires_is_an_error_at_the_declaration() {
+    let source = "interface Shape {\n    fn scale(self, factor: Float) -> Float\n}\n\nstruct Circle {\n    radius: Float,\n}\n\nimpl Shape for Circle {\n    fn scale(self, factor: Float) -> Float\n        requires factor > 0.0 else \"above zero\"\n    {\n        self.radius * factor\n    }\n}\n";
+
+    assert_eq!(
+        messages(source),
+        vec!["the conditions of `scale` come from interface `Shape`".to_string()]
+    );
+}
+
+#[test]
+fn method_of_a_plain_impl_still_has_its_own_requires() {
+    let source = "struct Circle {\n    radius: Float,\n}\n\nimpl Circle {\n    fn scale(self, factor: Float) -> Float\n        requires factor > 0.0 else \"above zero\"\n    {\n        self.radius * factor\n    }\n}\n";
+
+    assert_eq!(messages(source), Vec::<String>::new());
+}
+
+#[test]
+fn impl_that_names_the_parameter_differently_is_checked_with_the_interface_names() {
+    let source = "interface Shape {\n    fn scale(self, factor: Float) -> Float\n        requires factor > 0.0 else \"a factor is above zero\"\n}\n\nstruct Circle {\n    radius: Float,\n}\n\nimpl Shape for Circle {\n    fn scale(self, by: Float) -> Float {\n        self.radius * by\n    }\n}\n\npub fn main() {\n    let by = 0.0\n    println(\"${Circle { radius: 1.0 }.scale(by)}\")\n}\n";
+
+    assert_eq!(
+        run_source(source),
+        Err("`scale` requires `factor > 0.0`: a factor is above zero".to_string())
+    );
+}
+
+#[test]
+fn interface_condition_that_reads_something_but_a_parameter_is_an_error() {
+    let source = "interface Shape {\n    fn scale(self, factor: Float) -> Float\n        requires limit > 0.0 else \"a limit\"\n}\n";
+
+    assert_eq!(
+        messages(source),
+        vec![
+            "a `requires` condition can read only the parameters of `scale`: `limit` is not one"
+                .to_string()
+        ]
+    );
+}
+
 #[test]
 fn contract_of_a_leaf_declares_a_condition_on_a_capability_method() {
     let project = RepositoryProject::with_leafs("shop_app");

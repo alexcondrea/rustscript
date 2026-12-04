@@ -714,7 +714,7 @@ impl<'a> Lowerer<'a> {
                             self.declare_local(&p.name);
                         }
                         let body = self.lower_block(&m.body);
-                        let body = self.guard_with_requirements(&m.sig, body);
+                        let body = self.guard_method_with_requirements(&owner, &m.sig, body);
                         self.pop_scope();
                         self.functions[id].params = params;
                         self.functions[id].mutates_self = mutates;
@@ -777,6 +777,59 @@ impl<'a> Lowerer<'a> {
             };
         }
         guarded
+    }
+
+    /// `body` of a method behind its conditions. A method that implements an
+    /// interface method has those of the interface, written with the names
+    /// the interface gives the parameters, so these are bound to the
+    /// parameters of the method first.
+    fn guard_method_with_requirements(
+        &mut self,
+        owner: &str,
+        sig: &ast::FnSig,
+        body: IrExpr,
+    ) -> IrExpr {
+        let Some(info) = self
+            .env
+            .methods
+            .get(&(owner.to_string(), sig.name.clone()))
+            .filter(|info| info.params.len() == sig.params.len())
+        else {
+            return self.guard_with_requirements(sig, body);
+        };
+        let renamed: Vec<IrStmt> = sig
+            .params
+            .iter()
+            .zip(&info.requires_names)
+            .filter(|(param, name)| &param.name != *name)
+            .map(|(param, name)| IrStmt::Let {
+                name: name.clone(),
+                value: IrExpr::Var(param.name.clone()),
+            })
+            .collect();
+        let requires = info.requires.clone();
+        let name = info.name.clone();
+        self.push_scope();
+        for stmt in &renamed {
+            if let IrStmt::Let { name, .. } = stmt {
+                self.declare_local(name);
+            }
+        }
+        let mut guarded = body;
+        for requirement in requires.iter().rev() {
+            let condition = self.lower_expr(&requirement.condition);
+            guarded = IrExpr::If {
+                cond: Box::new(condition),
+                then_br: Box::new(guarded),
+                else_br: Box::new(Self::requirement_failure(&name, requirement)),
+            };
+        }
+        self.pop_scope();
+        if renamed.is_empty() {
+            guarded
+        } else {
+            IrExpr::Seq(renamed, Box::new(guarded))
+        }
     }
 
     /// The call of a capability method behind the `requires` lines of its
