@@ -127,7 +127,8 @@ mod tests {
         );
         for path in list_std_leafs() {
             let contract = leaf_contract(path).expect("contract exists");
-            let (m, pd) = parse_std_preamble(0, contract);
+            let marked = format!("// {path}\n{contract}");
+            let (m, pd) = parse_std_preamble(0, &marked);
             assert!(pd.is_empty(), "parse errors in {path}: {pd:#?}");
             let (_, td) = check_module(&m);
             assert!(td.is_empty(), "type errors in {path}: {td:#?}");

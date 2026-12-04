@@ -753,41 +753,29 @@ mod tests {
                     "std/crypto",
                     vec!["hmac_sha256", "sha256", "verify_password"]
                 ),
+            ]
+        );
+    }
+
+    #[test]
+    fn extensions_are_the_methods_of_the_modules_without_functions() {
+        let added: Vec<(&str, &str, usize)> = std_modules()
+            .iter()
+            .filter(|module| module.functions.is_empty() && !module.extensions.is_empty())
+            .map(|module| {
                 (
-                    "std/list",
-                    vec![
-                        "all",
-                        "any",
-                        "contains",
-                        "find",
-                        "fold",
-                        "group_by",
-                        "is_empty",
-                        "join",
-                        "sort_by",
-                        "sort_by_key",
-                        "sum",
-                    ]
-                ),
-                (
-                    "std/map",
-                    vec!["contains_key", "is_empty", "keys", "values"]
-                ),
-                (
-                    "std/text",
-                    vec![
-                        "chars",
-                        "contains",
-                        "ends_with",
-                        "is_empty",
-                        "replace",
-                        "split",
-                        "starts_with",
-                        "to_lower",
-                        "to_upper",
-                        "trim",
-                    ]
-                ),
+                    module.path,
+                    module.extensions[0].0.as_str(),
+                    module.extensions.len(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            added,
+            vec![
+                ("std/list", "List", 11),
+                ("std/map", "Map", 4),
+                ("std/text", "String", 10)
             ]
         );
     }

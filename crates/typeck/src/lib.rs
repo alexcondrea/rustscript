@@ -2,9 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use rsc_diagnostics::{
-    Diagnostic, JSON_FUNCTIONS, MODULE_SEPARATOR, REPORTED_EXPR, Span, std_functions_name,
-};
+use rsc_diagnostics::{Diagnostic, JSON_FUNCTIONS, MODULE_SEPARATOR, REPORTED_EXPR, Span};
 use rsc_parser::ast::*;
 use rsc_parser::rust_names::rustscript_type_for;
 
@@ -436,7 +434,7 @@ fn builtin_methods(ty: &Ty) -> Option<&'static [&'static str]> {
 
 /// The standard modules that have functions: `http::json(...)`,
 /// `crypto::sha256(...)`, `json::encode(...)`.
-const STD_FUNCTION_MODULES: &[&str] = &["crypto", "http", "json", "list", "map", "text"];
+const STD_FUNCTION_MODULES: &[&str] = &["crypto", "http", "json"];
 
 /// The functions of `std/json`, which the compiler has built in.
 const JSON_FUNCTION_NAMES: &[&str] = &["decode", "encode", "parse"];
@@ -4809,51 +4807,6 @@ impl TypeChecker {
             .map(|(module, _, _)| format!("`{method}` comes from `{module}`: add `use {module}`"))
     }
 
-    /// What the signature of a function of `std/list` or `std/text` cannot
-    /// say: `sum` adds numbers only, and `split` needs a separator.
-    fn check_collection_function(
-        &mut self,
-        module: &str,
-        method: &str,
-        args: &[CallArg],
-        ret: &Ty,
-        span: Span,
-    ) {
-        if module == std_functions_name("list") && method == "sum" {
-            let inner = self.resolve(ret);
-            if !matches!(inner, Ty::Int | Ty::Float | Ty::Decimal | Ty::Error) {
-                self.diagnostics.push(Diagnostic::error(
-                    "typeck",
-                    format!(
-                        "`list::sum` requires `List<Int>`, `List<Float>`, or `List<Decimal>`, found `List<{}>`",
-                        inner.display()
-                    ),
-                    span,
-                ));
-            }
-        }
-        if module == std_functions_name("text")
-            && method == "split"
-            && let Some(separator) = args.get(1)
-            && matches!(&separator.value, Expr::String(text, _) if text.is_empty())
-        {
-            let text = args
-                .first()
-                .and_then(|argument| expr_text(&argument.value))
-                .unwrap_or_else(|| "text".to_string());
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "typeck",
-                    "`text::split` needs a separator that is not empty",
-                    separator.span,
-                )
-                .with_help(format!(
-                    "the characters of a string are `text::chars({text})`"
-                )),
-            );
-        }
-    }
-
     #[allow(clippy::too_many_arguments)]
     fn check_method_call(
         &mut self,
@@ -4885,9 +4838,7 @@ impl TypeChecker {
             }
             if let Some(cap_methods) = self.env.capabilities.get(type_or_cap).cloned() {
                 if let Some(m_info) = cap_methods.get(method) {
-                    let ty = self.check_fn_info_call(m_info, type_args, args, span);
-                    self.check_collection_function(type_or_cap, method, args, &ty, span);
-                    return ty;
+                    return self.check_fn_info_call(m_info, type_args, args, span);
                 } else {
                     let mut available: Vec<String> = cap_methods.keys().cloned().collect();
                     available.sort();

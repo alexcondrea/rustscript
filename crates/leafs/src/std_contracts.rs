@@ -383,35 +383,41 @@ const LOG_FULL_CONTRACT: &str = r#"pub capability Log {
 }
 "#;
 
-const LIST_CONTRACT: &str = r#"pub fn all<T>(items: List<T>, f: fn(T) -> Bool) -> Bool
-pub fn any<T>(items: List<T>, f: fn(T) -> Bool) -> Bool
-pub fn contains<T>(items: List<T>, x: T) -> Bool
-pub fn find<T>(items: List<T>, f: fn(T) -> Bool) -> T?
-pub fn fold<A, T>(items: List<T>, init: A, f: fn(A, T) -> A) -> A
-pub fn group_by<K, T>(items: List<T>, f: fn(T) -> K) -> Map<K, List<T>>
-pub fn is_empty<T>(items: List<T>) -> Bool
-pub fn join(texts: List<String>, sep: String) -> String
-pub fn sort_by<T>(items: List<T>, f: fn(T, T) -> Int) -> List<T>
-pub fn sort_by_key<K, T>(items: List<T>, f: fn(T) -> K) -> List<T>
-pub fn sum<T>(items: List<T>) -> T
+const LIST_CONTRACT: &str = r#"impl<T> List {
+    pub fn all(self, f: fn(T) -> Bool) -> Bool
+    pub fn any(self, f: fn(T) -> Bool) -> Bool
+    pub fn contains(self, x: T) -> Bool
+    pub fn find(self, f: fn(T) -> Bool) -> T?
+    pub fn fold<A>(self, init: A, f: fn(A, T) -> A) -> A
+    pub fn group_by<K>(self, f: fn(T) -> K) -> Map<K, List<T>>
+    pub fn is_empty(self) -> Bool
+    pub fn join(self, sep: String) -> String
+    pub fn sort_by(self, f: fn(T, T) -> Int) -> List<T>
+    pub fn sort_by_key<K>(self, f: fn(T) -> K) -> List<T>
+    pub fn sum(self) -> T
+}
 "#;
 
-const MAP_CONTRACT: &str = r#"pub fn contains_key<K, V>(m: Map<K, V>, k: K) -> Bool
-pub fn is_empty<K, V>(m: Map<K, V>) -> Bool
-pub fn keys<K, V>(m: Map<K, V>) -> List<K>
-pub fn values<K, V>(m: Map<K, V>) -> List<V>
+const MAP_CONTRACT: &str = r#"impl<K, V> Map {
+    pub fn contains_key(self, key: K) -> Bool
+    pub fn is_empty(self) -> Bool
+    pub fn keys(self) -> List<K>
+    pub fn values(self) -> List<V>
+}
 "#;
 
-const TEXT_CONTRACT: &str = r#"pub fn chars(s: String) -> List<String>
-pub fn contains(s: String, part: String) -> Bool
-pub fn ends_with(s: String, end: String) -> Bool
-pub fn is_empty(s: String) -> Bool
-pub fn replace(s: String, from: String, to: String) -> String
-pub fn split(s: String, sep: String) -> List<String>
-pub fn starts_with(s: String, start: String) -> Bool
-pub fn to_lower(s: String) -> String
-pub fn to_upper(s: String) -> String
-pub fn trim(s: String) -> String
+const TEXT_CONTRACT: &str = r#"impl String {
+    pub fn chars(self) -> List<String>
+    pub fn contains(self, part: String) -> Bool
+    pub fn ends_with(self, end: String) -> Bool
+    pub fn is_empty(self) -> Bool
+    pub fn replace(self, from: String, to: String) -> String
+    pub fn split(self, sep: String) -> List<String>
+    pub fn starts_with(self, start: String) -> Bool
+    pub fn to_lower(self) -> String
+    pub fn to_upper(self) -> String
+    pub fn trim(self) -> String
+}
 "#;
 
 /// What tells [`crate::parse_std_preamble`] which module a function of the
