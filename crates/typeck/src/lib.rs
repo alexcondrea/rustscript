@@ -1281,19 +1281,19 @@ impl TypeChecker {
         for binding in found {
             let name = &binding.name;
             match binding.kind {
-                TrackedKind::Pattern if !binding.read => self.diagnostics.push(
-                    Diagnostic::error("typeck", format!("`{name}` is bound but never read"), binding.span)
+                TrackedKind::Pattern if !binding.read => self.warnings.push(
+                    Diagnostic::warning(format!("`{name}` is bound but never read"), binding.span)
                         .with_help(format!("write `_` instead of `{name}`"))
                         .with_fix(binding.span, "_"),
                 ),
-                TrackedKind::ShorthandField if !binding.read => self.diagnostics.push(
-                    Diagnostic::error("typeck", format!("`{name}` is bound but never read"), binding.span)
+                TrackedKind::ShorthandField if !binding.read => self.warnings.push(
+                    Diagnostic::warning(format!("`{name}` is bound but never read"), binding.span)
                         .with_help(format!(
                             "leave `{name}` out of the pattern: a struct pattern need not name every field"
                         )),
                 ),
-                TrackedKind::Var if !binding.changed => self.diagnostics.push(
-                    Diagnostic::error("typeck", format!("`{name}` is never changed"), binding.span)
+                TrackedKind::Var if !binding.changed => self.warnings.push(
+                    Diagnostic::warning(format!("`{name}` is never changed"), binding.span)
                         .with_help(format!(
                             "write `let {name} = ...` instead of `var {name} = ...`"
                         ))
@@ -2043,9 +2043,8 @@ impl TypeChecker {
             for effect in &decl.sig.capabilities {
                 if !self.used_fn_caps.contains(effect) && self.env.capabilities.contains_key(effect)
                 {
-                    self.diagnostics.push(
-                        Diagnostic::error(
-                            "typeck",
+                    self.warnings.push(
+                        Diagnostic::warning(
                             format!("`!{effect}` is declared but never used"),
                             decl.sig.span,
                         )
@@ -2313,8 +2312,9 @@ impl TypeChecker {
                     let rhs_ty = self.check_expr(value, Some(&target_ty));
                     if *op != AssignOp::Assign {
                         let resolved = self.resolve(&target_ty);
-                        if !matches!(resolved, Ty::Int | Ty::Float | Ty::Decimal | Ty::Error)
-                            && !(*op == AssignOp::AddAssign && resolved == Ty::String)
+                        if *op == AssignOp::AddAssign && resolved == Ty::String {
+                            self.report_plus_assign_on_text(target, value, *span);
+                        } else if !matches!(resolved, Ty::Int | Ty::Float | Ty::Decimal | Ty::Error)
                         {
                             self.diagnostics.push(Diagnostic::error(
                                 "typeck",
@@ -3412,9 +3412,8 @@ impl TypeChecker {
         {
             return;
         }
-        self.diagnostics.push(
-            Diagnostic::error(
-                "typeck",
+        self.warnings.push(
+            Diagnostic::warning(
                 format!(
                     "a closure that only calls `{name}` with its own parameters is written `{name}`"
                 ),
@@ -3443,14 +3442,12 @@ impl TypeChecker {
         let then_arm = true_arm.or(rest_arm.filter(|_| false_arm.is_some()));
         let else_arm = false_arm.or(rest_arm.filter(|_| true_arm.is_some()));
         let condition = condition_text(scrutinee).unwrap_or_else(|| "...".to_string());
-        self.diagnostics.push(
-            Diagnostic::error("typeck", "a `match` on a `Bool` is written `if`", span).with_help(
-                format!(
-                    "write `if {condition} {{ {} }} else {{ {} }}`",
-                    body_text(then_arm),
-                    body_text(else_arm)
-                ),
-            ),
+        self.warnings.push(
+            Diagnostic::warning("a `match` on a `Bool` is written `if`", span).with_help(format!(
+                "write `if {condition} {{ {} }} else {{ {} }}`",
+                body_text(then_arm),
+                body_text(else_arm)
+            )),
         );
     }
 
@@ -3477,6 +3474,22 @@ impl TypeChecker {
         });
         self.diagnostics.push(
             Diagnostic::error("typeck", MESSAGE, span).with_help(format!("write `\"{joined}\"`")),
+        );
+    }
+
+    /// `s += "b"` is `s = "${s}b"`.
+    fn report_plus_assign_on_text(&mut self, target: &Expr, value: &Expr, span: Span) {
+        let place = expr_text(target).unwrap_or_else(|| "text".to_string());
+        let added = match value {
+            Expr::String(text, _) if !text.contains(['"', '\\', '\n', '$']) => text.clone(),
+            other => format!(
+                "${{{}}}",
+                expr_text(other).unwrap_or_else(|| "...".to_string())
+            ),
+        };
+        self.diagnostics.push(
+            Diagnostic::error("typeck", "`+=` does not join texts", span)
+                .with_help(format!("write `{place} = \"${{{place}}}{added}\"`")),
         );
     }
 
@@ -3525,9 +3538,8 @@ impl TypeChecker {
                     .join(", ")
             ),
         };
-        self.diagnostics.push(
-            Diagnostic::error(
-                "typeck",
+        self.warnings.push(
+            Diagnostic::warning(
                 format!(
                     "a field of `{variable}` is changed by assigning it, not by building `{variable}` again"
                 ),
@@ -3573,9 +3585,8 @@ impl TypeChecker {
             None if positive => "write the condition itself".to_string(),
             None => "write `!` before the condition".to_string(),
         };
-        self.diagnostics.push(
-            Diagnostic::error(
-                "typeck",
+        self.warnings.push(
+            Diagnostic::warning(
                 "a comparison with `true` or `false` is written without it",
                 span,
             )
@@ -4320,9 +4331,8 @@ impl TypeChecker {
                     && arg.label.is_none()
                     && let Some(number) = integer_literal_text(&arg.value)
                 {
-                    self.diagnostics.push(
-                        Diagnostic::error(
-                            "typeck",
+                    self.warnings.push(
+                        Diagnostic::warning(
                             format!("`Decimal.from_int({number})` is written `{number}d`"),
                             span,
                         )

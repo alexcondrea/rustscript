@@ -1,8 +1,10 @@
 //! Second spellings and forms without an effect that only the type checker
-//! can tell: each one is one error whose help shows the one way. The same
-//! forms the formatter rewrites are in `one_spelling.rs`.
+//! can tell: each one is one error or, when the program is valid, one warning
+//! of the phase `lint`, and its help shows the one way. The same forms the
+//! formatter rewrites are in `one_spelling.rs`.
 
-use rsc_conformance::check_source;
+use rsc_conformance::{check_source, run_source, warnings_of_source};
+use rsc_diagnostics::Severity;
 
 fn pair(message: &str, help: &str) -> (String, String) {
     (message.to_string(), help.to_string())
@@ -22,6 +24,35 @@ fn only(source: &str) -> (String, String) {
     );
     let diagnostic = diagnostics.remove(0);
     (diagnostic.message, diagnostic.help.unwrap_or_default())
+}
+
+/// The message and the help of the one warning of `source`, which checks
+/// without an error and runs when it has a `main`.
+fn only_warning(source: &str) -> (String, String) {
+    let errors: Vec<String> = check_source(source)
+        .into_iter()
+        .map(|diagnostic| diagnostic.message)
+        .collect();
+    assert_eq!(errors, Vec::<String>::new());
+    let mut warnings = warnings_of_source(source);
+    assert_eq!(
+        warnings.len(),
+        1,
+        "{:#?}",
+        warnings
+            .iter()
+            .map(|diagnostic| diagnostic.message.clone())
+            .collect::<Vec<_>>()
+    );
+    let warning = warnings.remove(0);
+    assert_eq!(
+        (warning.severity, warning.phase),
+        (Severity::Warning, "lint")
+    );
+    if source.contains("fn main") {
+        assert_eq!(run_source(source).err(), None);
+    }
+    (warning.message, warning.help.unwrap_or_default())
 }
 
 fn accepted(source: &str) {
@@ -122,11 +153,11 @@ fn some_none_ok_and_err_stay_bare_in_a_pattern() {
 // --- a comparison with true or false ---
 
 #[test]
-fn comparison_with_false_is_one_error() {
+fn comparison_with_false_is_one_warning() {
     let source = "fn open(done: Bool) -> Bool {\n    done == false\n}\n";
 
     assert_eq!(
-        only(source),
+        only_warning(source),
         pair(
             "a comparison with `true` or `false` is written without it",
             "write `!done`"
@@ -135,11 +166,11 @@ fn comparison_with_false_is_one_error() {
 }
 
 #[test]
-fn comparison_with_true_is_one_error() {
+fn comparison_with_true_is_one_warning() {
     let source = "fn open(done: Bool) -> Bool {\n    done == true\n}\n";
 
     assert_eq!(
-        only(source),
+        only_warning(source),
         pair(
             "a comparison with `true` or `false` is written without it",
             "write `done`"
@@ -148,11 +179,11 @@ fn comparison_with_true_is_one_error() {
 }
 
 #[test]
-fn comparison_with_the_literal_in_front_is_one_error() {
+fn comparison_with_the_literal_in_front_is_one_warning() {
     let source = "fn open(done: Bool) -> Bool {\n    false != done\n}\n";
 
     assert_eq!(
-        only(source),
+        only_warning(source),
         pair(
             "a comparison with `true` or `false` is written without it",
             "write `done`"
@@ -165,7 +196,7 @@ fn comparison_of_a_longer_condition_with_false_is_grouped_in_the_help() {
     let source = "fn small(n: Int) -> Bool {\n    (n > 5) == false\n}\n";
 
     assert_eq!(
-        only(source),
+        only_warning(source),
         pair(
             "a comparison with `true` or `false` is written without it",
             "write `!(n > 5)`"
@@ -277,21 +308,21 @@ fn clone_method_of_a_declared_type_is_still_legal() {
 // --- a number written in the program is a literal ---
 
 #[test]
-fn decimal_from_an_integer_literal_is_one_error() {
+fn decimal_from_an_integer_literal_is_one_warning() {
     let source = "fn main() {\n    let one = Decimal.from_int(1)\n    println(\"${one}\")\n}\n";
 
     assert_eq!(
-        only(source),
+        only_warning(source),
         pair("`Decimal.from_int(1)` is written `1d`", "write `1d`")
     );
 }
 
 #[test]
-fn decimal_from_a_negative_integer_literal_is_one_error() {
+fn decimal_from_a_negative_integer_literal_is_one_warning() {
     let source = "fn main() {\n    let debt = Decimal.from_int(-5)\n    println(\"${debt}\")\n}\n";
 
     assert_eq!(
-        only(source),
+        only_warning(source),
         pair("`Decimal.from_int(-5)` is written `-5d`", "write `-5d`")
     );
 }
@@ -311,13 +342,13 @@ fn decimal_literal_is_accepted() {
 const DOUBLE: &str = "fn double(n: Int) -> Int {\n    n * 2\n}\n\n";
 
 #[test]
-fn closure_that_only_calls_a_function_with_its_parameter_is_one_error() {
+fn closure_that_only_calls_a_function_with_its_parameter_is_one_warning() {
     let source = format!(
         "{DOUBLE}fn all(items: List<Int>) -> List<Int> {{\n    items.map(fn(x) {{ double(x) }})\n}}\n"
     );
 
     assert_eq!(
-        only(&source),
+        only_warning(&source),
         pair(
             "a closure that only calls `double` with its own parameters is written `double`",
             "write `double`"
@@ -326,11 +357,11 @@ fn closure_that_only_calls_a_function_with_its_parameter_is_one_error() {
 }
 
 #[test]
-fn closure_with_two_parameters_in_the_same_order_is_one_error() {
+fn closure_with_two_parameters_in_the_same_order_is_one_warning() {
     let source = "fn add(a: Int, b: Int) -> Int {\n    a + b\n}\n\nfn total(items: List<Int>) -> Int {\n    items.fold(0, fn(sum, x) { add(sum, x) })\n}\n";
 
     assert_eq!(
-        only(source),
+        only_warning(source),
         pair(
             "a closure that only calls `add` with its own parameters is written `add`",
             "write `add`"
@@ -376,11 +407,11 @@ fn closure_that_does_more_than_the_call_is_accepted() {
 // --- a match on a Bool is an if ---
 
 #[test]
-fn match_on_a_bool_is_one_error() {
+fn match_on_a_bool_is_one_warning() {
     let source = "fn label(done: Bool) -> String {\n    match done {\n        true => \"done\",\n        false => \"open\",\n    }\n}\n";
 
     assert_eq!(
-        only(source),
+        only_warning(source),
         pair(
             "a `match` on a `Bool` is written `if`",
             "write `if done { \"done\" } else { \"open\" }`"
@@ -389,11 +420,11 @@ fn match_on_a_bool_is_one_error() {
 }
 
 #[test]
-fn match_on_a_bool_with_the_false_arm_first_is_one_error() {
+fn match_on_a_bool_with_the_false_arm_first_is_one_warning() {
     let source = "fn label(done: Bool) -> Int {\n    match done {\n        false => 0,\n        true => 1,\n    }\n}\n";
 
     assert_eq!(
-        only(source),
+        only_warning(source),
         pair(
             "a `match` on a `Bool` is written `if`",
             "write `if done { 1 } else { 0 }`"
@@ -402,11 +433,11 @@ fn match_on_a_bool_with_the_false_arm_first_is_one_error() {
 }
 
 #[test]
-fn match_on_a_comparison_is_one_error() {
+fn match_on_a_comparison_is_one_warning() {
     let source = "fn label(n: Int) -> Int {\n    match n > 5 {\n        true => 1,\n        _ => 0,\n    }\n}\n";
 
     assert_eq!(
-        only(source),
+        only_warning(source),
         pair(
             "a `match` on a `Bool` is written `if`",
             "write `if n > 5 { 1 } else { 0 }`"
@@ -510,6 +541,32 @@ fn plus_on_several_texts_is_one_error() {
 }
 
 #[test]
+fn plus_assign_on_a_text_with_a_literal_is_one_error() {
+    let source = "fn main() {\n    var s = \"a\"\n    s += \"b\"\n    println(s)\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair("`+=` does not join texts", "write `s = \"${s}b\"`")
+    );
+}
+
+#[test]
+fn plus_assign_on_a_text_with_a_variable_is_one_error() {
+    let source =
+        "fn main() {\n    var s = \"a\"\n    let t = \"b\"\n    s += t\n    println(s)\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair("`+=` does not join texts", "write `s = \"${s}${t}\"`")
+    );
+}
+
+#[test]
+fn plus_assign_on_a_number_is_accepted() {
+    accepted("fn main() {\n    var n = 1\n    n += 2\n    println(\"${n}\")\n}\n");
+}
+
+#[test]
 fn plus_on_two_lists_is_accepted() {
     accepted("fn both(a: List<Int>, b: List<Int>) -> List<Int> {\n    a + b\n}\n");
 }
@@ -522,13 +579,13 @@ fn interpolation_of_two_texts_is_accepted() {
 // --- a field is changed by assigning it ---
 
 #[test]
-fn variable_rebuilt_from_itself_with_one_field_is_one_error() {
+fn variable_rebuilt_from_itself_with_one_field_is_one_warning() {
     let source = format!(
         "{POINT}fn main() {{\n    var point = Point {{ x: 1, y: 1 }}\n    point = Point {{ ...point, x: 2 }}\n    println(\"${{point.x}}\")\n}}\n"
     );
 
     assert_eq!(
-        only(&source),
+        only_warning(&source),
         pair(
             "a field of `point` is changed by assigning it, not by building `point` again",
             "write `point.x = 2`"
@@ -537,13 +594,13 @@ fn variable_rebuilt_from_itself_with_one_field_is_one_error() {
 }
 
 #[test]
-fn variable_rebuilt_from_itself_with_several_fields_is_one_error() {
+fn variable_rebuilt_from_itself_with_several_fields_is_one_warning() {
     let source = format!(
         "{POINT}fn main() {{\n    var point = Point {{ x: 1, y: 1 }}\n    point = Point {{ ...point, x: 2, y: 3 }}\n    println(\"${{point.x}}\")\n}}\n"
     );
 
     assert_eq!(
-        only(&source),
+        only_warning(&source),
         pair(
             "a field of `point` is changed by assigning it, not by building `point` again",
             "write one assignment per field: `point.x = 2`, `point.y = 3`"
