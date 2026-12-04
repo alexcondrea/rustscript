@@ -2245,6 +2245,10 @@ impl Vm {
                     Err("assertion failed: `assert(false)`".into())
                 }
             }
+            ("Core", "requires_failed") => Err(args
+                .first()
+                .map(|message| message.to_string())
+                .unwrap_or_default()),
             ("Core", "assert_eq") => {
                 if args.len() == 2 && args[0] == args[1] {
                     Ok(Value::Unit)

@@ -693,6 +693,7 @@ impl<'a> Lowerer<'a> {
                         self.declare_local(&p.name);
                     }
                     let body = self.lower_block(&f.body);
+                    let body = self.guard_with_requirements(&f.sig, body);
                     self.pop_scope();
                     self.functions[id].params = params;
                     self.functions[id].body = body;
@@ -713,6 +714,7 @@ impl<'a> Lowerer<'a> {
                             self.declare_local(&p.name);
                         }
                         let body = self.lower_block(&m.body);
+                        let body = self.guard_with_requirements(&m.sig, body);
                         self.pop_scope();
                         self.functions[id].params = params;
                         self.functions[id].mutates_self = mutates;
@@ -746,6 +748,115 @@ impl<'a> Lowerer<'a> {
             tests: std::mem::take(&mut self.tests),
             entry_fn,
         }
+    }
+
+    /// What a failed `requires` line of `function` does when the call runs.
+    fn requirement_failure(function: &str, requirement: &ast::Requirement) -> IrExpr {
+        IrExpr::CallBuiltin {
+            group: "Core".into(),
+            method: "requires_failed".into(),
+            type_arg: None,
+            args: vec![IrExpr::String(format!(
+                "`{function}` requires `{}`: {}",
+                requirement.text, requirement.message
+            ))],
+            writeback: None,
+        }
+    }
+
+    /// `body` behind the `requires` lines of its function, the first line
+    /// checked first. The parameters are in scope.
+    fn guard_with_requirements(&mut self, sig: &ast::FnSig, body: IrExpr) -> IrExpr {
+        let mut guarded = body;
+        for requirement in sig.requires.iter().rev() {
+            let condition = self.lower_expr(&requirement.condition);
+            guarded = IrExpr::If {
+                cond: Box::new(condition),
+                then_br: Box::new(guarded),
+                else_br: Box::new(Self::requirement_failure(&sig.name, requirement)),
+            };
+        }
+        guarded
+    }
+
+    /// The call of a method the VM provides, behind the `requires` lines the
+    /// contract declares for it. The receiver and the arguments are evaluated
+    /// once, in order, and then bound to the names of the parameters, which
+    /// the conditions read.
+    fn native_method_call(
+        &mut self,
+        receiver: IrExpr,
+        method: &str,
+        type_arg: Option<Ty>,
+        writeback: Option<IrLValue>,
+        args: &[ast::CallArg],
+        span: rsc_diagnostics::Span,
+    ) -> IrExpr {
+        let guarded = self.env.guarded_native_calls.get(&span).and_then(|call| {
+            self.env
+                .extensions
+                .get(&(call.type_name.clone(), method.to_string()))
+                .and_then(|all| all.iter().find(|known| known.owner == call.owner))
+                .map(|known| known.info.clone())
+        });
+        let Some(info) = guarded else {
+            let ir_args = args.iter().map(|a| self.lower_expr(&a.value)).collect();
+            return IrExpr::CallMethodByName {
+                method: method.to_string(),
+                type_arg,
+                receiver: Box::new(receiver),
+                writeback,
+                args: ir_args,
+            };
+        };
+        let ordered = self.order_and_fill_args(&info.params, args);
+        let receiver_tmp = self.fresh_tmp("recv");
+        let mut evaluated = vec![IrStmt::Let {
+            name: receiver_tmp.clone(),
+            value: receiver,
+        }];
+        let mut bound = vec![IrStmt::Let {
+            name: "self".to_string(),
+            value: IrExpr::Var(receiver_tmp.clone()),
+        }];
+        let mut call_args = Vec::new();
+        for (param, value) in info.params.iter().zip(ordered) {
+            let tmp = self.fresh_tmp("arg");
+            evaluated.push(IrStmt::Let {
+                name: tmp.clone(),
+                value,
+            });
+            bound.push(IrStmt::Let {
+                name: param.name.clone(),
+                value: IrExpr::Var(tmp.clone()),
+            });
+            call_args.push(IrExpr::Var(tmp));
+        }
+        let mut guarded_call = IrExpr::CallMethodByName {
+            method: method.to_string(),
+            type_arg,
+            receiver: Box::new(IrExpr::Var(receiver_tmp)),
+            writeback,
+            args: call_args,
+        };
+        self.push_scope();
+        self.declare_local("self");
+        for param in &info.params {
+            self.declare_local(&param.name);
+        }
+        for requirement in info.requires.iter().rev() {
+            let condition = self.lower_expr(&requirement.condition);
+            guarded_call = IrExpr::If {
+                cond: Box::new(condition),
+                then_br: Box::new(guarded_call),
+                else_br: Box::new(Self::requirement_failure(&info.name, requirement)),
+            };
+        }
+        self.pop_scope();
+        IrExpr::Seq(
+            evaluated,
+            Box::new(IrExpr::Seq(bound, Box::new(guarded_call))),
+        )
     }
 
     fn lower_block(&mut self, block: &ast::Block) -> IrExpr {
@@ -1677,30 +1788,25 @@ impl<'a> Lowerer<'a> {
                 if let Some(call) = self.extension_call(tried, method, args, span) {
                     return call;
                 }
-                let ir_args = args.iter().map(|a| self.lower_expr(&a.value)).collect();
-                return IrExpr::CallMethodByName {
-                    method: method.to_string(),
-                    type_arg: first_type_arg,
-                    receiver: Box::new(IrExpr::Try {
-                        expr: Box::new(recv_ir),
-                        in_test: self.in_test,
-                    }),
-                    writeback: None,
-                    args: ir_args,
+                let receiver = IrExpr::Try {
+                    expr: Box::new(recv_ir),
+                    in_test: self.in_test,
                 };
+                return self.native_method_call(receiver, method, first_type_arg, None, args, span);
             }
             let v_name = self.fresh_tmp("optm");
             let recv_ir = self.lower_expr(receiver);
             let inner_call =
                 match self.extension_call(IrExpr::Var(v_name.clone()), method, args, span) {
                     Some(call) => call,
-                    None => IrExpr::CallMethodByName {
-                        method: method.to_string(),
-                        type_arg: first_type_arg,
-                        receiver: Box::new(IrExpr::Var(v_name.clone())),
-                        writeback: None,
-                        args: args.iter().map(|a| self.lower_expr(&a.value)).collect(),
-                    },
+                    None => self.native_method_call(
+                        IrExpr::Var(v_name.clone()),
+                        method,
+                        first_type_arg,
+                        None,
+                        args,
+                        span,
+                    ),
                 };
             return IrExpr::Match {
                 scrutinee: Box::new(recv_ir),
@@ -1730,15 +1836,7 @@ impl<'a> Lowerer<'a> {
         if let Some(call) = self.extension_call(recv_ir.clone(), method, args, span) {
             return call;
         }
-        let ir_args = args.iter().map(|a| self.lower_expr(&a.value)).collect();
-
-        IrExpr::CallMethodByName {
-            method: method.to_string(),
-            type_arg: first_type_arg,
-            receiver: Box::new(recv_ir),
-            writeback,
-            args: ir_args,
-        }
+        self.native_method_call(recv_ir, method, first_type_arg, writeback, args, span)
     }
 
     fn lower_simple_type(&self, te: &ast::TypeExpr) -> Ty {

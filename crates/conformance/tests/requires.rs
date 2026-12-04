@@ -57,6 +57,19 @@ fn negative_literal_argument_is_constant() {
 }
 
 #[test]
+fn variable_argument_compiles_and_fails_when_the_call_runs() {
+    let source = with_main("    let size = 1 - 1\n    println(\"${page([1, 2], size)}\")");
+
+    assert_eq!(
+        (messages(&source), run_source(&source)),
+        (
+            Vec::<String>::new(),
+            Err("`page` requires `size > 0`: a page holds at least one item".to_string())
+        )
+    );
+}
+
+#[test]
 fn literal_argument_that_passes_compiles_and_runs() {
     let source = with_main("    println(\"${page([1, 2, 3, 4], 2)}\")");
 
@@ -99,6 +112,16 @@ fn several_requires_lines_each_report_their_own_message() {
                 "high is above low".to_string()
             ]
         )
+    );
+}
+
+#[test]
+fn second_of_several_lines_fails_when_the_call_runs() {
+    let source = "pub fn range(low: Int, high: Int) -> Int\n    requires low >= 0 else \"low is not negative\"\n    requires high > low else \"high is above low\"\n{\n    high - low\n}\n\npub fn main() {\n    let low = 5\n    println(\"${range(low, 2)}\")\n}\n";
+
+    assert_eq!(
+        run_source(source),
+        Err("`range` requires `high > low`: high is above low".to_string())
     );
 }
 
@@ -186,6 +209,16 @@ fn method_of_a_struct_checks_its_conditions() {
     );
 }
 
+#[test]
+fn method_of_a_struct_checks_its_conditions_when_it_runs() {
+    let source = "struct Row {\n    width: Int,\n}\n\nimpl Row {\n    fn cut(self, at: Int) -> Int\n        requires at <= self.width else \"inside the row\"\n    {\n        self.width - at\n    }\n}\n\npub fn main() {\n    let row = Row { width: 3 }\n    let at = 2 + 3\n    println(\"${row.cut(at)}\")\n}\n";
+
+    assert_eq!(
+        run_source(source),
+        Err("`cut` requires `at <= self.width`: inside the row".to_string())
+    );
+}
+
 const WORDS: &str = "impl String {\n    pub fn first_words(self, count: Int) -> String\n        requires count > 0 else \"at least one word\"\n    {\n        \"${self}:${count}\"\n    }\n}\n";
 
 fn words_project(main: &str) -> ProjectFixture {
@@ -211,6 +244,18 @@ fn extension_method_of_another_module_checks_a_literal_at_the_call() {
             "`first_words` requires `count > 0`".to_string(),
             "at least one word".to_string()
         )]
+    );
+}
+
+#[test]
+fn extension_method_of_another_module_checks_a_variable_when_it_runs() {
+    let fixture = words_project(
+        "use words\n\npub fn main() {\n    let count = 1 - 1\n    println(\"a b\".first_words(count))\n}\n",
+    );
+
+    assert_eq!(
+        fixture.run(),
+        Err("`first_words` requires `count > 0`: at least one word".to_string())
     );
 }
 
