@@ -779,6 +779,63 @@ impl<'a> Lowerer<'a> {
         guarded
     }
 
+    /// The call of a capability method behind the `requires` lines of its
+    /// declaration, checked before the call reaches whatever answers it: the
+    /// leaf, or an arm of a `mock`. The arguments are evaluated once, in
+    /// order, and bound to the names of the parameters the conditions read.
+    fn capability_call(
+        &mut self,
+        cap: &str,
+        method: &str,
+        type_arg: Option<Ty>,
+        info: Option<&rsc_typeck::FnInfo>,
+        args: Vec<IrExpr>,
+    ) -> IrExpr {
+        let Some(info) = info.filter(|info| !info.requires.is_empty()) else {
+            return IrExpr::CallCapability {
+                cap: cap.to_string(),
+                method: method.to_string(),
+                type_arg,
+                args,
+            };
+        };
+        let mut evaluated = Vec::new();
+        let mut bound = Vec::new();
+        let mut call_args = Vec::new();
+        for (name, value) in info.requires_names.iter().zip(args) {
+            let tmp = self.fresh_tmp("arg");
+            evaluated.push(IrStmt::Let {
+                name: tmp.clone(),
+                value,
+            });
+            bound.push(IrStmt::Let {
+                name: name.clone(),
+                value: IrExpr::Var(tmp.clone()),
+            });
+            call_args.push(IrExpr::Var(tmp));
+        }
+        let mut guarded = IrExpr::CallCapability {
+            cap: cap.to_string(),
+            method: method.to_string(),
+            type_arg,
+            args: call_args,
+        };
+        self.push_scope();
+        for name in &info.requires_names {
+            self.declare_local(name);
+        }
+        for requirement in info.requires.iter().rev() {
+            let condition = self.lower_expr(&requirement.condition);
+            guarded = IrExpr::If {
+                cond: Box::new(condition),
+                then_br: Box::new(guarded),
+                else_br: Box::new(Self::requirement_failure(&info.name, requirement)),
+            };
+        }
+        self.pop_scope();
+        IrExpr::Seq(evaluated, Box::new(IrExpr::Seq(bound, Box::new(guarded))))
+    }
+
     /// The call of a method the VM provides, behind the `requires` lines the
     /// contract declares for it. The receiver and the arguments are evaluated
     /// once, in order, and then bound to the names of the parameters, which
@@ -1750,17 +1807,13 @@ impl<'a> Lowerer<'a> {
                 };
             }
             if let Some(cap_methods) = self.env.capabilities.get(target) {
-                let ordered = if let Some(m_info) = cap_methods.get(method) {
+                let info = cap_methods.get(method);
+                let ordered = if let Some(m_info) = info {
                     self.order_and_fill_args(&m_info.params, args)
                 } else {
                     args.iter().map(|a| self.lower_expr(&a.value)).collect()
                 };
-                return IrExpr::CallCapability {
-                    cap: target.clone(),
-                    method: method.to_string(),
-                    type_arg: first_type_arg,
-                    args: ordered,
-                };
+                return self.capability_call(target, method, first_type_arg, info, ordered);
             }
             if let Some(&(fid, _)) = self.method_ids.get(&(target.clone(), method.to_string())) {
                 let ordered = if let Some(m_info) =

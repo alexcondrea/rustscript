@@ -147,6 +147,10 @@ pub struct FnInfo {
     pub ret: Ty,
     pub caps: BTreeSet<String>,
     pub requires: Vec<Requirement>,
+    /// The names the conditions of `requires` read the parameters by, in the
+    /// order of `params`: the interface names them for a method that
+    /// implements it.
+    pub requires_names: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -1873,7 +1877,6 @@ impl TypeChecker {
     fn collect_declarations(&mut self, module: &Module) {
         self.report_duplicate_definitions(module);
         self.report_functions_without_body(module);
-        self.report_requires_where_unsupported(module);
 
         // First register struct & enum names so recursive/cross-referencing fields resolve cleanly
         for item in &module.items {
@@ -1994,6 +1997,8 @@ impl TypeChecker {
                         if cap.name.starts_with("std/") && cap.name.contains(MODULE_SEPARATOR) {
                             fn_info.name =
                                 format!("{}::{}", rsc_diagnostics::display_name(&cap.name), m.name);
+                        } else if !is_function_table && !m.requires.is_empty() {
+                            fn_info.name = format!("{}.{}", cap.name, m.name);
                         }
                         methods.insert(m.name.clone(), fn_info);
                     }
@@ -2063,6 +2068,7 @@ impl TypeChecker {
             .map(|t| self.lower_type_expr(t, &all_tps))
             .unwrap_or(Ty::Unit);
 
+        let requires_names = sig.params.iter().map(|p| p.name.clone()).collect();
         FnInfo {
             name: sig.name.clone(),
             type_params: all_tps,
@@ -2071,12 +2077,14 @@ impl TypeChecker {
             ret,
             caps: sig.capabilities.iter().cloned().collect(),
             requires: sig.requires.clone(),
+            requires_names,
         }
     }
 
     // --- Pass 2: Check Defaults, Function Bodies, Method Bodies, and Tests ---
 
     fn check_bodies(&mut self, module: &Module) {
+        self.check_declared_requirements(module);
         // Check struct default expressions
         let struct_defaults: Vec<StructDefaults> = module
             .items
@@ -2376,17 +2384,17 @@ impl TypeChecker {
             given.insert("self".to_string(), receiver);
         }
         for (index, arg) in args.iter().enumerate() {
-            let param = match &arg.label {
-                Some(label) => info.params.iter().find(|p| &p.name == label),
-                None => info.params.get(index),
+            let position = match &arg.label {
+                Some(label) => info.params.iter().position(|p| &p.name == label),
+                None => Some(index),
             };
-            if let Some(param) = param {
-                given.insert(param.name.clone(), &arg.value);
+            if let Some(name) = position.and_then(|at| info.requires_names.get(at)) {
+                given.insert(name.clone(), &arg.value);
             }
         }
-        for param in &info.params {
+        for (param, name) in info.params.iter().zip(&info.requires_names) {
             if let Some(default) = &param.default_expr {
-                given.entry(param.name.clone()).or_insert(default);
+                given.entry(name.clone()).or_insert(default);
             }
         }
         for requirement in &info.requires {
@@ -2417,28 +2425,41 @@ impl TypeChecker {
         }
     }
 
-    /// A `requires` line has no meaning on the methods of a capability or an
-    /// interface: a call through them does not name the code that runs.
-    fn report_requires_where_unsupported(&mut self, module: &Module) {
+    /// The `requires` lines on the methods of a capability, checked like those
+    /// of a function with the parameters in scope. The conditions are what
+    /// every code that answers the call must be given.
+    fn check_declared_requirements(&mut self, module: &Module) {
         for item in &module.items {
-            let (owner, methods) = match item {
-                Item::Capability(decl) => ("capability", &decl.methods),
-                Item::Interface(decl) => ("interface", &decl.methods),
+            let (name, methods, self_ty) = match item {
+                Item::Capability(decl) => (&decl.name, &decl.methods, Ty::Dynamic),
+                Item::Interface(decl) => {
+                    if let Some(first) = decl.methods.iter().find_map(|sig| sig.requires.first()) {
+                        self.diagnostics.push(
+                            Diagnostic::error(
+                                "typeck",
+                                "a method of an interface cannot have a `requires` line",
+                                first.span,
+                            )
+                            .with_help(
+                                "write `requires` on a function or on a method of an `impl`",
+                            ),
+                        );
+                    }
+                    continue;
+                }
                 _ => continue,
             };
             for sig in methods {
-                if let Some(first) = sig.requires.first() {
-                    self.diagnostics.push(
-                        Diagnostic::error(
-                            "typeck",
-                            format!("a method of {} {owner} cannot have a `requires` line", if owner == "capability" { "a" } else { "an" }),
-                            first.span,
-                        )
-                        .with_help(format!(
-                            "write `requires` on a function or on a method of an `impl`; `{}` checks its arguments in the code that runs",
-                            sig.name
-                        )),
-                    );
+                if sig.requires.is_empty() {
+                    continue;
+                }
+                let info = self
+                    .env
+                    .capabilities
+                    .get(name)
+                    .and_then(|all| all.get(&sig.name));
+                if let Some(info) = info.cloned() {
+                    self.check_native_requirements(sig, &info, self_ty.clone());
                 }
             }
         }

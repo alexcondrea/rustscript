@@ -2568,6 +2568,21 @@ impl<'a> Parser<'a> {
                     self.skip_token_if_stuck(before);
                 }
                 self.expect(&TokenKind::RParen);
+                if let Some(first) = self.parse_requirements().first() {
+                    let span = first.span;
+                    self.report(
+                        Diagnostic::error(
+                            "parser",
+                            format!(
+                                "the conditions of `{method}` come from capability `{capability}`"
+                            ),
+                            span,
+                        )
+                        .with_help(
+                            "remove the `requires` line from the arm: the conditions are checked before any arm runs",
+                        ),
+                    );
+                }
                 if has_type_params {
                     self.report(
                         Diagnostic::error(

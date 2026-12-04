@@ -180,12 +180,12 @@ fn condition_that_uses_a_closure_is_an_error_at_the_declaration() {
 }
 
 #[test]
-fn requires_on_a_method_of_a_capability_is_an_error() {
-    let source = "capability Store {\n    fn put(key: String) -> Int\n        requires key != \"\" else \"a key\"\n}\n";
+fn requires_on_a_method_of_an_interface_is_an_error() {
+    let source = "interface Shape {\n    fn scale(self, factor: Float) -> Float\n        requires factor > 0.0 else \"a factor\"\n}\n";
 
     assert_eq!(
         messages(source),
-        vec!["a method of a capability cannot have a `requires` line".to_string()]
+        vec!["a method of an interface cannot have a `requires` line".to_string()]
     );
 }
 

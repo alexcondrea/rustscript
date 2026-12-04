@@ -9,6 +9,11 @@ pub fn sell(sku: String, count: Int) -> Result<String, Error> !Stock, !Printer {
     Ok("${label.text} left ${left} printed ${printed} gross ${shop_leaf::gross(100)}")
 }
 
+pub fn sell_nothing() -> Result<String, Error> !Stock, !Printer {
+    let count = 1 - 1
+    sell("pen", count)
+}
+
 pub fn main() -> Result<(), Error> !Stock, !Printer {
     let first = sell("pen", 4)?
     let second = match sell("pen", 9) {
