@@ -26,6 +26,7 @@ part:type-parameters | `fn first<T>(items: List<T>) -> T?`, `struct Box<T> { val
 part:receiver | `fn area(self) -> Float` | the value a method is called on
 part:return-type | `-> Int` | the type of what a function gives back; without it, nothing
 part:effects | `fn load() -> Int !Sql` | the capabilities a function uses, which its callers must name too
+part:requires | `fn page(size: Int) -> Int requires size > 0 else "a page holds at least one item"` | what the arguments of a call must satisfy; a call with constant arguments that break it is an error, any other call is checked when it runs
 part:default-argument | `fn area(w: Int, h: Int = 1)` | the value of a parameter when a call leaves it out
 part:named-argument | `area(w: 2, h: 3)` | say at the call which parameter an argument is for
 part:field-default | `y: Int = 0` | the value of a field when a struct value leaves it out
@@ -190,7 +191,7 @@ keyword:use | `use` | starts an import
 keyword:let | `let` | starts a binding that does not change
 keyword:var | `var` | starts a binding that may change
 keyword:if | `if` | starts a choice by a condition
-keyword:else | `else` | starts the other branch of `if` or `let`
+keyword:else | `else` | starts the other branch of `if` or `let`, or the message of `requires`
 keyword:for | `for` | starts a loop
 keyword:in | `in` | separates the binding of a loop, or the arms of a `mock`, from what follows
 keyword:continue | `continue` | goes to the next element
@@ -199,6 +200,7 @@ keyword:return | `return` | leaves the function
 keyword:match | `match` | starts a choice by the shape of a value
 keyword:test | `test` | starts a test
 keyword:mock | `mock` | starts the replacement of a capability
+keyword:requires | `requires` | starts a condition on the arguments of a function, after its signature
 keyword:true | `true` | the truth value
 keyword:false | `false` | the other truth value
 keyword:self | `self` | the receiver of a method

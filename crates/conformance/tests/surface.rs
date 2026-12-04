@@ -352,6 +352,7 @@ node_parts!(SIGNATURE_PARTS, signature_fields, FnSig {
     params => [],
     return_type => ["part:return-type"],
     capabilities => ["part:effects"],
+    requires => ["part:requires"],
     span => [],
 });
 node_parts!(FUNCTION_PARTS, function_fields, FnDecl {

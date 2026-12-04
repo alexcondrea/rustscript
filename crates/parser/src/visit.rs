@@ -70,6 +70,9 @@ fn signature(sig: &mut FnSig, visit: &mut dyn FnMut(&mut Expr)) {
             expr(default, visit);
         }
     }
+    for requirement in &mut sig.requires {
+        expr(&mut requirement.condition, visit);
+    }
 }
 
 fn block(block: &mut Block, visit: &mut dyn FnMut(&mut Expr)) {

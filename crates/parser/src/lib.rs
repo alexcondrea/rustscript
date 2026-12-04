@@ -1171,6 +1171,8 @@ impl<'a> Parser<'a> {
         let return_type = self.parse_return_type();
 
         let capabilities = self.parse_capability_annotations();
+        let span = start.merge(self.prev_span());
+        let requires = self.parse_requirements();
 
         FnSig {
             is_pub,
@@ -1180,8 +1182,56 @@ impl<'a> Parser<'a> {
             params,
             return_type,
             capabilities,
-            span: start.merge(self.prev_span()),
+            requires,
+            span,
         }
+    }
+
+    /// The `requires <condition> else "<message>"` lines after a signature.
+    fn parse_requirements(&mut self) -> Vec<Requirement> {
+        let mut requires = Vec::new();
+        while self.kind() == &TokenKind::Requires {
+            let before = self.pos;
+            let start = self.advance().span;
+            let condition = self.parse_expr();
+            let condition_span = condition.span();
+            let text = self
+                .source
+                .get(condition_span.start as usize..condition_span.end as usize)
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            self.expect(&TokenKind::Else);
+            let message = match self.kind().clone() {
+                TokenKind::StringLit(message) => {
+                    self.advance();
+                    message
+                }
+                _ => {
+                    let cur = self.cur().clone();
+                    self.report(
+                        Diagnostic::error(
+                            "parser",
+                            format!(
+                                "expected the message of `requires` as a string literal, found {}",
+                                cur.kind.describe()
+                            ),
+                            cur.span,
+                        )
+                        .with_help("write `requires n > 0 else \"n is positive\"`: the message is plain text, without `${...}`"),
+                    );
+                    String::new()
+                }
+            };
+            requires.push(Requirement {
+                condition,
+                text,
+                message,
+                span: start.merge(self.prev_span()),
+            });
+            self.skip_token_if_stuck(before);
+        }
+        requires
     }
 
     fn parse_capability_annotations(&mut self) -> Vec<String> {

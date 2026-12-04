@@ -123,6 +123,17 @@ pub struct Param {
     pub span: Span,
 }
 
+/// `requires <condition> else "<message>"` after a signature: what the
+/// arguments of a call must satisfy.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Requirement {
+    pub condition: Expr,
+    /// The condition as it is written in the source.
+    pub text: String,
+    pub message: String,
+    pub span: Span,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct FnSig {
     pub is_pub: bool,
@@ -132,6 +143,7 @@ pub struct FnSig {
     pub params: Vec<Param>,
     pub return_type: Option<TypeExpr>,
     pub capabilities: Vec<String>,
+    pub requires: Vec<Requirement>,
     pub span: Span,
 }
 

@@ -780,7 +780,7 @@ impl<'a> Formatter<'a> {
             self.push_char('>');
         }
 
-        if im.methods.is_empty() && !self.has_comments_inside(im.span) {
+        if im.methods.is_empty() && im.native.is_empty() && !self.has_comments_inside(im.span) {
             self.push_str(" {}");
             return;
         }
@@ -790,22 +790,39 @@ impl<'a> Formatter<'a> {
         self.push_char('\n');
         self.indent += INDENT_SPACES;
 
+        let mut members: Vec<(u32, u32, Option<&FnDecl>, &FnSig)> = im
+            .methods
+            .iter()
+            .map(|m| (m.span.start, m.span.end, Some(m), &m.sig))
+            .chain(im.native.iter().map(|sig| {
+                let end = sig
+                    .requires
+                    .last()
+                    .map_or(sig.span.end, |last| last.span.end);
+                (sig.span.start, end, None, sig)
+            }))
+            .collect();
+        members.sort_by_key(|member| member.0);
+
         let mut prev_end_line = None;
-        for (idx, m) in im.methods.iter().enumerate() {
+        for (idx, (start, end, method, sig)) in members.into_iter().enumerate() {
             if idx > 0 {
                 self.push_char('\n');
                 prev_end_line = None;
             }
-            let start_line = self.line_of(m.span.start);
-            self.emit_comments_before(m.span.start, &mut prev_end_line);
+            let start_line = self.line_of(start);
+            self.emit_comments_before(start, &mut prev_end_line);
             if let Some(last_c) = prev_end_line
                 && last_c + 1 < start_line
             {
                 self.push_char('\n');
             }
             self.push_indent();
-            self.format_fn_decl(m);
-            let end_line = self.line_of(m.span.end);
+            match method {
+                Some(m) => self.format_fn_decl(m),
+                None => self.format_fn_sig(sig, true),
+            }
+            let end_line = self.line_of(end);
             self.emit_trailing_comment_on_line(end_line);
             self.push_char('\n');
             prev_end_line = Some(end_line);
@@ -819,8 +836,27 @@ impl<'a> Formatter<'a> {
 
     fn format_fn_decl(&mut self, f: &FnDecl) {
         self.format_fn_sig(&f.sig, true);
-        self.push_char(' ');
+        if f.sig.requires.is_empty() {
+            self.push_char(' ');
+        } else {
+            self.push_char('\n');
+            self.push_indent();
+        }
         self.format_block(&f.body, false);
+    }
+
+    fn format_requirements(&mut self, sig: &FnSig) {
+        self.indent += INDENT_SPACES;
+        for requirement in &sig.requires {
+            self.push_char('\n');
+            self.push_indent();
+            self.push_str("requires ");
+            self.format_expr(&requirement.condition, true);
+            self.push_str(" else \"");
+            self.push_str(&escape_double_string(&requirement.message));
+            self.push_char('"');
+        }
+        self.indent -= INDENT_SPACES;
     }
 
     fn format_fn_sig(&mut self, sig: &FnSig, allow_pub: bool) {
@@ -886,6 +922,7 @@ impl<'a> Formatter<'a> {
             self.push_char(')');
             self.format_fn_ret_and_caps(sig);
         }
+        self.format_requirements(sig);
     }
 
     fn format_fn_ret_and_caps(&mut self, sig: &FnSig) {

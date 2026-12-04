@@ -29,6 +29,7 @@ Everything a program can write without an import, with what each entry is for. T
 | `fn area(self) -> Float` | the value a method is called on |
 | `-> Int` | the type of what a function gives back; without it, nothing |
 | `fn load() -> Int !Sql` | the capabilities a function uses, which its callers must name too |
+| `fn page(size: Int) -> Int requires size > 0 else "a page holds at least one item"` | what the arguments of a call must satisfy; a call with constant arguments that break it is an error, any other call is checked when it runs |
 | `fn area(w: Int, h: Int = 1)` | the value of a parameter when a call leaves it out |
 | `area(w: 2, h: 3)` | say at the call which parameter an argument is for |
 | `y: Int = 0` | the value of a field when a struct value leaves it out |
@@ -234,7 +235,7 @@ Everything a program can write without an import, with what each entry is for. T
 | `let` | starts a binding that does not change |
 | `var` | starts a binding that may change |
 | `if` | starts a choice by a condition |
-| `else` | starts the other branch of `if` or `let` |
+| `else` | starts the other branch of `if` or `let`, or the message of `requires` |
 | `for` | starts a loop |
 | `in` | separates the binding of a loop, or the arms of a `mock`, from what follows |
 | `continue` | goes to the next element |
@@ -243,6 +244,7 @@ Everything a program can write without an import, with what each entry is for. T
 | `match` | starts a choice by the shape of a value |
 | `test` | starts a test |
 | `mock` | starts the replacement of a capability |
+| `requires` | starts a condition on the arguments of a function, after its signature |
 | `true` | the truth value |
 | `false` | the other truth value |
 | `self` | the receiver of a method |

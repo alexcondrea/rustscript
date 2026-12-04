@@ -176,7 +176,7 @@
       "patterns": [
         {
           "name": "keyword.control.rustscript",
-          "match": "\\b(if|else|for|in|match|return|break|continue|mock)\\b"
+          "match": "\\b(if|else|for|in|match|return|break|continue|mock|requires)\\b"
         },
         {
           "name": "storage.type.rustscript",
