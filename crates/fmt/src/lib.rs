@@ -2519,7 +2519,7 @@ if x == "" { continue }
 
 pub fn handle(v: Int?) -> Int {
 let base = v ?? 10
-let doubled = [1, 2, 3].map(fn(x: Int) { x * 2 })
+let doubled = [1, 2, 3].sort_by_key(fn(x: Int) { x * 2 })
 match base {
 0 => 1,
 n if n > 10 => {
@@ -2664,7 +2664,7 @@ use std/http::{Response, Http}
 pub fn main() -> Int {
     let n = 4
     let indexes = 0 .. n-1
-    let doubled = ( 0..3 ).map(fn(i) { i * 2 })
+    let doubled = ( 0..3 ).sort_by_key(fn(i) { i })
     let same = (0..2) == [0, 1]
     let longer = (0..2) + [2]
     let upto = 0..(if same { 1 } else { n })
@@ -2676,7 +2676,7 @@ pub fn main() -> Int {
 
         assert!(out.contains("let indexes = 0..n - 1\n"), "{out}");
         assert!(
-            out.contains("let doubled = (0..3).map(fn(i) { i * 2 })\n"),
+            out.contains("let doubled = (0..3).sort_by_key(fn(i) { i })\n"),
             "{out}"
         );
         assert!(out.contains("let same = (0..2) == [0, 1]\n"), "{out}");
@@ -2706,14 +2706,14 @@ pub fn main() -> Int {
 
     #[test]
     fn keeps_module_imports_and_calls_as_written() {
-        let src = "use billing\nuse billing/tax::{Bracket, Rate}\nuse labels/render\n\npub fn gross(net: Int, bracket: Bracket) -> Int {\n    let invoice = billing::first()\n    let scale = tax::scaled\n    net + tax::rate(bracket) + [1, 2].map(tax::scaled).sum() + scale(invoice.amount)\n}\n";
+        let src = "use billing\nuse billing/tax::{Bracket, Rate}\nuse labels/render\n\npub fn gross(net: Int, bracket: Bracket) -> Int {\n    let invoice = billing::first()\n    let scale = tax::scaled\n    net + tax::rate(bracket) + [1, 2].sort_by_key(tax::scaled).sum() + scale(invoice.amount)\n}\n";
 
         assert_eq!(assert_idempotent(src), src);
     }
 
     #[test]
     fn keeps_calls_into_standard_modules_as_written() {
-        let src = "use std/http::{Request, Response}\nuse std/json\nuse std/crypto\n\npub fn page(req: Request) -> Response {\n    let raw = json::encode(req.path)\n    let digests = [raw].map(crypto::sha256)\n    match json::decode<String>(raw) {\n        Ok(path) => http::json(path, 201),\n        Err(message) => http::bad_request(\"${message} ${digests.len()}\"),\n    }\n}\n";
+        let src = "use std/http::{Request, Response}\nuse std/json\nuse std/crypto\n\npub fn page(req: Request) -> Response {\n    let raw = json::encode(req.path)\n    let digests = [raw].sort_by_key(crypto::sha256)\n    match json::decode<String>(raw) {\n        Ok(path) => http::json(path, 201),\n        Err(message) => http::bad_request(\"${message} ${digests.len()}\"),\n    }\n}\n";
 
         assert_eq!(assert_idempotent(src), src);
     }

@@ -21,7 +21,12 @@ fn load() -> Result<List<Degree>, Error> !Sql {
 pub fn main() -> Result<(), Error> !Sql {
     let encoded = json::encode(load()?)
     let decoded = match json::decode<List<Degree>>(encoded) {
-        Ok(rows) => rows.map(fn(row) { "${row.isActive}" }).join(","),
+        Ok(rows) => {
+            let flags = for row in rows {
+                "${row.isActive}"
+            }
+            flags.join(",")
+        }
         Err(message) => message,
     }
     println("${encoded} ${decoded}")

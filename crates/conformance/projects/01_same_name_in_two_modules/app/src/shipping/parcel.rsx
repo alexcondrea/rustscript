@@ -3,8 +3,13 @@ struct Row {
 }
 
 pub fn total(weights: List<Int>) -> Int {
-    let rows = weights.map(fn(weight) { Row { weight: weight } })
-    rows.map(fn(row) { row.weight }).sum() * fee()
+    let rows = for weight in weights {
+        Row { weight: weight }
+    }
+    let row_weights = for row in rows {
+        row.weight
+    }
+    row_weights.sum() * fee()
 }
 
 fn fee() -> Int {

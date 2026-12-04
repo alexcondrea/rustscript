@@ -24,7 +24,9 @@ pub fn call_broken() -> String {
 
 pub fn main() {
     let counted = count("one two three")
-    let shouts = ["a", "b"].map(text_leaf::shout)
+    let shouts = for word in ["a", "b"] {
+        text_leaf::shout(word)
+    }
     println("${text_leaf::shout("hi")} ${counted.words}/${counted.letters} ${longest_word("a bbb cc")} ${shouts.join("")} ${text_leaf::repeat("ab")} ${text_leaf::repeat("ab", 3)}")
 }
 
@@ -34,7 +36,10 @@ test "a plain function of a leaf runs in a test without a mock" {
 
 test "a function of a leaf module returns the type of that module" {
     let found = words::split("to be")
-    assert_eq(found.map(fn(word) { word.length }), [2, 2])
+    let lengths = for word in found {
+        word.length
+    }
+    assert_eq(lengths, [2, 2])
 }
 
 test "an error of the library arrives as the shared Error" {

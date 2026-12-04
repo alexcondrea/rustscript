@@ -76,7 +76,7 @@ fn function_of_a_standard_module_is_passed_as_a_value() {
 use std/crypto
 
 pub fn main() {
-    println("${["a", "b", "c"].map(crypto::sha256).len()}")
+    println("${["a", "b", "c"].sort_by_key(crypto::sha256).len()}")
 }
 "#;
 
@@ -406,7 +406,7 @@ fn help_for_an_argument_that_is_no_name_leaves_the_arguments_out() {
 use std/http::{Response}
 
 pub fn page(ids: List<Int>) -> Response {
-    Http.json(ids.map(fn(id) { id + 1 }))
+    Http.json(ids.sort_by_key(fn(id) { id }))
 }
 "#;
 

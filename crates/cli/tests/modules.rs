@@ -52,7 +52,10 @@ pub fn first() -> Invoice {
 }
 
 pub fn total(invoices: List<Invoice>) -> Int {
-    invoices.map(fn(invoice) { invoice.amount }).sum() + fee()
+    let amounts = for invoice in invoices {
+        invoice.amount
+    }
+    amounts.sum() + fee()
 }
 
 fn fee() -> Int {

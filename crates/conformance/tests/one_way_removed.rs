@@ -344,7 +344,7 @@ const DOUBLE: &str = "fn double(n: Int) -> Int {\n    n * 2\n}\n\n";
 #[test]
 fn closure_that_only_calls_a_function_with_its_parameter_is_one_warning() {
     let source = format!(
-        "{DOUBLE}fn all(items: List<Int>) -> List<Int> {{\n    items.map(fn(x) {{ double(x) }})\n}}\n"
+        "{DOUBLE}fn all(items: List<Int>) -> List<Int> {{\n    items.sort_by_key(fn(x) {{ double(x) }})\n}}\n"
     );
 
     assert_eq!(
@@ -372,7 +372,7 @@ fn closure_with_two_parameters_in_the_same_order_is_one_warning() {
 #[test]
 fn function_as_an_argument_is_accepted() {
     accepted(&format!(
-        "{DOUBLE}fn all(items: List<Int>) -> List<Int> {{\n    items.map(double)\n}}\n"
+        "{DOUBLE}fn all(items: List<Int>) -> List<Int> {{\n    items.sort_by_key(double)\n}}\n"
     ));
 }
 
@@ -386,21 +386,21 @@ fn closure_that_changes_the_order_of_its_parameters_is_accepted() {
 #[test]
 fn closure_that_calls_a_method_of_its_parameter_is_accepted() {
     accepted(&format!(
-        "{POINT}impl Point {{\n    fn sum(self) -> Int {{\n        self.x + self.y\n    }}\n}}\n\nfn sums(points: List<Point>) -> List<Int> {{\n    points.map(fn(p) {{ p.sum() }})\n}}\n"
+        "{POINT}impl Point {{\n    fn sum(self) -> Int {{\n        self.x + self.y\n    }}\n}}\n\nfn sums(points: List<Point>) -> List<Point> {{\n    points.sort_by_key(fn(p) {{ p.sum() }})\n}}\n"
     ));
 }
 
 #[test]
 fn closure_that_calls_a_function_with_a_default_parameter_is_accepted() {
     accepted(
-        "fn scaled(n: Int, by: Int = 2) -> Int {\n    n * by\n}\n\nfn all(items: List<Int>) -> List<Int> {\n    items.map(fn(x) { scaled(x) })\n}\n",
+        "fn scaled(n: Int, by: Int = 2) -> Int {\n    n * by\n}\n\nfn all(items: List<Int>) -> List<Int> {\n    items.sort_by_key(fn(x) { scaled(x) })\n}\n",
     );
 }
 
 #[test]
 fn closure_that_does_more_than_the_call_is_accepted() {
     accepted(&format!(
-        "{DOUBLE}fn all(items: List<Int>) -> List<Int> {{\n    items.map(fn(x) {{ double(x) + 1 }})\n}}\n"
+        "{DOUBLE}fn all(items: List<Int>) -> List<Int> {{\n    items.sort_by_key(fn(x) {{ double(x) + 1 }})\n}}\n"
     ));
 }
 

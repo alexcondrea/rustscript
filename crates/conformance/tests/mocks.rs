@@ -132,12 +132,12 @@ fn handler_called_inside_a_list_method_is_seen_by_the_block() {
             Ok(calls)
         }
     } in {
-        let seen = ["a", "b", "c"].map(fn(statement) { rows(write(statement)) })
+        let seen = ["a", "b", "c"].fold(0, fn(sum, statement) { sum + rows(write(statement)) })
         "${seen} ${calls}"
     }
 "#);
 
-    assert_eq!(output, Ok("[1, 2, 3] 3".to_string()));
+    assert_eq!(output, Ok("6 3".to_string()));
 }
 
 #[test]

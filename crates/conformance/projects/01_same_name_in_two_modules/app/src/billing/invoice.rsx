@@ -3,8 +3,13 @@ struct Row {
 }
 
 pub fn total(amounts: List<Int>) -> Int {
-    let rows = amounts.map(fn(amount) { Row { amount: amount } })
-    rows.map(fn(row) { row.amount }).sum() + fee()
+    let rows = for amount in amounts {
+        Row { amount: amount }
+    }
+    let row_amounts = for row in rows {
+        row.amount
+    }
+    row_amounts.sum() + fee()
 }
 
 fn fee() -> Int {

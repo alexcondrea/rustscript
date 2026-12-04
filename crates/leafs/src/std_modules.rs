@@ -507,7 +507,7 @@ fn reported(args: Vec<CallArg>, span: Span) -> Expr {
     }
 }
 
-/// `crypto::sha256` where a value is expected, as in `.map(crypto::sha256)`:
+/// `crypto::sha256` where a value is expected, as in `.sort_by_key(crypto::sha256)`:
 /// the function that passes its arguments on.
 fn function_value(module: &StdModule, sig: &FnSig, span: Span) -> Expr {
     let required: Vec<_> = sig

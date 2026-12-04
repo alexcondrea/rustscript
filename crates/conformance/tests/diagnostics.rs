@@ -2328,8 +2328,13 @@ pub fn demo() -> Int {{
     {header} {{
         count += 1
     }}
-    let names = entries.map(fn(x) {{ x.name }})
-    let high = entries.filter(fn(x) {{ x.score > 1 }})
+    let names = for entry in entries {{
+        entry.name
+    }}
+    let high = for entry in entries {{
+        if !(entry.score > 1) {{ continue }}
+        entry
+    }}
     count + names.len() + high.len() + totals.keys().len() + totals.values().len()
 }}
 "#

@@ -3239,7 +3239,7 @@ mod tests {
     #[test]
     fn recursion_through_a_closure_reaches_the_limit_without_overflowing() {
         let outcomes = run_rsx_tests_on_vm_stack(
-            "fn depth(n: Int) -> Int { if n == 0 { 0 } else { [n].map(fn(x) { 1 + depth(x - 1) }).sum() } }\ntest \"t\" { assert_eq(depth(1000000), 0) }",
+            "fn depth(n: Int) -> Int { if n == 0 { 0 } else { [n].fold(0, fn(sum, x) { sum + 1 + depth(x - 1) }) } }\ntest \"t\" { assert_eq(depth(1000000), 0) }",
         );
 
         assert!(

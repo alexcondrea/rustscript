@@ -7,5 +7,8 @@ fn apply(change: fn(Int) -> Int, value: Int) -> Int {
 
 pub fn main() {
     let double = maths::double
-    println("${[1, 2, 3].map(maths::double)} ${apply(double, 5)} ${apply(maths::double, 4)}")
+    let doubled = for n in [1, 2, 3] {
+        maths::double(n)
+    }
+    println("${doubled} ${apply(double, 5)} ${apply(maths::double, 4)}")
 }

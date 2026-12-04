@@ -111,7 +111,9 @@ fn paste(input: String) -> Int !Clipboard {
 
 pub fn demo() -> String {
     let found: List<Word> = words::split("a bb")
-    let shouts = ["a", "b"].map(text::shout)
+    let shouts = for word in ["a", "b"] {
+        text::shout(word)
+    }
     "${count("a b").words} ${found.len()} ${shouts.join("")}"
 }
 

@@ -1,6 +1,10 @@
 // expect: [[], [0], [0, 1]]
 pub fn main() {
     let offset = 0
-    let rows = [0, 1, 2].map(fn(n) { for i in offset..n { i } })
+    let rows = for n in [0, 1, 2] {
+        for i in offset..n {
+            i
+        }
+    }
     println("${rows}")
 }

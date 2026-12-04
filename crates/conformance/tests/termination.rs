@@ -90,7 +90,10 @@ pub fn gross(net: Int) -> Int {
     let rate = tax::rate()
     let double = maths::double
     let invoice: billing::Invoice = billing::first()
-    net + billing::total([net]) + [1, 2].map(maths::double).sum() + rate
+    let doubled = for n in [1, 2] {
+        maths::double(n)
+    }
+    net + billing::total([net]) + doubled.sum() + rate
 }
 "#;
 
@@ -177,7 +180,9 @@ fn label(invoice: Invoice) -> String {
 pub fn demo() -> String {
     let invoice = billing::first()
     let billing = billing::total([invoice], tax::rate())
-    let rates = [1, 2].map(tax::scaled)
+    let rates = for rate in [1, 2] {
+        tax::scaled(rate)
+    }
     "${label(invoice)} ${billing} ${rates}"
 }
 "#;
@@ -206,8 +211,11 @@ pub fn first() -> Invoice {
 }
 
 pub fn total(invoices: List<Invoice>, rate: Int) -> Int {
-    let open = invoices.filter(fn(invoice) { invoice.is_open() })
-    open.map(fn(invoice) { invoice.amount }).sum() * rate + tax::scaled(fee())
+    let amounts = for invoice in invoices {
+        if !invoice.is_open() { continue }
+        invoice.amount
+    }
+    amounts.sum() * rate + tax::scaled(fee())
 }
 
 fn fee() -> Int {
@@ -395,7 +403,10 @@ fn paste(input: String) -> Int !Clipboard {
 
 pub fn demo() -> String {
     let found: List<Word> = words::split("a bb")
-    "${found.len()} ${["a"].map(text::shout).join("")}"
+    let shouts = for word in ["a"] {
+        text::shout(word)
+    }
+    "${found.len()} ${shouts.join("")}"
 }
 
 test "the capability is replaced" {

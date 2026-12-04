@@ -29,7 +29,7 @@ A value becomes text by interpolation, `"${count}"`; there is no `.to_string()` 
 
 - `text.chars()` is a `List<String>` with one one-character `String` per character (`"héllo".chars().len() == 5`). It is the one way through the characters: `for c in text.chars() { ... }`. `for c in text` is a compile error.
 - `text.split(sep)` needs a non-empty separator; `split("")` is an error that points to `.chars()`.
-- A part of a string: `let chars = text.chars()`, then `(start..end).map(fn(i) { chars[i] ?? "" }).join("")`.
+- A part of a string: `let chars = text.chars()`, then `let part = for i in start..end { chars[i] ?? "" }` and `part.join("")`.
 
 ---
 
@@ -57,7 +57,8 @@ A range `start..end` is a `List<Int>` too (end not included): `0..3` is `[0, 1, 
 Common methods:
 - `.len()`, `.is_empty()`, `.contains(x)`, `.join(sep)` (on `List<String>`), `.sum()`
 - `.push(x)`, `.pop()` (on `var` bindings)
-- Higher-order: `.map(fn(x) { ... })`, `.filter(fn(x) { ... })`, `.find(fn(x) { ... })`, `.any(fn(x) { ... })`, `.all(fn(x) { ... })`, `.fold(init, fn(acc, x) { ... })`, `.sort_by(fn(a, b) { ... })`, `.sort_by_key(fn(x) { ... })`, `.group_by(fn(x) { ... })`
+- A list is changed with `for`, not with a method: `for x in items { x * 2 }` is the list of the body values and `continue` leaves an element out.
+- Higher-order: `.find(fn(x) { ... })`, `.any(fn(x) { ... })`, `.all(fn(x) { ... })`, `.fold(init, fn(acc, x) { ... })`, `.sort_by(fn(a, b) { ... })`, `.sort_by_key(fn(x) { ... })`, `.group_by(fn(x) { ... })`
 - The function given to `.sort_by` returns an `Int`: negative when `a` comes first, positive when `b` comes first, `0` to keep their order (`fn(a, b) { a.price - b.price }`). To sort by one value, `.sort_by_key(fn(x) { x.name })` is shorter.
 
 ### `Map<K, V>`
