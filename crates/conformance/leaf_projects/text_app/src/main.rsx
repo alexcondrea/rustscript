@@ -50,3 +50,8 @@ test "an error of the library arrives as the shared Error" {
     }
     assert_eq(outcome, "`x` is not a number")
 }
+
+pub fn repeat_none() -> String {
+    let n = 1 - 1
+    text_leaf::repeat("a", n)
+}

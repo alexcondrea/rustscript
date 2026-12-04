@@ -220,3 +220,13 @@ fn contract_of_a_leaf_declares_a_condition_on_a_capability_method() {
         Err("`Stock.take` requires `count > 0`: a sale takes at least one piece".to_string())
     );
 }
+
+#[test]
+fn contract_of_a_leaf_declares_a_condition_on_a_plain_function() {
+    let project = RepositoryProject::with_leafs("text_app");
+
+    assert_eq!(
+        project.call("repeat_none"),
+        Err("`repeat` requires `times > 0`: at least once".to_string())
+    );
+}

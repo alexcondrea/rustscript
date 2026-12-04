@@ -14,6 +14,7 @@ pub fn stats(text: String) -> Stats
 pub fn number(text: String) -> Result<Int, Error>
 
 pub fn repeat(text: String, times: Int = 2) -> String
+    requires times > 0 else "at least once"
 
 pub fn missing(text: String) -> String
 

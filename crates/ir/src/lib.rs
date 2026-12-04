@@ -757,8 +757,10 @@ impl<'a> Lowerer<'a> {
             method: "requires_failed".into(),
             type_arg: None,
             args: vec![IrExpr::String(format!(
-                "`{function}` requires `{}`: {}",
-                requirement.text, requirement.message
+                "`{}` requires `{}`: {}",
+                rsc_diagnostics::display_name(function),
+                requirement.text,
+                requirement.message
             ))],
             writeback: None,
         }
