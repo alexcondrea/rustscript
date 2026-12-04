@@ -925,7 +925,15 @@ impl<'a> Parser<'a> {
             }
             (Some(first_name), first_type_args, target_name)
         } else {
-            if BUILT_IN_TYPE_NAMES.contains(&first_name.as_str()) {
+            // Type arguments are written on a built-in target only when one
+            // of them is not just the impl's own parameter: `impl List<Int>`,
+            // `impl<V> Map<String, V>`. `impl<T> List<T>` is `impl<T> List`.
+            let only_own_parameters = first_type_args
+                .iter()
+                .map(type_text)
+                .collect::<Option<Vec<String>>>()
+                .is_some_and(|args| args == type_params);
+            if BUILT_IN_TYPE_NAMES.contains(&first_name.as_str()) && !only_own_parameters {
                 target_args = std::mem::take(&mut first_type_args);
                 target_args_span = None;
             }

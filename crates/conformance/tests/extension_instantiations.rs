@@ -199,3 +199,21 @@ fn std_sum_and_join_name_the_instantiations_they_exist_for() {
         ]
     );
 }
+
+#[test]
+fn impl_whose_arguments_are_only_its_own_parameters_is_written_without_them() {
+    assert_eq!(
+        messages("impl<T> List<T> {\n    fn second(self) -> T? {\n        self[1]\n    }\n}\n"),
+        ["the type of an `impl` is written without type arguments"]
+    );
+}
+
+#[test]
+fn impl_with_one_fixed_argument_keeps_its_arguments() {
+    assert_eq!(
+        messages(
+            "impl<V> Map<String, V> {\n    fn first_value(self) -> V? {\n        for (_, value) in self {\n            return Some(value)\n        }\n        None\n    }\n}\n"
+        ),
+        Vec::<String>::new()
+    );
+}
