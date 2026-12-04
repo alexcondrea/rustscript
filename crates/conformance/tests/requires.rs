@@ -1,5 +1,226 @@
 //! A function or method can declare what its arguments must satisfy:
-//! `requires <condition> else "<message>"` after the signature.
+//! `requires <condition> else "<message>"` after the signature. A call with
+//! constant arguments that break a condition is an error at the call; any other
+//! call is checked when it runs, before the body.
+
+use rsc_conformance::{ProjectFixture, check_source, run_source};
+
+const APP: &str = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nkind = \"app\"\n";
+
+fn messages(source: &str) -> Vec<String> {
+    check_source(source)
+        .into_iter()
+        .map(|diagnostic| diagnostic.message)
+        .collect()
+}
+
+fn helps(source: &str) -> Vec<String> {
+    check_source(source)
+        .into_iter()
+        .map(|diagnostic| diagnostic.help.unwrap_or_default())
+        .collect()
+}
+
+const PAGE: &str = r#"
+pub fn page(items: List<Int>, size: Int) -> Int
+    requires size > 0 else "a page holds at least one item"
+{
+    items.len() / size
+}
+"#;
+
+fn with_main(main_body: &str) -> String {
+    format!("{PAGE}\npub fn main() {{\n{main_body}\n}}\n")
+}
+
+#[test]
+fn literal_argument_that_breaks_a_condition_is_an_error_at_the_call() {
+    let source = with_main("    println(\"${page([1, 2], 0)}\")");
+
+    assert_eq!(
+        (messages(&source), helps(&source)),
+        (
+            vec!["`page` requires `size > 0`".to_string()],
+            vec!["a page holds at least one item".to_string()]
+        )
+    );
+}
+
+#[test]
+fn negative_literal_argument_is_constant() {
+    let source = with_main("    println(\"${page([1, 2], -3)}\")");
+
+    assert_eq!(
+        messages(&source),
+        vec!["`page` requires `size > 0`".to_string()]
+    );
+}
+
+#[test]
+fn literal_argument_that_passes_compiles_and_runs() {
+    let source = with_main("    println(\"${page([1, 2, 3, 4], 2)}\")");
+
+    assert_eq!(run_source(&source), Ok("2".to_string()));
+}
+
+#[test]
+fn condition_reads_the_length_of_a_list_literal() {
+    let source = "pub fn first(items: List<Int>) -> Int\n    requires items.len() > 0 else \"a list with an item\"\n{\n    items[0] ?? 0\n}\n\npub fn main() {\n    println(\"${first([])}\")\n}\n";
+
+    assert_eq!(
+        messages(source),
+        vec!["`first` requires `items.len() > 0`".to_string()]
+    );
+}
+
+#[test]
+fn condition_reads_a_field_of_a_struct_literal() {
+    let source = "struct Window {\n    size: Int,\n}\n\npub fn open(window: Window) -> Int\n    requires window.size > 0 else \"a window has a size\"\n{\n    window.size\n}\n\npub fn main() {\n    println(\"${open(Window { size: 0 })}\")\n}\n";
+
+    assert_eq!(
+        messages(source),
+        vec!["`open` requires `window.size > 0`".to_string()]
+    );
+}
+
+#[test]
+fn several_requires_lines_each_report_their_own_message() {
+    let source = "pub fn range(low: Int, high: Int) -> Int\n    requires low >= 0 else \"low is not negative\"\n    requires high > low else \"high is above low\"\n{\n    high - low\n}\n\npub fn main() {\n    println(\"${range(-1, -2)}\")\n}\n";
+
+    assert_eq!(
+        (messages(source), helps(source)),
+        (
+            vec![
+                "`range` requires `low >= 0`".to_string(),
+                "`range` requires `high > low`".to_string()
+            ],
+            vec![
+                "low is not negative".to_string(),
+                "high is above low".to_string()
+            ]
+        )
+    );
+}
+
+#[test]
+fn condition_that_calls_a_function_is_an_error_at_the_declaration() {
+    let source = "fn ok(n: Int) -> Bool {\n    n > 0\n}\n\nfn f(n: Int) -> Int\n    requires ok(n) else \"positive\"\n{\n    n\n}\n";
+
+    assert_eq!(
+        messages(source),
+        vec!["a `requires` condition cannot call `ok`".to_string()]
+    );
+}
+
+#[test]
+fn condition_that_uses_an_effect_is_an_error_at_the_declaration() {
+    let source = "capability Audit {\n    fn note(text: String) -> Bool\n}\n\nfn f(n: Int) -> Int\n    requires Audit.note(\"x\") else \"noted\"\n{\n    n\n}\n";
+
+    assert_eq!(
+        messages(source),
+        vec!["a `requires` condition cannot call `Audit.note`".to_string()]
+    );
+}
+
+#[test]
+fn condition_that_is_not_a_bool_is_an_error_at_the_declaration() {
+    let source = "fn f(n: Int) -> Int\n    requires n + 1 else \"positive\"\n{\n    n\n}\n";
+
+    assert_eq!(
+        messages(source),
+        vec!["a `requires` condition is a `Bool`, found `Int`".to_string()]
+    );
+}
+
+#[test]
+fn condition_that_names_something_but_a_parameter_is_an_error() {
+    let source =
+        "fn f(n: Int) -> Int\n    requires limit > n else \"below the limit\"\n{\n    n\n}\n";
+
+    assert_eq!(
+        messages(source),
+        vec![
+            "a `requires` condition can read only the parameters of `f`: `limit` is not one"
+                .to_string()
+        ]
+    );
+}
+
+#[test]
+fn condition_that_uses_a_closure_is_an_error_at_the_declaration() {
+    let source = "fn f(items: List<Int>) -> Int\n    requires items.len() > (fn() { 1 })() else \"one\"\n{\n    1\n}\n";
+
+    assert_eq!(
+        messages(source),
+        vec!["a `requires` condition cannot contain a closure".to_string()]
+    );
+}
+
+#[test]
+fn requires_on_a_method_of_a_capability_is_an_error() {
+    let source = "capability Store {\n    fn put(key: String) -> Int\n        requires key != \"\" else \"a key\"\n}\n";
+
+    assert_eq!(
+        messages(source),
+        vec!["a method of a capability cannot have a `requires` line".to_string()]
+    );
+}
+
+#[test]
+fn requires_without_a_message_is_an_error() {
+    let source = "fn f(n: Int) -> Int\n    requires n > 0\n{\n    n\n}\n";
+
+    assert!(!messages(source).is_empty());
+}
+
+#[test]
+fn method_of_a_struct_checks_its_conditions() {
+    let source = "struct Row {\n    width: Int,\n}\n\nimpl Row {\n    fn cut(self, at: Int) -> Int\n        requires at <= self.width else \"inside the row\"\n    {\n        self.width - at\n    }\n}\n\npub fn main() {\n    println(\"${Row { width: 3 }.cut(5)}\")\n}\n";
+
+    assert_eq!(
+        (messages(source), helps(source)),
+        (
+            vec!["`cut` requires `at <= self.width`".to_string()],
+            vec!["inside the row".to_string()]
+        )
+    );
+}
+
+const WORDS: &str = "impl String {\n    pub fn first_words(self, count: Int) -> String\n        requires count > 0 else \"at least one word\"\n    {\n        \"${self}:${count}\"\n    }\n}\n";
+
+fn words_project(main: &str) -> ProjectFixture {
+    ProjectFixture::new(&[
+        ("app/rsc.toml", APP),
+        ("app/src/main.rsx", main),
+        ("app/src/words/words.rsx", WORDS),
+    ])
+}
+
+#[test]
+fn extension_method_of_another_module_checks_a_literal_at_the_call() {
+    let fixture =
+        words_project("use words\n\npub fn main() {\n    println(\"a b\".first_words(0))\n}\n");
+
+    assert_eq!(
+        fixture
+            .check()
+            .into_iter()
+            .map(|d| (d.message, d.help.unwrap_or_default()))
+            .collect::<Vec<_>>(),
+        vec![(
+            "`first_words` requires `count > 0`".to_string(),
+            "at least one word".to_string()
+        )]
+    );
+}
+
+#[test]
+fn extension_method_of_another_module_runs_when_the_condition_holds() {
+    let fixture =
+        words_project("use words\n\npub fn main() {\n    println(\"a b\".first_words(2))\n}\n");
+
+    assert_eq!(fixture.run(), Ok("a b:2".to_string()));
+}
 
 #[test]
 fn formatter_writes_each_requires_line_under_the_signature_and_round_trips() {

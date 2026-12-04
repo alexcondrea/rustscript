@@ -2,6 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+mod requires;
+
 use rsc_diagnostics::{Diagnostic, JSON_FUNCTIONS, MODULE_SEPARATOR, REPORTED_EXPR, Span};
 use rsc_parser::ast::*;
 use rsc_parser::rust_names::rustscript_type_for;
@@ -144,6 +146,7 @@ pub struct FnInfo {
     pub params: Vec<ParamInfo>,
     pub ret: Ty,
     pub caps: BTreeSet<String>,
+    pub requires: Vec<Requirement>,
 }
 
 #[derive(Debug, Clone)]
@@ -174,6 +177,10 @@ pub struct TypeEnv {
     /// The calls of an extension method that has a body, by the span of the
     /// call, so that lowering can call the function directly.
     pub extension_calls: BTreeMap<Span, ExtensionCall>,
+    /// The calls of a native extension method that has `requires` lines, by
+    /// the span of the call: the native code has no body to check them in, so
+    /// lowering checks them before the call.
+    pub guarded_native_calls: BTreeMap<Span, ExtensionCall>,
 }
 
 /// A method that a module adds to a built-in type.
@@ -1080,6 +1087,7 @@ impl TypeChecker {
                 concurrent_thunk_spans: BTreeSet::new(),
                 extensions: HashMap::new(),
                 extension_calls: BTreeMap::new(),
+                guarded_native_calls: BTreeMap::new(),
             },
             extension_scopes: ExtensionScopes::default(),
             subst: HashMap::new(),
@@ -1865,6 +1873,7 @@ impl TypeChecker {
     fn collect_declarations(&mut self, module: &Module) {
         self.report_duplicate_definitions(module);
         self.report_functions_without_body(module);
+        self.report_requires_where_unsupported(module);
 
         // First register struct & enum names so recursive/cross-referencing fields resolve cleanly
         for item in &module.items {
@@ -2061,6 +2070,7 @@ impl TypeChecker {
             params,
             ret,
             caps: sig.capabilities.iter().cloned().collect(),
+            requires: sig.requires.clone(),
         }
     }
 
@@ -2297,6 +2307,143 @@ impl TypeChecker {
         );
     }
 
+    /// The `requires` lines of a signature, with its parameters in scope: a
+    /// condition is a `Bool` made of the parameters, literals, operators,
+    /// fields and `len()`.
+    fn check_requirements(&mut self, sig: &FnSig) {
+        let mut parameters: Vec<String> = sig.params.iter().map(|p| p.name.clone()).collect();
+        if sig.receiver != Receiver::None {
+            parameters.push("self".to_string());
+        }
+        for requirement in &sig.requires {
+            if let Some(refused) =
+                requires::not_allowed(&requirement.condition, &parameters, &sig.name)
+            {
+                self.diagnostics.push(
+                    Diagnostic::error("typeck", refused.message, refused.span)
+                        .with_help(requires::CONDITION_HELP),
+                );
+                continue;
+            }
+            let found = self.check_expr(&requirement.condition, Some(&Ty::Bool));
+            let found = self.resolve(&found);
+            if !matches!(found, Ty::Bool | Ty::Error) {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        format!(
+                            "a `requires` condition is a `Bool`, found `{}`",
+                            found.display()
+                        ),
+                        requirement.condition.span(),
+                    )
+                    .with_help("compare with `==`, `!=`, `<`, `<=`, `>` or `>=`"),
+                );
+            }
+        }
+    }
+
+    /// A method a module adds to a built-in type and the VM provides has no
+    /// body to check its `requires` lines in: they are checked here, against
+    /// its parameters.
+    fn check_native_requirements(&mut self, sig: &FnSig, info: &FnInfo, self_ty: Ty) {
+        if sig.requires.is_empty() {
+            return;
+        }
+        self.push_scope();
+        self.define_local("self".into(), self_ty, false);
+        for p in &info.params {
+            self.define_local(p.name.clone(), p.ty.clone(), false);
+        }
+        self.check_requirements(sig);
+        self.pop_scope();
+    }
+
+    /// A call whose arguments are constants and break a `requires` line is
+    /// an error: the call can only fail.
+    fn check_call_requirements(
+        &mut self,
+        info: &FnInfo,
+        receiver: Option<&Expr>,
+        args: &[CallArg],
+        span: Span,
+    ) {
+        if info.requires.is_empty() {
+            return;
+        }
+        let mut given: HashMap<String, &Expr> = HashMap::new();
+        if let Some(receiver) = receiver {
+            given.insert("self".to_string(), receiver);
+        }
+        for (index, arg) in args.iter().enumerate() {
+            let param = match &arg.label {
+                Some(label) => info.params.iter().find(|p| &p.name == label),
+                None => info.params.get(index),
+            };
+            if let Some(param) = param {
+                given.insert(param.name.clone(), &arg.value);
+            }
+        }
+        for param in &info.params {
+            if let Some(default) = &param.default_expr {
+                given.entry(param.name.clone()).or_insert(default);
+            }
+        }
+        for requirement in &info.requires {
+            let mut read = Vec::new();
+            requires::parameters_read(&requirement.condition, &mut read);
+            let bound: Option<HashMap<String, requires::Const>> = read
+                .into_iter()
+                .map(|name| {
+                    let value = requires::constant_of(given.get(&name)?)?;
+                    Some((name, value))
+                })
+                .collect();
+            let Some(bound) = bound else {
+                continue;
+            };
+            if requires::evaluate(&requirement.condition, &bound)
+                == Some(requires::Const::Bool(false))
+            {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        format!("`{}` requires `{}`", info.name, requirement.text),
+                        span,
+                    )
+                    .with_help(requirement.message.clone()),
+                );
+            }
+        }
+    }
+
+    /// A `requires` line has no meaning on the methods of a capability or an
+    /// interface: a call through them does not name the code that runs.
+    fn report_requires_where_unsupported(&mut self, module: &Module) {
+        for item in &module.items {
+            let (owner, methods) = match item {
+                Item::Capability(decl) => ("capability", &decl.methods),
+                Item::Interface(decl) => ("interface", &decl.methods),
+                _ => continue,
+            };
+            for sig in methods {
+                if let Some(first) = sig.requires.first() {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "typeck",
+                            format!("a method of {} {owner} cannot have a `requires` line", if owner == "capability" { "a" } else { "an" }),
+                            first.span,
+                        )
+                        .with_help(format!(
+                            "write `requires` on a function or on a method of an `impl`; `{}` checks its arguments in the code that runs",
+                            sig.name
+                        )),
+                    );
+                }
+            }
+        }
+    }
+
     fn check_fn_decl(&mut self, decl: &FnDecl, info: &FnInfo, receiver: Option<(Ty, Receiver)>) {
         self.current_fn_name = info.name.clone();
         self.current_fn_sig_span = Some(decl.sig.span);
@@ -2325,6 +2472,8 @@ impl TypeChecker {
             }
             self.define_local(p.name.clone(), p.ty.clone(), false);
         }
+
+        self.check_requirements(&decl.sig);
 
         let body_ty = self.check_block(&decl.body, Some(&info.ret));
         let expected_ret = info.ret.clone();
@@ -4450,6 +4599,8 @@ impl TypeChecker {
             }
         }
 
+        self.check_call_requirements(fn_info, None, args, span);
+
         self.instantiate(&fn_info.ret, &mapping)
     }
 
@@ -4603,6 +4754,21 @@ impl TypeChecker {
                 self.advise_for_instead_of_defining_a_list_function(method, &with_list);
             }
             self.check_fn_decl(method, &info, Some((self_ty, method.sig.receiver)));
+        }
+        for sig in &imp.native {
+            let key = (imp.target.clone(), sig.name.clone());
+            let Some((info, target)) = self
+                .env
+                .extensions
+                .get(&key)
+                .and_then(|all| all.iter().find(|known| known.owner == owner))
+                .map(|known| (known.info.clone(), known.target.clone()))
+            else {
+                continue;
+            };
+            if let Some(self_ty) = extendable_self_type(&imp.target, &target) {
+                self.check_native_requirements(sig, &info, self_ty);
+            }
         }
     }
 
@@ -4855,7 +5021,19 @@ impl TypeChecker {
                 self.unify_value(&exp_t, &act_t, &a.value, a.span);
             }
         }
+        self.check_call_requirements(m_info, Some(receiver_expr), args, span);
         let ret = self.instantiate(&m_info.ret, &mapping);
+        if found.is_native && !m_info.requires.is_empty() {
+            self.env.guarded_native_calls.insert(
+                span,
+                ExtensionCall {
+                    module: found.module.clone(),
+                    type_name: type_name.to_string(),
+                    method: method.to_string(),
+                    owner: found.owner.clone(),
+                },
+            );
+        }
         if !found.is_native {
             self.env.extension_calls.insert(
                 span,
@@ -5464,6 +5642,7 @@ impl TypeChecker {
                             self.unify_value(&exp_t, &act_t, &a.value, a.span);
                         }
                     }
+                    self.check_call_requirements(&m_info, Some(receiver_expr), args, span);
                     self.instantiate(&m_info.ret, &mapping)
                 } else {
                     self.report_no_method(receiver_expr, &resolved, method, args, span)

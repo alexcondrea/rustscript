@@ -445,6 +445,7 @@ pub fn check_project_structured(
                         items.push(Item::Fn(native_function(&declared, &native_side)));
                         native_methods.push(FnSig {
                             is_pub: false,
+                            requires: Vec::new(),
                             ..declared
                         });
                     }
