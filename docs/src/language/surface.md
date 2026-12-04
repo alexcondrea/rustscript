@@ -29,7 +29,7 @@ Everything a program can write without an import, with what each entry is for. T
 | `fn area(self) -> Float` | the value a method is called on |
 | `-> Int` | the type of what a function gives back; without it, nothing |
 | `fn load() -> Int !Sql` | the capabilities a function uses, which its callers must name too |
-| `fn page(size: Int) -> Int requires size > 0 else "a page holds at least one item"` | what the arguments of a call must satisfy; a call with constant arguments that break it is an error, any other call is checked when it runs |
+| `fn page(size: Int) -> Int requires size > 0 else "a page holds at least one item"` | what the arguments of a call must satisfy; a call with constant arguments (literals, or a `let` of a constant) that break it is an error, any other call is checked when it runs |
 | `fn area(w: Int, h: Int = 1)` | the value of a parameter when a call leaves it out; it comes after every parameter without one, and an argument is passed by position |
 | `y: Int = 0` | the value of a field when a struct value leaves it out |
 | `Some(n) if n > 5 => "many"` | a further condition on a pattern that can fail; a failing guard goes on with the next arm |

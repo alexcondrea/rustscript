@@ -58,7 +58,7 @@ fn negative_literal_argument_is_constant() {
 
 #[test]
 fn variable_argument_compiles_and_fails_when_the_call_runs() {
-    let source = with_main("    let size = 1 - 1\n    println(\"${page([1, 2], size)}\")");
+    let source = with_main("    var size = 1 - 1\n    println(\"${page([1, 2], size)}\")");
 
     assert_eq!(
         (messages(&source), run_source(&source)),
@@ -117,7 +117,7 @@ fn several_requires_lines_each_report_their_own_message() {
 
 #[test]
 fn second_of_several_lines_fails_when_the_call_runs() {
-    let source = "pub fn range(low: Int, high: Int) -> Int\n    requires low >= 0 else \"low is not negative\"\n    requires high > low else \"high is above low\"\n{\n    high - low\n}\n\npub fn main() {\n    let low = 5\n    println(\"${range(low, 2)}\")\n}\n";
+    let source = "pub fn range(low: Int, high: Int) -> Int\n    requires low >= 0 else \"low is not negative\"\n    requires high > low else \"high is above low\"\n{\n    high - low\n}\n\npub fn main() {\n    var low = 5\n    println(\"${range(low, 2)}\")\n}\n";
 
     assert_eq!(
         run_source(source),
@@ -201,7 +201,7 @@ fn method_of_a_struct_checks_its_conditions() {
 
 #[test]
 fn method_of_a_struct_checks_its_conditions_when_it_runs() {
-    let source = "struct Row {\n    width: Int,\n}\n\nimpl Row {\n    fn cut(self, at: Int) -> Int\n        requires at <= self.width else \"inside the row\"\n    {\n        self.width - at\n    }\n}\n\npub fn main() {\n    let row = Row { width: 3 }\n    let at = 2 + 3\n    println(\"${row.cut(at)}\")\n}\n";
+    let source = "struct Row {\n    width: Int,\n}\n\nimpl Row {\n    fn cut(self, at: Int) -> Int\n        requires at <= self.width else \"inside the row\"\n    {\n        self.width - at\n    }\n}\n\npub fn main() {\n    let row = Row { width: 3 }\n    var at = 2 + 3\n    println(\"${row.cut(at)}\")\n}\n";
 
     assert_eq!(
         run_source(source),
@@ -240,7 +240,7 @@ fn extension_method_of_another_module_checks_a_literal_at_the_call() {
 #[test]
 fn extension_method_of_another_module_checks_a_variable_when_it_runs() {
     let fixture = words_project(
-        "use words\n\npub fn main() {\n    let count = 1 - 1\n    println(\"a b\".first_words(count))\n}\n",
+        "use words\n\npub fn main() {\n    var count = 1 - 1\n    println(\"a b\".first_words(count))\n}\n",
     );
 
     assert_eq!(
@@ -273,7 +273,7 @@ fn split_with_an_empty_literal_is_an_error_at_the_call() {
 
 #[test]
 fn split_with_an_empty_variable_fails_when_the_call_runs() {
-    let source = "use std/text\n\npub fn main() {\n    let sep = \"\"\n    println(\"${\"a b\".split(sep).len()}\")\n}\n";
+    let source = "use std/text\n\npub fn main() {\n    var sep = \"\"\n    println(\"${\"a b\".split(sep).len()}\")\n}\n";
 
     assert_eq!(
         run_source(source),
@@ -310,4 +310,117 @@ fn formatter_output_is_stable() {
         rsc_fmt::format_source(formatted).expect("the formatter reads the source"),
         formatted
     );
+}
+
+// --- a `let` whose value is a constant is a constant at the call ---
+
+const DIVIDE: &str = "pub fn divide(n: Int, d: Int) -> Int\n    requires d != 0 else \"cannot divide by zero\"\n{\n    n / d\n}\n\n";
+
+fn with_divide(main_body: &str) -> String {
+    format!("{DIVIDE}pub fn main() {{\n{main_body}\n}}\n")
+}
+
+#[test]
+fn let_with_a_literal_is_a_constant_at_the_call() {
+    let source = with_divide("    let n = 0\n    println(\"${divide(10, n)}\")");
+
+    assert_eq!(
+        (messages(&source), helps(&source)),
+        (
+            vec!["`divide` requires `d != 0`".to_string()],
+            vec!["cannot divide by zero".to_string()]
+        )
+    );
+}
+
+#[test]
+fn let_with_an_operator_on_constants_is_a_constant() {
+    let source = with_divide("    let n = 2 * 3 - 6\n    println(\"${divide(10, n)}\")");
+
+    assert_eq!(
+        messages(&source),
+        vec!["`divide` requires `d != 0`".to_string()]
+    );
+}
+
+#[test]
+fn let_that_reads_another_constant_let_is_a_constant() {
+    let source =
+        with_divide("    let zero = 0\n    let n = zero + 0\n    println(\"${divide(10, n)}\")");
+
+    assert_eq!(
+        messages(&source),
+        vec!["`divide` requires `d != 0`".to_string()]
+    );
+}
+
+#[test]
+fn let_in_an_outer_block_is_a_constant_in_an_inner_one() {
+    let source = with_divide(
+        "    let n = 0\n    for i in 0..2 {\n        println(\"${divide(i, n)}\")\n    }",
+    );
+
+    assert_eq!(
+        messages(&source),
+        vec!["`divide` requires `d != 0`".to_string()]
+    );
+}
+
+#[test]
+fn let_that_passes_the_condition_compiles_and_runs() {
+    let source = with_divide("    let n = 2\n    println(\"${divide(10, n)}\")");
+
+    assert_eq!(run_source(&source), Ok("5".to_string()));
+}
+
+#[test]
+fn var_is_never_a_constant_and_fails_when_the_call_runs() {
+    let source = with_divide("    var n = 0\n    println(\"${divide(10, n)}\")");
+
+    assert_eq!(
+        (messages(&source), run_source(&source)),
+        (
+            Vec::<String>::new(),
+            Err("`divide` requires `d != 0`: cannot divide by zero".to_string())
+        )
+    );
+}
+
+#[test]
+fn let_with_a_value_known_only_at_run_time_fails_when_the_call_runs() {
+    let source =
+        with_divide("    var count = 0\n    let n = count\n    println(\"${divide(10, n)}\")");
+
+    assert_eq!(
+        (messages(&source), run_source(&source)),
+        (
+            Vec::<String>::new(),
+            Err("`divide` requires `d != 0`: cannot divide by zero".to_string())
+        )
+    );
+}
+
+#[test]
+fn let_that_is_shadowed_by_a_var_is_not_a_constant() {
+    let source = with_divide("    let n = 0\n    var n = 3\n    println(\"${divide(10, n)}\")");
+
+    assert_eq!(run_source(&source), Ok("3".to_string()));
+}
+
+#[test]
+fn let_that_is_shadowed_inside_a_block_is_not_a_constant_there() {
+    let source = with_divide(
+        "    let n = 0\n    for n in [1, 2] {\n        println(\"${divide(10, n)}\")\n    }",
+    );
+
+    assert_eq!(run_source(&source), Ok("10\n5".to_string()));
+}
+
+#[test]
+fn closure_parameter_that_hides_a_constant_let_is_not_a_constant() {
+    let source = with_divide(
+        "    let n = 0\n    let ratio = fn(n: Int) -> Int { divide(10, n) }\n    println(\"${ratio(5)}\")",
+    );
+
+    assert_eq!(run_source(&source), Ok("2".to_string()));
 }

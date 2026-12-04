@@ -62,6 +62,48 @@ pub(crate) fn constant_of(expr: &Expr) -> Option<Const> {
     }
 }
 
+/// The value of an expression that is a constant where `lookup` knows the
+/// names it reads: what `constant_of` accepts, a name that `lookup` gives a
+/// value for, and the operators, fields and `len()` of a condition on such
+/// values.
+pub(crate) fn constant_with(expr: &Expr, lookup: &dyn Fn(&str) -> Option<Const>) -> Option<Const> {
+    match expr {
+        Expr::Ident(name, _) => lookup(name),
+        Expr::List(items, _) => items
+            .iter()
+            .map(|item| constant_with(item, lookup))
+            .collect::<Option<Vec<_>>>()
+            .map(Const::List),
+        Expr::Map(pairs, _) => pairs
+            .iter()
+            .map(|(key, value)| Some((constant_with(key, lookup)?, constant_with(value, lookup)?)))
+            .collect::<Option<Vec<_>>>()
+            .map(Const::Map),
+        Expr::StructLit {
+            spread: None,
+            fields,
+            ..
+        } => fields
+            .iter()
+            .map(|field| Some((field.name.clone(), constant_with(&field.value, lookup)?)))
+            .collect::<Option<Vec<_>>>()
+            .map(Const::Struct),
+        Expr::Unary { .. } | Expr::Binary { .. } | Expr::Field { .. } | Expr::MethodCall { .. } => {
+            let mut read = Vec::new();
+            parameters_read(expr, &mut read);
+            let bound: Option<HashMap<String, Const>> = read
+                .into_iter()
+                .map(|name| {
+                    let value = lookup(&name)?;
+                    Some((name, value))
+                })
+                .collect();
+            evaluate(expr, &bound?)
+        }
+        other => constant_of(other),
+    }
+}
+
 /// The parameters a condition reads, `self` included.
 pub(crate) fn parameters_read(expr: &Expr, found: &mut Vec<String>) {
     match expr {

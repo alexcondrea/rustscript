@@ -43,7 +43,7 @@ fn capability_call_with_a_constant_that_breaks_a_condition_is_an_error_at_the_ca
 #[test]
 fn capability_call_with_a_variable_fails_when_it_runs_before_anything_answers() {
     let source = format!(
-        "{STORE}\npub fn main() !Store {{\n    let key = \"\"\n    println(\"${{Store.save(key)}}\")\n}}\n"
+        "{STORE}\npub fn main() !Store {{\n    var key = \"\"\n    println(\"${{Store.save(key)}}\")\n}}\n"
     );
 
     assert_eq!(
@@ -68,7 +68,7 @@ fn capability_condition_that_reads_something_but_a_parameter_is_an_error_at_the_
 #[test]
 fn mock_arm_is_not_reached_when_the_argument_breaks_a_condition() {
     let source = format!(
-        "{STORE}\ntest \"a bad key never reaches the arm\" {{\n    var reached = 0\n    let key = \"\"\n    mock Store {{\n        save(_key) => {{\n            reached += 1\n            1\n        }}\n    }} in {{\n        let _ = Store.save(key)\n    }}\n}}\n"
+        "{STORE}\ntest \"a bad key never reaches the arm\" {{\n    var reached = 0\n    var key = \"\"\n    mock Store {{\n        save(_key) => {{\n            reached += 1\n            1\n        }}\n    }} in {{\n        let _ = Store.save(key)\n    }}\n}}\n"
     );
 
     assert_eq!(
@@ -141,7 +141,7 @@ fn call_on_the_concrete_type_with_a_constant_that_breaks_a_condition_is_an_error
 #[test]
 fn call_through_the_interface_with_a_variable_fails_when_it_runs() {
     let source = shape_main(
-        "    let factor = 1.0 - 1.0\n    println(\"${grow(Circle { radius: 1.0 }, factor)}\")",
+        "    var factor = 1.0 - 1.0\n    println(\"${grow(Circle { radius: 1.0 }, factor)}\")",
     );
 
     assert_eq!(
@@ -153,7 +153,7 @@ fn call_through_the_interface_with_a_variable_fails_when_it_runs() {
 #[test]
 fn call_on_the_concrete_type_with_a_variable_fails_when_it_runs() {
     let source = shape_main(
-        "    let factor = 1.0 - 1.0\n    println(\"${Circle { radius: 1.0 }.scale(factor)}\")",
+        "    var factor = 1.0 - 1.0\n    println(\"${Circle { radius: 1.0 }.scale(factor)}\")",
     );
 
     assert_eq!(
@@ -190,7 +190,7 @@ fn method_of_a_plain_impl_still_has_its_own_requires() {
 
 #[test]
 fn impl_that_names_the_parameter_differently_is_checked_with_the_interface_names() {
-    let source = "interface Shape {\n    fn scale(self, factor: Float) -> Float\n        requires factor > 0.0 else \"a factor is above zero\"\n}\n\nstruct Circle {\n    radius: Float,\n}\n\nimpl Shape for Circle {\n    fn scale(self, by: Float) -> Float {\n        self.radius * by\n    }\n}\n\npub fn main() {\n    let by = 0.0\n    println(\"${Circle { radius: 1.0 }.scale(by)}\")\n}\n";
+    let source = "interface Shape {\n    fn scale(self, factor: Float) -> Float\n        requires factor > 0.0 else \"a factor is above zero\"\n}\n\nstruct Circle {\n    radius: Float,\n}\n\nimpl Shape for Circle {\n    fn scale(self, by: Float) -> Float {\n        self.radius * by\n    }\n}\n\npub fn main() {\n    var by = 0.0\n    println(\"${Circle { radius: 1.0 }.scale(by)}\")\n}\n";
 
     assert_eq!(
         run_source(source),

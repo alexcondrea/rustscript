@@ -1014,6 +1014,9 @@ struct LocalBinding {
     /// The place in `TypeChecker::tracked` when the binding is followed to see whether it is
     /// read (a pattern) or changed (a `var`).
     tracked: Option<usize>,
+    /// The value of a `let` whose initializer is a constant: a `requires`
+    /// condition is evaluated on it at a call.
+    constant: Option<requires::Const>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1470,6 +1473,7 @@ impl TypeChecker {
                     ty,
                     mutable,
                     tracked: None,
+                    constant: None,
                 },
             );
         }
@@ -1499,6 +1503,7 @@ impl TypeChecker {
                     ty,
                     mutable,
                     tracked: Some(id),
+                    constant: None,
                 },
             );
         }
@@ -2426,6 +2431,14 @@ impl TypeChecker {
         self.pop_scope();
     }
 
+    /// The value of an expression that is a constant at this point: a
+    /// literal, an operator on constants, or a `let` of a constant.
+    fn constant_of_argument(&self, expr: &Expr) -> Option<requires::Const> {
+        requires::constant_with(expr, &|name| {
+            self.lookup_local(name).and_then(|binding| binding.constant)
+        })
+    }
+
     /// A call whose arguments are constants and break a `requires` line is
     /// an error: the call can only fail.
     fn check_call_requirements(
@@ -2438,16 +2451,20 @@ impl TypeChecker {
         if info.requires.is_empty() {
             return;
         }
-        let mut given: HashMap<String, &Expr> = HashMap::new();
-        if let Some(receiver) = receiver {
-            given.insert("self".to_string(), receiver);
+        let mut given: HashMap<String, requires::Const> = HashMap::new();
+        if let Some(constant) = receiver.and_then(|receiver| self.constant_of_argument(receiver)) {
+            given.insert("self".to_string(), constant);
         }
         for (name, arg) in info.requires_names.iter().zip(args) {
-            given.insert(name.clone(), &arg.value);
+            if let Some(constant) = self.constant_of_argument(&arg.value) {
+                given.insert(name.clone(), constant);
+            }
         }
         for (param, name) in info.params.iter().zip(&info.requires_names) {
-            if let Some(default) = &param.default_expr {
-                given.entry(name.clone()).or_insert(default);
+            if !given.contains_key(name)
+                && let Some(constant) = param.default_expr.as_ref().and_then(requires::constant_of)
+            {
+                given.insert(name.clone(), constant);
             }
         }
         for requirement in &info.requires {
@@ -2456,7 +2473,7 @@ impl TypeChecker {
             let bound: Option<HashMap<String, requires::Const>> = read
                 .into_iter()
                 .map(|name| {
-                    let value = requires::constant_of(given.get(&name)?)?;
+                    let value = given.get(&name)?.clone();
                     Some((name, value))
                 })
                 .collect();
@@ -2727,7 +2744,14 @@ impl TypeChecker {
                         );
                     }
                     self.report_struct_pattern(pattern, expr_text(value));
+                    let constant = self.constant_of_argument(value);
                     self.bind_pattern(pattern, &final_ty, false);
+                    if let (Pattern::Ident(name, _), Some(constant)) = (pattern, constant)
+                        && let Some(binding) =
+                            self.scopes.last_mut().and_then(|scope| scope.get_mut(name))
+                    {
+                        binding.constant = Some(constant);
+                    }
                 }
                 Ty::Unit
             }
@@ -6349,6 +6373,7 @@ impl TypeChecker {
                 ty: Ty::Error,
                 mutable,
                 tracked: None,
+                constant: None,
             });
             if let Some(scope) = self.scopes.last_mut() {
                 scope.insert(name, binding);

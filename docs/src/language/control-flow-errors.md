@@ -125,7 +125,7 @@ pub fn page(items: List<Int>, size: Int) -> Int
 
 A condition is a `Bool` made only of the parameters of the function (`self` included), literals, `==` `!=` `<` `<=` `>` `>=` `&&` `||` `!` `+` `-` `*` `/` `%`, parentheses, fields of parameters and `len()`. It calls nothing else, has no effect and no closure, and the message is a plain string literal. Anything else is an error at the declaration.
 
-A call whose arguments are all constants, that is a literal, a negative number literal, or a list, map or struct literal of constants, is checked when the program is checked. A call that breaks a condition is an error at the call, and the message of the declaration is its help:
+A call whose arguments are all constants, that is a literal, a negative number literal, an operator on constants, a list, map or struct literal of constants, or a name bound by a `let` whose value is a constant (`let n = 0`, then `divide(10, n)`; never a `var`), is checked when the program is checked. A call that breaks a condition is an error at the call, and the message of the declaration is its help:
 
 ```rust,compile_fail
 # pub fn page(items: List<Int>, size: Int) -> Int
@@ -135,6 +135,21 @@ A call whose arguments are all constants, that is a literal, a negative number l
 # }
 # fn main() {
 println("${page([1, 2], 0)}")
+# }
+```
+<!-- error: `page` requires `size > 0` -->
+
+A `let` of a constant counts as one; a `var` never does, so a call with a `var` is checked when it runs:
+
+```rust,compile_fail
+# pub fn page(items: List<Int>, size: Int) -> Int
+#     requires size > 0 else "a page holds at least one item"
+# {
+#     items.len() / size
+# }
+# fn main() {
+let size = 0
+println("${page([1, 2], size)}")
 # }
 ```
 <!-- error: `page` requires `size > 0` -->
