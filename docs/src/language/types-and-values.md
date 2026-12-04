@@ -8,7 +8,7 @@ RustScript is **statically typed** with local type inference, **no implicit coer
 | :--- | :--- | :--- |
 | `Int` | `42`, `-7`, `Int.parse("42") -> Int?`, `Int.from_decimal(d)`, `Int.from_float(f)` | 64-bit signed integer; both conversions cut off the fraction |
 | `Float` | `3.14`, `0.0`, `Float.parse(s) -> Float?`, `Float.from_int(n)`, `Float.from_decimal(d)` | 64-bit IEEE-754 float; `f.round()` is the nearest `Int` (halves away from zero), `f.floor()` the next `Int` down, `f.ceil()` the next `Int` up; a value that does not fit an `Int` is a runtime error |
-| `Decimal` | `19.99d`, `0d`, `Decimal.from_int(n)`, `Decimal.parse(s) -> Decimal?` | Exact base-10 arithmetic (never drifts on money/billing); division truncates to 6 fractional digits (`10d / 3d == 3.333333d`); `d.round(2)` rounds half away from zero **and keeps 2 fractional digits** (`19.9d.round(2)` is `19.90`) |
+| `Decimal` | `19.99d`, `0d`, `Decimal.from_int(n)`, `Decimal.parse(s) -> Decimal?` | Exact base-10 arithmetic (never drifts on money/billing); division truncates to 6 fractional digits (`10d / 3d == 3.333333d`); `d.round(2)` rounds half away from zero **and keeps 2 fractional digits** (`19.9d.round(2)` is `19.90`); `d.floor()` is the next `Int` down and `d.ceil()` the next `Int` up (a value that does not fit an `Int` is a runtime error) |
 | `Bool` | `true`, `false` | Logical `&&`, `||`, `!` |
 | `String` | `"hello ${name}"`, `"""..."""` | UTF-8 strings; `"""` strips common leading indentation automatically |
 | `Bytes` | `Bytes.from_utf8(s)`, `bytes.to_utf8()` | Raw binary buffers (files, multipart uploads, crypto) |

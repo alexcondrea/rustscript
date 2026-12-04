@@ -2484,6 +2484,16 @@ impl Vm {
                     .map(|n| (false, Value::Int(n)))
                     .ok_or_else(|| format!("`{method}`: {v} does not fit into an `Int`"))
             }
+            (Value::Decimal(d), "ceil" | "floor") => {
+                let whole = if method == "ceil" {
+                    d.ceil_to_int()
+                } else {
+                    d.floor_to_int()
+                };
+                whole
+                    .map(|n| (false, Value::Int(n)))
+                    .ok_or_else(|| format!("`{method}`: {d} does not fit into an `Int`"))
+            }
             (Value::Decimal(d), "round") => {
                 let Value::Int(places) = args[0] else {
                     return Err("round expects Int".into());

@@ -148,6 +148,8 @@ method:Float.round | `f.round()` | the nearest whole number, as an `Int`
 static:Float.parse | `Float.parse(text)` | read a float from a text, as an optional
 static:Float.from_int | `Float.from_int(n)` | a whole number as a float
 static:Float.from_decimal | `Float.from_decimal(d)` | a decimal as a float
+method:Decimal.ceil | `d.ceil()` | the next whole number upwards, as an `Int`; one that does not fit is a run-time error
+method:Decimal.floor | `d.floor()` | the next whole number downwards, as an `Int`; one that does not fit is a run-time error
 method:Decimal.round | `d.round(2)` | the decimal with exactly that many fractional digits
 static:Decimal.parse | `Decimal.parse(text)` | read a decimal from a text, as an optional
 static:Decimal.from_int | `Decimal.from_int(n)` | a whole number as a decimal

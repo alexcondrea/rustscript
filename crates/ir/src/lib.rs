@@ -141,6 +141,31 @@ impl Decimal {
         i64::try_from(whole).ok()
     }
 
+    /// The next whole number down. `None` when it does not fit into an `i64`.
+    pub fn floor_to_int(self) -> Option<i64> {
+        let whole = match 10i128.checked_pow(u32::from(self.scale)) {
+            Some(divisor) => self.mantissa.div_euclid(divisor),
+            None => i128::from(self.mantissa < 0).wrapping_neg(),
+        };
+        i64::try_from(whole).ok()
+    }
+
+    /// The next whole number up. `None` when it does not fit into an `i64`.
+    pub fn ceil_to_int(self) -> Option<i64> {
+        let whole = match 10i128.checked_pow(u32::from(self.scale)) {
+            Some(divisor) => {
+                let down = self.mantissa.div_euclid(divisor);
+                if self.mantissa.rem_euclid(divisor) > 0 {
+                    down + 1
+                } else {
+                    down
+                }
+            }
+            None => i128::from(self.mantissa > 0),
+        };
+        i64::try_from(whole).ok()
+    }
+
     /// The `f64` nearest to the decimal value.
     pub fn to_float(self) -> f64 {
         format!("{}e-{}", self.mantissa, self.scale)

@@ -174,6 +174,8 @@ Everything a program can write without an import, with what each entry is for. T
 | `Float.parse(text)` | read a float from a text, as an optional |
 | `Float.from_int(n)` | a whole number as a float |
 | `Float.from_decimal(d)` | a decimal as a float |
+| `d.ceil()` | the next whole number upwards, as an `Int`; one that does not fit is a run-time error |
+| `d.floor()` | the next whole number downwards, as an `Int`; one that does not fit is a run-time error |
 | `d.round(2)` | the decimal with exactly that many fractional digits |
 | `Decimal.parse(text)` | read a decimal from a text, as an optional |
 | `Decimal.from_int(n)` | a whole number as a decimal |

@@ -426,7 +426,7 @@ pub fn extension_owner(imp: &ImplDecl) -> String {
 /// compiler says a type has cannot drift from what it accepts.
 const INT_METHODS: &[&str] = &["abs"];
 const FLOAT_METHODS: &[&str] = &["ceil", "floor", "round"];
-const DECIMAL_METHODS: &[&str] = &["round"];
+const DECIMAL_METHODS: &[&str] = &["ceil", "floor", "round"];
 const BOOL_METHODS: &[&str] = &[];
 const STRING_METHODS: &[&str] = &["len"];
 const BYTES_METHODS: &[&str] = &["len", "to_utf8"];
@@ -5640,6 +5640,10 @@ impl TypeChecker {
                 Ty::Int
             }
             (Ty::Float, "ceil" | "floor" | "round") => {
+                self.expect_arg_types(method, args, &[], span);
+                Ty::Int
+            }
+            (Ty::Decimal, "ceil" | "floor") => {
                 self.expect_arg_types(method, args, &[], span);
                 Ty::Int
             }
