@@ -2617,7 +2617,7 @@ pub interface Formatter<T> {
 }
 
 impl<T> Formatter<T> for Box {
-    pub fn format(self, item: T) -> String {
+    fn format(self, item: T) -> String {
         let x = 1 + 2 * 3
         let y = (1 + 2) * 3
         let z = a - (b - c)

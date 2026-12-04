@@ -9,10 +9,10 @@ Everything a program can write without an import, with what each entry is for. T
 | Written | What it is for |
 | :--- | :--- |
 | `use billing::{Invoice}` | make a module, and the types it names, usable in this file |
-| `struct Point { x: Int, y: Int = 0 }` | a record type with named fields |
+| `struct Point { x: Int, y: Int = 0 }` | a record type with named fields; a field without `pub` is read, written and built only inside its module |
 | `enum Shape { Dot, Circle(Float) }` | a type that is one of several named variants |
 | `interface Shape { fn area(self) -> Float; }` | a set of methods several types can provide |
-| `impl Point { ... }`, `impl Shape for Circle { ... }`, `impl String { pub fn shout(self) -> String { ... } }` | the methods of a type, or how it provides an interface; on a built-in type a module adds methods that only files importing the module have |
+| `impl Point { ... }`, `impl Shape for Circle { ... }`, `impl String { pub fn shout(self) -> String { ... } }` | the methods of a type, or how it provides an interface; a method without `pub` is called only inside its module, and a method of an interface impl is as visible as the interface; on a built-in type a module adds methods that only files importing the module have |
 | `capability Mailer { fn send(to: String) }` | a named group of calls into the outside world, tracked as `!Mailer` |
 | `fn add(a: Int, b: Int = 1) -> Int { a + b }` | a function |
 | `pub fn slugify(title: String) -> String` | a function a native leaf provides, declared in its contract only |
@@ -225,7 +225,7 @@ Everything a program can write without an import, with what each entry is for. T
 
 | Written | What it is for |
 | :--- | :--- |
-| `pub` | make a declaration visible outside its module |
+| `pub` | make a declaration, a field or a method visible outside its module |
 | `fn` | starts a function, a closure or a function type |
 | `struct` | starts a struct |
 | `enum` | starts an enum |

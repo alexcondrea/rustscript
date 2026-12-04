@@ -66,10 +66,7 @@ fn method_without_pub_stays_in_its_module() {
     let loud = "pub fn unused() {\n}\n\nimpl String {\n    fn shout(self) -> String {\n        \"${self}!\"\n    }\n}\n";
     let fixture = project(MAIN_WITH_IMPORT, &[("app/src/loud/loud.rsx", loud)]);
 
-    assert_eq!(
-        helps(&fixture),
-        ["`shout` is private to `loud`: declare it `pub` there"]
-    );
+    assert_eq!(helps(&fixture), ["add `pub` to the method"]);
 }
 
 #[test]

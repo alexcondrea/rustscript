@@ -3463,7 +3463,7 @@ pub struct Postmark {
 }
 
 impl Mailer for Postmark {
-    pub fn send(self, to: String, body: Html) -> Result<String, String> !Http {
+    fn send(self, to: String, body: Html) -> Result<String, String> !Http {
         let code = Http.post("https://api.postmarkapp.com/email", body.render())?
         Ok("postmark:${self.sender}->${to}:${code}")
     }
@@ -3475,7 +3475,7 @@ pub struct FakeMailer {
 
 // Pure fake (0 capabilities!) satisfies effectful `Mailer` (`!Http`) cleanly!
 impl Mailer for FakeMailer {
-    pub fn send(self, to: String, body: Html) -> Result<String, String> {
+    fn send(self, to: String, body: Html) -> Result<String, String> {
         Ok("fake(${self.tag})->${to}:${body.render()}")
     }
 }

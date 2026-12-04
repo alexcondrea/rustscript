@@ -31,7 +31,7 @@ impl Invoice {
 }
 
 impl Named for Invoice {
-    pub fn name(self) -> String {
+    fn name(self) -> String {
         "#${self.id}"
     }
 }

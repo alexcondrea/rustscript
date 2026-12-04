@@ -1,4 +1,4 @@
-// expect: 42 43 7
+// expect error: field `secret` of `Invoice` is private to its module
 use billing::{Invoice}
 
 pub fn main() {

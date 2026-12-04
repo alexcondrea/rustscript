@@ -67,6 +67,8 @@ pub fn main() {
 
 Only `pub` functions and types are visible outside their folder. Everything else stays inside the module, so two modules can each have a private `fee()` or `Row`, and a public `total()`, without meeting.
 
+A field or a method without `pub` stays in its module as well: another module cannot read or assign the field, name it in a struct literal, or call the method. See [What Stays in Its Module](structs-enums-interfaces.md#what-stays-in-its-module).
+
 Two functions, or two types, with one name in the same module are an error that points at both definitions.
 
 ## Methods that a Module Adds to a Type
@@ -201,6 +203,9 @@ Each of these mistakes is one error, and its help shows what to write:
 | `billing.total()` | a module is entered with `::`: write `billing::total(...)` |
 | `billing::total()` without a `use` line | add `use billing` at the top of the file |
 | `billing::fee()` for a function that is not `pub` | declare it `pub fn fee` in `billing` |
+| a field of a type of `billing` that is not `pub` | add `pub` to the field, or use a `pub` method of the type |
+| a method of a type of `billing` that is not `pub` | add `pub` to the method |
+| a struct literal of a type of `billing` that has private fields | call a `pub fn` of that module that returns the type |
 | `use billing::tax` for the folder `billing/tax` | a module path is written with `/`: `use billing/tax` |
 | `billing::total()` inside `billing` | write `total(...)` |
 | a name of the root module, from a folder | move what is shared into a folder and import that module |

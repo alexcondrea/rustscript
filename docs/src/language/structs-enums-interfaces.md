@@ -42,6 +42,10 @@ assert_eq(draft.subtotal(), 12.00d)
 # }
 ```
 
+### What Stays in Its Module
+
+A field or a method without `pub` is used only by the files of its own module. In another module, reading or assigning the field, naming it in a struct literal or in a spread update, and calling the method are errors: `` field `x` of `Point` is private to its module `` (help: add `pub` to the field, or use a `pub` method of `Point`) and `` method `Point.norm` is private to its module `` (help: add `pub` to the method). A struct literal outside the module that leaves out a private field without a default is `` `Point` has private fields, so it is built inside its module ``: write a `pub fn` in the module that returns the `Point`. A spread update outside the module that names only `pub` fields is fine, the private fields are copied from the base. This lets a package protect the invariants of its types. The fields of an enum variant have no privacy, and `json::decode`, `json::encode`, the decoding of SQL rows into a struct and the TypeScript types handle every field, `pub` or not. A program in a single file is one module, so everything in it is visible.
+
 ---
 
 ## Enums (Algebraic Sum Types)
@@ -83,7 +87,7 @@ impl Notifier for WebhookNotifier {
 }
 ```
 
-An interface is implemented by a struct or an enum. A built-in type such as `Int` or `String` cannot implement one: wrap the value in a struct (`struct Meters { value: Int }`) and implement the interface for that. A module can still add plain methods to a built-in type with `impl Int { ... }`.
+An interface is implemented by a struct or an enum. The methods of an `impl Shape for Circle` are as visible as `Shape` itself, so `pub` on one is an error (`` a method of `impl Shape for Circle` is as visible as `Shape` ``, help: remove `pub`). A built-in type such as `Int` or `String` cannot implement one: wrap the value in a struct (`struct Meters { value: Int }`) and implement the interface for that. A module can still add plain methods to a built-in type with `impl Int { ... }`.
 
 ### Conditions on Arguments
 

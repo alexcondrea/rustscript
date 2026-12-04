@@ -11,8 +11,6 @@
 synonym | expr:string | `"a\nb"` | a `"""` block with a line break | kept: the formatter writes the block, the escape stays for a text on one line
 
 # ---- no effect ----
-no effect | item:struct | `pub` on a field | the field without it | open; fields are visible everywhere
-no effect | item:impl | `pub` on a method | without it | open
 
 # ---- shorthand ----
 shorthand | assign:+= | `x += y` | `x = x + y` | kept: names the intent (change a value in place)

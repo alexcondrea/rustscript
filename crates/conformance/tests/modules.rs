@@ -640,7 +640,7 @@ fn type_of_the_root_module_cannot_be_used_from_a_folder() {
         errors_of(&[
             (
                 "app/src/main.rsx",
-                "struct Config {\n    fee: Int,\n}\n\nfn main() {\n    println(\"${Config { fee: 1 }}\")\n}\n"
+                "struct Config {\n    pub fee: Int,\n}\n\nfn main() {\n    println(\"${Config { fee: 1 }}\")\n}\n"
             ),
             (
                 "app/src/billing/invoice.rsx",

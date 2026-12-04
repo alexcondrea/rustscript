@@ -8,10 +8,10 @@
 
 # ---- declarations ----
 item:use | `use billing::{Invoice}` | make a module, and the types it names, usable in this file
-item:struct | `struct Point { x: Int, y: Int = 0 }` | a record type with named fields
+item:struct | `struct Point { x: Int, y: Int = 0 }` | a record type with named fields; a field without `pub` is read, written and built only inside its module
 item:enum | `enum Shape { Dot, Circle(Float) }` | a type that is one of several named variants
 item:interface | `interface Shape { fn area(self) -> Float; }` | a set of methods several types can provide
-item:impl | `impl Point { ... }`, `impl Shape for Circle { ... }`, `impl String { pub fn shout(self) -> String { ... } }` | the methods of a type, or how it provides an interface; on a built-in type a module adds methods that only files importing the module have
+item:impl | `impl Point { ... }`, `impl Shape for Circle { ... }`, `impl String { pub fn shout(self) -> String { ... } }` | the methods of a type, or how it provides an interface; a method without `pub` is called only inside its module, and a method of an interface impl is as visible as the interface; on a built-in type a module adds methods that only files importing the module have
 item:capability | `capability Mailer { fn send(to: String) }` | a named group of calls into the outside world, tracked as `!Mailer`
 item:fn | `fn add(a: Int, b: Int = 1) -> Int { a + b }` | a function
 item:fn-declaration | `pub fn slugify(title: String) -> String` | a function a native leaf provides, declared in its contract only
@@ -181,7 +181,7 @@ comment:line | `// note` | a note to the end of the line
 comment:block | `/* note */` | a note between two marks
 
 # ---- reserved words ----
-keyword:pub | `pub` | make a declaration visible outside its module
+keyword:pub | `pub` | make a declaration, a field or a method visible outside its module
 keyword:fn | `fn` | starts a function, a closure or a function type
 keyword:struct | `struct` | starts a struct
 keyword:enum | `enum` | starts an enum

@@ -103,6 +103,9 @@ impl Ty {
 #[derive(Debug, Clone)]
 pub struct FieldInfo {
     pub name: String,
+    /// Declared `pub`: a field without it is used only inside its module.
+    /// A field of an enum variant has no privacy and counts as `pub`.
+    pub is_pub: bool,
     pub ty: Ty,
     pub has_default: bool,
     pub default_expr: Option<Expr>,
@@ -1039,6 +1042,11 @@ struct TrackedBinding {
 struct TypeChecker {
     env: TypeEnv,
     extension_scopes: ExtensionScopes,
+    /// The module of every struct, for the fields that are private to it.
+    struct_modules: HashMap<String, String>,
+    /// The module of every inherent method declared without `pub`, by the
+    /// type and the method.
+    private_methods: HashMap<(String, String), String>,
     subst: HashMap<u32, Ty>,
     next_var: u32,
     scopes: Vec<HashMap<String, LocalBinding>>,
@@ -1108,6 +1116,8 @@ impl TypeChecker {
                 guarded_native_calls: BTreeMap::new(),
             },
             extension_scopes: ExtensionScopes::default(),
+            struct_modules: HashMap::new(),
+            private_methods: HashMap::new(),
             subst: HashMap::new(),
             next_var: 0,
             scopes: vec![HashMap::new()],
@@ -1894,6 +1904,9 @@ impl TypeChecker {
             }
             match item {
                 Item::Struct(s) => {
+                    if let Some(module) = self.module_of(s.span) {
+                        self.struct_modules.insert(s.name.clone(), module);
+                    }
                     self.env.structs.insert(
                         s.name.clone(),
                         StructInfo {
@@ -1940,6 +1953,7 @@ impl TypeChecker {
                         .iter()
                         .map(|f| FieldInfo {
                             name: f.name.clone(),
+                            is_pub: f.is_pub,
                             ty: self.lower_type_expr(&f.ty, &s.type_params),
                             has_default: f.default.is_some(),
                             default_expr: f.default.clone(),
@@ -1965,6 +1979,7 @@ impl TypeChecker {
                                 fs.iter()
                                     .map(|f| FieldInfo {
                                         name: f.name.clone(),
+                                        is_pub: true,
                                         ty: self.lower_type_expr(&f.ty, &e.type_params),
                                         has_default: f.default.is_some(),
                                         default_expr: f.default.clone(),
@@ -2043,11 +2058,14 @@ impl TypeChecker {
                             .interface_impls
                             .insert((iface_name.clone(), imp.target.clone()));
                     }
+                    let own = self.module_of(imp.span);
                     for m in &imp.methods {
                         let info = self.lower_fn_sig(&m.sig, &imp.type_params);
-                        self.env
-                            .methods
-                            .insert((imp.target.clone(), m.sig.name.clone()), info);
+                        let key = (imp.target.clone(), m.sig.name.clone());
+                        if let (None, false, Some(module)) = (&imp.interface, m.sig.is_pub, &own) {
+                            self.private_methods.insert(key.clone(), module.clone());
+                        }
+                        self.env.methods.insert(key, info);
                     }
                 }
                 _ => {}
@@ -2090,6 +2108,62 @@ impl TypeChecker {
                 }
             }
         }
+    }
+
+    /// The module of the file of `span`, `None` where the files have no
+    /// modules (a single file).
+    fn module_of(&self, span: Span) -> Option<String> {
+        self.extension_scopes
+            .files
+            .get(&span.file_id)
+            .map(|scope| scope.own.clone())
+    }
+
+    /// Whether the file of `span` is outside `owner`, the module that
+    /// declares what it uses.
+    fn is_outside(&self, owner: Option<&String>, span: Span) -> bool {
+        match (owner, self.module_of(span)) {
+            (Some(owner), Some(here)) => *owner != here,
+            _ => false,
+        }
+    }
+
+    /// Reports a field without `pub` that is used outside its module.
+    fn report_private_field(&mut self, struct_name: &str, field: &FieldInfo, span: Span) {
+        if field.is_pub || !self.is_outside(self.struct_modules.get(struct_name), span) {
+            return;
+        }
+        self.diagnostics.push(
+            Diagnostic::error(
+                "typeck",
+                format!(
+                    "field `{}` of `{struct_name}` is private to its module",
+                    field.name
+                ),
+                span,
+            )
+            .with_help(format!(
+                "add `pub` to the field, or use a `pub` method of `{struct_name}`"
+            )),
+        );
+    }
+
+    /// Reports a method without `pub` that is called outside its module.
+    fn report_private_method(&mut self, type_name: &str, method: &str, span: Span) {
+        let owner = self
+            .private_methods
+            .get(&(type_name.to_string(), method.to_string()));
+        if !self.is_outside(owner, span) {
+            return;
+        }
+        self.diagnostics.push(
+            Diagnostic::error(
+                "typeck",
+                format!("method `{type_name}.{method}` is private to its module"),
+                span,
+            )
+            .with_help("add `pub` to the method"),
+        );
     }
 
     fn lower_fn_sig(&mut self, sig: &FnSig, outer_type_params: &[String]) -> FnInfo {
@@ -2199,6 +2273,19 @@ impl TypeChecker {
 
                     if let Some(iface_name) = &imp.interface {
                         self.verify_interface_impl(imp, iface_name);
+                        for m in imp.methods.iter().filter(|m| m.sig.is_pub) {
+                            self.diagnostics.push(
+                                Diagnostic::error(
+                                    "typeck",
+                                    format!(
+                                        "a method of `impl {iface_name} for {}` is as visible as `{iface_name}`",
+                                        imp.target
+                                    ),
+                                    m.sig.span,
+                                )
+                                .with_help("remove `pub`"),
+                            );
+                        }
                     }
 
                     for m in &imp.methods {
@@ -3710,6 +3797,7 @@ impl TypeChecker {
             for f in fields {
                 provided.insert(f.name.clone());
                 if let Some(decl_f) = s_info.fields.iter().find(|df| df.name == f.name) {
+                    self.report_private_field(s_name, decl_f, f.span);
                     let expected_f = self.instantiate(&decl_f.ty, &mapping);
                     let actual_f = self.check_expr(&f.value, Some(&expected_f));
                     self.unify_value(&expected_f, &actual_f, &f.value, f.span);
@@ -3729,7 +3817,25 @@ impl TypeChecker {
                     .filter(|df| !df.has_default && !provided.contains(&df.name))
                     .map(|df| df.name.clone())
                     .collect();
-                if !missing.is_empty() {
+                let hides_a_field = s_info
+                    .fields
+                    .iter()
+                    .any(|df| !df.is_pub && missing.contains(&df.name))
+                    && self.is_outside(self.struct_modules.get(s_name), span);
+                if hides_a_field {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "typeck",
+                            format!(
+                                "`{s_name}` has private fields, so it is built inside its module"
+                            ),
+                            span,
+                        )
+                        .with_help(format!(
+                            "call a `pub fn` of that module that returns a `{s_name}`"
+                        )),
+                    );
+                } else if !missing.is_empty() {
                     self.diagnostics.push(
                         Diagnostic::error(
                             "typeck",
@@ -4224,6 +4330,7 @@ impl TypeChecker {
                         mapping.insert(tp.clone(), arg.clone());
                     }
                     if let Some(f_info) = s_info.fields.iter().find(|f| f.name == field) {
+                        self.report_private_field(&name, f_info, span);
                         self.instantiate(&f_info.ty, &mapping)
                     } else {
                         self.diagnostics.push(Diagnostic::error(
@@ -5304,6 +5411,24 @@ impl TypeChecker {
         methods
     }
 
+    /// Whether the only extension methods of this name are declared without
+    /// `pub` in another module.
+    fn hides_private_extension(&self, recv_ty: &Ty, method: &str, span: Span) -> bool {
+        let Some(type_name) = extendable_type_name(recv_ty) else {
+            return false;
+        };
+        let own = self.module_of(span);
+        let mut declared = self
+            .env
+            .extensions
+            .get(&(type_name.to_string(), method.to_string()))
+            .into_iter()
+            .flatten()
+            .filter(|known| !known.module.is_empty() && Some(&known.module) != own.as_ref())
+            .peekable();
+        declared.peek().is_some() && declared.all(|known| !known.is_pub)
+    }
+
     /// Where a method that the type does not have in this file comes from.
     fn extension_hint(&self, recv_ty: &Ty, method: &str, span: Span) -> Option<String> {
         let type_name = extendable_type_name(recv_ty)?;
@@ -5322,17 +5447,13 @@ impl TypeChecker {
             if known.module.is_empty() || Some(known.module.as_str()) == own {
                 continue;
             }
-            return Some(if known.is_pub {
-                format!(
-                    "`{method}` comes from `{}`: add `use {}`",
-                    known.module, known.module
-                )
-            } else {
-                format!(
-                    "`{method}` is private to `{}`: declare it `pub` there",
-                    known.module
-                )
-            });
+            if !known.is_pub {
+                return None;
+            }
+            return Some(format!(
+                "`{method}` comes from `{}`: add `use {}`",
+                known.module, known.module
+            ));
         }
         self.extension_scopes
             .standard_methods
@@ -5404,6 +5525,7 @@ impl TypeChecker {
                 .cloned()
                 && m_info.receiver == Receiver::None
             {
+                self.report_private_method(type_or_cap, method, span);
                 return self.check_fn_info_call(
                     &m_info,
                     &self.method_callee_text(receiver, method),
@@ -5815,6 +5937,7 @@ impl TypeChecker {
                     .get(&(name.clone(), method.to_string()))
                     .cloned()
                 {
+                    self.report_private_method(name, method, span);
                     if m_info.receiver == Receiver::MutSelf {
                         self.check_mutable_lvalue(receiver_expr);
                     }
@@ -5947,6 +6070,17 @@ impl TypeChecker {
                 other.display(),
             ),
         };
+        if self.hides_private_extension(recv_ty, method, span) {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "typeck",
+                    format!("method `{type_name}.{method}` is private to its module"),
+                    span,
+                )
+                .with_help("add `pub` to the method"),
+            );
+            return Ty::Error;
+        }
         let help = self
             .extension_hint(recv_ty, method, span)
             .or_else(|| self.method_hint(receiver_expr, recv_ty, method, args))

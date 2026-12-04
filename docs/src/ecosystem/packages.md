@@ -39,7 +39,7 @@ pub fn register_degree(title: String) -> String !Slug {
 }
 ```
 
-A package can have modules like a project: a folder of its `src/` is imported as `use badge_pkg/render` and called as `render::name(...)`. Only its `pub` functions and types are visible. See [Modules & `use`](../language/modules.md).
+A package can have modules like a project: a folder of its `src/` is imported as `use badge_pkg/render` and called as `render::name(...)`. Only its `pub` functions and types, and the `pub` fields and methods of its types, are visible: a package keeps the invariants of a type by leaving its fields private and offering `pub` functions that build it. See [Modules & `use`](../language/modules.md).
 
 Every `use` line is checked: one that names no module of the project, no package of the manifest and no standard module (`std/sql`, ...) is a compile error, and so is `use std::fmt;` or `use decimal::Decimal`. Built-in types need no import. The names in the braces are checked as well: a type the package does not have, or declares without `pub`, is a compile error that lists its public types.
 
