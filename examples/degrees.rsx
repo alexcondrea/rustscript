@@ -3,6 +3,8 @@
 // `for` list comprehensions, `let ... else`, `?`, `<Html>`, and `mock Sql`.
 
 use std/json
+use std/list
+use std/text
 
 pub capability Sql {
     fn query<T>(sql: String, params: List<Int> = []) -> Result<List<T>, String>

@@ -1,4 +1,6 @@
 // expect: pears=5,apples=3 8 ["pears: 5", "apples: 3"]
+use std/list
+
 pub fn main() {
     var totals: Map<String, Int> = {}
     totals["pears"] = 5

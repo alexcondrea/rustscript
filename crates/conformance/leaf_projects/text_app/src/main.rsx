@@ -1,5 +1,6 @@
 use text_leaf::{Stats, Error}
 use text_leaf/words::{Word}
+use std/list
 
 fn count(input: String) -> Stats {
     text_leaf::stats(input)

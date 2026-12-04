@@ -122,7 +122,7 @@ fn underscore_for_a_binding_that_is_not_read_is_accepted() {
 #[test]
 fn parameters_and_closure_parameters_that_are_not_read_are_accepted() {
     accepted(
-        "fn first(a: Int, b: Int) -> Int {\n    a\n}\n\nfn main() {\n    let twice = [1, 2].sort_by_key(fn(n) { 2 })\n    println(\"${first(1, 2)} ${twice.len()}\")\n}\n",
+        "use std/list\n\nfn first(a: Int, b: Int) -> Int {\n    a\n}\n\nfn main() {\n    let twice = [1, 2].sort_by_key(fn(n) { 2 })\n    println(\"${first(1, 2)} ${twice.len()}\")\n}\n",
     );
 }
 

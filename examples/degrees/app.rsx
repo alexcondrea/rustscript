@@ -1,6 +1,8 @@
 use std/sql::{Sql}
 use std/http::{Method, Request, Response, Error}
 use std/json
+use std/list
+use std/text
 
 pub struct DegreeRow {
     pub id: Int,

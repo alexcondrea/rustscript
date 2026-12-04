@@ -1,5 +1,6 @@
 use badge_pkg::{AcademicFormatter, Formatter}
 use slug_leaf::{Slug}
+use std/text
 
 pub fn format_degree_badge(fmt: Formatter, title: String) -> String {
     let slug = slug_leaf::slugify(title)

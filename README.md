@@ -23,6 +23,7 @@
 ```rust
 use std/sql::{Sql}
 use std/http::{Http, Error}
+use std/list
 
 pub struct User { pub id: Int, pub email: String }
 pub struct Charge { pub id: String }

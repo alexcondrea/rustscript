@@ -6,6 +6,7 @@ use rsc_conformance::run_source;
 const CAMEL_CASE: &str = r#"
 use std/json::{Json}
 use std/sql::{Sql, Error}
+use std/list
 
 pub struct Degree {
     pub id: Int,

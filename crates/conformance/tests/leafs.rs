@@ -96,6 +96,7 @@ fn errors_of_contract(contract: &str) -> Vec<(String, String)> {
 fn plain_function_types_and_capability_of_a_leaf_check() {
     let main = r#"use text::{Stats, Clipboard, Error}
 use text/words::{Word}
+use std/list
 
 fn count(input: String) -> Stats {
     text::stats(input)

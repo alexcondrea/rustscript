@@ -3,7 +3,9 @@
 
 use rsc_conformance::{ProjectFixture, check_source};
 
-const INVOICE: &str = r#"pub struct Invoice {
+const INVOICE: &str = r#"use std/list
+
+pub struct Invoice {
     pub id: Int,
     pub amount: Int,
 }
@@ -26,7 +28,9 @@ fn fee() -> Int {
 }
 "#;
 
-const PARCEL: &str = r#"pub struct Parcel {
+const PARCEL: &str = r#"use std/list
+
+pub struct Parcel {
     pub weight: Int,
 }
 

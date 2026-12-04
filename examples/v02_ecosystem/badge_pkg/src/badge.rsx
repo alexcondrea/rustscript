@@ -1,3 +1,5 @@
+use std/text
+
 pub interface Formatter {
     fn format_title(self, raw: String) -> String
 }

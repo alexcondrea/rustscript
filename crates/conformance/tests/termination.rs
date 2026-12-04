@@ -18,6 +18,7 @@ const VALID_SOURCES: [&str; 3] = [
 const LEXER_SAMPLE: &str = r#"
 use std/http::{Http, Response}
 use std/json
+use std/text
 
 pub struct Price { pub label: String, pub amount: Decimal = 19.99d }
 
@@ -85,6 +86,7 @@ const MODULE_FORMS: &str = r#"
 use billing
 use billing/tax::{Rate, Bracket}
 use labels/render
+use std/list
 
 pub fn gross(net: Int) -> Int {
     let rate = tax::rate()
@@ -189,6 +191,7 @@ pub fn demo() -> String {
 
 /// The module `billing` that `MODULE_USER` uses.
 const MODULE_BILLING: &str = r#"use billing/tax
+use std/list
 
 pub enum Status {
     Open,
@@ -392,6 +395,7 @@ pub capability Clipboard {
 
 const LEAF_USER: &str = r#"use text::{Stats, Clipboard, Error}
 use text/words::{Word}
+use std/list
 
 fn count(input: String) -> Result<Stats, Error> {
     text::stats(input)

@@ -1,3 +1,5 @@
+use std/list
+
 fn count(items: List<Int>) -> Int {
     items.len()
 }

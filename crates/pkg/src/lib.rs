@@ -222,7 +222,9 @@ kind = "pure"
         .unwrap();
         fs::write(
             repo_dir.join("pkgs/helper/src/helper.rsx"),
-            r#"pub fn shout(s: String) -> String {
+            r#"use std/text
+
+pub fn shout(s: String) -> String {
     s.to_upper()
 }
 "#,
@@ -430,7 +432,7 @@ pub fn main() !Math {
         .unwrap();
         fs::write(
             package_dir.join("src/labels.rsx"),
-            "pub struct Label { pub text: String }\n\npub fn shown(text: String) -> Label {\n    Label { text: trimmed(text) }\n}\n\nfn trimmed(text: String) -> String {\n    text.trim()\n}\n",
+            "use std/text\n\npub struct Label { pub text: String }\n\npub fn shown(text: String) -> Label {\n    Label { text: trimmed(text) }\n}\n\nfn trimmed(text: String) -> String {\n    text.trim()\n}\n",
         )
         .unwrap();
         let app_dir = tmp.path().join("app");

@@ -130,7 +130,7 @@ fn a_program_still_receives_help_as_its_own_argument() {
     let folder = Folder::new("program_argument");
     fs::write(
         folder.dir.join("args.rsx"),
-        "use std/env::{Env}\n\nfn main() !Env {\n    println(Env.args().join(\" \"))\n}\n",
+        "use std/env::{Env}\nuse std/list\n\nfn main() !Env {\n    println(Env.args().join(\" \"))\n}\n",
     )
     .unwrap();
     let (printed, succeeded) = folder.rsc(&["run", "args.rsx", "--help"]);

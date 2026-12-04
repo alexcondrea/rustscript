@@ -1,4 +1,7 @@
 // expect: éll|wörld||hé
+use std/list
+use std/text
+
 pub fn main() {
     let text = "héllo wörld"
     let chars = text.chars()

@@ -2504,7 +2504,9 @@ pub fn greet(name: String) -> String {
 
     #[test]
     fn formats_html_match_mock_closures_and_multiline_strings() {
-        let messy = r#"
+        let messy = r#"use std/list
+
+
 pub fn View(items: List<String>, active: Bool) -> Html {
 <div class="card" data-count=${"${items.len()}"}>
 <h1>"Title"</h1>
@@ -2706,14 +2708,14 @@ pub fn main() -> Int {
 
     #[test]
     fn keeps_module_imports_and_calls_as_written() {
-        let src = "use billing\nuse billing/tax::{Bracket, Rate}\nuse labels/render\n\npub fn gross(net: Int, bracket: Bracket) -> Int {\n    let invoice = billing::first()\n    let scale = tax::scaled\n    net + tax::rate(bracket) + [1, 2].sort_by_key(tax::scaled).sum() + scale(invoice.amount)\n}\n";
+        let src = "use billing\nuse billing/tax::{Bracket, Rate}\nuse labels/render\nuse std/list\n\npub fn gross(net: Int, bracket: Bracket) -> Int {\n    let invoice = billing::first()\n    let scale = tax::scaled\n    net + tax::rate(bracket) + [1, 2].sort_by_key(tax::scaled).sum() + scale(invoice.amount)\n}\n";
 
         assert_eq!(assert_idempotent(src), src);
     }
 
     #[test]
     fn keeps_calls_into_standard_modules_as_written() {
-        let src = "use std/http::{Request, Response}\nuse std/json\nuse std/crypto\n\npub fn page(req: Request) -> Response {\n    let raw = json::encode(req.path)\n    let digests = [raw].sort_by_key(crypto::sha256)\n    match json::decode<String>(raw) {\n        Ok(path) => http::json(path, 201),\n        Err(message) => http::bad_request(\"${message} ${digests.len()}\"),\n    }\n}\n";
+        let src = "use std/http::{Request, Response}\nuse std/json\nuse std/crypto\nuse std/list\n\npub fn page(req: Request) -> Response {\n    let raw = json::encode(req.path)\n    let digests = [raw].sort_by_key(crypto::sha256)\n    match json::decode<String>(raw) {\n        Ok(path) => http::json(path, 201),\n        Err(message) => http::bad_request(\"${message} ${digests.len()}\"),\n    }\n}\n";
 
         assert_eq!(assert_idempotent(src), src);
     }

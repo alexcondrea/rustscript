@@ -360,6 +360,9 @@ fn main() {
 `text.chars()` is the `List<String>` of the characters of `text`: one element per character (Unicode scalar value), each a one-character `String`. `"héllo".chars().len()` is `5`, the same as `"héllo".len()`. There is no separate character type.
 
 ```rust
+use std/list
+use std/text
+
 fn main() {
 let text = "héllo"
 let start = 1
@@ -539,6 +542,7 @@ Tests live right alongside application code and swap capabilities deterministica
 
 ```rust
 use std/sql::{Sql, Error}
+use std/text
 fn count_degrees() -> Result<Int, Error> !Sql {
     let Some(n) = Sql.query_optional<Int>("SELECT COUNT(*) FROM degree")? else { return Ok(0) }
     Ok(n)
@@ -589,6 +593,8 @@ Below is a complete, runnable single-module web service (`src/degrees.rsx`) demo
 ```rust
 use std/sql::{Sql}
 use std/http::{Method, Request, Response, Error}
+use std/list
+use std/text
 
 // 1. Database Row Shapes & Domain API Types (Zero #[derive] needed)
 pub struct DegreeRow {

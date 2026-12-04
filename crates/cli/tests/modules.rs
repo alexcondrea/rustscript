@@ -38,7 +38,9 @@ test "totals of both modules" {
 }
 "#;
 
-const BILLING: &str = r#"pub struct Invoice {
+const BILLING: &str = r#"use std/list
+
+pub struct Invoice {
     pub id: Int,
     pub amount: Int,
 }
@@ -67,7 +69,9 @@ test "fee of the billing module" {
 }
 "#;
 
-const SHIPPING: &str = r#"pub struct Row {
+const SHIPPING: &str = r#"use std/list
+
+pub struct Row {
     pub weight: Int,
 }
 

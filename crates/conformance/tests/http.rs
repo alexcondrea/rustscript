@@ -79,7 +79,9 @@ fn percent_followed_by_a_sign_is_kept_as_written() {
 #[test]
 fn rendered_html_can_be_searched_as_text() {
     let output = run_source(
-        r#"
+        r#"use std/text
+
+
 pub fn Credits(n: Int) -> Html {
     <p>"${n} credits"</p>
 }

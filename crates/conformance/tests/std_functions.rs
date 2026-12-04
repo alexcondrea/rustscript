@@ -74,6 +74,7 @@ pub fn main() {
 fn function_of_a_standard_module_is_passed_as_a_value() {
     let source = r#"
 use std/crypto
+use std/list
 
 pub fn main() {
     println("${["a", "b", "c"].sort_by_key(crypto::sha256).len()}")
@@ -404,6 +405,7 @@ fn every_function_of_json_is_reported_on_the_type() {
 fn help_for_an_argument_that_is_no_name_leaves_the_arguments_out() {
     let source = r#"
 use std/http::{Response}
+use std/list
 
 pub fn page(ids: List<Int>) -> Response {
     Http.json(ids.sort_by_key(fn(id) { id }))

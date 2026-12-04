@@ -1,3 +1,5 @@
+use std/list
+
 struct Row {
     amount: Int,
 }

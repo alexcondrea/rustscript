@@ -18,6 +18,8 @@ The files of one folder see each other. Functions and types are written plainly,
 
 ```rust
 // src/billing/invoice.rsx
+use std/list
+
 # fn fee() -> Int { 1 }
 pub struct Invoice {
     pub id: Int,
