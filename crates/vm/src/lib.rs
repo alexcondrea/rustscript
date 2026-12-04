@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
-use rsc_diagnostics::{display_name, strip_module_prefixes};
+use rsc_diagnostics::{MODULE_SEPARATOR, display_name, strip_module_prefixes};
 use rsc_ir::{
     Decimal, FuncId, IrBinOp, IrEnumDef, IrEnumPatternPayload, IrEnumPayload, IrExpr, IrFunction,
     IrHtmlChild, IrLValue, IrMatchArm, IrPattern, IrProgram, IrStmt, IrStructDef, IrUnaryOp, Ty,
@@ -2179,6 +2179,9 @@ impl Vm {
                 }
             }
         }
+        if let Some(value) = self.exec_collection_function(cap, method, args) {
+            return value;
+        }
         if let Some(host_fn) = self.host_caps.get(cap).cloned() {
             let ctx = CapabilityCallCtx {
                 cap,
@@ -2191,6 +2194,30 @@ impl Vm {
         Err(format!(
             "capability `{cap}.{method}` called without an active `mock {cap}` or host provider"
         ))
+    }
+
+    /// The functions of `std/list`, `std/map` and `std/text` take the value
+    /// as their first argument and run as the methods they replace, inside
+    /// the VM, which is where a closure argument can be called.
+    fn exec_collection_function(
+        &mut self,
+        cap: &str,
+        method: &str,
+        args: &[Value],
+    ) -> Option<Result<Value, String>> {
+        let qualifier = cap
+            .strip_prefix("std/")
+            .and_then(|rest| rest.split_once(MODULE_SEPARATOR))
+            .map(|(_, qualifier)| qualifier);
+        if !matches!(qualifier, Some("list" | "map" | "text")) {
+            return None;
+        }
+        let (first, rest) = args.split_first()?;
+        let mut receiver = first.clone();
+        Some(
+            self.exec_method_by_name(&mut receiver, method, rest)
+                .map(|(_, value)| value),
+        )
     }
 
     fn call_mock_handler(

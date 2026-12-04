@@ -383,6 +383,42 @@ const LOG_FULL_CONTRACT: &str = r#"pub capability Log {
 }
 "#;
 
+const LIST_CONTRACT: &str = r#"pub fn all<T>(items: List<T>, f: fn(T) -> Bool) -> Bool
+pub fn any<T>(items: List<T>, f: fn(T) -> Bool) -> Bool
+pub fn contains<T>(items: List<T>, x: T) -> Bool
+pub fn find<T>(items: List<T>, f: fn(T) -> Bool) -> T?
+pub fn fold<A, T>(items: List<T>, init: A, f: fn(A, T) -> A) -> A
+pub fn group_by<K, T>(items: List<T>, f: fn(T) -> K) -> Map<K, List<T>>
+pub fn is_empty<T>(items: List<T>) -> Bool
+pub fn join(texts: List<String>, sep: String) -> String
+pub fn sort_by<T>(items: List<T>, f: fn(T, T) -> Int) -> List<T>
+pub fn sort_by_key<K, T>(items: List<T>, f: fn(T) -> K) -> List<T>
+pub fn sum<T>(items: List<T>) -> T
+"#;
+
+const MAP_CONTRACT: &str = r#"pub fn contains_key<K, V>(m: Map<K, V>, k: K) -> Bool
+pub fn is_empty<K, V>(m: Map<K, V>) -> Bool
+pub fn keys<K, V>(m: Map<K, V>) -> List<K>
+pub fn values<K, V>(m: Map<K, V>) -> List<V>
+"#;
+
+const TEXT_CONTRACT: &str = r#"pub fn chars(s: String) -> List<String>
+pub fn contains(s: String, part: String) -> Bool
+pub fn ends_with(s: String, end: String) -> Bool
+pub fn is_empty(s: String) -> Bool
+pub fn replace(s: String, from: String, to: String) -> String
+pub fn split(s: String, sep: String) -> List<String>
+pub fn starts_with(s: String, start: String) -> Bool
+pub fn to_lower(s: String) -> String
+pub fn to_upper(s: String) -> String
+pub fn trim(s: String) -> String
+"#;
+
+/// What tells [`crate::parse_std_preamble`] which module a function of the
+/// preamble belongs to: several modules have a function of the same name
+/// (`is_empty`), so the name alone does not say.
+pub(crate) const SECTION_MARKER: &str = "// std/";
+
 const STD_LEAFS: &[&str] = &[
     "std/sql",
     "std/http",
@@ -393,6 +429,9 @@ const STD_LEAFS: &[&str] = &[
     "std/clock",
     "std/proc",
     "std/log",
+    "std/list",
+    "std/map",
+    "std/text",
 ];
 
 /// Returns the list of standard Capability Leaf module paths.
@@ -412,6 +451,9 @@ pub fn leaf_contract(module_path: &str) -> Option<&'static str> {
         "std/clock" => Some(CLOCK_FULL_CONTRACT),
         "std/proc" => Some(PROC_FULL_CONTRACT),
         "std/log" => Some(LOG_FULL_CONTRACT),
+        "std/list" => Some(LIST_CONTRACT),
+        "std/map" => Some(MAP_CONTRACT),
+        "std/text" => Some(TEXT_CONTRACT),
         _ => None,
     }
 }
@@ -469,7 +511,7 @@ pub fn check_imports(module: &Module, packages: &[String]) -> Vec<Diagnostic> {
             } else if import.path.first().is_some_and(|first| first == "std") {
                 (
                     format!("`{path}` is not a standard module"),
-                    "the standard modules are `std/sql`, `std/http`, `std/json`, `std/crypto`, `std/fs`, `std/env`, `std/clock`, `std/proc` and `std/log`; built-in types and functions need no import".to_string(),
+                    "the standard modules are `std/sql`, `std/http`, `std/json`, `std/crypto`, `std/fs`, `std/env`, `std/clock`, `std/proc`, `std/log`, `std/list`, `std/map` and `std/text`; built-in types and functions need no import".to_string(),
                 )
             } else {
                 (
@@ -635,6 +677,9 @@ pub fn preamble_for_imports(module: &Module) -> String {
     let mut need_clock = false;
     let mut need_proc = false;
     let mut need_log = false;
+    let mut need_list = false;
+    let mut need_map = false;
+    let mut need_text = false;
 
     let user_declares_error = module.items.iter().any(|item| match item {
         Item::Struct(s) => s.name == "Error",
@@ -653,6 +698,9 @@ pub fn preamble_for_imports(module: &Module) -> String {
                 "std/clock" => need_clock = true,
                 "std/proc" => need_proc = true,
                 "std/log" => need_log = true,
+                "std/list" => need_list = true,
+                "std/map" => need_map = true,
+                "std/text" => need_text = true,
                 // `json::encode`, `json::decode` and `json::parse` are built directly into
                 // the typechecker, IR, and VM, so no preamble declarations are needed.
                 "std/json" => {}
@@ -662,6 +710,7 @@ pub fn preamble_for_imports(module: &Module) -> String {
     }
 
     let mut sections: Vec<&'static str> = Vec::new();
+    let mut marked: Vec<String> = Vec::new();
     if (need_sql || need_http || need_crypto || need_fs || need_env || need_proc)
         && !user_declares_error
     {
@@ -691,12 +740,25 @@ pub fn preamble_for_imports(module: &Module) -> String {
     if need_log {
         sections.push(LOG_CONTRACT_BODY);
     }
+    for (needed, path, contract) in [
+        (need_list, "std/list", LIST_CONTRACT),
+        (need_map, "std/map", MAP_CONTRACT),
+        (need_text, "std/text", TEXT_CONTRACT),
+    ] {
+        if needed {
+            marked.push(format!("{SECTION_MARKER}{}\n{contract}", &path[4..]));
+        }
+    }
 
+    let mut sections: Vec<String> = sections.iter().map(|section| section.to_string()).collect();
+    sections.extend(marked);
     if sections.is_empty() {
         String::new()
     } else {
         let mut out = sections.join("\n\n");
-        out.push('\n');
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
         out
     }
 }

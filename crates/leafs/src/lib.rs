@@ -118,6 +118,9 @@ mod tests {
                 "std/clock",
                 "std/proc",
                 "std/log",
+                "std/list",
+                "std/map",
+                "std/text",
             ]
         );
         for path in list_std_leafs() {

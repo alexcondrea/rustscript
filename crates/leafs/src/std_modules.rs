@@ -22,7 +22,7 @@ use rsc_parser::ast::{
 use rsc_parser::parse_source;
 use rsc_parser::visit::for_each_expr_mut;
 
-use crate::std_contracts::{leaf_contract, list_std_leafs};
+use crate::std_contracts::{SECTION_MARKER, leaf_contract, list_std_leafs};
 
 /// What a standard module declares, read from its contract.
 pub struct StdModule {
@@ -132,16 +132,23 @@ pub fn parse_std_preamble(file_id: u32, src: &str) -> (Module, Vec<Diagnostic>) 
     let (mut module, diagnostics) = parse_source(file_id, src);
     let mut declared: Vec<(&'static StdModule, Vec<FnSig>)> = Vec::new();
     let mut items = Vec::with_capacity(module.items.len());
+    let sections = section_owners(src);
 
     for item in std::mem::take(&mut module.items) {
         let Item::FnSig(sig) = item else {
             items.push(item);
             continue;
         };
-        let Some(owner) = std_modules()
+        let by_section = sections
             .iter()
-            .find(|module| module.function(&sig.name).is_some())
-        else {
+            .rev()
+            .find(|(start, _)| *start <= sig.span.start as usize)
+            .and_then(|(_, module)| module.function(&sig.name).map(|_| *module));
+        let Some(owner) = by_section.or_else(|| {
+            std_modules()
+                .iter()
+                .find(|module| module.function(&sig.name).is_some())
+        }) else {
             items.push(Item::FnSig(sig));
             continue;
         };
@@ -181,6 +188,22 @@ pub fn parse_std_preamble(file_id: u32, src: &str) -> (Module, Vec<Diagnostic>) 
     }
     module.items = items;
     (module, diagnostics)
+}
+
+/// Where each section of a preamble starts that a `// std/<module>` line
+/// marks, with the module it holds the functions of.
+fn section_owners(src: &str) -> Vec<(usize, &'static StdModule)> {
+    let mut owners = Vec::new();
+    let mut offset = 0;
+    for line in src.split_inclusive('\n') {
+        if let Some(qualifier) = line.trim_end().strip_prefix(SECTION_MARKER)
+            && let Some(module) = std_module(qualifier)
+        {
+            owners.push((offset, module));
+        }
+        offset += line.len();
+    }
+    owners
 }
 
 /// Rewrites the calls of standard module functions in one file and reports
@@ -655,15 +678,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_function_name_belongs_to_one_standard_module() {
-        let mut names: Vec<&str> = std_modules()
-            .iter()
-            .flat_map(|module| module.function_names())
-            .collect();
-        let count = names.len();
-        names.sort_unstable();
-        names.dedup();
-        assert_eq!(names.len(), count);
+    fn a_function_name_belongs_once_to_a_standard_module() {
+        for module in std_modules() {
+            let mut names = module.function_names();
+            let count = names.len();
+            names.dedup();
+            assert_eq!(names.len(), count, "{}", module.path);
+        }
     }
 
     #[test]
@@ -696,6 +717,41 @@ mod tests {
                 (
                     "std/crypto",
                     vec!["hmac_sha256", "sha256", "verify_password"]
+                ),
+                (
+                    "std/list",
+                    vec![
+                        "all",
+                        "any",
+                        "contains",
+                        "find",
+                        "fold",
+                        "group_by",
+                        "is_empty",
+                        "join",
+                        "sort_by",
+                        "sort_by_key",
+                        "sum",
+                    ]
+                ),
+                (
+                    "std/map",
+                    vec!["contains_key", "is_empty", "keys", "values"]
+                ),
+                (
+                    "std/text",
+                    vec![
+                        "chars",
+                        "contains",
+                        "ends_with",
+                        "is_empty",
+                        "replace",
+                        "split",
+                        "starts_with",
+                        "to_lower",
+                        "to_upper",
+                        "trim",
+                    ]
                 ),
             ]
         );
