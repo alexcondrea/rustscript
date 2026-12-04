@@ -115,7 +115,8 @@ pub const SPELLING: &str = "spelling";
 pub const LINT: &str = "lint";
 
 /// Puts the errors about spellings among the others, in the order of the
-/// source. One that lies inside the code another error is about is left out:
+/// source. One that lies inside the code another error (not a warning) is about
+/// is left out:
 /// `"42".parse::<Int>()` is told to become `Int.parse("42")`, and the `::`
 /// goes with it.
 pub fn with_spelling_errors(
@@ -128,7 +129,7 @@ pub fn with_spelling_errors(
     let kept: Vec<Diagnostic> = spelling
         .into_iter()
         .filter(|about_spelling| {
-            !errors.iter().any(|error| {
+            !errors.iter().filter(|error| error.is_error()).any(|error| {
                 error.span.file_id == about_spelling.span.file_id
                     && error.span.start <= about_spelling.span.start
                     && about_spelling.span.end <= error.span.end

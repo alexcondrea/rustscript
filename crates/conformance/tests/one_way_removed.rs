@@ -404,6 +404,28 @@ fn closure_that_does_more_than_the_call_is_accepted() {
     ));
 }
 
+// --- a spelling error inside a warned form is still an error ---
+
+#[test]
+fn spelling_error_inside_a_warned_decimal_from_int_is_still_an_error() {
+    let source = "fn main() {\n    println(\"${Decimal.from_int(1_000)}\")\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair("`1_000` is written without `_`", "write `1000`")
+    );
+}
+
+#[test]
+fn spelling_error_inside_a_warned_match_on_a_bool_is_still_an_error() {
+    let source = "fn main() {\n    let done = true\n    println(\"${match done { true => 1_000, false => 0 }}\")\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair("`1_000` is written without `_`", "write `1000`")
+    );
+}
+
 // --- a match on a Bool is an if ---
 
 #[test]
