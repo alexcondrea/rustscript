@@ -1613,26 +1613,6 @@ pub fn demo() -> List<String> {
 }
 
 #[test]
-fn split_with_an_empty_literal_separator_points_to_chars() {
-    let source = r#"use std/text
-
-
-pub fn demo() -> List<String> {
-    let text = "abc"
-    text.split("")
-}
-"#;
-
-    assert_eq!(
-        (messages(source), only_help(source)),
-        (
-            vec!["`split` needs a separator that is not empty".to_string()],
-            "the characters of a string are `text.chars()`".to_string()
-        )
-    );
-}
-
-#[test]
 fn split_with_a_separator_is_fine() {
     let source = r#"use std/text
 

@@ -4856,9 +4856,7 @@ impl TypeChecker {
             }
         }
         let ret = self.instantiate(&m_info.ret, &mapping);
-        if found.is_native {
-            self.check_native_extension(&found.module, type_name, method, args);
-        } else {
+        if !found.is_native {
             self.env.extension_calls.insert(
                 span,
                 ExtensionCall {
@@ -4898,30 +4896,6 @@ impl TypeChecker {
         }];
         with_receiver.extend(args.iter().cloned());
         self.advise_for_instead_of_a_list_function(&with_list, &with_receiver, span);
-    }
-
-    /// What the signature of a native extension method cannot say: a value
-    /// is not a type, so `split` needs a separator that is not empty.
-    fn check_native_extension(
-        &mut self,
-        module: &str,
-        type_name: &str,
-        method: &str,
-        args: &[CallArg],
-    ) {
-        if (module, type_name, method) == ("std/text", "String", "split")
-            && let Some(separator) = args.first()
-            && matches!(&separator.value, Expr::String(text, _) if text.is_empty())
-        {
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "typeck",
-                    "`split` needs a separator that is not empty",
-                    separator.span,
-                )
-                .with_help("the characters of a string are `text.chars()`"),
-            );
-        }
     }
 
     /// Whether some module adds a method of this name to `String`.
