@@ -748,11 +748,14 @@ fn expected_arguments(min: usize, max: usize) -> String {
 
 const DUPLICATE_DEFINITION_HELP: &str = "give one of the two another name";
 
+/// The errors, then the warnings, of the module.
 pub fn check_module(module: &Module) -> (TypeEnv, Vec<Diagnostic>) {
     let mut checker = TypeChecker::new();
     checker.collect_declarations(module);
     checker.check_bodies(module);
-    (checker.env, checker.diagnostics)
+    let mut diagnostics = checker.diagnostics;
+    diagnostics.append(&mut checker.warnings);
+    (checker.env, diagnostics)
 }
 
 #[derive(Debug, Clone)]
@@ -812,6 +815,9 @@ struct TypeChecker {
     /// the meaning of the name.
     duplicate_definitions: BTreeSet<Span>,
     diagnostics: Vec<Diagnostic>,
+    /// Advice about a valid program. Kept apart from `diagnostics` because the
+    /// checks that ask "did this unit have an error" must not count it.
+    warnings: Vec<Diagnostic>,
 }
 
 impl TypeChecker {
@@ -865,6 +871,7 @@ impl TypeChecker {
             map_side_list_spans: BTreeSet::new(),
             duplicate_definitions: BTreeSet::new(),
             diagnostics: Vec::new(),
+            warnings: Vec::new(),
         }
     }
 

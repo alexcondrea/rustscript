@@ -109,6 +109,11 @@ pub struct Related {
 /// and `rsc fmt` reads the file and writes the one spelling.
 pub const SPELLING: &str = "spelling";
 
+/// The phase of a warning: advice about a program that is valid. It still
+/// compiles and runs, and `rsc fix` applies the fix of a warning like that of
+/// an error.
+pub const LINT: &str = "lint";
+
 /// Puts the errors about spellings among the others, in the order of the
 /// source. One that lies inside the code another error is about is left out:
 /// `"42".parse::<Int>()` is told to become `Int.parse("42")`, and the `::`
@@ -161,6 +166,18 @@ impl Diagnostic {
             fix: None,
             related: None,
         }
+    }
+
+    /// A [`Severity::Warning`] of the phase [`LINT`].
+    pub fn warning(message: impl Into<String>, span: Span) -> Self {
+        Self {
+            severity: Severity::Warning,
+            ..Self::error(LINT, message, span)
+        }
+    }
+
+    pub fn is_error(&self) -> bool {
+        self.severity == Severity::Error
     }
 
     pub fn with_related(mut self, label: impl Into<String>, span: Span) -> Self {

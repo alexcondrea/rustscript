@@ -110,6 +110,9 @@ pub struct LoadedProject {
     pub program: Arc<CompiledProgram>,
     pub leafs: Vec<LoadedLeaf>,
     pub loaded_files: Vec<PathBuf>,
+    /// The warnings of the check and the source map that shows them.
+    pub warnings: Vec<Diagnostic>,
+    pub source_map: SourceMap,
 }
 
 impl LoadedProject {
@@ -273,6 +276,10 @@ pub struct CheckedProject {
     pub full_module: Module,
     pub env: TypeEnv,
     pub loaded_files: Vec<PathBuf>,
+    /// The warnings of the check, in the order of the files and lines, and the
+    /// source map that shows them. The project checks and runs with them.
+    pub warnings: Vec<Diagnostic>,
+    pub source_map: SourceMap,
     pending_leafs: Vec<PendingLeaf>,
 }
 
@@ -598,6 +605,8 @@ pub fn check_project_structured(
         full_module: checked.full_module,
         env: checked.env,
         loaded_files,
+        warnings: checked.warnings,
+        source_map: checked.source_map,
         pending_leafs,
     })
 }
@@ -606,6 +615,8 @@ struct CheckedPackages {
     user_module: Module,
     full_module: Module,
     env: TypeEnv,
+    source_map: SourceMap,
+    warnings: Vec<Diagnostic>,
 }
 
 type CheckFailed = Result<(SourceMap, Vec<Diagnostic>), String>;
@@ -697,18 +708,27 @@ fn check_packages(
             .into_iter()
             .map(|diagnostic| resolution.explain(diagnostic)),
     );
-    if !import_diags.is_empty() || !spelling.is_empty() {
-        // The module rules and the type checker report into one list: show
-        // it in the order of the files and lines.
-        import_diags.sort_by_key(|diagnostic| (diagnostic.span.file_id, diagnostic.span.start));
-        let all = rsc_diagnostics::with_spelling_errors(import_diags, spelling);
+    // The module rules and the type checker report into one list: show it in
+    // the order of the files and lines.
+    import_diags.sort_by_key(|diagnostic| (diagnostic.span.file_id, diagnostic.span.start));
+    let all = rsc_diagnostics::with_spelling_errors(import_diags, spelling);
+    if all.iter().any(Diagnostic::is_error) {
         return Err(Ok((sm, all)));
     }
+    let all = all
+        .into_iter()
+        .filter(|warning| {
+            sm.get(warning.span.file_id)
+                .is_none_or(|file| file.name != "<std>")
+        })
+        .collect();
 
     Ok(CheckedPackages {
         user_module,
         full_module,
         env,
+        source_map: sm,
+        warnings: all,
     })
 }
 
@@ -718,6 +738,8 @@ pub struct CheckedLoose {
     pub full_module: Module,
     pub env: TypeEnv,
     pub loaded_files: Vec<PathBuf>,
+    pub warnings: Vec<Diagnostic>,
+    pub source_map: SourceMap,
 }
 
 /// Checks `.rsx` files that are not part of a project as the root package of
@@ -768,6 +790,8 @@ pub fn check_loose_structured(target: &Path) -> Result<CheckedLoose, CheckFailed
         full_module: checked.full_module,
         env: checked.env,
         loaded_files: files,
+        warnings: checked.warnings,
+        source_map: checked.source_map,
     })
 }
 
@@ -789,6 +813,8 @@ pub fn check_loose_source(source: &str) -> Result<CheckedLoose, CheckFailed> {
         full_module: checked.full_module,
         env: checked.env,
         loaded_files: Vec::new(),
+        warnings: checked.warnings,
+        source_map: checked.source_map,
     })
 }
 
@@ -945,6 +971,8 @@ pub fn load_project(project_dir: &Path) -> Result<LoadedProject, String> {
         program,
         leafs: loaded_leafs,
         loaded_files: checked.loaded_files,
+        warnings: checked.warnings,
+        source_map: checked.source_map,
     })
 }
 

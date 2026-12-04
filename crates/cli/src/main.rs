@@ -371,6 +371,17 @@ struct CheckedBundle {
     full_module: Module,
     env: TypeEnv,
     latest_mtime: Option<SystemTime>,
+    warnings: Vec<Diagnostic>,
+    source_map: SourceMap,
+}
+
+fn render_all(sm: &SourceMap, diagnostics: &[Diagnostic]) -> String {
+    let mut rendered = String::new();
+    for d in diagnostics {
+        rendered.push_str(&sm.render(d));
+        rendered.push('\n');
+    }
+    rendered
 }
 
 struct CheckFailure {
@@ -397,6 +408,8 @@ fn load_and_check_structured(target: &Path) -> Result<CheckedBundle, Result<Chec
                     full_module: checked.full_module,
                     env: checked.env,
                     latest_mtime,
+                    warnings: checked.warnings,
+                    source_map: checked.source_map,
                 })
             }
             Err(Ok((sm, diagnostics))) => Err(Ok(CheckFailure { sm, diagnostics })),
@@ -410,23 +423,22 @@ fn load_and_check_structured(target: &Path) -> Result<CheckedBundle, Result<Chec
             full_module: checked.full_module,
             env: checked.env,
             latest_mtime: latest_mtime_of(&checked.loaded_files),
+            warnings: checked.warnings,
+            source_map: checked.source_map,
         }),
         Err(Ok((sm, diagnostics))) => Err(Ok(CheckFailure { sm, diagnostics })),
         Err(Err(msg)) => Err(Err(msg)),
     }
 }
 
+/// Checks `target`; the warnings are printed to stderr and do not fail it.
 fn load_and_check(target: &Path) -> Result<CheckedBundle, String> {
     match load_and_check_structured(target) {
-        Ok(b) => Ok(b),
-        Err(Ok(fail)) => {
-            let mut rendered = String::new();
-            for d in &fail.diagnostics {
-                rendered.push_str(&fail.sm.render(d));
-                rendered.push('\n');
-            }
-            Err(rendered)
+        Ok(b) => {
+            eprint!("{}", render_all(&b.source_map, &b.warnings));
+            Ok(b)
         }
+        Err(Ok(fail)) => Err(render_all(&fail.sm, &fail.diagnostics)),
         Err(Err(msg)) => Err(msg),
     }
 }
@@ -454,6 +466,7 @@ impl ExecutableBundle {
 fn load_executable(target: &Path) -> Result<ExecutableBundle, String> {
     if let Some(proj_root) = find_project_root(target) {
         let proj = load_project(&proj_root)?;
+        eprint!("{}", render_all(&proj.source_map, &proj.warnings));
         let latest_mtime = latest_mtime_of(&proj.loaded_files);
         return Ok(ExecutableBundle {
             user_module: proj.user_module,
@@ -550,34 +563,37 @@ fn cmd_check(args: &[String]) -> ExitCode {
         None
     };
 
-    match load_and_check_structured(target) {
-        Ok(_) => {
+    let shown = match load_and_check_structured(target) {
+        Ok(bundle) => Ok((bundle.source_map, bundle.warnings)),
+        Err(Ok(fail)) => Ok((fail.sm, fail.diagnostics)),
+        Err(Err(err_msg)) => Err(err_msg),
+    };
+    match shown {
+        Ok((sm, diagnostics)) => {
             let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
-            println!("{{\"ok\":true,\"elapsed_ms\":{elapsed_ms:.3},\"diagnostics\":[]}}");
-            ExitCode::SUCCESS
-        }
-        Err(Ok(fail)) => {
-            let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
-            let items: Vec<String> = fail
-                .diagnostics
+            let shown_diagnostics: Vec<&Diagnostic> = diagnostics
                 .iter()
                 .filter(|d| {
                     let Some(ref target_canon) = canon_target_file else {
                         return true;
                     };
-                    let Some(f) = fail.sm.get(d.span.file_id) else {
+                    let Some(f) = sm.get(d.span.file_id) else {
                         return true;
                     };
                     fs::canonicalize(&f.name)
                         .map(|c| &c == target_canon)
                         .unwrap_or(true)
                 })
+                .collect();
+            let ok_filtered = !shown_diagnostics.iter().any(|d| d.is_error());
+            let items: Vec<String> = shown_diagnostics
+                .iter()
                 .map(|d| {
                     let sev = match d.severity {
                         rsc_diagnostics::Severity::Error => "error",
                         rsc_diagnostics::Severity::Warning => "warning",
                     };
-                    let (file_name, sl, sc, el, ec) = if let Some(f) = fail.sm.get(d.span.file_id) {
+                    let (file_name, sl, sc, el, ec) = if let Some(f) = sm.get(d.span.file_id) {
                         let (sl, sc) = f.line_col(d.span.start);
                         let (el, ec) = f.line_col(d.span.end);
                         (f.name.as_str(), sl, sc, el, ec)
@@ -585,7 +601,7 @@ fn cmd_check(args: &[String]) -> ExitCode {
                         (target_str, 1, 1, 1, 2)
                     };
                     let fix_json = if let Some(fx) = &d.fix {
-                        if let Some(f) = fail.sm.get(fx.span.file_id) {
+                        if let Some(f) = sm.get(fx.span.file_id) {
                             let (fsl, fsc) = f.line_col(fx.span.start);
                             let (fel, fec) = f.line_col(fx.span.end);
                             format!(
@@ -602,7 +618,7 @@ fn cmd_check(args: &[String]) -> ExitCode {
                         .related
                         .as_ref()
                         .and_then(|related| {
-                            let f = fail.sm.get(related.span.file_id)?;
+                            let f = sm.get(related.span.file_id)?;
                             let (line, col) = f.line_col(related.span.start);
                             Some(format!(
                                 "{{\"label\":{},\"file\":{},\"line\":{line},\"col\":{col}}}",
@@ -623,7 +639,6 @@ fn cmd_check(args: &[String]) -> ExitCode {
                     )
                 })
                 .collect();
-            let ok_filtered = items.is_empty();
             println!(
                 "{{\"ok\":{ok_filtered},\"elapsed_ms\":{elapsed_ms:.3},\"diagnostics\":[{}]}}",
                 items.join(",")
@@ -634,7 +649,7 @@ fn cmd_check(args: &[String]) -> ExitCode {
                 ExitCode::FAILURE
             }
         }
-        Err(Err(err_msg)) => {
+        Err(err_msg) => {
             let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
             println!(
                 "{{\"ok\":false,\"elapsed_ms\":{elapsed_ms:.3},\"diagnostics\":[{{\"severity\":\"error\",\"phase\":\"io\",\"message\":{},\"file\":{},\"start_line\":1,\"start_col\":1,\"end_line\":1,\"end_col\":2,\"expected\":null,\"found\":null,\"help\":null,\"fix\":null}}]}}",
@@ -692,24 +707,17 @@ fn cmd_fix(args: &[String]) -> ExitCode {
 
     for _pass in 0..8 {
         let fail = match load_and_check_structured(target) {
-            Ok(_) => {
-                if total_applied == 0 {
-                    println!("ok: no fixes needed in `{}`", target.display());
-                } else {
-                    println!(
-                        "ok: applied {total_applied} automatic fix(es) across {} file(s) in `{}`",
-                        touched_files.len(),
-                        target.display()
-                    );
-                }
-                return ExitCode::SUCCESS;
-            }
+            Ok(bundle) => CheckFailure {
+                sm: bundle.source_map,
+                diagnostics: bundle.warnings,
+            },
             Err(Ok(f)) => f,
             Err(Err(msg)) => {
                 eprintln!("error: {msg}");
                 return ExitCode::FAILURE;
             }
         };
+        let has_error = fail.diagnostics.iter().any(Diagnostic::is_error);
 
         let mut edits_by_file: std::collections::BTreeMap<u32, Vec<rsc_diagnostics::TextEdit>> =
             std::collections::BTreeMap::new();
@@ -720,6 +728,20 @@ fn cmd_fix(args: &[String]) -> ExitCode {
                     .or_default()
                     .push(fx.clone());
             }
+        }
+
+        if edits_by_file.is_empty() && !has_error {
+            if total_applied == 0 {
+                println!("ok: no fixes needed in `{}`", target.display());
+            } else {
+                println!(
+                    "ok: applied {total_applied} automatic fix(es) across {} file(s) in `{}`",
+                    touched_files.len(),
+                    target.display()
+                );
+            }
+            eprint!("{}", render_all(&fail.sm, &fail.diagnostics));
+            return ExitCode::SUCCESS;
         }
 
         if edits_by_file.is_empty() {

@@ -29,8 +29,42 @@ const CHARACTER_INSERTIONS: [&str; 9] = ["\"", "$", "{", "}", "<", ">", "/", "\\
 
 /// What `rsc check` does for a single file: lex and parse it, and type-check
 /// it together with the standard contracts it imports when it parsed cleanly.
+/// The errors it reports, none for a program that checks: a program with only
+/// warnings checks (see [`warnings_of_source`]).
 pub fn check_source(source: &str) -> Vec<Diagnostic> {
-    checked_module(source).err().unwrap_or_default()
+    errors_of(checked_all(source).diagnostics)
+}
+
+/// The warnings `rsc check` prints for a single file, whether it checks or not.
+pub fn warnings_of_source(source: &str) -> Vec<Diagnostic> {
+    warnings_of(checked_all(source).diagnostics)
+}
+
+/// What `rsc check` prints for a single file, errors and warnings, as text.
+pub fn rendered_source(source: &str) -> String {
+    let checked = checked_all(source);
+    checked
+        .diagnostics
+        .iter()
+        .map(|diagnostic| match &checked.source_map {
+            Some(source_map) => source_map.render(diagnostic),
+            None => format!("{}\n", diagnostic.message),
+        })
+        .collect()
+}
+
+fn errors_of(diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    diagnostics
+        .into_iter()
+        .filter(Diagnostic::is_error)
+        .collect()
+}
+
+fn warnings_of(diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    diagnostics
+        .into_iter()
+        .filter(|diagnostic| !diagnostic.is_error())
+        .collect()
 }
 
 /// What `rsc run` does for a single file: check it, then run `main()` on a VM
@@ -40,9 +74,9 @@ pub fn check_source(source: &str) -> Vec<Diagnostic> {
 /// A run that takes longer than `RUN_LIMIT` ends the whole test process, for
 /// the same reason as in `check_all`.
 pub fn run_source(source: &str) -> Result<String, String> {
-    let (full_module, env) = match checked_module(source) {
-        Ok(checked) => checked,
-        Err(diagnostics) => return Err(diagnostics[0].message.clone()),
+    let checked = checked_all(source);
+    let Some((full_module, env)) = checked.program else {
+        return Err(errors_of(checked.diagnostics)[0].message.clone());
     };
     let program = compile_program(&lower_module(&full_module, &env));
 
@@ -127,41 +161,53 @@ impl ProjectFixture {
         self.root.join("app")
     }
 
-    fn checked(&self) -> Result<(), (Option<SourceMap>, Vec<Diagnostic>)> {
+    /// Every diagnostic of the check, errors and warnings, and the source map
+    /// that shows them.
+    fn checked(&self) -> (Option<SourceMap>, Vec<Diagnostic>) {
         match check_project_structured(&self.app_dir()) {
-            Ok(_) => Ok(()),
-            Err(Ok((source_map, diagnostics))) => Err((Some(source_map), diagnostics)),
-            Err(Err(message)) => Err((
+            Ok(checked) => (Some(checked.source_map), checked.warnings),
+            Err(Ok((source_map, diagnostics))) => (Some(source_map), diagnostics),
+            Err(Err(message)) => (
                 None,
                 vec![Diagnostic::error("project", message, Span::new(0, 0, 0))],
-            )),
+            ),
         }
     }
 
-    /// The diagnostics of `rsc check`, none for a project that checks.
+    /// The errors of `rsc check`, none for a project that checks, with or
+    /// without warnings.
     pub fn check(&self) -> Vec<Diagnostic> {
-        self.checked()
-            .err()
-            .map(|(_, diagnostics)| diagnostics)
-            .unwrap_or_default()
+        errors_of(self.checked().1)
     }
 
-    /// The diagnostics of `rsc check` for the folder `dir` of the fixture
-    /// checked as loose files, without an `rsc.toml`.
-    pub fn check_loose(&self, dir: &str) -> Vec<Diagnostic> {
+    /// The warnings of `rsc check`, whether the project checks or not.
+    pub fn warnings(&self) -> Vec<Diagnostic> {
+        warnings_of(self.checked().1)
+    }
+
+    fn checked_loose(&self, dir: &str) -> Vec<Diagnostic> {
         match check_loose_structured(&self.root.join(dir)) {
-            Ok(_) => Vec::new(),
+            Ok(checked) => checked.warnings,
             Err(Ok((_, diagnostics))) => diagnostics,
             Err(Err(message)) => vec![Diagnostic::error("project", message, Span::new(0, 0, 0))],
         }
     }
 
-    /// What `rsc check` prints for the project, with the temporary directory
-    /// cut out of the file names.
+    /// The errors of `rsc check` for the folder `dir` of the fixture checked
+    /// as loose files, without an `rsc.toml`.
+    pub fn check_loose(&self, dir: &str) -> Vec<Diagnostic> {
+        errors_of(self.checked_loose(dir))
+    }
+
+    /// The warnings of `rsc check` for the folder `dir` checked as loose files.
+    pub fn warnings_loose(&self, dir: &str) -> Vec<Diagnostic> {
+        warnings_of(self.checked_loose(dir))
+    }
+
+    /// What `rsc check` prints for the project, errors and warnings, with the
+    /// temporary directory cut out of the file names.
     pub fn rendered(&self) -> String {
-        let Err((source_map, diagnostics)) = self.checked() else {
-            return String::new();
-        };
+        let (source_map, diagnostics) = self.checked();
         let rendered: String = diagnostics
             .iter()
             .map(|diagnostic| match &source_map {
@@ -178,8 +224,8 @@ impl ProjectFixture {
     /// What `rsc run` does: `Ok` holds what it prints, line by line, `Err`
     /// the first diagnostic or the runtime error.
     pub fn run(&self) -> Result<String, String> {
-        if let Err((_, diagnostics)) = self.checked() {
-            return Err(diagnostics[0].message.clone());
+        if let Some(error) = errors_of(self.checked().1).first() {
+            return Err(error.message.clone());
         }
         let app_dir = self.app_dir();
         let outcome = on_vm_thread(move || {
@@ -199,8 +245,8 @@ impl ProjectFixture {
     /// The outcome of every test of the project, as `rsc test` lists them:
     /// its name and `None`, or the error it failed with.
     pub fn run_tests(&self) -> Result<Vec<(String, Option<String>)>, String> {
-        if let Err((_, diagnostics)) = self.checked() {
-            return Err(diagnostics[0].message.clone());
+        if let Some(error) = errors_of(self.checked().1).first() {
+            return Err(error.message.clone());
         }
         let app_dir = self.app_dir();
         on_vm_thread(move || {
@@ -345,15 +391,30 @@ fn on_vm_thread<T: Send + 'static>(
     }
 }
 
-fn checked_module(source: &str) -> Result<(Module, rsc_typeck::TypeEnv), Vec<Diagnostic>> {
+struct CheckedSource {
+    source_map: Option<SourceMap>,
+    diagnostics: Vec<Diagnostic>,
+    /// What there is to run: `None` when the source has an error.
+    program: Option<(Module, rsc_typeck::TypeEnv)>,
+}
+
+fn checked_all(source: &str) -> CheckedSource {
     match check_loose_source(source) {
-        Ok(checked) => Ok((checked.full_module, checked.env)),
-        Err(Ok((_, diagnostics))) => Err(diagnostics),
-        Err(Err(message)) => Err(vec![Diagnostic::error(
-            "project",
-            message,
-            Span::new(0, 0, 0),
-        )]),
+        Ok(checked) => CheckedSource {
+            source_map: Some(checked.source_map),
+            diagnostics: checked.warnings,
+            program: Some((checked.full_module, checked.env)),
+        },
+        Err(Ok((source_map, diagnostics))) => CheckedSource {
+            source_map: Some(source_map),
+            diagnostics,
+            program: None,
+        },
+        Err(Err(message)) => CheckedSource {
+            source_map: None,
+            diagnostics: vec![Diagnostic::error("project", message, Span::new(0, 0, 0))],
+            program: None,
+        },
     }
 }
 

@@ -138,6 +138,9 @@ fn package_rsc_project(
 ) -> Result<String, String> {
     // First run `load_project` so all diagnostics are checked AND any missing `.so` Leafs are compiled!
     let loaded = load_project(proj_root)?;
+    for warning in &loaded.warnings {
+        eprintln!("{}", loaded.source_map.render(warning));
+    }
     let app_name = loaded.manifest.package.name.clone();
 
     // Every package the project uses gets a folder of its own under `deps/`,
