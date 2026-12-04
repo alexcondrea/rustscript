@@ -25,7 +25,7 @@ A `Decimal` holds about 38 digits and at most 255 fractional digits. An operatio
 
 A value becomes text by interpolation, `"${count}"`; there is no `.to_string()` on numbers, `Bool` or `String`.
 
-`String` methods: `.len()` (characters), `.is_empty()`, `.trim()`, `.to_upper()`, `.to_lower()`, `.contains(s)`, `.starts_with(s)`, `.ends_with(s)`, `.replace(from, to)`, `.split(sep)` and `.chars()`.
+The base `String` has one method, `.len()` (characters). With `use std/text` a file also has `.is_empty()`, `.trim()`, `.to_upper()`, `.to_lower()`, `.contains(s)`, `.starts_with(s)`, `.ends_with(s)`, `.replace(from, to)`, `.split(sep)` and `.chars()`; see [Lists, Maps & Texts](../standard-leafs/lists-maps-and-texts.md).
 
 - `text.chars()` is a `List<String>` with one one-character `String` per character (`"héllo".chars().len() == 5`). It is the one way through the characters: `for c in text.chars() { ... }`. `for c in text` is a compile error.
 - `text.split(sep)` needs a non-empty separator; `split("")` is an error that points to `.chars()`.
@@ -55,10 +55,10 @@ mutable_list.push("b")
 A range `start..end` is a `List<Int>` too (end not included): `0..3` is `[0, 1, 2]`. See [Control Flow](control-flow-errors.md).
 
 Common methods:
-- `.len()`, `.is_empty()`, `.contains(x)`, `.join(sep)` (on `List<String>`), `.sum()`
-- `.push(x)`, `.pop()` (on `var` bindings)
+- `.len()`, `.push(x)` and `.pop()` (on `var` bindings) are the base methods
+- With `use std/list`: `.is_empty()`, `.contains(x)`, `.join(sep)` (on `List<String>`), `.sum()`
 - A list is changed with `for`, not with a method: `for x in items { x * 2 }` is the list of the body values and `continue` leaves an element out.
-- Higher-order: `.find(fn(x) { ... })`, `.any(fn(x) { ... })`, `.all(fn(x) { ... })`, `.fold(init, fn(acc, x) { ... })`, `.sort_by(fn(a, b) { ... })`, `.sort_by_key(fn(x) { ... })`, `.group_by(fn(x) { ... })`
+- Higher-order, also from `std/list`: `.find(fn(x) { ... })`, `.any(fn(x) { ... })`, `.all(fn(x) { ... })`, `.fold(init, fn(acc, x) { ... })`, `.sort_by(fn(a, b) { ... })`, `.sort_by_key(fn(x) { ... })`, `.group_by(fn(x) { ... })`
 - The function given to `.sort_by` returns an `Int`: negative when `a` comes first, positive when `b` comes first, `0` to keep their order (`fn(a, b) { a.price - b.price }`). To sort by one value, `.sort_by_key(fn(x) { x.name })` is shorter.
 
 ### `Map<K, V>`
@@ -75,9 +75,9 @@ counts["pears"] = 5
 # }
 ```
 
-Common methods: `.len()`, `.is_empty()`, `.contains_key(k)`, `.remove(k)`, `.keys()`, `.values()`. Reading is the index, `counts[k]`, which returns a `V?`; there is no `.get(k)`. Writing is the index assignment, `counts[k] = v`, on a `var`; there is no `.insert(k, v)`.
+Base methods: `.len()` and `.remove(k)`. With `use std/map`: `.is_empty()`, `.contains_key(k)`, `.keys()`, `.values()`. Reading is the index, `counts[k]`, which returns a `V?`; there is no `.get(k)`. Writing is the index assignment, `counts[k] = v`, on a `var`; there is no `.insert(k, v)`.
 
-Walk a map with `for (key, value) in counts { ... }`: every key with its value, in insertion order (`for (key, _) in counts` when only the keys are needed; a loop over `counts.keys()` or `counts.values()` is a compile error). Lists and maps have no `.iter()` and no `.collect()`.
+Walk a map with `for (key, value) in counts { ... }`: every key with its value, in insertion order (`for (key, _) in counts` when only the keys are needed; `counts.keys()` and `counts.values()` are lists, for a place that needs one). Lists and maps have no `.iter()` and no `.collect()`.
 
 ---
 

@@ -35,6 +35,7 @@ mkdir -p "$OUT_DIR"
 - [SQL (std/sql)](${BASE_URL}/standard-leafs/sql.html)
 - [HTTP & JSON (std/http, std/json)](${BASE_URL}/standard-leafs/http-and-json.html)
 - [System Leafs (crypto, fs, env, clock, proc, log)](${BASE_URL}/standard-leafs/system-leafs.html)
+- [Lists, Maps & Texts (std/list, std/map, std/text)](${BASE_URL}/standard-leafs/lists-maps-and-texts.html)
 - [Packages & Standalone Builds](${BASE_URL}/ecosystem/packages.html)
 - [Authoring Native Rust Leafs](${BASE_URL}/ecosystem/custom-leafs.html)
 - [Frontend Interop & TypeScript Definitions](${BASE_URL}/ecosystem/frontend-interop.html)

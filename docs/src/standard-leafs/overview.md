@@ -1,6 +1,6 @@
 # Standard Leafs
 
-RustScript ships with **9 standard modules** compiled directly into the `rsc` binary and backed by battle-tested Rust crates (`rusqlite`, `axum`/`tokio`, `ureq`, `argon2`, `sha2`, `serde_json`).
+RustScript ships with **12 standard modules** compiled directly into the `rsc` binary and backed by battle-tested Rust crates (`rusqlite`, `axum`/`tokio`, `ureq`, `argon2`, `sha2`, `serde_json`).
 
 | Module | Functions (no effect) | Capability (effect) | Purpose |
 | :--- | :--- | :--- | :--- |
@@ -13,6 +13,9 @@ RustScript ships with **9 standard modules** compiled directly into the `rsc` bi
 | `std/clock` | — | `Clock` (`!Clock`) | Wall clock (`DateTime`), Unix ms timestamps, timers |
 | `std/proc` | — | `Proc` (`!Proc`) | External subprocess execution |
 | `std/log` | — | `Log` (`!Log`) | Structured logging (`info`, `warn`, `error`, `debug`) |
+| `std/list` | methods of `List`: `all`, `any`, `contains`, `find`, `fold`, `group_by`, `is_empty`, `join`, `sort_by`, `sort_by_key`, `sum` | — | What a list can be asked beyond `len`, `push`, `pop` |
+| `std/map` | methods of `Map`: `contains_key`, `is_empty`, `keys`, `values` | — | What a map can be asked beyond `len`, `remove` |
+| `std/text` | methods of `String`: `chars`, `contains`, `ends_with`, `is_empty`, `replace`, `split`, `starts_with`, `to_lower`, `to_upper`, `trim` | — | What a text can be asked beyond `len` |
 
 ## Functions and Capabilities
 
@@ -20,6 +23,8 @@ A call says whether it has an effect:
 
 - **`Capability.method(...)` touches the outside world.** `Sql.query(...)`, `Http.get(...)`, `Crypto.random_token()`: the function that calls it says `!Sql`, and a test replaces it with `mock`.
 - **`module::function(...)` only computes.** `http::json(...)`, `crypto::sha256(...)`, `json::decode<T>(...)`: no `!`, nothing to mock.
+
+`std/list`, `std/map` and `std/text` add methods to built-in types instead: a file that says `use std/text` can write `name.trim()`. See [Lists, Maps & Texts](lists-maps-and-texts.md).
 
 A file imports a module once: `use std/http` makes `http::` usable, and the braces list the types and the capability the file names (`use std/http::{Http, Request, Response, Error}`). A function never goes into the braces.
 

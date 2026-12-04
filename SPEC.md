@@ -250,7 +250,7 @@ let totals = { "a": 1 }
 }
 ```
 
-When only one side is needed, the other is `_`: `for (name, _) in totals`. `totals.keys()` and `totals.values()` are lists for other uses (`.len()`, `.join(",")`, `.sum()`); a loop over one of them, `for name in totals.keys()`, is a compile error that shows the pair loop.
+When only one side is needed, the other is `_`: `for (name, _) in totals`. `totals.keys()` and `totals.values()` (from `std/map`) are lists for other uses (`.len()`, `.join(",")`, `.sum()`).
 
 `for` is the **only loop** in RustScript: there is no `while` and no `loop`. To repeat something n times, loop over a range: `for i in 0..n { ... }`. Writing `while ... { }` or `loop { }` is a compile error that names `for`; because the compiler reads the two words that way where an expression starts, do not use them as names.
 
@@ -357,7 +357,7 @@ fn main() {
 
 ### Characters and Parts of a String
 
-`text.chars()` is the `List<String>` of the characters of `text`: one element per character (Unicode scalar value), each a one-character `String`. `"héllo".chars().len()` is `5`, the same as `"héllo".len()`. There is no separate character type.
+With `use std/text`, `text.chars()` is the `List<String>` of the characters of `text`: one element per character (Unicode scalar value), each a one-character `String`. `"héllo".chars().len()` is `5`, the same as `"héllo".len()`. There is no separate character type.
 
 ```rust
 use std/list
@@ -441,6 +441,7 @@ pub fn main() {
 - **A Type Is Imported by Name:** `use billing::{Invoice, Status}`, then `Invoice` and `Status::Paid`. The braces hold types, enums, interfaces and capabilities, never functions. Methods come with the type and need no import.
 - **One `use` Line per Module and File:** `use billing` or `use billing::{Invoice}`; either makes `billing::` usable. A `use` line counts for the file it is in.
 - **`pub` Means Visible Outside Its Folder:** the files of one folder see each other's functions and types without `use` and without `pub`; another module sees only what is `pub`. Inside `billing`, its own function is `total()`, not `billing::total()`.
+- **Methods that a Module Adds to a Type:** `impl String { pub fn shout(self) -> String { "${self}!" } }` (and `impl<T> List`, `impl<K, V> Map`) in a module gives a built-in type a method. A file calls it only if it has a `use` line for the module (or belongs to it); outside its folder the method needs `pub`; without the import the call is a "no method" error whose help names the module. A module cannot declare a method the base keeps, and two imported modules adding the same method to one type clash at the call. `std/list`, `std/map` and `std/text` are the standard modules that do this: the base keeps `len`, `push` and `pop` of a list, `len` and `remove` of a map, `len` of a text.
 - **The Root Module:** the files directly in `src/` are the entry of the package. No folder can import them, so what several modules need lives in a folder of its own. A project without folders is one module: its files see each other and need no `use`.
 - **Packages:** a package listed under `[dependencies]` in `rsc.toml` is called by its name. `use labels` and `labels::shown(...)` reach the code directly in its `src/`, `use labels/render::{Badge}` and `render::badge(...)` one of its modules. A native leaf is a package too (see section 7): its contract files are its modules, its plain functions are called as `slug_leaf::slugify(...)`, and its types and capabilities are imported by name (`use slug_leaf::{Slug}`), like those of a standard module (`use std/sql::{Sql}`).
 - **Modules May Import Each Other,** also in a circle.
@@ -504,9 +505,9 @@ pub fn mirror(req: Request) -> Result<Response, Error> !Http {
 
 `use std/http` makes `http::` usable; the braces hold the types and the capability a file names (`use std/http::{Request, Response}`), never a function. Each other spelling is one error whose help shows the call to write: a function on the capability (`Http.json(body)` → "write `http::json(body)`"), a capability method through the module (`http::get(url)` → "write `Http.get(url)`"), a dot after the module (`http.json(body)`), a call without the `use` line, and a `mock` of a function.
 
-#### The 9 Standard Modules
+#### The 12 Standard Modules
 
-RustScript ships with 9 standard modules covering core data, networking, file I/O, OS integration, and system utilities:
+RustScript ships with 12 standard modules covering core data, networking, file I/O, OS integration, and system utilities:
 
 | Module | Functions (no effect) | Capability (effect) |
 | :--- | :--- | :--- |
@@ -519,6 +520,9 @@ RustScript ships with 9 standard modules covering core data, networking, file I/
 | **`std/clock`** | — | `!Clock`: wall clock & timers (`now`, `unix_ms`, `sleep_ms`), allowing deterministic time travel via `mock Clock`. |
 | **`std/proc`** | — | `!Proc`: external subprocess execution (`Proc.run(program, args) -> Result<ProcOutput, Error>`). |
 | **`std/log`** | — | `!Log`: structured logging (`info`, `warn`, `error`, `debug` with `Map<String, String>` fields). |
+| **`std/list`** | Methods of `List<T>` (`prices.sum()`): `all`, `any`, `contains`, `find`, `fold`, `group_by`, `is_empty`, `join`, `sort_by`, `sort_by_key`, `sum`. A file has them after `use std/list`. | — |
+| **`std/map`** | Methods of `Map<K, V>`: `contains_key`, `is_empty`, `keys`, `values`. | — |
+| **`std/text`** | Methods of `String`: `chars`, `contains`, `ends_with`, `is_empty`, `replace`, `split`, `starts_with`, `to_lower`, `to_upper`, `trim`. | — |
 
 ### Colorless Concurrency + `concurrent(...)`
 

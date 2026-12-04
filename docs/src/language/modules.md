@@ -69,6 +69,35 @@ Only `pub` functions and types are visible outside their folder. Everything else
 
 Two functions, or two types, with one name in the same module are an error that points at both definitions.
 
+## Methods that a Module Adds to a Type
+
+A module can add methods to a built-in type (`String`, `List<T>`, `Map<K, V>`, `Int`, ...) with an `impl` of that type. The type parameters belong to the `impl`, as for a type of your own: `impl<T> List`, `impl<K, V> Map`.
+
+```rust
+impl String {
+    pub fn shout(self) -> String {
+        "${self}!"
+    }
+}
+
+impl<T> List {
+    pub fn second(self) -> T? {
+        self[1]
+    }
+}
+
+pub fn main() {
+    println("${"hi".shout()} ${[1, 2, 3].second() ?? 0}")
+}
+```
+
+- **A file has the method only if it imports the module:** any `use` line for the module counts (`use billing` or `use billing::{Invoice}`), and so does being a file of the module itself. Without the import, `"hi".shout()` is the error `type `String` has no method `shout``, and its help says `` `shout` comes from `billing`: add `use billing` ``.
+- **`pub` decides what leaves the folder:** a method without `pub` is for the files of its own module.
+- **The base wins:** a module cannot declare a method the base keeps (`len`, `push`, `pop` of a list, `len`, `remove` of a map, `len` of a text, ...): that is an error at the declaration.
+- **Two modules, one method:** if a file imports two modules that add the same method to the same type, a call is an error that names both. There is no renaming; leave one `use` out.
+- **The receiver is `self`:** a method takes `self` first and cannot change it (no `mut self`); it returns the new value.
+- **The standard modules do it this way:** `std/list`, `std/map` and `std/text` add the methods of [Lists, Maps & Texts](../standard-leafs/lists-maps-and-texts.md).
+
 ## The Root Module
 
 The files directly in `src/` are the root module, the entry of the package: `main`, `routes` and whatever only they need. No folder can import it. Code that several modules share lives in a folder of its own:
@@ -140,6 +169,7 @@ pub fn mirror(req: Request) -> Result<Response, Error> !Http {
 - **What has no effect is a function of the module:** the response builders and parsers of `std/http` (`http::json`, `http::html`, `http::not_found`, `http::parse_query`, ...), the hashes of `std/crypto` (`crypto::sha256`, ...) and all of `std/json` (`json::encode`, `json::decode<T>`, `json::parse`).
 - **What touches the outside world is a method of the capability:** `Http.get`, `Sql.query`, `Crypto.random_token`, `Fs.read_text`, and so on. The capability goes into the braces of the files that call it.
 - **So a call says whether it has an effect:** `Capability.method(...)` always does, `module::function(...)` never does.
+- **`std/list`, `std/map` and `std/text` add methods:** after `use std/text` a file can write `name.trim()`. They have no functions, no types and no capability.
 - **A folder may be named like a standard module** (`src/http/`). A file then uses one of the two: `use http` or `use std/http`.
 
 ## Rules for Names
