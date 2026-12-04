@@ -371,7 +371,7 @@ node_parts!(BLOCK_PARTS, block_fields, Block {
     span => [],
 });
 node_parts!(ARGUMENT_PARTS, argument_fields, CallArg {
-    label => ["part:named-argument"],
+    label => [],
     value => [],
     span => [],
 });

@@ -170,7 +170,7 @@ test "joins degrees & labels in code and preserves CoW value semantics" {
             }
         }
     } in {
-        let all = list_degrees(min_years: 2)?
+        let all = list_degrees(2)?
         assert_eq(all.len(), 2)
 
         let three_year = list_degrees()?

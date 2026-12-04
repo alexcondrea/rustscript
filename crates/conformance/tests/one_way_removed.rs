@@ -643,3 +643,118 @@ fn field_assignment_is_accepted() {
         "{POINT}fn main() {{\n    var point = Point {{ x: 1, y: 1 }}\n    point.x = 2\n    println(\"${{point.x}}\")\n}}\n"
     ));
 }
+
+// --- named arguments ---
+
+const AREA: &str = "fn area(w: Int, h: Int = 1) -> Int {\n    w * h\n}\n\n";
+
+#[test]
+fn named_arguments_of_a_function_are_one_error() {
+    let source = format!("{AREA}fn main() {{\n    println(\"${{area(w: 2, h: 3)}}\")\n}}\n");
+
+    assert_eq!(
+        only(&source),
+        pair("arguments are passed by position", "write `area(2, 3)`")
+    );
+}
+
+#[test]
+fn named_arguments_in_another_order_are_written_in_declaration_order() {
+    let source = format!("{AREA}fn main() {{\n    println(\"${{area(h: 3, w: 2)}}\")\n}}\n");
+
+    assert_eq!(
+        only(&source),
+        pair("arguments are passed by position", "write `area(2, 3)`")
+    );
+}
+
+#[test]
+fn named_argument_before_an_omitted_default_leaves_the_default_out() {
+    let source = format!("{AREA}fn main() {{\n    println(\"${{area(w: 2)}}\")\n}}\n");
+
+    assert_eq!(
+        only(&source),
+        pair("arguments are passed by position", "write `area(2)`")
+    );
+}
+
+#[test]
+fn positional_arguments_with_an_omitted_default_are_accepted() {
+    accepted(&format!(
+        "{AREA}fn main() {{\n    println(\"${{area(2)}} ${{area(2, 3)}}\")\n}}\n"
+    ));
+}
+
+#[test]
+fn named_argument_of_a_method_is_one_error() {
+    let source = "struct Box {\n    side: Int,\n}\n\nimpl Box {\n    fn grow(self, by: Int, times: Int = 1) -> Int {\n        self.side + by * times\n    }\n}\n\nfn main() {\n    let box = Box { side: 1 }\n    println(\"${box.grow(times: 2, by: 3)}\")\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair("arguments are passed by position", "write `box.grow(3, 2)`")
+    );
+}
+
+#[test]
+fn named_argument_of_an_extension_method_is_one_error() {
+    let source = "impl Int {\n    fn plus(self, other: Int) -> Int {\n        self + other\n    }\n}\n\nfn main() {\n    println(\"${1.plus(other: 2)}\")\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair("arguments are passed by position", "write `1.plus(2)`")
+    );
+}
+
+#[test]
+fn named_argument_of_a_capability_method_is_one_error() {
+    let source = "use std/crypto::{Crypto}\n\nfn token() -> String !Crypto {\n    Crypto.random_token(bytes: 16)\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair(
+            "arguments are passed by position",
+            "write `Crypto.random_token(16)`"
+        )
+    );
+}
+
+#[test]
+fn named_argument_of_a_std_function_is_one_error() {
+    let source = "use std/http::{Response}\n\nfn gone() -> Response {\n    http::text(\"gone\", status: 410)\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair(
+            "arguments are passed by position",
+            "write `http::text(\"gone\", 410)`"
+        )
+    );
+}
+
+#[test]
+fn named_argument_of_a_closure_is_one_error() {
+    let source = "fn main() {\n    let add = fn(a: Int, b: Int) -> Int { a + b }\n    println(\"${add(a: 1, b: 2)}\")\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair("arguments are passed by position", "write `add(1, 2)`")
+    );
+}
+
+#[test]
+fn parameter_with_a_default_before_one_without_is_one_error() {
+    let source = "fn area(w: Int = 1, h: Int) -> Int {\n    w * h\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair(
+            "a parameter with a default comes after every parameter without one",
+            "write the parameters as `(h: Int, w: Int = 1)`"
+        )
+    );
+}
+
+#[test]
+fn parameters_with_defaults_last_are_accepted() {
+    accepted("fn area(h: Int, w: Int = 1, d: Int = 2) -> Int {\n    w * h * d\n}\n");
+}

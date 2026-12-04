@@ -333,6 +333,8 @@ A `Result` cannot be dropped silently: a statement such as `Sql.execute("DELETE 
 
 Calls nest at most 1000 deep (recursion, closures, methods and `concurrent` tasks all count), in `rsc run`, `rsc test`, a request to `rsc dev` and an embedded VM alike. A deeper recursion stops the program with the runtime error `call depth exceeded 1000 nested calls in ...`; write it as a `for` loop or `.fold(...)` instead.
 
+Arguments are passed by position: `area(2, 3)`. A parameter can have a default (`fn area(w: Int, h: Int = 1)`) and then comes after every parameter without one, so a call leaves out only its last arguments (`area(2)`). Writing the parameter's name at the call (`area(w: 2, h: 3)`) is a compile error whose help shows the positional call.
+
 ### Conditions on Arguments (`requires`)
 
 A function or method declares what its arguments must satisfy with zero or more `requires <condition> else "<message>"` lines after its signature (after the return type and effects), before the body. `requires` is a keyword. A bodiless method of a standard contract can have them too, as in `impl String { pub fn split(self, sep: String) -> List<String> requires sep != "" else "..." }`; so can a method of a `capability` (also in the contract of a leaf) and of an `interface`.

@@ -1,6 +1,6 @@
 //! Desugared Typed Intermediate Representation (IR) for RustScript (`rsc-ir`).
 //!
-//! Lowers all surface syntax sugar (`{ ...spread }`, struct/fn defaults, named arguments,
+//! Lowers all surface syntax sugar (`{ ...spread }`, struct/fn defaults,
 //! `?.` optional chaining, `??` nullish coalescing, `let ... else`, `${}` interpolation,
 //! and `for` list comprehensions) into explicit, backend-agnostic IR ready for the
 //! Register Bytecode VM today and WebAssembly tomorrow.
@@ -921,7 +921,7 @@ impl<'a> Lowerer<'a> {
                 args: ir_args,
             };
         };
-        let ordered = self.order_and_fill_args(&info.params, args);
+        let ordered = self.fill_default_args(&info.params, args);
         let receiver_tmp = self.fresh_tmp("recv");
         let mut evaluated = vec![IrStmt::Let {
             name: receiver_tmp.clone(),
@@ -1617,23 +1617,14 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    fn order_and_fill_args(
+    fn fill_default_args(
         &mut self,
         params: &[rsc_typeck::ParamInfo],
         args: &[ast::CallArg],
     ) -> Vec<IrExpr> {
         let mut slots: Vec<Option<IrExpr>> = vec![None; params.len()];
-        for (i, arg) in args.iter().enumerate() {
-            let target_idx = if let Some(lbl) = &arg.label {
-                params.iter().position(|p| &p.name == lbl)
-            } else {
-                Some(i)
-            };
-            if let Some(idx) = target_idx
-                && idx < slots.len()
-            {
-                slots[idx] = Some(self.lower_expr(&arg.value));
-            }
+        for (slot, arg) in slots.iter_mut().zip(args) {
+            *slot = Some(self.lower_expr(&arg.value));
         }
         for (i, p) in params.iter().enumerate() {
             if slots[i].is_none() {
@@ -1735,36 +1726,13 @@ impl<'a> Lowerer<'a> {
 
             if let Some(&fid) = self.fn_by_name.get(name) {
                 let ordered = if let Some(fn_info) = self.env.functions.get(name) {
-                    self.order_and_fill_args(&fn_info.params, args)
+                    self.fill_default_args(&fn_info.params, args)
                 } else {
                     args.iter().map(|a| self.lower_expr(&a.value)).collect()
                 };
                 return IrExpr::CallFn {
                     func_id: fid,
                     args: ordered,
-                };
-            }
-
-            // Struct positional/named constructor `Degree(...)`
-            if let Some(s_info) = self.env.structs.get(name).cloned() {
-                let mut fields = Vec::with_capacity(s_info.fields.len());
-                for (i, df) in s_info.fields.iter().enumerate() {
-                    let given = args
-                        .iter()
-                        .find(|a| a.label.as_deref() == Some(df.name.as_str()))
-                        .or_else(|| args.get(i).filter(|a| a.label.is_none()));
-                    let val = if let Some(g) = given {
-                        self.lower_expr(&g.value)
-                    } else if let Some(def) = &df.default_expr {
-                        self.lower_expr(def)
-                    } else {
-                        IrExpr::Unit
-                    };
-                    fields.push((df.name.clone(), val));
-                }
-                return IrExpr::MakeStruct {
-                    name: name.clone(),
-                    fields,
                 };
             }
         }
@@ -1821,7 +1789,7 @@ impl<'a> Lowerer<'a> {
             .and_then(|all| all.iter().find(|known| known.owner == call.owner))
             .map(|known| known.info.params.clone());
         let ordered = match params {
-            Some(params) => self.order_and_fill_args(&params, args),
+            Some(params) => self.fill_default_args(&params, args),
             None => args.iter().map(|a| self.lower_expr(&a.value)).collect(),
         };
         let mut all = vec![receiver];
@@ -1864,7 +1832,7 @@ impl<'a> Lowerer<'a> {
             if let Some(cap_methods) = self.env.capabilities.get(target) {
                 let info = cap_methods.get(method);
                 let ordered = if let Some(m_info) = info {
-                    self.order_and_fill_args(&m_info.params, args)
+                    self.fill_default_args(&m_info.params, args)
                 } else {
                     args.iter().map(|a| self.lower_expr(&a.value)).collect()
                 };
@@ -1874,7 +1842,7 @@ impl<'a> Lowerer<'a> {
                 let ordered = if let Some(m_info) =
                     self.env.methods.get(&(target.clone(), method.to_string()))
                 {
-                    self.order_and_fill_args(&m_info.params, args)
+                    self.fill_default_args(&m_info.params, args)
                 } else {
                     args.iter().map(|a| self.lower_expr(&a.value)).collect()
                 };

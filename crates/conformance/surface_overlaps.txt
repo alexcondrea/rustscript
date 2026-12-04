@@ -8,7 +8,6 @@
 # A note that still names the formatter says why that pair is an exception.
 
 # ---- synonym ----
-synonym | expr:call | `area(w: 2, h: 3)`, `area(h: 3, w: 2)` | `area(2, 3)` | open
 synonym | expr:string | `"a\nb"` | a `"""` block with a line break | kept: the formatter writes the block, the escape stays for a text on one line
 
 # ---- no effect ----

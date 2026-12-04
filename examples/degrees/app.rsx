@@ -181,7 +181,7 @@ pub fn routes(req: Request) -> Result<Response, Error> !Sql {
                 "INSERT INTO degree (code, years) VALUES (?, ?)",
                 [new_deg.code, new_deg.years],
             )?
-            Ok(http::json(new_deg, status: 201))
+            Ok(http::json(new_deg, 201))
         }
 
         _ => Ok(http::not_found("Not found")),

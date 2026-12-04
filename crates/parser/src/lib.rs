@@ -1136,6 +1136,37 @@ impl<'a> Parser<'a> {
         Item::Fn(FnDecl { sig, body, span })
     }
 
+    /// A parameter with a default comes after every parameter without one,
+    /// so that a call leaves out only the last arguments.
+    fn require_defaults_last(&mut self, params: &[Param]) {
+        let Some(first_default) = params.iter().position(|param| param.default.is_some()) else {
+            return;
+        };
+        let Some(misplaced) = params[first_default..]
+            .iter()
+            .find(|param| param.default.is_none())
+        else {
+            return;
+        };
+        let (required, optional): (Vec<&Param>, Vec<&Param>) =
+            params.iter().partition(|param| param.default.is_none());
+        let texts: Option<Vec<&str>> = required
+            .into_iter()
+            .chain(optional)
+            .map(|param| self.text_of(param.span))
+            .collect();
+        let mut diagnostic = Diagnostic::error(
+            "spelling",
+            "a parameter with a default comes after every parameter without one",
+            misplaced.span,
+        );
+        if let Some(texts) = texts {
+            diagnostic =
+                diagnostic.with_help(format!("write the parameters as `({})`", texts.join(", ")));
+        }
+        self.report(diagnostic);
+    }
+
     fn parse_fn_sig(&mut self, is_pub: bool, start: Span, allow_self: bool) -> FnSig {
         self.expect(&TokenKind::Fn);
         let (name, _) = self.expect_ident("function name");
@@ -1181,6 +1212,7 @@ impl<'a> Parser<'a> {
             self.skip_token_if_stuck(before);
         }
         self.expect(&TokenKind::RParen);
+        self.require_defaults_last(&params);
 
         let return_type = self.parse_return_type();
 

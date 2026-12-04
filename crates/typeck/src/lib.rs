@@ -854,6 +854,14 @@ fn float_to_decimal_help(number: &str) -> String {
 
 /// The source text of a simple expression, for a help that shows the fix with
 /// the author's own names (`Decimal.from_int(line.qty)`).
+/// How the callee of a call is written.
+fn callee_text(callee: &Expr) -> String {
+    match callee {
+        Expr::Path(segments, _) => segments.join("::"),
+        other => expr_text(other).unwrap_or_else(|| "...".to_string()),
+    }
+}
+
 fn expr_text(expr: &Expr) -> Option<String> {
     match expr {
         Expr::Ident(name, _) => Some(name.clone()),
@@ -1053,6 +1061,9 @@ struct TypeChecker {
     /// are reported once and then left out, so the first definition stays
     /// the meaning of the name.
     duplicate_definitions: BTreeSet<Span>,
+    /// Calls whose named arguments are already reported, so that every call
+    /// is reported once.
+    named_arguments_reported: BTreeSet<Span>,
     diagnostics: Vec<Diagnostic>,
     /// Advice about a valid program. Kept apart from `diagnostics` because the
     /// checks that ask "did this unit have an error" must not count it.
@@ -1104,6 +1115,7 @@ impl TypeChecker {
             allowed_caps: BTreeSet::new(),
             closure_cap_collector: None,
             mocked_caps: Vec::new(),
+            named_arguments_reported: BTreeSet::new(),
             in_mock_arm: false,
             in_test: false,
             loop_depth: 0,
@@ -1595,15 +1607,7 @@ impl TypeChecker {
                 .iter()
                 .enumerate()
                 .find(|(_, param)| wanted(&param.ty))
-                .and_then(|(index, param)| {
-                    args.iter()
-                        .enumerate()
-                        .find(|(position, arg)| match &arg.label {
-                            Some(label) => *label == param.name,
-                            None => *position == index,
-                        })
-                        .map(|(_, arg)| &arg.value)
-                })
+                .and_then(|(index, _)| args.get(index).map(|arg| &arg.value))
         };
         let items = argument_of(|ty| matches!(ty, Ty::List(_)))
             .and_then(expr_text)
@@ -2438,14 +2442,8 @@ impl TypeChecker {
         if let Some(receiver) = receiver {
             given.insert("self".to_string(), receiver);
         }
-        for (index, arg) in args.iter().enumerate() {
-            let position = match &arg.label {
-                Some(label) => info.params.iter().position(|p| &p.name == label),
-                None => Some(index),
-            };
-            if let Some(name) = position.and_then(|at| info.requires_names.get(at)) {
-                given.insert(name.clone(), &arg.value);
-            }
+        for (name, arg) in info.requires_names.iter().zip(args) {
+            given.insert(name.clone(), &arg.value);
         }
         for (param, name) in info.params.iter().zip(&info.requires_names) {
             if let Some(default) = &param.default_expr {
@@ -3157,7 +3155,11 @@ impl TypeChecker {
                 type_args,
                 args,
                 span,
-            } => self.check_call(callee, type_args, args, expected, *span),
+            } => {
+                let found = self.check_call(callee, type_args, args, expected, *span);
+                self.report_named_arguments_left(&callee_text(callee), args, *span);
+                found
+            }
             Expr::MethodCall {
                 receiver,
                 method,
@@ -3165,9 +3167,14 @@ impl TypeChecker {
                 type_args,
                 args,
                 span,
-            } => self.check_method_call(
-                receiver, method, *optional, type_args, args, expected, *span,
-            ),
+            } => {
+                let found = self.check_method_call(
+                    receiver, method, *optional, type_args, args, expected, *span,
+                );
+                let callee = self.method_callee_text(receiver, method);
+                self.report_named_arguments_left(&callee, args, *span);
+                found
+            }
             Expr::Try(inner, span) => {
                 self.report_leaving_mock_arm("?", *span);
                 let inner_ty = self.check_expr(inner, None);
@@ -4325,7 +4332,13 @@ impl TypeChecker {
 
             // Named function call with support for generic type args + default params + named args!
             if let Some(fn_info) = self.env.functions.get(name).cloned() {
-                return self.check_fn_info_call(&fn_info, type_args, args, span);
+                return self.check_fn_info_call(
+                    &fn_info,
+                    &callee_text(callee),
+                    type_args,
+                    args,
+                    span,
+                );
             }
 
             // A struct is built with braces: `Point { x: 1, y: 2 }`, never like a call.
@@ -4364,6 +4377,7 @@ impl TypeChecker {
                         .filter(|f| !f.has_default && !provided.contains(&f.name))
                         .map(|f| format!("{}: ...", f.name)),
                 );
+                self.named_arguments_reported.insert(span);
                 let braces = if written.is_empty() {
                     format!("{name} {{}}")
                 } else {
@@ -4451,6 +4465,7 @@ impl TypeChecker {
                 for arg in args {
                     self.check_expr(&arg.value, None);
                 }
+                self.named_arguments_reported.insert(span);
                 self.diagnostics.push(
                     Diagnostic::error(
                         "typeck",
@@ -4495,6 +4510,7 @@ impl TypeChecker {
                 for arg in args {
                     self.check_expr(&arg.value, None);
                 }
+                self.named_arguments_reported.insert(span);
                 self.diagnostics.push(
                     Diagnostic::error(
                         "typeck",
@@ -4623,6 +4639,7 @@ impl TypeChecker {
     fn check_fn_info_call(
         &mut self,
         fn_info: &FnInfo,
+        callee: &str,
         type_args: &[TypeExpr],
         args: &[CallArg],
         span: Span,
@@ -4656,29 +4673,88 @@ impl TypeChecker {
         }
 
         self.advise_for_instead_of_a_list_function(fn_info, args, span);
+        self.report_named_arguments(callee, &fn_info.params, args, span);
 
-        for (i, arg) in args.iter().enumerate() {
-            let param = if let Some(lbl) = &arg.label {
-                fn_info.params.iter().find(|p| &p.name == lbl)
-            } else {
-                fn_info.params.get(i)
-            };
-            if let Some(p) = param {
-                let exp_t = self.instantiate(&p.ty, &mapping);
-                let act_t = self.check_expr(&arg.value, Some(&exp_t));
-                self.unify_value(&exp_t, &act_t, &arg.value, arg.span);
-            } else if let Some(lbl) = &arg.label {
-                self.diagnostics.push(Diagnostic::error(
-                    "typeck",
-                    format!("`{}` has no parameter named `{lbl}`", fn_info.name),
-                    arg.span,
-                ));
-            }
+        for (arg, p) in args.iter().zip(&fn_info.params) {
+            let exp_t = self.instantiate(&p.ty, &mapping);
+            let act_t = self.check_expr(&arg.value, Some(&exp_t));
+            self.unify_value(&exp_t, &act_t, &arg.value, arg.span);
         }
 
         self.check_call_requirements(fn_info, None, args, span);
 
         self.instantiate(&fn_info.ret, &mapping)
+    }
+
+    fn report_named_method_arguments(
+        &mut self,
+        receiver: &Expr,
+        method: &str,
+        params: &[ParamInfo],
+        args: &[CallArg],
+        span: Span,
+    ) {
+        let callee = self.method_callee_text(receiver, method);
+        self.report_named_arguments(&callee, params, args, span);
+    }
+
+    /// How a method call is written: a function of a module is `module::name`.
+    fn method_callee_text(&self, receiver: &Expr, method: &str) -> String {
+        let receiver_text = expr_text(receiver).unwrap_or_else(|| "...".to_string());
+        let is_module = matches!(receiver, Expr::Ident(name, _)
+            if self.lookup_local(name).is_none() && name.starts_with(|c: char| c.is_ascii_lowercase()));
+        let separator = if is_module { "::" } else { "." };
+        format!("{receiver_text}{separator}{method}")
+    }
+
+    /// An argument is passed by position: a named one is one error whose
+    /// help writes the call in the order of the declaration.
+    fn report_named_arguments(
+        &mut self,
+        callee: &str,
+        params: &[ParamInfo],
+        args: &[CallArg],
+        span: Span,
+    ) {
+        if args.iter().all(|arg| arg.label.is_none()) || !self.named_arguments_reported.insert(span)
+        {
+            return;
+        }
+        let mut slots: Vec<Option<String>> = vec![None; params.len()];
+        let mut spare: Vec<String> = Vec::new();
+        for (index, arg) in args.iter().enumerate() {
+            let text = condition_text(&arg.value).unwrap_or_else(|| "...".to_string());
+            let slot = match &arg.label {
+                Some(label) => params.iter().position(|param| &param.name == label),
+                None => Some(index),
+            };
+            match slot.filter(|at| *at < slots.len()) {
+                Some(at) => slots[at] = Some(text),
+                None => spare.push(text),
+            }
+        }
+        while slots.last().is_some_and(Option::is_none) {
+            slots.pop();
+        }
+        let mut written: Vec<String> = slots
+            .into_iter()
+            .map(|slot| slot.unwrap_or_else(|| "...".to_string()))
+            .collect();
+        written.extend(spare);
+        self.diagnostics.push(
+            Diagnostic::error("typeck", "arguments are passed by position", span)
+                .with_help(format!("write `{callee}({})`", written.join(", "))),
+        );
+    }
+
+    /// The named arguments of a call that no check of a declaration saw: a
+    /// closure, a function type, a built-in.
+    fn report_named_arguments_left(&mut self, callee: &str, args: &[CallArg], span: Span) {
+        if args.iter().any(|arg| arg.label.is_some())
+            && !self.named_arguments_reported.contains(&span)
+        {
+            self.report_named_arguments(callee, &[], args, span);
+        }
     }
 
     fn is_extension_impl(&self, imp: &ImplDecl) -> bool {
@@ -5086,17 +5162,11 @@ impl TypeChecker {
                 span,
             ));
         }
-        for (i, a) in args.iter().enumerate() {
-            let p = if let Some(lbl) = &a.label {
-                m_info.params.iter().find(|p| &p.name == lbl)
-            } else {
-                m_info.params.get(i)
-            };
-            if let Some(p) = p {
-                let exp_t = self.instantiate(&p.ty, &mapping);
-                let act_t = self.check_expr(&a.value, Some(&exp_t));
-                self.unify_value(&exp_t, &act_t, &a.value, a.span);
-            }
+        self.report_named_method_arguments(receiver_expr, method, &m_info.params, args, span);
+        for (a, p) in args.iter().zip(&m_info.params) {
+            let exp_t = self.instantiate(&p.ty, &mapping);
+            let act_t = self.check_expr(&a.value, Some(&exp_t));
+            self.unify_value(&exp_t, &act_t, &a.value, a.span);
         }
         self.check_call_requirements(m_info, Some(receiver_expr), args, span);
         let ret = self.instantiate(&m_info.ret, &mapping);
@@ -5252,7 +5322,13 @@ impl TypeChecker {
             }
             if let Some(cap_methods) = self.env.capabilities.get(type_or_cap).cloned() {
                 if let Some(m_info) = cap_methods.get(method) {
-                    return self.check_fn_info_call(m_info, type_args, args, span);
+                    return self.check_fn_info_call(
+                        m_info,
+                        &self.method_callee_text(receiver, method),
+                        type_args,
+                        args,
+                        span,
+                    );
                 } else {
                     let mut available: Vec<String> = cap_methods.keys().cloned().collect();
                     available.sort();
@@ -5278,7 +5354,13 @@ impl TypeChecker {
                 .cloned()
                 && m_info.receiver == Receiver::None
             {
-                return self.check_fn_info_call(&m_info, type_args, args, span);
+                return self.check_fn_info_call(
+                    &m_info,
+                    &self.method_callee_text(receiver, method),
+                    type_args,
+                    args,
+                    span,
+                );
             }
             if !self.is_declared_name(type_or_cap)
                 && let Some(help) = empty_literal_help(type_or_cap, method)
@@ -5649,17 +5731,17 @@ impl TypeChecker {
                                 span,
                             ));
                         }
-                        for (i, a) in args.iter().enumerate() {
-                            let p = if let Some(lbl) = &a.label {
-                                m_info.params.iter().find(|p| &p.name == lbl)
-                            } else {
-                                m_info.params.get(i)
-                            };
-                            if let Some(p) = p {
-                                let exp_t = self.instantiate(&p.ty, &mapping);
-                                let act_t = self.check_expr(&a.value, Some(&exp_t));
-                                self.unify_value(&exp_t, &act_t, &a.value, a.span);
-                            }
+                        self.report_named_method_arguments(
+                            receiver_expr,
+                            method,
+                            &m_info.params,
+                            args,
+                            span,
+                        );
+                        for (a, p) in args.iter().zip(&m_info.params) {
+                            let exp_t = self.instantiate(&p.ty, &mapping);
+                            let act_t = self.check_expr(&a.value, Some(&exp_t));
+                            self.unify_value(&exp_t, &act_t, &a.value, a.span);
                         }
                         self.check_call_requirements(&m_info, Some(receiver_expr), args, span);
                         self.instantiate(&m_info.ret, &mapping)
@@ -5708,17 +5790,17 @@ impl TypeChecker {
                             span,
                         ));
                     }
-                    for (i, a) in args.iter().enumerate() {
-                        let p = if let Some(lbl) = &a.label {
-                            m_info.params.iter().find(|p| &p.name == lbl)
-                        } else {
-                            m_info.params.get(i)
-                        };
-                        if let Some(p) = p {
-                            let exp_t = self.instantiate(&p.ty, &mapping);
-                            let act_t = self.check_expr(&a.value, Some(&exp_t));
-                            self.unify_value(&exp_t, &act_t, &a.value, a.span);
-                        }
+                    self.report_named_method_arguments(
+                        receiver_expr,
+                        method,
+                        &m_info.params,
+                        args,
+                        span,
+                    );
+                    for (a, p) in args.iter().zip(&m_info.params) {
+                        let exp_t = self.instantiate(&p.ty, &mapping);
+                        let act_t = self.check_expr(&a.value, Some(&exp_t));
+                        self.unify_value(&exp_t, &act_t, &a.value, a.span);
                     }
                     self.check_call_requirements(&m_info, Some(receiver_expr), args, span);
                     self.instantiate(&m_info.ret, &mapping)
