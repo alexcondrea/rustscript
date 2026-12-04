@@ -29,7 +29,7 @@ part:effects | `fn load() -> Int !Sql` | the capabilities a function uses, which
 part:requires | `fn page(size: Int) -> Int requires size > 0 else "a page holds at least one item"` | what the arguments of a call must satisfy; a call with constant arguments that break it is an error, any other call is checked when it runs
 part:default-argument | `fn area(w: Int, h: Int = 1)` | the value of a parameter when a call leaves it out; it comes after every parameter without one, and an argument is passed by position
 part:field-default | `y: Int = 0` | the value of a field when a struct value leaves it out
-part:match-guard | `n if n > 5 => "many"` | a further condition on an arm of `match`
+part:match-guard | `Some(n) if n > 5 => "many"` | a further condition on a pattern that can fail; a failing guard goes on with the next arm
 part:tail-expression | `fn double(n: Int) -> Int { n * 2 }` | the last expression of a block is its value
 
 # ---- statements ----

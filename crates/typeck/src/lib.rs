@@ -3368,6 +3368,7 @@ impl TypeChecker {
                     if let Some(guard) = &arm.guard {
                         let g_ty = self.check_expr(guard, Some(&Ty::Bool));
                         self.unify(&Ty::Bool, &g_ty, guard.span());
+                        self.report_guard_on_a_pattern_that_matches_everything(arm, guard);
                     }
                     let b_ty = self.check_expr(&arm.body, Some(&result_ty));
                     self.unify(&result_ty, &b_ty, arm.span);
@@ -3945,6 +3946,27 @@ impl TypeChecker {
             )
             .with_help(format!("write `{name}`"))
             .with_fix(span, name.clone()),
+        );
+    }
+
+    /// A guard on a binding or `_` is a condition on the whole value: it is an
+    /// `if`. A guard on a pattern that can fail stays, because a failing guard
+    /// goes on with the next arm.
+    fn report_guard_on_a_pattern_that_matches_everything(&mut self, arm: &MatchArm, guard: &Expr) {
+        if !matches!(arm.pattern, Pattern::Wildcard(_) | Pattern::Ident(..)) {
+            return;
+        }
+        let condition = condition_text(guard).unwrap_or_else(|| "...".to_string());
+        let body = expr_text(&arm.body).unwrap_or_else(|| "...".to_string());
+        self.diagnostics.push(
+            Diagnostic::error(
+                "typeck",
+                "a guard on a pattern that matches everything is an `if`",
+                guard.span(),
+            )
+            .with_help(format!(
+                "write `if {condition} {{ {body} }} else {{ ... }}`"
+            )),
         );
     }
 

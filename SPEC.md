@@ -325,6 +325,8 @@ fn route(req: Request) -> Result<Response, Error> {
 }
 ```
 
+A guard (`Some(n) if n > 5 => ...`) adds a condition to a pattern that can fail; when it fails, the next arm is tried. A guard on a binding or `_` (`x if x > 5 => ...`) is a compile error, because it is an `if`: write `if x > 5 { ... } else { ... }`.
+
 ### Honest Errors with `Result<T, E>` and `?`
 
 No exceptions. Any call that can fail returns `Result<T, E>` (`Ok(value)` or `Err(error)`), and `?` unwraps `Ok` or returns `Err` immediately to the caller.

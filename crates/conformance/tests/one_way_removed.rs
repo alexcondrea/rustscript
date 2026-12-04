@@ -468,9 +468,49 @@ fn match_on_a_comparison_is_one_warning() {
 }
 
 #[test]
-fn match_on_a_number_with_a_guard_is_accepted() {
+fn guard_on_a_binding_is_one_error() {
+    let source = "fn label(n: Int) -> Int {\n    match n {\n        x if x > 5 => 1,\n        _ => 0,\n    }\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair(
+            "a guard on a pattern that matches everything is an `if`",
+            "write `if x > 5 { 1 } else { ... }`"
+        )
+    );
+}
+
+#[test]
+fn guard_on_a_wildcard_is_one_error() {
+    let source = "fn label(done: Bool, n: Int) -> Int {\n    match n {\n        1 => 1,\n        _ if done => 2,\n        _ => 0,\n    }\n}\n";
+
+    assert_eq!(
+        only(source),
+        pair(
+            "a guard on a pattern that matches everything is an `if`",
+            "write `if done { 2 } else { ... }`"
+        )
+    );
+}
+
+#[test]
+fn guard_on_a_literal_falls_through_and_is_accepted() {
     accepted(
-        "fn label(n: Int) -> Int {\n    match n {\n        x if x > 5 => 1,\n        _ => 0,\n    }\n}\n",
+        "fn label(n: Int, big: Bool) -> Int {\n    match n {\n        1 if big => 1,\n        _ => 0,\n    }\n}\n",
+    );
+}
+
+#[test]
+fn guard_on_the_payload_of_an_optional_is_accepted() {
+    accepted(
+        "fn label(found: Int?) -> Int {\n    match found {\n        Some(n) if n > 5 => 1,\n        Some(_) => 2,\n        None => 0,\n    }\n}\n",
+    );
+}
+
+#[test]
+fn guard_on_a_variant_is_accepted() {
+    accepted(
+        "enum Shape {\n    Circle(Int),\n    Square,\n}\n\nfn label(shape: Shape, big: Bool) -> Int {\n    match shape {\n        Shape::Circle(r) if big => r,\n        Shape::Circle(_) => 1,\n        Shape::Square => 0,\n    }\n}\n",
     );
 }
 

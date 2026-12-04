@@ -25,7 +25,7 @@ let Some(id) = Int.parse(raw_id) else {
 
 ## Exhaustive `match`
 
-`match` is an expression and is verified for exhaustiveness at compile time. Supports literals, enums, tuples, list patterns, and guards (`if ...`):
+`match` is an expression and is verified for exhaustiveness at compile time. Supports literals, enums, tuples, list patterns, and guards (`Some(n) if n > 5 => ...`: a failing guard goes on with the next arm; a guard on a binding or `_` is an `if` instead):
 
 ```rust
 # use std/http::{Method, Request, Response, Error}
