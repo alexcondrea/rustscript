@@ -1,4 +1,4 @@
-// expect error: `split` needs a separator that is not empty: the characters of a string are `.chars()`
+// expect error: `split` requires `sep != ""`: the characters of a string are `text.chars()`
 use std/text
 
 fn pieces(text: String, separator: String) -> List<String> {

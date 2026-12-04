@@ -99,17 +99,3 @@ pub fn main() {
 
     assert_eq!(run_source(source), Ok("1 2 0 1 3".to_string()));
 }
-
-#[test]
-fn split_with_an_empty_separator_compiles_and_fails_when_it_runs() {
-    let source = "use std/text\n\nfn main() {\n    let parts = \"abc\".split(\"\")\n    println(\"${parts.len()}\")\n}\n";
-
-    assert_eq!(
-        (
-            check_source(source).len(),
-            run_source(source)
-                .is_err_and(|error| error.contains("`split` needs a separator that is not empty"))
-        ),
-        (0, true)
-    );
-}

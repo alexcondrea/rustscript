@@ -268,6 +268,40 @@ fn extension_method_of_another_module_runs_when_the_condition_holds() {
 }
 
 #[test]
+fn split_with_an_empty_literal_is_an_error_at_the_call() {
+    let source =
+        "use std/text\n\npub fn main() {\n    println(\"${\"a b\".split(\"\").len()}\")\n}\n";
+
+    assert_eq!(
+        (messages(source), helps(source)),
+        (
+            vec!["`split` requires `sep != \"\"`".to_string()],
+            vec!["the characters of a string are `text.chars()`".to_string()]
+        )
+    );
+}
+
+#[test]
+fn split_with_an_empty_variable_fails_when_the_call_runs() {
+    let source = "use std/text\n\npub fn main() {\n    let sep = \"\"\n    println(\"${\"a b\".split(sep).len()}\")\n}\n";
+
+    assert_eq!(
+        run_source(source),
+        Err(
+            "`split` requires `sep != \"\"`: the characters of a string are `text.chars()`"
+                .to_string()
+        )
+    );
+}
+
+#[test]
+fn split_with_a_separator_still_runs() {
+    let source = "use std/text\n\npub fn main() {\n    let sep = \" \"\n    println(\"${\"a b\".split(sep).len()}\")\n}\n";
+
+    assert_eq!(run_source(source), Ok("2".to_string()));
+}
+
+#[test]
 fn formatter_writes_each_requires_line_under_the_signature_and_round_trips() {
     let source = "pub fn range(low:Int,high:Int)->Int !Log requires low>=0 else \"low is not negative\" requires (high>low) && true else \"high is above low\" { high-low }\n";
     let formatted = rsc_fmt::format_source(source).expect("the formatter reads the source");

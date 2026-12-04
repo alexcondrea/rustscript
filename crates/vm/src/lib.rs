@@ -2547,12 +2547,6 @@ impl Vm {
                 let Value::String(sep) = &args[0] else {
                     return Ok((false, Value::List(Arc::new(Vec::new()))));
                 };
-                if sep.is_empty() {
-                    return Err(
-                        "`split` needs a separator that is not empty: the characters of a string are `.chars()`"
-                            .into(),
-                    );
-                }
                 let parts = s
                     .split(sep.as_str())
                     .map(|p| Value::String(Arc::new(p.to_string())))
