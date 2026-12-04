@@ -83,6 +83,8 @@ impl Notifier for WebhookNotifier {
 }
 ```
 
+An interface is implemented by a struct or an enum. A built-in type such as `Int` or `String` cannot implement one: wrap the value in a struct (`struct Meters { value: Int }`) and implement the interface for that. A module can still add plain methods to a built-in type with `impl Int { ... }`.
+
 ### Conditions on Arguments
 
 A method of an interface can declare `requires` lines. They hold for every implementation: they are checked at a call through the interface type and at a call on a concrete type that implements it, at compile time for constants and when the call runs otherwise, however the method is reached. The message names the interface: `` `Shape.scale` requires `factor > 0.0`: a factor is above zero ``.

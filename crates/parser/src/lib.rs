@@ -917,7 +917,21 @@ impl<'a> Parser<'a> {
         let mut target_args = Vec::new();
         let (interface, interface_type_args, target) = if self.eat(&TokenKind::For) {
             target_args_span = None;
-            let (target_name, _) = self.expect_ident("target type name");
+            let (target_name, target_span) = self.expect_ident("target type name");
+            if BUILT_IN_TYPE_NAMES.contains(&target_name.as_str()) {
+                self.report(
+                    Diagnostic::error(
+                        "parser",
+                        format!(
+                            "an interface is implemented by a struct or an enum, not by `{target_name}`"
+                        ),
+                        target_span,
+                    )
+                    .with_help(format!(
+                        "wrap the value in a struct, as in `struct Wrapped {{ value: {target_name} }}`, and write `impl {first_name} for Wrapped`"
+                    )),
+                );
+            }
             let args_start = self.cur().span;
             if self.kind() == &TokenKind::Lt {
                 let _ = self.parse_type_params();

@@ -197,3 +197,20 @@ fn extension_without_self_is_an_error() {
         ["`shout` adds no method to `String`: it has no `self`"]
     );
 }
+
+#[test]
+fn interface_on_a_built_in_type_is_an_error_that_says_to_wrap_it() {
+    let source = "interface Shape {\n    fn area(self) -> Int\n}\n\nimpl Shape for Int {\n    fn area(self) -> Int {\n        self\n    }\n}\n";
+    let diagnostics = rsc_conformance::check_source(source);
+
+    assert_eq!(
+        diagnostics
+            .iter()
+            .map(|diagnostic| (diagnostic.message.clone(), diagnostic.help.clone()))
+            .collect::<Vec<_>>(),
+        [(
+            "an interface is implemented by a struct or an enum, not by `Int`".to_string(),
+            Some("wrap the value in a struct, as in `struct Wrapped { value: Int }`, and write `impl Shape for Wrapped`".to_string())
+        )]
+    );
+}
