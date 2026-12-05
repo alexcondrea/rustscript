@@ -21,7 +21,7 @@ RustScript is **statically typed** with local type inference, **no implicit coer
 
 Numbers never convert silently and there is no `as` cast: every conversion is `Target.from_source(value)` as listed above. A `Float` becomes a `Decimal` through its text, `Decimal.parse("${f}")`, which returns a `Decimal?`. `amount.round(2)` is the one way to a money amount with two decimals; `places` goes from 0 to 18.
 
-A `Decimal` holds about 38 digits and at most 255 fractional digits. An operation whose result needs more stops the program with a runtime error (`Decimal overflow in ...`); it never returns a wrong number. Comparisons work for every pair of values.
+A `Decimal` holds about 38 digits and at most 255 fractional digits. A literal that needs more (`9999999999999999999999999999999999999999999d`) is a compile error that names the limit. An operation whose result needs more stops the program with a runtime error (`Decimal overflow in ...`); it never returns a wrong number. Comparisons work for every pair of values.
 
 A value becomes text by interpolation, `"${count}"`; there is no `.to_string()` on numbers, `Bool` or `String`.
 

@@ -611,6 +611,10 @@ impl<'a> Lexer<'a> {
                 .filter(|&c| c != '_')
                 .collect();
             self.pos += 1;
+            if let Some(diagnostic) = decimal_literal_error(&num_raw, self.span(start, self.pos)) {
+                self.diagnostics.push(diagnostic);
+                return;
+            }
             self.push(TokenKind::DecimalLit(num_raw), start, self.pos);
             return;
         }
@@ -992,6 +996,38 @@ fn is_ident_start(b: u8) -> bool {
 
 fn is_ident_continue(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80
+}
+
+/// A `Decimal` keeps its digits in a 128-bit integer and has at most 255
+/// fractional digits; a literal beyond that cannot be stored.
+fn decimal_literal_error(literal: &str, span: Span) -> Option<Diagnostic> {
+    const MAX_FRACTION_DIGITS: usize = 255;
+    let (whole, fraction) = literal.split_once('.').unwrap_or((literal, ""));
+    let fits = |fraction: &str| format!("{whole}{fraction}").parse::<i128>().is_ok();
+    if fraction.len() <= MAX_FRACTION_DIGITS && fits(fraction) {
+        return None;
+    }
+    let mut kept = &fraction[..fraction.len().min(MAX_FRACTION_DIGITS)];
+    while !kept.is_empty() && !fits(kept) {
+        kept = &kept[..kept.len() - 1];
+    }
+    let limit = "a `Decimal` holds at most 38 digits and 255 fractional digits";
+    let help = if fits(kept) {
+        let nearest = if kept.is_empty() {
+            whole.to_string()
+        } else {
+            format!("{whole}.{kept}")
+        };
+        format!("{limit}; the nearest literal that fits is `{nearest}d`")
+    } else {
+        format!("{limit}; a whole part this large does not fit")
+    };
+    Some(Diagnostic::error(
+        "lexer",
+        format!("decimal literal `{literal}d` does not fit in a `Decimal`: at most 38 digits and 255 fractional digits"),
+        span,
+    )
+    .with_help(help))
 }
 
 #[cfg(test)]
