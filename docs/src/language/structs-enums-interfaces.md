@@ -87,7 +87,7 @@ impl Notifier for WebhookNotifier {
 }
 ```
 
-An interface is implemented by a struct or an enum. The methods of an `impl Shape for Circle` are as visible as `Shape` itself, so `pub` on one is an error (`` a method of `impl Shape for Circle` is as visible as `Shape` ``, help: remove `pub`). A built-in type such as `Int` or `String` cannot implement one: wrap the value in a struct (`struct Meters { value: Int }`) and implement the interface for that. A module can still add plain methods to a built-in type with `impl Int { ... }`.
+An interface is implemented by a struct or an enum. The methods of an `impl Shape for Circle` are as visible as `Shape` itself, so `pub` on one is an error (`` a method of `impl Shape for Circle` is as visible as `Shape` ``, help: remove `pub`). A type has one method of a name, so a method of `impl Shape for Circle` and a method of `impl Circle` cannot share a name (`` `Circle` has two methods named `area` ``, help: rename the method in `impl Circle`), and an interface is implemented once for a type (`` `Shape` is already implemented for `Circle` ``). A built-in type such as `Int` or `String` cannot implement one: wrap the value in a struct (`struct Meters { value: Int }`) and implement the interface for that. A module can still add plain methods to a built-in type with `impl Int { ... }`.
 
 ### Conditions on Arguments
 

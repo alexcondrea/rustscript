@@ -192,3 +192,112 @@ mod in_a_project {
         );
     }
 }
+
+fn errors_with_help(source: &str) -> Vec<(String, String)> {
+    check_source(source)
+        .into_iter()
+        .map(|diagnostic| (diagnostic.message, diagnostic.help.unwrap_or_default()))
+        .collect()
+}
+
+const SHOW_TWICE: &str = r#"interface Show {
+    fn show(self) -> String
+}
+
+struct A {
+    n: Int,
+}
+
+impl Show for A {
+    fn show(self) -> String {
+        "interface"
+    }
+}
+
+impl A {
+    fn show(self) -> String {
+        "inherent"
+    }
+}
+
+fn main() {
+    println(A { n: 1 }.show())
+}
+"#;
+
+#[test]
+fn inherent_method_with_the_name_of_an_interface_method_is_an_error() {
+    assert_eq!(
+        errors_with_help(SHOW_TWICE),
+        [(
+            "`A` has two methods named `show`".to_string(),
+            "rename the method in `impl A`".to_string()
+        )]
+    );
+}
+
+#[test]
+fn error_for_two_methods_sits_on_the_second() {
+    let diagnostic = check_source(SHOW_TWICE).remove(0);
+
+    assert_eq!(line_of(SHOW_TWICE, diagnostic.span.start), 16);
+}
+
+#[test]
+fn second_impl_of_an_interface_for_a_type_is_an_error() {
+    let source = r#"interface Show {
+    fn show(self) -> String
+}
+
+struct A {
+    n: Int,
+}
+
+impl Show for A {
+    fn show(self) -> String {
+        "one"
+    }
+}
+
+impl Show for A {
+    fn show(self) -> String {
+        "two"
+    }
+}
+
+fn main() {
+    println(A { n: 1 }.show())
+}
+"#;
+
+    assert_eq!(
+        messages(&check_source(source)),
+        ["`Show` is already implemented for `A`"]
+    );
+}
+
+#[test]
+fn methods_with_different_names_in_two_impls_are_fine() {
+    let source = r#"struct A {
+    n: Int,
+}
+
+impl A {
+    fn one(self) -> Int {
+        1
+    }
+}
+
+impl A {
+    fn two(self) -> Int {
+        2
+    }
+}
+
+fn main() {
+    println("${A { n: 1 }.one() + A { n: 1 }.two()}")
+}
+"#;
+
+    assert_eq!(messages(&check_source(source)), Vec::<&str>::new());
+}

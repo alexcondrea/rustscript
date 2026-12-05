@@ -1,6 +1,6 @@
 //! Bidirectional typechecker, exhaustiveness verifier, and `!Capability` checker for RustScript.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 mod requires;
 
@@ -1863,6 +1863,58 @@ impl TypeChecker {
         }
     }
 
+    /// A type has one method of a name, whether the method is its own or
+    /// implements an interface, and implements an interface once. Without this
+    /// the later method would silently replace the earlier one.
+    fn report_duplicate_methods(&mut self, module: &Module) {
+        let mut methods: HashMap<(&str, &str), Option<&str>> = HashMap::new();
+        let mut implemented: HashSet<(&str, &str)> = HashSet::new();
+        for item in &module.items {
+            let Item::Impl(imp) = item else {
+                continue;
+            };
+            if self.is_extension_impl(imp) {
+                continue;
+            }
+            let interface = imp.interface.as_deref();
+            if let Some(name) = interface
+                && !implemented.insert((name, imp.target.as_str()))
+            {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        format!("`{name}` is already implemented for `{}`", imp.target),
+                        imp.span,
+                    )
+                    .with_help("write the methods in the first `impl`"),
+                );
+                continue;
+            }
+            for method in &imp.methods {
+                let key = (imp.target.as_str(), method.sig.name.as_str());
+                let Some(first) = methods.get(&key).copied() else {
+                    methods.insert(key, interface);
+                    continue;
+                };
+                let renamed = match (first, interface) {
+                    (Some(_), Some(second)) => format!("impl {second} for {}", imp.target),
+                    _ => format!("impl {}", imp.target),
+                };
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        format!(
+                            "`{}` has two methods named `{}`",
+                            imp.target, method.sig.name
+                        ),
+                        method.sig.span,
+                    )
+                    .with_help(format!("rename the method in `{renamed}`")),
+                );
+            }
+        }
+    }
+
     fn is_duplicate_definition(&self, item: &Item) -> bool {
         let span = match item {
             Item::Fn(f) => f.sig.span,
@@ -1897,6 +1949,7 @@ impl TypeChecker {
 
     fn collect_declarations(&mut self, module: &Module) {
         self.report_duplicate_definitions(module);
+        self.report_duplicate_methods(module);
         self.report_functions_without_body(module);
 
         // First register struct & enum names so recursive/cross-referencing fields resolve cleanly
