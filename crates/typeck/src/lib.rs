@@ -1060,6 +1060,7 @@ struct TypeChecker {
     in_mock_arm: bool,
     in_test: bool,
     loop_depth: usize,
+    closure_depth: usize,
     closure_scope_floors: Vec<usize>,
     /// The bindings of the function being checked that are followed for use.
     tracked: Vec<TrackedBinding>,
@@ -1132,6 +1133,7 @@ impl TypeChecker {
             in_mock_arm: false,
             in_test: false,
             loop_depth: 0,
+            closure_depth: 0,
             closure_scope_floors: Vec::new(),
             tracked: Vec::new(),
             used_fn_caps: BTreeSet::new(),
@@ -3540,7 +3542,11 @@ impl TypeChecker {
                 }
                 let prev_in_mock_arm = std::mem::replace(&mut self.in_mock_arm, false);
 
+                let outer_loops = std::mem::replace(&mut self.loop_depth, 0);
+                self.closure_depth += 1;
                 let body_ty = self.check_block(body, ret_ann.as_ref());
+                self.closure_depth -= 1;
+                self.loop_depth = outer_loops;
                 self.in_mock_arm = prev_in_mock_arm;
                 if let Some(r) = &ret_ann {
                     self.unify(r, &body_ty, body.span);
@@ -3678,21 +3684,37 @@ impl TypeChecker {
             }
             Expr::Break(span) => {
                 if self.loop_depth == 0 {
-                    self.diagnostics.push(Diagnostic::error(
-                        "typeck",
-                        "`break` can only be used inside a `for` loop",
-                        *span,
-                    ));
+                    let diagnostic = if self.closure_depth > 0 {
+                        Diagnostic::error("typeck", "`break` cannot leave a closure", *span)
+                            .with_help(
+                                "return a value from the closure and write `break` in the loop",
+                            )
+                    } else {
+                        Diagnostic::error(
+                            "typeck",
+                            "`break` can only be used inside a `for` loop",
+                            *span,
+                        )
+                    };
+                    self.diagnostics.push(diagnostic);
                 }
                 Ty::Never
             }
             Expr::Continue(span) => {
                 if self.loop_depth == 0 {
-                    self.diagnostics.push(Diagnostic::error(
-                        "typeck",
-                        "`continue` can only be used inside a `for` loop",
-                        *span,
-                    ));
+                    let diagnostic = if self.closure_depth > 0 {
+                        Diagnostic::error("typeck", "`continue` cannot leave a closure", *span)
+                            .with_help(
+                                "return a value from the closure and write `continue` in the loop",
+                            )
+                    } else {
+                        Diagnostic::error(
+                            "typeck",
+                            "`continue` can only be used inside a `for` loop",
+                            *span,
+                        )
+                    };
+                    self.diagnostics.push(diagnostic);
                 }
                 Ty::Never
             }

@@ -274,6 +274,7 @@ let items = ["a", "b"]
 - `..` binds looser than arithmetic and tighter than comparison: `0..n - 1` is `0..(n - 1)`. A method call on a range needs parentheses: `(0..n).len()`.
 - There is one form only. `..=`, a range without a start or without an end (`..n`, `0..`) and steps are compile errors. Write `start..end + 1` to include the end, and compute any other step inside the loop: `for i in 0..n { let value = first + i * step }`.
 - A loop that ends on a condition is a `for` over an upper bound that leaves with `break`: `for attempt in 0..max_attempts { if done { break } }`.
+- `break` and `continue` belong to the `for` loop they are written in. Inside a closure they are a compile error ("`break` cannot leave a closure"): return a value from the closure and write `break` in the loop. A `for` loop written inside the closure body has its own `break`.
 - **Cost:** a `for` loop directly over a range (`for i in a..b`) counts from `a` to `b` and builds no list, however far apart they are. Everywhere else a range is materialized as a `List<Int>` and takes memory for every element; a range of more than 10,000,000 elements used as a list stops the program with a runtime error.
 
 ### `let ... else` Guard Unwrapping

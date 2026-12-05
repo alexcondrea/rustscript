@@ -103,3 +103,41 @@ fn closure_changing_a_var_shadowing_an_outer_one_is_fine() {
 
     assert_eq!(messages(&source), Vec::<String>::new());
 }
+
+fn error_of(source: &str) -> (String, String) {
+    let diagnostic = check_source(source).remove(0);
+    (diagnostic.message, diagnostic.help.unwrap_or_default())
+}
+
+#[test]
+fn break_inside_a_closure_in_a_loop_is_an_error() {
+    let source = in_main("for i in 0..3 {\nlet g = fn() { break }\ng()\n}\n0");
+
+    assert_eq!(
+        error_of(&source),
+        (
+            "`break` cannot leave a closure".to_string(),
+            "return a value from the closure and write `break` in the loop".to_string()
+        )
+    );
+}
+
+#[test]
+fn continue_inside_a_closure_in_a_loop_is_an_error() {
+    let source = in_main("for i in 0..3 {\nlet g = fn() { continue }\ng()\n}\n0");
+
+    assert_eq!(
+        error_of(&source),
+        (
+            "`continue` cannot leave a closure".to_string(),
+            "return a value from the closure and write `continue` in the loop".to_string()
+        )
+    );
+}
+
+#[test]
+fn loop_written_inside_a_closure_keeps_its_own_break() {
+    let source = in_main("let g = fn() { for i in 0..3 { if i == 1 { break } } }\ng()\n0");
+
+    assert_eq!(messages(&source), Vec::<String>::new());
+}

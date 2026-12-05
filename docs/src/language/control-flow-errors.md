@@ -82,6 +82,7 @@ let indexes = 0..items.len()                  // every index of `items`
 - `..` binds looser than arithmetic and tighter than comparison: `0..n - 1` is `0..(n - 1)`.
 - One form only: `..=`, open ranges (`..n`, `0..`) and steps are compile errors. Write `start..end + 1` to include the end.
 - A loop that ends on a condition: `for attempt in 0..max_attempts { if done { break } }`.
+- `break` and `continue` belong to the `for` loop they are written in. Inside a closure they are a compile error ("`break` cannot leave a closure"): return a value from the closure and write `break` in the loop. A `for` loop written inside the closure body has its own `break`.
 - `for i in a..b` builds no list. Anywhere else a range becomes a real list in memory (at most 10,000,000 elements, more is a runtime error).
 
 ## Closures
