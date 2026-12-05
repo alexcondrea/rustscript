@@ -116,6 +116,37 @@ fn is_void_tag(tag: &str) -> bool {
     )
 }
 
+/// A URL that a program puts into an attribute stays as it is when it is
+/// relative or has the scheme `http`, `https`, `mailto` or `tel`; any other
+/// scheme (`javascript:`, `data:`, ...) becomes `#`. The scheme is read as a
+/// browser reads it: control characters and spaces around and inside are
+/// dropped and the case does not matter. Of a `srcset` the first URL decides.
+fn safe_url(raw: String) -> String {
+    let cleaned: String = raw.chars().filter(|c| !c.is_control()).collect();
+    let first = cleaned
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .find(|part| !part.is_empty())
+        .unwrap_or("");
+    let before_path = first.find(['/', '?', '#']).unwrap_or(first.len());
+    let Some(colon) = first[..before_path].find(':') else {
+        return raw;
+    };
+    let scheme = &first[..colon];
+    let is_scheme = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    if !is_scheme
+        || matches!(
+            scheme.to_ascii_lowercase().as_str(),
+            "http" | "https" | "mailto" | "tel"
+        )
+    {
+        return raw;
+    }
+    "#".to_string()
+}
+
 pub fn escape_html(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for c in raw.chars() {
@@ -394,7 +425,7 @@ pub enum Instr {
     MakeHtml {
         dst: Reg,
         tag: String,
-        attrs: Vec<(String, Reg)>,
+        attrs: Vec<(String, Reg, bool)>,
         children: Vec<CompiledHtmlChild>,
     },
     MakeClosure {
@@ -827,10 +858,10 @@ impl FnCompiler {
                 children,
             } => {
                 let mut c_attrs = Vec::with_capacity(attrs.len());
-                for (k, e) in attrs {
+                for (k, e, checked_url) in attrs {
                     let r = self.alloc_reg();
                     self.compile_expr(e, r);
-                    c_attrs.push((k.clone(), r));
+                    c_attrs.push((k.clone(), r, *checked_url));
                 }
                 let mut c_children = Vec::with_capacity(children.len());
                 for ch in children {
@@ -1892,14 +1923,17 @@ impl Vm {
                     children,
                 } => {
                     let mut r_attrs = Vec::new();
-                    for (k, r) in attrs {
+                    for (k, r, checked_url) in attrs {
+                        let url_safe = |text: String| {
+                            if *checked_url { safe_url(text) } else { text }
+                        };
                         match &regs[*r as usize] {
                             Value::Bool(false) | Value::Option(None) => {}
                             Value::Bool(true) => r_attrs.push((k.clone(), String::new())),
                             Value::Option(Some(inner)) => {
-                                r_attrs.push((k.clone(), inner.to_string()))
+                                r_attrs.push((k.clone(), url_safe(inner.to_string())))
                             }
-                            other => r_attrs.push((k.clone(), other.to_string())),
+                            other => r_attrs.push((k.clone(), url_safe(other.to_string()))),
                         }
                     }
                     let mut r_children = Vec::new();

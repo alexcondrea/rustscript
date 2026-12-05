@@ -328,6 +328,14 @@ impl fmt::Display for Decimal {
     }
 }
 
+/// The attributes of an element that hold a URL.
+pub fn is_url_attribute(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "href" | "src" | "action" | "formaction" | "poster" | "cite" | "srcset" | "xlink:href"
+    )
+}
+
 #[derive(Debug, Clone)]
 pub struct IrFieldDef {
     pub name: String,
@@ -488,7 +496,9 @@ pub enum IrExpr {
     },
     MakeHtml {
         tag: String,
-        attrs: Vec<(String, IrExpr)>,
+        /// The name, the value, and whether the value is a URL that comes
+        /// from the program and is checked for its scheme when it is built.
+        attrs: Vec<(String, IrExpr, bool)>,
         children: Vec<IrHtmlChild>,
     },
     MakeClosure {
@@ -1561,7 +1571,14 @@ impl<'a> Lowerer<'a> {
         let attrs = el
             .attrs
             .iter()
-            .map(|a| (a.name.clone(), self.lower_expr(&a.value)))
+            .map(|a| {
+                let from_program = !matches!(a.value, ast::Expr::String(..));
+                (
+                    a.name.clone(),
+                    self.lower_expr(&a.value),
+                    from_program && is_url_attribute(&a.name),
+                )
+            })
             .collect();
         let children = el
             .children
@@ -2159,7 +2176,7 @@ fn walk_vars(expr: &IrExpr, out: &mut BTreeSet<String>, written: &mut BTreeSet<S
         IrExpr::MakeHtml {
             attrs, children, ..
         } => {
-            for (_, v) in attrs {
+            for (_, v, _) in attrs {
                 walk_vars(v, out, written);
             }
             for c in children {

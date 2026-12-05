@@ -427,6 +427,7 @@ pub fn DegreeCard(degree: Degree, title: String) -> Html {
 - Interpolating a `String` (`${title}`) **escapes HTML entities automatically**.
 - Interpolating an `Html` or `List<Html>` (`${for d in degrees { DegreeCard(d, "...") }}`) **composes without double-escaping**.
 - An element starts where `<` is directly followed by a tag name (`<p`, `<DegreeCard`); any other `<` at the start of an expression is an error.
+- An attribute whose name starts with `on` takes no interpolated value (error: "an event handler attribute takes no interpolated value", help: set the handler in a script file and pass data through a `data-` attribute). In `href`, `src`, `action`, `formaction`, `poster`, `cite`, `srcset` (first URL) and `xlink:href`, an interpolated value that is not relative and whose scheme is not `http`, `https`, `mailto` or `tel` is rendered as `#`; the scheme is read case-insensitively after dropping spaces and control characters.
 - `html.render()` returns the escaped markup as a `String`; it is the only method of `Html` and the way to inspect a view in a test.
 
 ### Seamless Frontend Interop (`Http.static` + `types.d.ts`)

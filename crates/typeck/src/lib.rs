@@ -3946,6 +3946,20 @@ impl TypeChecker {
 
     fn check_html_element(&mut self, el: &HtmlElement) {
         for attr in &el.attrs {
+            if attr.name.to_ascii_lowercase().starts_with("on")
+                && !matches!(attr.value, Expr::String(..) | Expr::Bool(..))
+            {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        "an event handler attribute takes no interpolated value",
+                        attr.span,
+                    )
+                    .with_help(
+                        "set the handler in a script file and pass data through a `data-` attribute",
+                    ),
+                );
+            }
             let t = self.check_expr(&attr.value, None);
             let resolved = self.resolve(&t);
             if !matches!(
