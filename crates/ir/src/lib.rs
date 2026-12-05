@@ -232,6 +232,20 @@ impl Decimal {
         })
     }
 
+    /// The remainder of the division, exact, with the sign of `self`. `None`
+    /// for a division by zero and for operands that cannot be aligned to one
+    /// scale without leaving the 128-bit digits.
+    pub fn checked_rem(self, rhs: Self) -> Option<Self> {
+        if rhs.mantissa == 0 {
+            return None;
+        }
+        let (a, b, scale) = self.align(rhs)?;
+        Some(Self {
+            mantissa: a.wrapping_rem(b),
+            scale,
+        })
+    }
+
     /// `None` for a division by zero and for a result that does not fit;
     /// `is_zero` tells the two apart.
     pub fn checked_div(self, rhs: Self) -> Option<Self> {

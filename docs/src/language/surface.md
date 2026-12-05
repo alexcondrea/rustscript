@@ -123,7 +123,7 @@ Everything a program can write without an import, with what each entry is for. T
 | `a - b` | subtract |
 | `a * b` | multiply |
 | `a / b` | divide |
-| `a % b` | remainder |
+| `a % b` | remainder, with the sign of the left operand; exact for a `Decimal` |
 | `a == b` | equal |
 | `a != b` | not equal |
 | `a < b` | less than |

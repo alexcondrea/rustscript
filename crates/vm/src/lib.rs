@@ -3039,6 +3039,12 @@ fn eval_binary(op: IrBinOp, lhs: &Value, rhs: &Value) -> Result<Value, String> {
             // where the remainder is 0 and the plain `%` would panic.
             (Value::Int(a), Value::Int(b)) => Ok(Value::Int(a.wrapping_rem(*b))),
             (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a % b)),
+            (Value::Decimal(_), Value::Decimal(b)) if *b == Decimal::from_int(0) => {
+                Err("division by zero".into())
+            }
+            (Value::Decimal(a), Value::Decimal(b)) => Ok(Value::Decimal(
+                a.checked_rem(*b).ok_or("Decimal overflow in `%`")?,
+            )),
             _ => Err(format!("invalid `%` between `{lhs}` and `{rhs}`")),
         },
         IrBinOp::Lt | IrBinOp::LtEq | IrBinOp::Gt | IrBinOp::GtEq => {

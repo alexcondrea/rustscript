@@ -106,7 +106,7 @@ op:+ | `a + b` | add numbers, join lists
 op:- | `a - b` | subtract
 op:* | `a * b` | multiply
 op:/ | `a / b` | divide
-op:% | `a % b` | remainder
+op:% | `a % b` | remainder, with the sign of the left operand; exact for a `Decimal`
 op:== | `a == b` | equal
 op:!= | `a != b` | not equal
 op:< | `a < b` | less than
