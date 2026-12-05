@@ -1073,6 +1073,7 @@ struct TypeChecker {
     /// are reported once and then left out, so the first definition stays
     /// the meaning of the name.
     duplicate_definitions: BTreeSet<Span>,
+    defaults_naming_a_parameter: BTreeSet<Span>,
     /// Calls whose named arguments are already reported, so that every call
     /// is reported once.
     named_arguments_reported: BTreeSet<Span>,
@@ -1139,6 +1140,7 @@ impl TypeChecker {
             used_fn_caps: BTreeSet::new(),
             skipped_part: false,
             duplicate_definitions: BTreeSet::new(),
+            defaults_naming_a_parameter: BTreeSet::new(),
             diagnostics: Vec::new(),
             warnings: Vec::new(),
         }
@@ -1915,6 +1917,50 @@ impl TypeChecker {
         }
     }
 
+    /// A default is worked out where the call is written, before any
+    /// parameter has a value, so it cannot read another parameter.
+    fn report_defaults_naming_a_parameter(&mut self, module: &Module) {
+        let mut signatures: Vec<&FnSig> = Vec::new();
+        for item in &module.items {
+            match item {
+                Item::Fn(f) => signatures.push(&f.sig),
+                Item::FnSig(sig) => signatures.push(sig),
+                Item::Impl(imp) => {
+                    signatures.extend(imp.methods.iter().map(|method| &method.sig));
+                    signatures.extend(imp.native.iter());
+                }
+                Item::Interface(interface) => signatures.extend(interface.methods.iter()),
+                Item::Capability(capability) => signatures.extend(capability.methods.iter()),
+                Item::Use(_) | Item::Struct(_) | Item::Enum(_) | Item::Test(_) => {}
+            }
+        }
+        for sig in signatures {
+            for param in &sig.params {
+                let Some(default) = &param.default else {
+                    continue;
+                };
+                if sig
+                    .params
+                    .iter()
+                    .any(|other| rsc_parser::visit::mentions(default, &other.name))
+                {
+                    self.defaults_naming_a_parameter.insert(default.span());
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "typeck",
+                            "a default value cannot use another parameter",
+                            default.span(),
+                        )
+                        .with_help(format!(
+                            "give `{}` a constant default or pass it at the call",
+                            param.name
+                        )),
+                    );
+                }
+            }
+        }
+    }
+
     fn is_duplicate_definition(&self, item: &Item) -> bool {
         let span = match item {
             Item::Fn(f) => f.sig.span,
@@ -1950,6 +1996,7 @@ impl TypeChecker {
     fn collect_declarations(&mut self, module: &Module) {
         self.report_duplicate_definitions(module);
         self.report_duplicate_methods(module);
+        self.report_defaults_naming_a_parameter(module);
         self.report_functions_without_body(module);
 
         // First register struct & enum names so recursive/cross-referencing fields resolve cleanly
@@ -2701,9 +2748,13 @@ impl TypeChecker {
         }
 
         for p in &info.params {
-            if let Some(def_expr) = &p.default_expr {
+            if let Some(def_expr) = &p.default_expr
+                && !self.defaults_naming_a_parameter.contains(&def_expr.span())
+            {
                 self.check_expr(def_expr, Some(&p.ty));
             }
+        }
+        for p in &info.params {
             self.define_local(p.name.clone(), p.ty.clone(), false);
         }
 
