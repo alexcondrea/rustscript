@@ -36,7 +36,7 @@ RustScript makes application primitives first-class citizens from day one:
 
 | Type | Representation & Guarantees | Example Literal / Construction |
 | :--- | :--- | :--- |
-| `Int` | 64-bit signed integer (`i64`), checked overflow | `42`, `1000000` |
+| `Int` | 64-bit signed integer (`i64`), checked overflow (also in `abs` of the smallest `Int`) | `42`, `1000000` |
 | `Float` | 64-bit IEEE-754 float (`f64`) for scientific/layout math | `3.14159` |
 | `Decimal` | Exact 128-bit base-10 fixed-point for money (`0.10d + 0.20d == 0.30d`) | `19.99d`, `Decimal.parse("19.99")` |
 | `Bool` | Strict boolean (`true` / `false` — zero truthy/falsy coercion) | `true`, `false` |

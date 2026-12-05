@@ -2473,7 +2473,10 @@ impl Vm {
         }
         // Built-in value methods
         match (recv, method) {
-            (Value::Int(n), "abs") => Ok((false, Value::Int(n.abs()))),
+            (Value::Int(n), "abs") => n
+                .checked_abs()
+                .map(|n| (false, Value::Int(n)))
+                .ok_or_else(|| "Int overflow in `abs`".to_string()),
             (Value::Float(v), "ceil" | "floor" | "round") => {
                 let whole = match method {
                     "ceil" => v.ceil(),
