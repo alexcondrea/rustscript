@@ -82,7 +82,7 @@ There is no `as` cast and no `.to_int()`, `.to_float()`, `.to_decimal()` or `.to
 ### Zero `#[derive(...)]` Clutter
 
 Every plain `struct` and `enum` composed of value types automatically supports:
-- Structural equality (`==`, `!=`)
+- Structural equality (`==`, `!=`); a function is never equal to another, so comparing functions, or values that hold one (a `struct`, `enum`, `List`, ... with a function inside), and using a function type as a `Map` key are the error "functions cannot be compared" (help: compare the values the functions return)
 - Readable debug formatting (`"${degree}"`)
 - Deterministic JSON encoding & strict JSON decoding (`json::encode(v)`, `json::decode<Degree>(raw)`)
 - Positional & named SQL row decoding (`Sql.query<DegreeRow>(...)`)
@@ -327,6 +327,8 @@ fn route(req: Request) -> Result<Response, Error> {
 ```
 
 A pattern takes apart an enum variant (`OrderStatus::Paid { receipt_id }`), a tuple, a list, `Some`, `Ok` and `Err`; a plain struct is read by its fields. `let Point { x } = point` is a compile error whose help is `point.x`.
+
+An `if` without `else` is a statement: its value is `()`. Used as a value (`let x = if c { 1 }`, an argument, a returned value, a field, the last line of a block whose value is read) it is the error "an `if` without `else` has no value" (help: add `else { ... }`); the only places that read the branch of an `if` without `else` for a value are the `${...}` children of an `<Html>` element.
 
 A guard (`Some(n) if n > 5 => ...`) adds a condition to a pattern that can fail; when it fails, the next arm is tried. A guard on a binding or `_` (`x if x > 5 => ...`) is a compile error, because it is an `if`: write `if x > 5 { ... } else { ... }`.
 

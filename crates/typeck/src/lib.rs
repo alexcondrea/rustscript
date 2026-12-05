@@ -1106,6 +1106,7 @@ struct TypeChecker {
     /// the meaning of the name.
     duplicate_definitions: BTreeSet<Span>,
     defaults_naming_a_parameter: BTreeSet<Span>,
+    statement_ifs: BTreeSet<Span>,
     /// Calls whose named arguments are already reported, so that every call
     /// is reported once.
     named_arguments_reported: BTreeSet<Span>,
@@ -1173,6 +1174,7 @@ impl TypeChecker {
             skipped_part: false,
             duplicate_definitions: BTreeSet::new(),
             defaults_naming_a_parameter: BTreeSet::new(),
+            statement_ifs: BTreeSet::new(),
             diagnostics: Vec::new(),
             warnings: Vec::new(),
         }
@@ -1732,6 +1734,52 @@ impl TypeChecker {
         );
     }
 
+    fn report_functions_compared(&mut self, span: Span) {
+        self.diagnostics.push(
+            Diagnostic::error("typeck", "functions cannot be compared", span)
+                .with_help("compare the values the functions return"),
+        );
+    }
+
+    /// Whether a value of the type holds a function somewhere inside.
+    fn contains_function(&self, ty: &Ty, seen: &mut BTreeSet<String>) -> bool {
+        match ty {
+            Ty::Fn { .. } => true,
+            Ty::List(inner) | Ty::Option(inner) => self.contains_function(inner, seen),
+            Ty::Map(a, b) | Ty::Result(a, b) => {
+                self.contains_function(a, seen) || self.contains_function(b, seen)
+            }
+            Ty::Tuple(parts) => parts.iter().any(|part| self.contains_function(part, seen)),
+            Ty::Struct { name, args } | Ty::Enum { name, args } => {
+                if args.iter().any(|arg| self.contains_function(arg, seen)) {
+                    return true;
+                }
+                if !seen.insert(name.clone()) {
+                    return false;
+                }
+                if let Some(info) = self.env.structs.get(name) {
+                    return info
+                        .fields
+                        .iter()
+                        .any(|field| self.contains_function(&field.ty, seen));
+                }
+                let Some(info) = self.env.enums.get(name) else {
+                    return false;
+                };
+                info.variants.values().any(|variant| match variant {
+                    VariantInfo::Unit => false,
+                    VariantInfo::Tuple(parts) => {
+                        parts.iter().any(|part| self.contains_function(part, seen))
+                    }
+                    VariantInfo::Struct(fields) => fields
+                        .iter()
+                        .any(|field| self.contains_function(&field.ty, seen)),
+                })
+            }
+            _ => false,
+        }
+    }
+
     fn lower_type_expr(&mut self, te: &TypeExpr, type_params: &[String]) -> Ty {
         match te {
             TypeExpr::Unit(_) => Ty::Unit,
@@ -1799,6 +1847,9 @@ impl TypeChecker {
                             ));
                             Ty::Map(Box::new(Ty::Error), Box::new(Ty::Error))
                         } else {
+                            if self.contains_function(&lowered_args[0], &mut BTreeSet::new()) {
+                                self.report_functions_compared(args[0].span());
+                            }
                             Ty::Map(
                                 Box::new(lowered_args[0].clone()),
                                 Box::new(lowered_args[1].clone()),
@@ -3184,7 +3235,39 @@ impl TypeChecker {
                 }
                 Ty::Unit
             }
-            Stmt::Expr(e) => self.check_expr(e, None),
+            Stmt::Expr(e) => {
+                self.mark_statement_ifs(e);
+                self.check_expr(e, None)
+            }
+        }
+    }
+
+    /// An `if` without `else` that stands as a statement, with the `if`s that
+    /// end its branches, has no value that anything reads.
+    fn mark_statement_ifs(&mut self, expr: &Expr) {
+        match expr {
+            Expr::If {
+                then_branch,
+                else_branch,
+                span,
+                ..
+            } => {
+                if else_branch.is_none() {
+                    self.statement_ifs.insert(*span);
+                }
+                if let Some(tail) = &then_branch.tail {
+                    self.mark_statement_ifs(tail);
+                }
+                if let Some(else_expr) = else_branch {
+                    self.mark_statement_ifs(else_expr);
+                }
+            }
+            Expr::Block(block) => {
+                if let Some(tail) = &block.tail {
+                    self.mark_statement_ifs(tail);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -3411,6 +3494,10 @@ impl TypeChecker {
                 for (k, v) in entries {
                     let kt = self.check_expr(k, Some(&k_ty));
                     self.unify(&k_ty, &kt, *span);
+                    let key = self.resolve(&kt);
+                    if self.contains_function(&key, &mut BTreeSet::new()) {
+                        self.report_functions_compared(k.span());
+                    }
                     let vt = self.check_expr(v, Some(&v_ty));
                     self.unify(&v_ty, &vt, *span);
                 }
@@ -3620,6 +3707,23 @@ impl TypeChecker {
                         }
                     }
                 } else {
+                    let yielded = self.resolve(&then_ty);
+                    let expects_unit =
+                        expected.is_some_and(|expected| self.resolve(expected) == Ty::Unit);
+                    if !matches!(yielded, Ty::Unit | Ty::Never | Ty::Error | Ty::Var(_))
+                        && !expects_unit
+                        && !self.statement_ifs.contains(span)
+                    {
+                        self.diagnostics.push(
+                            Diagnostic::error(
+                                "typeck",
+                                "an `if` without `else` has no value",
+                                *span,
+                            )
+                            .with_help("add `else { ... }`"),
+                        );
+                        return Ty::Error;
+                    }
                     Ty::Unit
                 }
             }
@@ -3659,6 +3763,9 @@ impl TypeChecker {
                 self.push_scope();
                 self.report_struct_pattern(binding, None);
                 self.bind_pattern(binding, &elem_ty, false);
+                if let Some(tail) = &body.tail {
+                    self.mark_statement_ifs(tail);
+                }
                 self.loop_depth += 1;
                 let body_ty = self.check_block(body, exp_elem.as_ref());
                 self.loop_depth -= 1;
@@ -3985,6 +4092,7 @@ impl TypeChecker {
                 HtmlChild::Text(_, _) => {}
                 HtmlChild::Element(sub) => self.check_html_element(sub),
                 HtmlChild::Expr(e) => {
+                    self.mark_statement_ifs(e);
                     let t = self.check_expr(e, None);
                     let resolved = self.resolve(&t);
                     match resolved {
@@ -4234,6 +4342,10 @@ impl TypeChecker {
                     self.unify(&l, &r, span);
                 }
                 self.report_comparison_with_a_truth_value(op, lhs, &l, rhs, &r, span);
+                let compared = self.resolve(&l);
+                if self.contains_function(&compared, &mut BTreeSet::new()) {
+                    self.report_functions_compared(span);
+                }
                 Ty::Bool
             }
             BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq => {
