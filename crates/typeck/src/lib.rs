@@ -1039,6 +1039,38 @@ struct TrackedBinding {
     changed: bool,
 }
 
+fn signature_types(sig: &FnSig) -> Vec<&TypeExpr> {
+    sig.params
+        .iter()
+        .map(|param| &param.ty)
+        .chain(sig.return_type.as_ref())
+        .collect()
+}
+
+fn collect_named_types(ty: &TypeExpr, names: &mut Vec<String>) {
+    match ty {
+        TypeExpr::Unit(_) => {}
+        TypeExpr::Named { name, args, .. } => {
+            names.push(name.clone());
+            for arg in args {
+                collect_named_types(arg, names);
+            }
+        }
+        TypeExpr::Optional(inner, _) => collect_named_types(inner, names),
+        TypeExpr::Tuple(parts, _) => {
+            for part in parts {
+                collect_named_types(part, names);
+            }
+        }
+        TypeExpr::Fn { params, ret, .. } => {
+            for param in params {
+                collect_named_types(param, names);
+            }
+            collect_named_types(ret, names);
+        }
+    }
+}
+
 struct TypeChecker {
     env: TypeEnv,
     extension_scopes: ExtensionScopes,
@@ -1961,6 +1993,86 @@ impl TypeChecker {
         }
     }
 
+    /// What a `pub` function, method or field names in its type is seen from
+    /// outside the module, so the types it names must be `pub` too.
+    fn report_private_types_in_pub_signatures(&mut self, module: &Module) {
+        let mut declared: HashMap<(String, &str), bool> = HashMap::new();
+        for item in &module.items {
+            let (name, is_pub, span) = match item {
+                Item::Struct(s) => (&s.name, s.is_pub, s.span),
+                Item::Enum(e) => (&e.name, e.is_pub, e.span),
+                Item::Interface(i) => (&i.name, i.is_pub, i.span),
+                _ => continue,
+            };
+            if let Some(owner) = self.importable_module_of(span) {
+                declared.insert((owner, name.as_str()), is_pub);
+            }
+        }
+        let mut found: Vec<(String, String, Span)> = Vec::new();
+        let private_types = |owner: &str, types: &[&TypeExpr]| -> Vec<String> {
+            let mut names = Vec::new();
+            for ty in types {
+                collect_named_types(ty, &mut names);
+            }
+            let mut private = Vec::new();
+            for name in names {
+                if declared.get(&(owner.to_string(), name.as_str())) == Some(&false)
+                    && !private.contains(&name)
+                {
+                    private.push(name);
+                }
+            }
+            private
+        };
+        for item in &module.items {
+            match item {
+                Item::Fn(f) if f.sig.is_pub => {
+                    if let Some(owner) = self.importable_module_of(f.sig.span) {
+                        for name in private_types(&owner, &signature_types(&f.sig)) {
+                            found.push((f.sig.name.clone(), name, f.sig.span));
+                        }
+                    }
+                }
+                Item::Impl(imp) if imp.interface.is_none() => {
+                    let target_is_private =
+                        self.importable_module_of(imp.span).is_some_and(|owner| {
+                            declared.get(&(owner, imp.target.as_str())) == Some(&false)
+                        });
+                    if target_is_private {
+                        continue;
+                    }
+                    for method in imp.methods.iter().filter(|method| method.sig.is_pub) {
+                        if let Some(owner) = self.importable_module_of(method.sig.span) {
+                            for name in private_types(&owner, &signature_types(&method.sig)) {
+                                found.push((method.sig.name.clone(), name, method.sig.span));
+                            }
+                        }
+                    }
+                }
+                Item::Struct(s) if s.is_pub => {
+                    for field in s.fields.iter().filter(|field| field.is_pub) {
+                        if let Some(owner) = self.importable_module_of(field.span) {
+                            for name in private_types(&owner, &[&field.ty]) {
+                                found.push((field.name.clone(), name, field.span));
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (item, ty, span) in found {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "typeck",
+                    format!("`{item}` is `pub` but uses `{ty}`, which is private to its module"),
+                    span,
+                )
+                .with_help(format!("add `pub` to `{ty}`")),
+            );
+        }
+    }
+
     fn is_duplicate_definition(&self, item: &Item) -> bool {
         let span = match item {
             Item::Fn(f) => f.sig.span,
@@ -1997,6 +2109,7 @@ impl TypeChecker {
         self.report_duplicate_definitions(module);
         self.report_duplicate_methods(module);
         self.report_defaults_naming_a_parameter(module);
+        self.report_private_types_in_pub_signatures(module);
         self.report_functions_without_body(module);
 
         // First register struct & enum names so recursive/cross-referencing fields resolve cleanly
@@ -2210,6 +2323,12 @@ impl TypeChecker {
                 }
             }
         }
+    }
+
+    /// The module of the file of `span` when another module can import it:
+    /// the root of the app is imported by nobody.
+    fn importable_module_of(&self, span: Span) -> Option<String> {
+        self.module_of(span).filter(|module| !module.is_empty())
     }
 
     /// The module of the file of `span`, `None` where the files have no

@@ -324,3 +324,126 @@ fn json_decode_fills_private_fields_of_a_type_of_another_module() {
     ]);
     assert_eq!(fixture.run(), Ok("7 {\"code\":7}".to_string()));
 }
+
+// --- private types in a `pub` signature ---
+
+fn errors_of_module(geo: &str) -> Vec<(String, String)> {
+    ProjectFixture::new(&[
+        ("app/src/main.rsx", "fn main() {\n    println(\"ok\")\n}\n"),
+        ("app/src/geo/geo.rsx", geo),
+    ])
+    .check()
+    .into_iter()
+    .map(|diagnostic| (diagnostic.message, diagnostic.help.unwrap_or_default()))
+    .collect()
+}
+
+fn leak(name: &str) -> Vec<(String, String)> {
+    error(
+        &format!("`{name}` is `pub` but uses `Secret`, which is private to its module"),
+        "add `pub` to `Secret`",
+    )
+}
+
+#[test]
+fn pub_function_returning_a_private_type_is_an_error() {
+    assert_eq!(
+        errors_of_module(
+            "struct Secret {\n    pub v: Int,\n}\n\npub fn leak() -> Secret {\n    Secret { v: 1 }\n}\n"
+        ),
+        leak("leak")
+    );
+}
+
+#[test]
+fn pub_function_taking_a_private_type_is_an_error() {
+    assert_eq!(
+        errors_of_module(
+            "struct Secret {\n    pub v: Int,\n}\n\npub fn take(secret: Secret) -> Int {\n    secret.v\n}\n"
+        ),
+        leak("take")
+    );
+}
+
+#[test]
+fn private_type_inside_a_list_in_a_pub_signature_is_an_error() {
+    assert_eq!(
+        errors_of_module(
+            "struct Secret {\n    pub v: Int,\n}\n\npub fn all() -> List<Secret> {\n    []\n}\n"
+        ),
+        leak("all")
+    );
+}
+
+#[test]
+fn private_type_inside_an_optional_in_a_pub_signature_is_an_error() {
+    assert_eq!(
+        errors_of_module(
+            "struct Secret {\n    pub v: Int,\n}\n\npub fn maybe() -> Secret? {\n    None\n}\n"
+        ),
+        leak("maybe")
+    );
+}
+
+#[test]
+fn pub_method_of_a_pub_type_returning_a_private_type_is_an_error() {
+    assert_eq!(
+        errors_of_module(
+            "struct Secret {\n    pub v: Int,\n}\n\npub struct Open {\n    pub n: Int,\n}\n\nimpl Open {\n    pub fn secret(self) -> Secret {\n        Secret { v: self.n }\n    }\n}\n"
+        ),
+        leak("secret")
+    );
+}
+
+#[test]
+fn pub_field_of_a_private_type_is_an_error() {
+    assert_eq!(
+        errors_of_module(
+            "struct Secret {\n    pub v: Int,\n}\n\npub struct Open {\n    pub inner: Secret,\n}\n"
+        ),
+        leak("inner")
+    );
+}
+
+#[test]
+fn private_type_in_a_private_function_is_fine() {
+    assert_eq!(
+        errors_of_module(
+            "struct Secret {\n    pub v: Int,\n}\n\nfn inside() -> Secret {\n    Secret { v: 1 }\n}\n\npub fn open() -> Int {\n    inside().v\n}\n"
+        ),
+        Vec::new()
+    );
+}
+
+#[test]
+fn pub_method_of_a_private_type_is_fine() {
+    assert_eq!(
+        errors_of_module(
+            "struct Secret {\n    pub v: Int,\n}\n\nimpl Secret {\n    pub fn again(self) -> Secret {\n        self\n    }\n}\n"
+        ),
+        Vec::new()
+    );
+}
+
+#[test]
+fn pub_type_in_a_pub_signature_is_fine() {
+    assert_eq!(
+        errors_of_module(
+            "pub struct Secret {\n    pub v: Int,\n}\n\npub fn leak() -> Secret {\n    Secret { v: 1 }\n}\n"
+        ),
+        Vec::new()
+    );
+}
+
+#[test]
+fn private_type_in_a_pub_function_of_a_single_file_is_fine() {
+    assert_eq!(
+        check_source(
+            "struct Secret {\n    v: Int,\n}\n\npub fn leak() -> Secret {\n    Secret { v: 1 }\n}\n"
+        )
+        .iter()
+        .map(|diagnostic| diagnostic.message.clone())
+        .collect::<Vec<_>>(),
+        Vec::<String>::new()
+    );
+}
