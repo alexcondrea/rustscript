@@ -61,7 +61,7 @@ expr:index | `items[0]`, `totals[key]` | an element of a list or a map, as an op
 expr:call | `add(1, 2)` | call a function
 expr:method-call | `items.len()`, `user?.label()` | call a method of a value
 expr:try | `load()?` | take the `Ok` value, or return the `Err` from this function
-expr:block | `{ let x = 1; x + 1 }` | several statements with the value of the last expression
+expr:block | `{ let x = 1` and `x + 1 }` on the next line, then `}` | several statements with the value of the last expression
 expr:if | `if x > 0 { 1 } else { 2 }` | choose between two branches by a condition
 expr:for | `for item in items { ... }` | run a body once per element; as an expression, the list of the body's values
 expr:match | `match shape { Shape::Dot => 0.0, Shape::Circle(r) => r }` | choose a branch by the shape of a value, with every case covered
@@ -95,7 +95,7 @@ type:String | `String` | a text
 type:Bytes | `Bytes` | raw bytes
 type:DateTime | `DateTime` | a point in time
 type:Html | `Html` | escaped HTML built with `<tag>`
-type:Json | `Json` | a JSON value of unknown shape
+type:Json | `Json` | a JSON value of unknown shape; a type of `std/json`, imported with `use std/json::{Json}`
 type:List | `List<T>` | an ordered list
 type:Map | `Map<K, V>` | keys with values, in insertion order
 type:Result | `Result<T, E>` | a value (`Ok`) or an error (`Err`)
@@ -166,7 +166,7 @@ static:Bytes.from_utf8 | `Bytes.from_utf8(text)` | a text as bytes
 method:DateTime.to_iso | `at.to_iso()` | the time as ISO 8601 text
 method:DateTime.unix | `at.unix()` | the time as seconds since 1970
 static:DateTime.from_unix | `DateTime.from_unix(seconds)` | the time of a count of seconds since 1970
-static:DateTime.parse | `DateTime.parse(text)` | read a time from ISO 8601 text, as an optional
+static:DateTime.parse | `DateTime.parse(text)` | read a time from RFC 3339 text (`Z` or an offset such as `+02:00`, converted to UTC), as an optional
 method:Html.render | `view.render()` | the HTML as a text
 
 # ---- List ----

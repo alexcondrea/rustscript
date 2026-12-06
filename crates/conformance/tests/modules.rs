@@ -761,7 +761,7 @@ fn capability_of_a_module_may_be_named_in_the_braces() {
         errors_of(&[
             (
                 "app/src/main.rsx",
-                "use audit::{Audit, Entry}\n\nfn main() {\n    let noted = mock Audit {\n        record(_what) => 1\n    } in {\n        audit::note(Entry { what: \"paid\" })\n    }\n    println(\"${noted}\")\n}\n"
+                "use audit::{Audit, Entry}\n\ntest \"noted\" {\n    let noted = mock Audit {\n        record(_what) => 1\n    } in {\n        audit::note(Entry { what: \"paid\" })\n    }\n    println(\"${noted}\")\n}\n"
             ),
             (
                 "app/src/audit/audit.rsx",
@@ -937,7 +937,7 @@ fn capability_of_another_module_without_its_use_line_shows_the_use_line() {
 fn mock_of_a_capability_of_another_module_without_its_use_line_shows_the_use_line() {
     assert_eq!(
         errors_of_main_with_audit(
-            "fn main() {\n    mock Audit {\n        record(_what) => 1\n    } in {\n        println(\"ok\")\n    }\n}\n"
+            "test \"t\" {\n    mock Audit {\n        record(_what) => 1\n    } in {\n        println(\"ok\")\n    }\n}\n"
         ),
         error(
             "capability `Audit` is not imported in this file",

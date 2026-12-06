@@ -1,4 +1,4 @@
-// expect: seen=[10, 11] after=12 total=2
+// expect tests: seen=[10, 11] after=12 total=2
 use std/sql::{Sql, Error}
 use std/env::{Env}
 
@@ -7,7 +7,7 @@ fn step() -> Result<Int, Error> !Sql, !Env {
     Sql.execute("UPDATE t SET n = n + 1")
 }
 
-pub fn main() {
+test "mock arms share the variables" {
     var counter = 0
     var total = 0
     var seen: List<Int> = []

@@ -1,7 +1,7 @@
 //! Dependency resolver, pure-package security verifier, native Leaf builder,
 //! and `dlopen` (`libloading`) capability plugin loader.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -713,9 +713,21 @@ fn check_packages(
     let mut extension_scopes = std::mem::take(&mut resolution.extension_scopes);
     extension_scopes.standard_methods = rsc_leafs::std_extension_methods();
     let (env, tc_diags) = check_module_scoped(&full_module, extension_scopes);
+    // `Json` is a type of `std/json`: where the file does not import it, the
+    // module rules say so, and what the type checker adds is no news.
+    let json_not_imported: HashSet<u32> = import_diags
+        .iter()
+        .filter(|diagnostic| diagnostic.message == "`Json` is not imported in this file")
+        .map(|diagnostic| diagnostic.span.file_id)
+        .collect();
     import_diags.extend(
         tc_diags
             .into_iter()
+            .filter(|diagnostic| {
+                !(json_not_imported.contains(&diagnostic.span.file_id)
+                    && diagnostic.message.starts_with("unknown ")
+                    && diagnostic.message.contains("`Json`"))
+            })
             .map(|diagnostic| resolution.explain(diagnostic)),
     );
     // The module rules and the type checker report into one list: show it in

@@ -4,7 +4,7 @@
 //! (`Http.get(...)`) always has an effect. The former spellings on the
 //! capability are one error each whose help shows the call to write.
 
-use rsc_conformance::{ProjectFixture, check_source, run_source};
+use rsc_conformance::{ProjectFixture, check_source, run_source, run_test_source};
 
 fn messages(source: &str) -> Vec<String> {
     check_source(source)
@@ -216,7 +216,7 @@ pub fn logo() -> Response {
 
 #[test]
 fn static_file_is_replaced_by_a_mock_of_http() {
-    let output = run_source(
+    let output = run_test_source(
         r#"
 use std/http::{Http, Request, Response}
 
@@ -224,7 +224,7 @@ fn logo() -> Response !Http {
     Http.static_file("./web", Request.get("/logo.png")) ?? http::not_found()
 }
 
-pub fn main() {
+test "static file" {
     let body = mock Http {
         static_file(_dir, _req) => Some(http::text("mocked"))
     } in {

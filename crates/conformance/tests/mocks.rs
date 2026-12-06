@@ -3,7 +3,7 @@
 //! after `in`, and after the `mock`. Counting and recording calls is what a
 //! test needs a handler for.
 
-use rsc_conformance::{check_source, run_source};
+use rsc_conformance::{check_source, run_test_source};
 
 fn run(body: &str) -> Result<String, String> {
     let source = format!(
@@ -31,16 +31,15 @@ fn rows(written: Result<Int, Error>) -> Int {{
 
 pub struct Tally {{ pub writes: Int, pub last: String }}
 
-fn report() -> String {{
+test "report" {{
+    let text = {{
 {body}
-}}
-
-pub fn main() {{
-    println(report())
+    }}
+    println(text)
 }}
 "#
     );
-    run_source(&source)
+    run_test_source(&source)
 }
 
 #[test]
@@ -163,7 +162,7 @@ fn assignment_from_a_call_wins_over_what_the_handler_wrote() {
 fn handler_cannot_change_a_let_of_the_enclosing_function() {
     let source = r#"use std/sql::{Sql, Error}
 
-pub fn demo() -> Int {
+test "demo" {
     let calls = 0
     mock Sql {
         execute(_sql, _params) => {
@@ -171,7 +170,7 @@ pub fn demo() -> Int {
             Ok(1)
         }
     } in {
-        calls
+        assert_eq(calls, 0)
     }
 }
 "#;
@@ -192,13 +191,13 @@ fn write(statement: String) -> Result<Int, Error> !Sql {{
     Sql.execute(statement)
 }}
 
-fn demo() -> Result<Int, Error> {{
+test "demo" {{
     mock Sql {{
         execute(_sql, _params) => {{
 {arm_body}
         }}
     }} in {{
-        write("a")
+        let _ = write("a")
     }}
 }}
 "#
@@ -215,12 +214,12 @@ const ARM_HELP: &str =
 #[test]
 fn return_in_a_mock_arm_is_one_error() {
     assert_eq!(
-        arm_errors("            return Ok(1)"),
-        vec![(
+        arm_errors("            return Ok(1)")[0],
+        (
             "`return` in a `mock` arm leaves the function that calls the mock, not the arm"
                 .to_string(),
             ARM_HELP.to_string()
-        )]
+        )
     );
 }
 

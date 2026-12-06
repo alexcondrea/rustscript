@@ -1,4 +1,4 @@
-// expect: 2 ["DELETE FROM a", "DELETE FROM b"] 2 ["DELETE FROM a", "DELETE FROM b"]
+// expect tests: 2 ["DELETE FROM a", "DELETE FROM b"] 2 ["DELETE FROM a", "DELETE FROM b"]
 use std/sql::{Sql, Error}
 
 fn purge() -> Result<Int, Error> !Sql {
@@ -7,7 +7,7 @@ fn purge() -> Result<Int, Error> !Sql {
     Ok(first + second)
 }
 
-pub fn main() {
+test "mock arms share the variables" {
     var calls = 0
     var statements: List<String> = []
     let inside = mock Sql {

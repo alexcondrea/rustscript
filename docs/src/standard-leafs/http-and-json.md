@@ -114,7 +114,7 @@ pub fn decode<T>(raw: String) -> Result<T, String>
 pub fn parse(raw: String) -> Result<Json, String>
 ```
 
-`std/json` has no capability. `Json` is the built-in type of a JSON value whose shape is not known in advance; it needs no import and may be named in the braces (`use std/json::{Json}`).
+`std/json` has no capability. `Json` is the built-in type of a JSON value whose shape is not known in advance; it is a type of this module and is imported by name, `use std/json::{Json}`; without that line the compiler gives one error that names it.
 
 ```rust
 # use std/json

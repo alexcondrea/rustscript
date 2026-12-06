@@ -15,6 +15,8 @@ pub(crate) const CONDITION_HELP: &str = "a condition reads the parameters with l
 pub(crate) enum Const {
     Int(i64),
     Float(f64),
+    /// The digits without the point and the number of fractional digits.
+    Decimal(i128, u8),
     Bool(bool),
     Text(String),
     List(Vec<Const>),
@@ -28,6 +30,7 @@ pub(crate) fn constant_of(expr: &Expr) -> Option<Const> {
     match expr {
         Expr::Int(value, _) => Some(Const::Int(*value)),
         Expr::Float(value, _) => Some(Const::Float(*value)),
+        Expr::Decimal(digits, _) => decimal_literal(digits),
         Expr::Bool(value, _) => Some(Const::Bool(*value)),
         Expr::String(value, _) => Some(Const::Text(value.clone())),
         Expr::Unary {
@@ -37,6 +40,9 @@ pub(crate) fn constant_of(expr: &Expr) -> Option<Const> {
         } => match constant_of(expr)? {
             Const::Int(value) => value.checked_neg().map(Const::Int),
             Const::Float(value) => Some(Const::Float(-value)),
+            Const::Decimal(mantissa, scale) => mantissa
+                .checked_neg()
+                .map(|negated| Const::Decimal(negated, scale)),
             _ => None,
         },
         Expr::List(items, _) => items
@@ -126,7 +132,9 @@ pub(crate) fn evaluate(expr: &Expr, bound: &HashMap<String, Const>) -> Option<Co
     match expr {
         Expr::SelfVal(_) => bound.get("self").cloned(),
         Expr::Ident(name, _) => bound.get(name).cloned(),
-        Expr::Int(..) | Expr::Float(..) | Expr::Bool(..) | Expr::String(..) => constant_of(expr),
+        Expr::Int(..) | Expr::Float(..) | Expr::Decimal(..) | Expr::Bool(..) | Expr::String(..) => {
+            constant_of(expr)
+        }
         Expr::Unary {
             op: UnaryOp::Not,
             expr,
@@ -142,6 +150,9 @@ pub(crate) fn evaluate(expr: &Expr, bound: &HashMap<String, Const>) -> Option<Co
         } => match evaluate(expr, bound)? {
             Const::Int(value) => value.checked_neg().map(Const::Int),
             Const::Float(value) => Some(Const::Float(-value)),
+            Const::Decimal(mantissa, scale) => mantissa
+                .checked_neg()
+                .map(|negated| Const::Decimal(negated, scale)),
             _ => None,
         },
         Expr::Binary { op, lhs, rhs, .. } => evaluate_binary(*op, lhs, rhs, bound),
@@ -189,6 +200,17 @@ fn evaluate_binary(
         _ => {}
     }
     let right = evaluate(rhs, bound)?;
+    if let (
+        Const::Decimal(left_mantissa, left_scale),
+        Const::Decimal(right_mantissa, right_scale),
+    ) = (&left, &right)
+    {
+        return evaluate_decimals(
+            op,
+            (*left_mantissa, *left_scale),
+            (*right_mantissa, *right_scale),
+        );
+    }
     match (op, left, right) {
         (BinOp::And | BinOp::Or, Const::Bool(_), Const::Bool(value)) => Some(Const::Bool(value)),
         (BinOp::Eq, left, right) => Some(Const::Bool(left == right)),
@@ -228,6 +250,80 @@ fn evaluate_binary(
             }
         }
         _ => None,
+    }
+}
+
+/// A `Decimal` literal as written, `19.99` for `19.99d`.
+fn decimal_literal(digits: &str) -> Option<Const> {
+    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+    let scale = u8::try_from(fraction.len()).ok()?;
+    let mantissa: i128 = format!("{whole}{fraction}").parse().ok()?;
+    Some(Const::Decimal(mantissa, scale))
+}
+
+fn scaled_up(mantissa: i128, by: u8) -> Option<i128> {
+    mantissa.checked_mul(10i128.checked_pow(u32::from(by))?)
+}
+
+/// Both mantissas with the larger of the two scales.
+fn aligned(left: (i128, u8), right: (i128, u8)) -> Option<(i128, i128)> {
+    if left.1 >= right.1 {
+        Some((left.0, scaled_up(right.0, left.1 - right.1)?))
+    } else {
+        Some((scaled_up(left.0, right.1 - left.1)?, right.0))
+    }
+}
+
+/// `+`, `-`, `*` and the comparisons of two `Decimal`s, as the VM does them:
+/// exact, and `None` where the result does not fit. Division is not folded.
+fn evaluate_decimals(op: BinOp, left: (i128, u8), right: (i128, u8)) -> Option<Const> {
+    match op {
+        BinOp::Add | BinOp::Sub => {
+            let scale = left.1.max(right.1);
+            let (a, b) = aligned(left, right)?;
+            let mantissa = if op == BinOp::Add {
+                a.checked_add(b)?
+            } else {
+                a.checked_sub(b)?
+            };
+            Some(Const::Decimal(mantissa, scale))
+        }
+        BinOp::Mul => Some(Const::Decimal(
+            left.0.checked_mul(right.0)?,
+            left.1.checked_add(right.1)?,
+        )),
+        BinOp::Eq | BinOp::NotEq | BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq => {
+            let (a, b) = aligned(left, right)?;
+            let ordering = a.cmp(&b);
+            Some(Const::Bool(match op {
+                BinOp::Eq => ordering.is_eq(),
+                BinOp::NotEq => ordering.is_ne(),
+                BinOp::Lt => ordering.is_lt(),
+                BinOp::LtEq => ordering.is_le(),
+                BinOp::Gt => ordering.is_gt(),
+                _ => ordering.is_ge(),
+            }))
+        }
+        _ => None,
+    }
+}
+
+/// Whether the condition divides, somewhere, by a value that is `0` where the
+/// parameters are bound as in `bound`.
+pub(crate) fn divides_by_zero(expr: &Expr, bound: &HashMap<String, Const>) -> bool {
+    match expr {
+        Expr::Binary { op, lhs, rhs, .. } => {
+            let by_zero = matches!(op, BinOp::Div | BinOp::Rem)
+                && matches!(
+                    evaluate(rhs, bound),
+                    Some(Const::Int(0)) | Some(Const::Decimal(0, _))
+                );
+            by_zero || divides_by_zero(lhs, bound) || divides_by_zero(rhs, bound)
+        }
+        Expr::Unary { expr, .. } => divides_by_zero(expr, bound),
+        Expr::Field { base, .. } => divides_by_zero(base, bound),
+        Expr::MethodCall { receiver, .. } => divides_by_zero(receiver, bound),
+        _ => false,
     }
 }
 

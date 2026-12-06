@@ -1,15 +1,18 @@
 //! Every program under `programs/` runs through lexer, parser, type checker
 //! and VM like `rsc run` would. Its first line states what must come out:
 //! `// expect: <printed output>` or `// expect error: <first diagnostic or
-//! runtime error>`.
+//! runtime error>`, or `// expect tests: <printed output>` for a program
+//! whose `test` blocks are run instead of `main`.
 
 use std::{fs, path::Path};
 
-use rsc_conformance::run_source;
+use rsc_conformance::{run_source, run_test_source};
 
 fn expectation(source: &str) -> Result<String, String> {
     let first_line = source.lines().next().unwrap_or_default();
-    if let Some(error) = first_line.strip_prefix("// expect error: ") {
+    if let Some(output) = first_line.strip_prefix("// expect tests: ") {
+        Ok(output.to_string())
+    } else if let Some(error) = first_line.strip_prefix("// expect error: ") {
         Err(error.to_string())
     } else if let Some(output) = first_line.strip_prefix("// expect: ") {
         Ok(output.to_string())
@@ -35,7 +38,11 @@ fn every_program_produces_its_expected_output() {
         .filter_map(|path| {
             let source = fs::read_to_string(path).unwrap();
             let expected = expectation(&source);
-            let actual = run_source(&source);
+            let actual = if source.starts_with("// expect tests: ") {
+                run_test_source(&source)
+            } else {
+                run_source(&source)
+            };
             (actual != expected).then(|| {
                 format!(
                     "{}\n    expected {expected:?}\n    actual   {actual:?}",

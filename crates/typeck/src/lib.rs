@@ -2829,6 +2829,17 @@ impl TypeChecker {
         if sig.receiver != Receiver::None {
             parameters.push("self".to_string());
         }
+        let defaults: HashMap<String, (requires::Const, Span)> = sig
+            .params
+            .iter()
+            .filter_map(|param| {
+                let default = param.default.as_ref()?;
+                Some((
+                    param.name.clone(),
+                    (requires::constant_of(default)?, default.span()),
+                ))
+            })
+            .collect();
         for requirement in &sig.requires {
             if let Some(refused) =
                 requires::not_allowed(&requirement.condition, &parameters, &sig.name)
@@ -2838,6 +2849,39 @@ impl TypeChecker {
                         .with_help(requires::CONDITION_HELP),
                 );
                 continue;
+            }
+            if requires::divides_by_zero(&requirement.condition, &HashMap::new()) {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        "division by zero in `requires`",
+                        requirement.condition.span(),
+                    )
+                    .with_help("the divisor of the condition is always `0`: divide by a parameter or a non-zero number"),
+                );
+                continue;
+            }
+            let mut read = Vec::new();
+            requires::parameters_read(&requirement.condition, &mut read);
+            let bound: Option<HashMap<String, requires::Const>> = read
+                .iter()
+                .map(|name| Some((name.clone(), defaults.get(name)?.0.clone())))
+                .collect();
+            if let Some(bound) = bound
+                && !read.is_empty()
+                && requires::evaluate(&requirement.condition, &bound)
+                    == Some(requires::Const::Bool(false))
+                && let Some((_, span)) = read.first().and_then(|name| defaults.get(name))
+            {
+                let broken = read.first().cloned().unwrap_or_default();
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        format!("the default of `{broken}` breaks `{}`", requirement.text),
+                        *span,
+                    )
+                    .with_help(requirement.message.clone()),
+                );
             }
             let found = self.check_expr(&requirement.condition, Some(&Ty::Bool));
             let found = self.resolve(&found);
@@ -2894,10 +2938,13 @@ impl TypeChecker {
             return;
         }
         let mut given: HashMap<String, requires::Const> = HashMap::new();
+        let mut explicit: HashSet<String> = HashSet::new();
         if let Some(constant) = receiver.and_then(|receiver| self.constant_of_argument(receiver)) {
             given.insert("self".to_string(), constant);
+            explicit.insert("self".to_string());
         }
         for (name, arg) in info.requires_names.iter().zip(args) {
+            explicit.insert(name.clone());
             if let Some(constant) = self.constant_of_argument(&arg.value) {
                 given.insert(name.clone(), constant);
             }
@@ -2913,15 +2960,31 @@ impl TypeChecker {
             let mut read = Vec::new();
             requires::parameters_read(&requirement.condition, &mut read);
             let bound: Option<HashMap<String, requires::Const>> = read
-                .into_iter()
+                .iter()
                 .map(|name| {
-                    let value = given.get(&name)?.clone();
-                    Some((name, value))
+                    let value = given.get(name)?.clone();
+                    Some((name.clone(), value))
                 })
                 .collect();
             let Some(bound) = bound else {
                 continue;
             };
+            if requires::divides_by_zero(&requirement.condition, &bound) {
+                self.diagnostics.push(
+                    Diagnostic::error("typeck", "division by zero in `requires`", span).with_help(
+                        format!(
+                            "`{}` requires `{}`, which divides by zero with these arguments",
+                            info.name, requirement.text
+                        ),
+                    ),
+                );
+                continue;
+            }
+            let only_defaults =
+                !read.is_empty() && read.iter().all(|name| !explicit.contains(name));
+            if only_defaults {
+                continue;
+            }
             if requires::evaluate(&requirement.condition, &bound)
                 == Some(requires::Const::Bool(false))
             {
@@ -4065,6 +4128,12 @@ impl TypeChecker {
                 body,
                 span,
             } => {
+                if !self.in_test {
+                    self.diagnostics.push(
+                        Diagnostic::error("typeck", "`mock` is only for tests", *span)
+                            .with_help("move this into `test \"…\" { … }`"),
+                    );
+                }
                 let Some(cap_methods) = self.env.capabilities.get(capability).cloned() else {
                     self.diagnostics.push(Diagnostic::error(
                         "typeck",

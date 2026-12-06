@@ -207,7 +207,7 @@ impl fmt::Display for Value {
             Value::DateTime(ts) => write!(f, "{}", format_unix_iso(*ts)),
             Value::Html(h) => write!(f, "{}", h.render()),
             Value::Tuple(ts) => {
-                let parts: Vec<_> = ts.iter().map(|v| format!("{v:?}")).collect();
+                let parts: Vec<_> = ts.iter().map(|v| v.debug_str()).collect();
                 write!(f, "({})", parts.join(", "))
             }
             Value::List(items) => {
@@ -258,7 +258,7 @@ impl fmt::Display for Value {
 impl Value {
     pub fn debug_str(&self) -> String {
         match self {
-            Value::String(s) => format!("\"{s}\""),
+            Value::String(s) => quoted(s),
             other => other.to_string(),
         }
     }
@@ -3163,6 +3163,26 @@ fn eval_binary(op: IrBinOp, lhs: &Value, rhs: &Value) -> Result<Value, String> {
 }
 
 /// Minimal civil-calendar UTC ISO-8601 formatter (`YYYY-MM-DDTHH:MM:SSZ`) with zero external crates.
+/// A text as a string literal: quotes, backslashes, line breaks and `${` escaped.
+fn quoted(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '$' if chars.peek() == Some(&'{') => out.push_str("\\$"),
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+    out
+}
+
 fn format_unix_iso(secs: i64) -> String {
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);
@@ -3184,8 +3204,29 @@ fn format_unix_iso(secs: i64) -> String {
     format!("{year:04}-{m:02}-{d:02}T{hour:02}:{min:02}:{sec:02}Z")
 }
 
+/// The seconds since the Unix epoch of an RFC 3339 time: `Z` or an offset of
+/// the form `+02:00` / `-05:30`, which is subtracted to give UTC.
 fn parse_iso_unix(raw: &str) -> Option<i64> {
-    let s = raw.trim().strip_suffix('Z')?;
+    let trimmed = raw.trim();
+    let (s, offset) = match trimmed.strip_suffix('Z') {
+        Some(rest) => (rest, 0),
+        None => {
+            let time_at = trimmed.find('T')?;
+            let sign_at = trimmed[time_at..].rfind(['+', '-'])? + time_at;
+            let (rest, written) = trimmed.split_at(sign_at);
+            let (sign, digits) = written.split_at(1);
+            let (hours, minutes) = digits.split_once(':')?;
+            if hours.len() != 2 || minutes.len() != 2 {
+                return None;
+            }
+            let (hours, minutes): (i64, i64) = (hours.parse().ok()?, minutes.parse().ok()?);
+            if hours > 23 || minutes > 59 {
+                return None;
+            }
+            let seconds = hours * 3600 + minutes * 60;
+            (rest, if sign == "-" { -seconds } else { seconds })
+        }
+    };
     let (date_s, time_s) = s.split_once('T')?;
     let mut dp = date_s.split('-');
     let year: i64 = dp.next()?.parse().ok()?;
@@ -3204,7 +3245,7 @@ fn parse_iso_unix(raw: &str) -> Option<i64> {
     let doy = (153 * m_adj + 2) / 5 + day - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
-    Some(days * 86_400 + hour * 3600 + min * 60 + sec)
+    Some(days * 86_400 + hour * 3600 + min * 60 + sec - offset)
 }
 
 #[cfg(test)]

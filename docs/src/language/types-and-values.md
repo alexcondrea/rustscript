@@ -12,7 +12,7 @@ RustScript is **statically typed** with local type inference, **no implicit coer
 | `Bool` | `true`, `false` | Logical `&&`, `||`, `!` |
 | `String` | `"hello ${name}"`, `"""..."""` | UTF-8 strings; `"""` strips common leading indentation automatically |
 | `Bytes` | `Bytes.from_utf8(s)`, `bytes.to_utf8()` | Raw binary buffers (files, multipart uploads, crypto) |
-| `DateTime` | `DateTime.parse("2026-11-28T12:00:00Z") -> DateTime?`, `DateTime.from_unix(sec)` | UTC timestamps |
+| `DateTime` | `DateTime.parse("2026-11-28T12:00:00Z") -> DateTime?`, `DateTime.from_unix(sec)` | UTC timestamps; `parse` reads RFC 3339, `Z` or an offset like `+02:00` (converted to UTC, so `2026-01-02T03:04:05+02:00` is `2026-01-02T01:04:05Z`) |
 | `Html` | `<div>"Hello"</div>` | XSS-safe HTML value (auto-escapes interpolated strings) |
 | `Json` | `json::parse(raw)` | Dynamic JSON escape hatch |
 | `()` | `()` | "No value": `-> Result<(), Error>`. A function that returns nothing needs no `->`. There is no `Unit` or `void` name |
@@ -35,6 +35,8 @@ println("caf\u{e9} \u{1F600} \${not_interpolated}")
 # }
 ```
 
+Interpolating a tuple, list, map, struct, enum or optional prints it as a RustScript literal, with texts quoted and escaped: `(1, "a")`, `[1, 2]`, `{"a": 1}`, `Point { x: 1 }`, `Shape::Circle(1.5)`, `Some(1)`, `None`. An item of a loop over a map is a tuple, `("a", 1)`. A `Result` prints as `Ok(...)` or `Err(...)`.
+
 `n.abs()`, `f.abs()` and `d.abs()` give a number without its sign and keep its type; `abs` of the smallest `Int`, or of the one `Decimal` that cannot be negated, is a runtime error. A minus binds looser than a method call, so `-5.abs()` would be `-(5.abs())`: it is an error that asks for `(-5).abs()` or `-(5.abs())`.
 
 The base `String` has one method, `.len()` (characters). With `use std/text` a file also has `.is_empty()`, `.trim()`, `.to_upper()`, `.to_lower()`, `.contains(s)`, `.starts_with(s)`, `.ends_with(s)`, `.replace(from, to)`, `.split(sep)` and `.chars()`; see [Lists, Maps & Texts](../standard-leafs/lists-maps-and-texts.md).
@@ -47,7 +49,7 @@ The base `String` has one method, `.len()` (characters). With `use std/text` a f
 
 ## Collections (Safe Indexing!)
 
-Indexing a `List<T>` or `Map<K, V>` **never panics**—it always returns an optional, `T?`.
+Reading a `List<T>` or `Map<K, V>` by index **never panics**—it always returns an optional, `T?`. Writing out of bounds, `items[5] = 3` on a shorter list, is a runtime error.
 
 ### `List<T>`
 

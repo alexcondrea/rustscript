@@ -1,6 +1,6 @@
 //! What a route sees of a request.
 
-use rsc_conformance::run_source;
+use rsc_conformance::{run_source, run_test_source};
 
 fn query_of(url: &str, key: &str) -> Result<String, String> {
     run_source(&format!(
@@ -53,11 +53,11 @@ fn equals_sign_inside_a_query_value_is_kept() {
 
 #[test]
 fn decoded_query_works_inside_a_mock_of_http() {
-    let output = run_source(
+    let output = run_test_source(
         r#"
 use std/http::{Http, Request, Response, Error}
 
-pub fn main() {
+test "decoded query" {
     let found = mock Http {
         get(_url, _headers) => Ok(http::text("mocked"))
     } in {

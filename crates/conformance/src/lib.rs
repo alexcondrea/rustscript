@@ -112,6 +112,46 @@ pub fn run_source(source: &str) -> Result<String, String> {
     }
 }
 
+/// What `rsc test` does for a single file: check it, then run every `test`.
+/// `Ok` holds what the tests print, `Err` the first diagnostic or the error of
+/// the first test that fails.
+pub fn run_test_source(source: &str) -> Result<String, String> {
+    let checked = checked_all(source);
+    let Some((full_module, env)) = checked.program else {
+        return Err(errors_of(checked.diagnostics)[0].message.clone());
+    };
+    let program = compile_program(&lower_module(&full_module, &env));
+
+    let (sender, receiver) = mpsc::channel();
+    thread::Builder::new()
+        .stack_size(VM_STACK_SIZE)
+        .spawn(move || {
+            let mut vm = Vm::new(program);
+            let outcome = SqlState::in_memory().map(|sql_state| {
+                attach_std_leafs(&mut vm, sql_state);
+                vm.run_tests()
+            });
+            let _ = sender.send(outcome.map(|outcomes| (outcomes, vm.stdout.join("\n"))));
+        })
+        .expect("failed to spawn a VM thread");
+
+    match receiver.recv_timeout(RUN_LIMIT) {
+        Ok(Ok((outcomes, printed))) => match outcomes.into_iter().find_map(|outcome| outcome.error)
+        {
+            Some(error) => Err(error),
+            None => Ok(printed),
+        },
+        Ok(Err(error)) => Err(error),
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            Err("the toolchain panicked while running the tests".to_string())
+        }
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            eprintln!("the tests did not finish within {RUN_LIMIT:?}:\n{source}");
+            std::process::exit(101);
+        }
+    }
+}
+
 /// A project in a temporary directory, removed again when the value is
 /// dropped. What `rsc check <dir>` and `rsc run <dir>` do for it.
 pub struct ProjectFixture {

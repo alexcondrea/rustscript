@@ -70,7 +70,7 @@ Everything a program can write without an import, with what each entry is for. T
 | `add(1, 2)` | call a function |
 | `items.len()`, `user?.label()` | call a method of a value |
 | `load()?` | take the `Ok` value, or return the `Err` from this function |
-| `{ let x = 1; x + 1 }` | several statements with the value of the last expression |
+| `{ let x = 1` and `x + 1 }` on the next line, then `}` | several statements with the value of the last expression |
 | `if x > 0 { 1 } else { 2 }` | choose between two branches by a condition |
 | `for item in items { ... }` | run a body once per element; as an expression, the list of the body's values |
 | `match shape { Shape::Dot => 0.0, Shape::Circle(r) => r }` | choose a branch by the shape of a value, with every case covered |
@@ -109,7 +109,7 @@ Everything a program can write without an import, with what each entry is for. T
 | `Bytes` | raw bytes |
 | `DateTime` | a point in time |
 | `Html` | escaped HTML built with `<tag>` |
-| `Json` | a JSON value of unknown shape |
+| `Json` | a JSON value of unknown shape; a type of `std/json`, imported with `use std/json::{Json}` |
 | `List<T>` | an ordered list |
 | `Map<K, V>` | keys with values, in insertion order |
 | `Result<T, E>` | a value (`Ok`) or an error (`Err`) |
@@ -198,7 +198,7 @@ Everything a program can write without an import, with what each entry is for. T
 | `at.to_iso()` | the time as ISO 8601 text |
 | `at.unix()` | the time as seconds since 1970 |
 | `DateTime.from_unix(seconds)` | the time of a count of seconds since 1970 |
-| `DateTime.parse(text)` | read a time from ISO 8601 text, as an optional |
+| `DateTime.parse(text)` | read a time from RFC 3339 text (`Z` or an offset such as `+02:00`, converted to UTC), as an optional |
 | `view.render()` | the HTML as a text |
 
 ## List
