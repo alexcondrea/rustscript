@@ -1735,7 +1735,7 @@ impl<'a> Lowerer<'a> {
                         },
                     ));
                 } else if let Some(def_e) = &decl_f.default_expr {
-                    ordered_fields.push((decl_f.name.clone(), self.lower_expr(def_e)));
+                    ordered_fields.push((decl_f.name.clone(), self.lower_default(def_e)));
                 } else {
                     ordered_fields.push((decl_f.name.clone(), IrExpr::Unit));
                 }
@@ -1761,7 +1761,7 @@ impl<'a> Lowerer<'a> {
                     if let Some(given) = fields.iter().find(|f| f.name == df.name) {
                         lowered_fields.push((df.name.clone(), self.lower_expr(&given.value)));
                     } else if let Some(def_e) = &df.default_expr {
-                        lowered_fields.push((df.name.clone(), self.lower_expr(def_e)));
+                        lowered_fields.push((df.name.clone(), self.lower_default(def_e)));
                     }
                 }
             }
@@ -1771,6 +1771,15 @@ impl<'a> Lowerer<'a> {
                 payload: IrEnumPayload::Struct(lowered_fields),
             }
         }
+    }
+
+    /// A default is written where the function or struct is declared, so
+    /// the locals of the caller are not in scope for it.
+    fn lower_default(&mut self, expr: &ast::Expr) -> IrExpr {
+        let caller_scopes = std::mem::replace(&mut self.local_scopes, vec![BTreeSet::new()]);
+        let lowered = self.lower_expr(expr);
+        self.local_scopes = caller_scopes;
+        lowered
     }
 
     fn fill_default_args(
@@ -1784,12 +1793,15 @@ impl<'a> Lowerer<'a> {
         }
         for (i, p) in params.iter().enumerate() {
             if slots[i].is_none() {
+                let caller_scopes =
+                    std::mem::replace(&mut self.local_scopes, vec![BTreeSet::new()]);
                 slots[i] = Some(
                     p.default_expr
                         .as_ref()
                         .map(|d| self.lower_expr(d))
                         .unwrap_or(IrExpr::Unit),
                 );
+                self.local_scopes = caller_scopes;
             }
         }
         slots

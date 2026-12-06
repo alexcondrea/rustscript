@@ -60,3 +60,30 @@ fn constant_default_is_fine() {
 
     assert_eq!(run_source(source), Ok("3".to_string()));
 }
+
+#[test]
+fn default_names_its_const_even_when_the_caller_has_a_local_of_that_name() {
+    let source = "const step: Int = 2\n\nfn add(x: Int, by: Int = step) -> Int {\n    x + by\n}\n\nfn main() {\n    let step = 100\n    println(\"${add(1)} ${step}\")\n}\n";
+
+    assert_eq!(run_source(source).unwrap().trim(), "3 100");
+}
+
+#[test]
+fn default_in_another_module_names_that_modules_private_const() {
+    use rsc_conformance::ProjectFixture;
+    let limits = "const cap_default: Int = 5\n\npub fn capped(n: Int, cap: Int = cap_default) -> Int {\n    n * cap\n}\n";
+    let main = "use limits\n\nfn main() {\n    let cap_default = 100\n    println(\"${limits::capped(2)} ${cap_default}\")\n}\n";
+    let project = ProjectFixture::new(&[
+        ("app/src/main.rsx", main),
+        ("app/src/limits/limits.rsx", limits),
+    ]);
+
+    assert_eq!(project.run().unwrap_or_else(|e| e), "10 100");
+}
+
+#[test]
+fn struct_field_default_names_its_const_even_when_the_caller_has_a_local_of_that_name() {
+    let source = "const step: Int = 2\n\nstruct S {\n    n: Int = step,\n}\n\nfn main() {\n    let step = 100\n    let s = S {}\n    println(\"${s.n} ${step}\")\n}\n";
+
+    assert_eq!(run_source(source).unwrap().trim(), "2 100");
+}
