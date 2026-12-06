@@ -1011,7 +1011,7 @@ fn decimal_literal_error(literal: &str, span: Span) -> Option<Diagnostic> {
     while !kept.is_empty() && !fits(kept) {
         kept = &kept[..kept.len() - 1];
     }
-    let limit = "a `Decimal` holds at most 38 digits and 255 fractional digits";
+    let limit = "the digits of a `Decimal` without the point are at most `170141183460469231731687303715884105727` (39 digits) and it has at most 255 fractional digits";
     let help = if fits(kept) {
         let nearest = if kept.is_empty() {
             whole.to_string()
@@ -1024,7 +1024,7 @@ fn decimal_literal_error(literal: &str, span: Span) -> Option<Diagnostic> {
     };
     Some(Diagnostic::error(
         "lexer",
-        format!("decimal literal `{literal}d` does not fit in a `Decimal`: at most 38 digits and 255 fractional digits"),
+        format!("decimal literal `{literal}d` does not fit in a `Decimal`: the digits without the point are at most 170141183460469231731687303715884105727 and there are at most 255 fractional digits"),
         span,
     )
     .with_help(help))

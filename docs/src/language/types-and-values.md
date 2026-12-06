@@ -23,7 +23,7 @@ Numbers never convert silently and there is no `as` cast: every conversion is `T
 
 `%` on `Decimal` values is exact and takes the sign of the left operand (`7.5d % 2d` is `1.5`, `-7.5d % 2d` is `-1.5`); `% 0d` is the runtime error `division by zero`.
 
-A `Decimal` holds about 38 digits and at most 255 fractional digits. A literal that needs more (`9999999999999999999999999999999999999999999d`) is a compile error that names the limit. An operation whose result needs more stops the program with a runtime error (`Decimal overflow in ...`); it never returns a wrong number. Comparisons work for every pair of values.
+The digits of a `Decimal` without the point are at most `170141183460469231731687303715884105727` (39 digits, so every 38-digit number fits and some 39-digit ones do), and it has at most 255 fractional digits. A literal that needs more (`9999999999999999999999999999999999999999999d`) is a compile error that names the limit. An operation whose result needs more stops the program with a runtime error (`Decimal overflow in ...`); it never returns a wrong number. Comparisons work for every pair of values.
 
 A value becomes text by interpolation, `"${count}"`; there is no `.to_string()` on numbers, `Bool` or `String`.
 
