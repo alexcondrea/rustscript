@@ -93,6 +93,8 @@ Base methods: `.len()` and `.remove(k)`. With `use std/map`: `.is_empty()`, `.co
 
 Walk a map with `for (key, value) in counts { ... }`: every key with its value, in insertion order (`for (key, _) in counts` when only the keys are needed; `counts.keys()` and `counts.values()` are lists, for a place that needs one). Lists and maps have no `.iter()` and no `.collect()`.
 
+Two maps are equal when they hold the same keys with equal values, whatever order they were built in: `{"a": 1, "b": 2} == {"b": 2, "a": 1}` is `true`. The same holds for a map inside a list, a struct or an enum, and for a map used as a key. A walk over a map still follows insertion order. Lists are equal only item by item in the same order.
+
 ---
 
 ## `let` vs `var` and Copy-on-Write (CoW) Value Semantics

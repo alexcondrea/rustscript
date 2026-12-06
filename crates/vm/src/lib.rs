@@ -168,7 +168,7 @@ pub struct ClosureVal {
     pub captures: Vec<Value>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub enum Value {
     Unit,
     Bool(bool),
@@ -192,6 +192,48 @@ pub enum Value {
     Struct(Arc<StructVal>),
     Enum(Arc<EnumVal>),
     Closure(Arc<ClosureVal>),
+}
+
+impl PartialEq for Value {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Value::Unit, Value::Unit) => true,
+            (Value::Bool(a), Value::Bool(b)) => a == b,
+            (Value::Int(a), Value::Int(b)) => a == b,
+            (Value::Float(a), Value::Float(b)) => a == b,
+            (Value::Decimal(a), Value::Decimal(b)) => a == b,
+            (Value::String(a), Value::String(b)) => a == b,
+            (Value::Bytes(a), Value::Bytes(b)) => a == b,
+            (Value::DateTime(a), Value::DateTime(b)) => a == b,
+            (Value::Html(a), Value::Html(b)) => a == b,
+            (Value::Tuple(a), Value::Tuple(b)) => a == b,
+            (Value::List(a), Value::List(b)) => a == b,
+            (Value::Map(a), Value::Map(b)) => {
+                Arc::ptr_eq(a, b)
+                    || (a.len() == b.len()
+                        && a.iter().all(|(key, value)| {
+                            b.iter()
+                                .find(|(other_key, _)| other_key == key)
+                                .is_some_and(|(_, other_value)| other_value == value)
+                        }))
+            }
+            (Value::Option(a), Value::Option(b)) => a == b,
+            (
+                Value::Result {
+                    is_ok: a_ok,
+                    val: a,
+                },
+                Value::Result {
+                    is_ok: b_ok,
+                    val: b,
+                },
+            ) => a_ok == b_ok && a == b,
+            (Value::Struct(a), Value::Struct(b)) => a == b,
+            (Value::Enum(a), Value::Enum(b)) => a == b,
+            (Value::Closure(a), Value::Closure(b)) => a == b,
+            _ => false,
+        }
+    }
 }
 
 impl fmt::Display for Value {
