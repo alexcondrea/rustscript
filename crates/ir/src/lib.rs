@@ -1405,7 +1405,15 @@ impl<'a> Lowerer<'a> {
                 };
                 if matches!(
                     ir_op,
-                    IrBinOp::Add | IrBinOp::Sub | IrBinOp::Mul | IrBinOp::Div | IrBinOp::Rem
+                    IrBinOp::Add
+                        | IrBinOp::Sub
+                        | IrBinOp::Mul
+                        | IrBinOp::Div
+                        | IrBinOp::Rem
+                        | IrBinOp::Lt
+                        | IrBinOp::LtEq
+                        | IrBinOp::Gt
+                        | IrBinOp::GtEq
                 ) {
                     IrExpr::Located {
                         span: *span,

@@ -166,9 +166,18 @@ pub struct InterfaceInfo {
 }
 
 /// A bound that a call puts on the type it gave a generic parameter.
+/// Where a generic function gets the types of its bounded parameters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BoundSite {
+    Call,
+    MethodCall,
+    /// The function is used as a value, as in `apply(lt)`.
+    Value,
+}
+
 struct PendingBound {
     callee: String,
-    is_method: bool,
+    site: BoundSite,
     param: String,
     bound: Bound,
     ty: Ty,
@@ -1938,14 +1947,14 @@ impl TypeChecker {
         info: &FnInfo,
         mapping: &HashMap<String, Ty>,
         callee: &str,
-        is_method: bool,
+        site: BoundSite,
         span: Span,
     ) {
         for (param, bound) in &info.bounds {
             if let Some(ty) = mapping.get(param) {
                 self.pending_bounds.push(PendingBound {
                     callee: callee.to_string(),
-                    is_method,
+                    site,
                     param: param.clone(),
                     bound: *bound,
                     ty: ty.clone(),
@@ -1990,10 +1999,13 @@ impl TypeChecker {
                             pending.param,
                             ty.display()
                         ),
-                        if pending.is_method {
-                            "use a key that can be ordered: an `Int`, `Float`, `Decimal`, `String` or `DateTime`, such as a field".to_string()
-                        } else {
-                            format!("compare a field instead, e.g. `{callee}(a.x, b.x)`")
+                        match pending.site {
+                            BoundSite::MethodCall => "use a key that can be ordered: an `Int`, `Float`, `Decimal`, `String` or `DateTime`, such as a field".to_string(),
+                            BoundSite::Call => format!("compare a field instead, e.g. `{callee}(a.x, b.x)`"),
+                            BoundSite::Value => format!(
+                                "use `{callee}` where `{}` is an `Int`, `Float`, `Decimal`, `String` or `DateTime`",
+                                pending.param
+                            ),
                         },
                     ),
                 };
@@ -4075,6 +4087,7 @@ impl TypeChecker {
                     for tp in &fn_info.type_params {
                         mapping.insert(tp.clone(), self.fresh_var());
                     }
+                    self.require_bounds(&fn_info, &mapping, name, BoundSite::Value, *span);
                     return Ty::Fn {
                         params: fn_info
                             .params
@@ -6068,7 +6081,7 @@ impl TypeChecker {
         }
 
         self.check_call_requirements(fn_info, None, args, span);
-        self.require_bounds(fn_info, &mapping, &fn_info.name, false, span);
+        self.require_bounds(fn_info, &mapping, &fn_info.name, BoundSite::Call, span);
 
         self.instantiate(&fn_info.ret, &mapping)
     }
@@ -6578,7 +6591,7 @@ impl TypeChecker {
         }
         self.check_call_requirements(m_info, Some(receiver_expr), args, span);
         let ret = self.instantiate(&m_info.ret, &mapping);
-        self.require_bounds(m_info, &mapping, method, true, span);
+        self.require_bounds(m_info, &mapping, method, BoundSite::MethodCall, span);
         if found.is_native && !m_info.requires.is_empty() {
             self.env.guarded_native_calls.insert(
                 span,
@@ -7224,7 +7237,7 @@ impl TypeChecker {
                     for c in &m_info.caps {
                         self.require_capability(c, span);
                     }
-                    self.require_bounds(&m_info, &mapping, method, true, span);
+                    self.require_bounds(&m_info, &mapping, method, BoundSite::MethodCall, span);
                     self.advise_for_instead_of_a_list_function(&m_info, args, span);
                     let min_args = m_info.params.iter().filter(|p| !p.has_default).count();
                     let max_args = m_info.params.len();

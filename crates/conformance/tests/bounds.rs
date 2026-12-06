@@ -256,3 +256,37 @@ fn rsc_fmt_keeps_the_bounds() {
     .expect("formatted");
     assert!(formatted.contains("fn max<T: Ordered, U>("), "{formatted}");
 }
+
+const LT: &str = "fn lt<T: Ordered>(a: T, b: T) -> Bool {\n    a < b\n}\n";
+
+#[test]
+fn an_ordered_function_passed_as_a_value_keeps_its_bound() {
+    let source = format!(
+        "{LT}\nfn apply(f: fn(Bool, Bool) -> Bool) -> Bool {{\n    f(true, false)\n}}\n\nfn main() {{\n    println(\"${{apply(lt)}}\")\n}}\n"
+    );
+    assert_eq!(
+        errors(&source),
+        vec![pair(
+            "`lt` needs `T: Ordered`, and `Bool` cannot be ordered",
+            "use `lt` where `T` is an `Int`, `Float`, `Decimal`, `String` or `DateTime`"
+        )]
+    );
+}
+
+#[test]
+fn an_equatable_function_bound_to_a_name_keeps_its_bound() {
+    let source = "fn eq<T: Equatable>(a: T, b: T) -> Bool {\n    a == b\n}\n\nfn double(n: Int) -> Int {\n    n * 2\n}\n\nfn main() {\n    let e = eq\n    println(\"${e(double, double)}\")\n}\n";
+    assert_eq!(
+        errors(source),
+        vec![pair(
+            "`eq` needs `T: Equatable`, and `fn(Int) -> Int` cannot be compared",
+            "compare the values the functions return"
+        )]
+    );
+}
+
+#[test]
+fn an_ordered_function_passed_as_a_value_for_an_ordered_type_is_fine() {
+    let source = format!("{LT}\nfn apply(f: fn(Int, Int) -> Bool) -> Bool {{\n    f(1, 2)\n}}");
+    assert_eq!(printed(&source, "    println(\"${apply(lt)}\")"), "true");
+}
