@@ -2109,6 +2109,23 @@ impl TypeChecker {
                         }
                     }
                 }
+                Item::Enum(e) if e.is_pub => {
+                    if let Some(owner) = self.importable_module_of(e.span) {
+                        let mut types: Vec<&TypeExpr> = Vec::new();
+                        for variant in &e.variants {
+                            match &variant.kind {
+                                VariantKind::Unit => {}
+                                VariantKind::Tuple(parts) => types.extend(parts.iter()),
+                                VariantKind::Struct(fields) => {
+                                    types.extend(fields.iter().map(|field| &field.ty));
+                                }
+                            }
+                        }
+                        for name in private_types(&owner, &types) {
+                            found.push((e.name.clone(), name, e.span));
+                        }
+                    }
+                }
                 _ => {}
             }
         }

@@ -447,3 +447,65 @@ fn private_type_in_a_pub_function_of_a_single_file_is_fine() {
         Vec::<String>::new()
     );
 }
+
+// --- private types in a `pub` enum ---
+
+#[test]
+fn pub_enum_tuple_variant_of_a_private_type_is_an_error() {
+    assert_eq!(
+        errors_of_module(
+            "struct Secret {\n    pub v: Int,\n}\n\npub enum Shape {\n    Hidden(Secret),\n    Plain,\n}\n"
+        ),
+        leak("Shape")
+    );
+}
+
+#[test]
+fn pub_enum_struct_variant_of_a_private_type_is_an_error() {
+    assert_eq!(
+        errors_of_module(
+            "struct Secret {\n    pub v: Int,\n}\n\npub enum Shape {\n    Hidden { inner: Secret },\n}\n"
+        ),
+        leak("Shape")
+    );
+}
+
+#[test]
+fn pub_enum_variant_of_a_private_type_in_a_nested_type_is_an_error() {
+    assert_eq!(
+        errors_of_module(
+            "struct Secret {\n    pub v: Int,\n}\n\npub enum Shape {\n    Many(Map<String, List<Secret?>>),\n}\n"
+        ),
+        leak("Shape")
+    );
+}
+
+#[test]
+fn pub_enum_variant_of_a_private_type_in_a_function_type_is_an_error() {
+    assert_eq!(
+        errors_of_module(
+            "struct Secret {\n    pub v: Int,\n}\n\npub enum Shape {\n    Make(fn() -> Secret),\n}\n"
+        ),
+        leak("Shape")
+    );
+}
+
+#[test]
+fn private_enum_variant_of_a_private_type_is_fine() {
+    assert_eq!(
+        errors_of_module(
+            "struct Secret {\n    pub v: Int,\n}\n\nenum Shape {\n    Hidden(Secret),\n}\n"
+        ),
+        Vec::new()
+    );
+}
+
+#[test]
+fn pub_enum_variant_of_a_pub_type_is_fine() {
+    assert_eq!(
+        errors_of_module(
+            "pub struct Secret {\n    pub v: Int,\n}\n\npub enum Shape {\n    Hidden(Secret),\n}\n"
+        ),
+        Vec::new()
+    );
+}
