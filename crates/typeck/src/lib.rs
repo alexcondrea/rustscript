@@ -198,6 +198,10 @@ pub struct TypeEnv {
     /// the span of the call: the native code has no body to check them in, so
     /// lowering checks them before the call.
     pub guarded_native_calls: BTreeMap<Span, ExtensionCall>,
+    /// The spans of the `items[i]` and `map[k]` that stand on the way to what
+    /// an assignment or a `mut self` call changes: they are the element
+    /// itself, and a missing one is a run-time error.
+    pub place_index_spans: BTreeSet<Span>,
 }
 
 /// A method that a module adds to a built-in type.
@@ -1122,6 +1126,9 @@ struct TypeChecker {
     /// the meaning of the name.
     duplicate_definitions: BTreeSet<Span>,
     defaults_naming_a_parameter: BTreeSet<Span>,
+    /// Set while the base of an assignment target or of a `mut self` call is
+    /// checked: an index on the way is the element, not an optional.
+    place_chain: bool,
     statement_ifs: BTreeSet<Span>,
     /// Functions whose call changes nothing: no capability, no printing.
     pure_functions: HashSet<String>,
@@ -1173,6 +1180,7 @@ impl TypeChecker {
                 extensions: HashMap::new(),
                 extension_calls: BTreeMap::new(),
                 guarded_native_calls: BTreeMap::new(),
+                place_index_spans: BTreeSet::new(),
             },
             extension_scopes: ExtensionScopes::default(),
             struct_modules: HashMap::new(),
@@ -1198,6 +1206,7 @@ impl TypeChecker {
             skipped_part: false,
             duplicate_definitions: BTreeSet::new(),
             defaults_naming_a_parameter: BTreeSet::new(),
+            place_chain: false,
             statement_ifs: BTreeSet::new(),
             pure_functions: HashSet::new(),
             declarations_known: false,
@@ -3530,13 +3539,17 @@ impl TypeChecker {
                 span,
             } => {
                 self.check_mutable_lvalue(target);
+                if has_optional_chain(target) {
+                    self.check_expr(value, None);
+                    return Ty::Unit;
+                }
                 if *op == AssignOp::Assign {
                     self.report_variable_rebuilt_from_itself(target, value, *span);
                 }
                 if let Expr::Index { base, index, .. } = target
                     && *op != AssignOp::Assign
                 {
-                    let base_ty = self.check_expr(base, None);
+                    let base_ty = self.check_place(base);
                     let element = match self.resolve(&base_ty) {
                         Ty::Map(key, element) => {
                             let idx_ty = self.check_expr(index, Some(&key));
@@ -3581,7 +3594,7 @@ impl TypeChecker {
                         );
                     }
                 } else if let Expr::Index { base, index, .. } = target {
-                    let base_ty = self.check_expr(base, None);
+                    let base_ty = self.check_place(base);
                     match self.resolve(&base_ty) {
                         Ty::Map(k_ty, v_ty) => {
                             let idx_ty = self.check_expr(index, Some(&k_ty));
@@ -3605,7 +3618,7 @@ impl TypeChecker {
                         _ => {}
                     }
                 } else {
-                    let target_ty = self.check_expr(target, None);
+                    let target_ty = self.check_place(target);
                     let rhs_ty = self.check_expr(value, Some(&target_ty));
                     if *op != AssignOp::Assign {
                         let resolved = self.resolve(&target_ty);
@@ -3663,7 +3676,56 @@ impl TypeChecker {
         }
     }
 
+    /// The type of what an assignment changes: an index on the way to it is
+    /// the element itself.
+    fn check_place(&mut self, expr: &Expr) -> Ty {
+        self.place_chain = true;
+        let found = self.check_expr(expr, None);
+        self.place_chain = false;
+        found
+    }
+
+    /// The type of what `receiver` stands for when it is a place with an
+    /// index on the way, without reporting anything: the type of the element
+    /// that a `mut self` call would change.
+    fn place_type_of(&mut self, receiver: &Expr) -> Option<Ty> {
+        if !is_element_place(receiver) {
+            return None;
+        }
+        let diagnostics = self.diagnostics.len();
+        let warnings = self.warnings.len();
+        let found = self.check_place(receiver);
+        self.diagnostics.truncate(diagnostics);
+        self.warnings.truncate(warnings);
+        Some(self.resolve(&found))
+    }
+
+    /// Whether `method` changes the element `ty`: a `mut self` method of a
+    /// type, an interface or `push`, `pop` and `remove`.
+    fn method_changes_receiver(&self, ty: &Ty, method: &str) -> bool {
+        match ty {
+            Ty::Struct { name, .. } | Ty::Enum { name, .. } => self
+                .env
+                .methods
+                .get(&(name.clone(), method.to_string()))
+                .is_some_and(|info| info.receiver == Receiver::MutSelf),
+            Ty::Interface { name, .. } => self
+                .env
+                .interfaces
+                .get(name)
+                .and_then(|info| info.methods.get(method))
+                .is_some_and(|info| info.receiver == Receiver::MutSelf),
+            Ty::List(_) => matches!(method, "push" | "pop"),
+            Ty::Map(_, _) => method == "remove",
+            _ => false,
+        }
+    }
+
     fn check_mutable_lvalue(&mut self, expr: &Expr) {
+        self.check_mutable_place(expr, false);
+    }
+
+    fn check_mutable_place(&mut self, expr: &Expr, through_index: bool) {
         match expr {
             Expr::Ident(name, span) => {
                 self.mark_changed(name);
@@ -3679,6 +3741,15 @@ impl TypeChecker {
                 } else if let Some(binding) = self.lookup_local(name) {
                     if self.belongs_outside_current_closure(name) {
                         self.report_closure_mutation(name, *span);
+                    } else if !binding.mutable && through_index && !binding.parameter {
+                        self.diagnostics.push(
+                            Diagnostic::error(
+                                "typeck",
+                                format!("`{name}` is a `let`, so its elements cannot change"),
+                                *span,
+                            )
+                            .with_help(format!("declare it with `var {name} = …`")),
+                        );
                     } else if !binding.mutable {
                         self.diagnostics.push(
                             Diagnostic::error(
@@ -3718,15 +3789,17 @@ impl TypeChecker {
                 ..
             } => {
                 if *optional {
-                    self.diagnostics.push(Diagnostic::error(
-                        "typeck",
-                        "cannot assign through optional chaining `?.`",
-                        *span,
-                    ));
+                    let text = expr_text(base).unwrap_or_else(|| "place".to_string());
+                    self.diagnostics.push(
+                        Diagnostic::error("typeck", "an optional chain is read only", *span)
+                            .with_help(format!(
+                                "read the value with `let Some(value) = {text} else {{ return }}`, change `value`, and write it back with `{text} = Some(value)`"
+                            )),
+                    );
                 }
-                self.check_mutable_lvalue(base);
+                self.check_mutable_place(base, through_index);
             }
-            Expr::Index { base, .. } => self.check_mutable_lvalue(base),
+            Expr::Index { base, .. } => self.check_mutable_place(base, true),
             _ => {
                 self.diagnostics.push(Diagnostic::error(
                     "typeck",
@@ -3738,6 +3811,7 @@ impl TypeChecker {
     }
 
     fn check_expr(&mut self, expr: &Expr, expected: Option<&Ty>) -> Ty {
+        let place = std::mem::replace(&mut self.place_chain, false);
         match expr {
             Expr::Unit(_) => Ty::Unit,
             Expr::Int(_, _) => Ty::Int,
@@ -3958,22 +4032,37 @@ impl TypeChecker {
                 field,
                 optional,
                 span,
-            } => self.check_field_access(base, field, *optional, *span),
+            } => {
+                self.place_chain = place;
+                self.check_field_access(base, field, *optional, *span)
+            }
             Expr::Index { base, index, span } => {
+                self.place_chain = place;
                 let base_ty = self.check_expr(base, None);
+                if place {
+                    self.env.place_index_spans.insert(*span);
+                }
                 match self.resolve(&base_ty) {
                     Ty::List(elem) => {
                         let idx_ty = self.check_expr(index, Some(&Ty::Int));
                         self.unify(&Ty::Int, &idx_ty, index.span());
-                        // Safe indexing: `items[i]` ALWAYS returns `T?`!
-                        Ty::Option(elem)
+                        if place {
+                            *elem
+                        } else {
+                            // Safe indexing: `items[i]` ALWAYS returns `T?`!
+                            Ty::Option(elem)
+                        }
                     }
                     Ty::Map(k, v) => {
                         let idx_ty = self.check_expr(index, Some(&k));
                         self.unify(&k, &idx_ty, index.span());
                         self.require_comparable(&idx_ty, index.span());
-                        // Safe lookup: `map[k]` ALWAYS returns `V?`!
-                        Ty::Option(v)
+                        if place {
+                            *v
+                        } else {
+                            // Safe lookup: `map[k]` ALWAYS returns `V?`!
+                            Ty::Option(v)
+                        }
                     }
                     Ty::Error => Ty::Error,
                     other => {
@@ -6552,6 +6641,13 @@ impl TypeChecker {
         }
 
         // 2. Instance Methods (with `?.` optional chaining support!)
+        let changes_element = !optional
+            && self
+                .place_type_of(receiver)
+                .is_some_and(|ty| self.method_changes_receiver(&ty, method));
+        if changes_element {
+            self.place_chain = true;
+        }
         let raw_recv = self.check_expr(receiver, None);
         let resolved_recv = self.resolve(&raw_recv);
         let (unwrapped, wrap_opt) = if optional {
@@ -8212,6 +8308,33 @@ fn pattern_covers(earlier: &Pattern, later: &Pattern) -> bool {
                     _ => false,
                 }
         }
+        _ => false,
+    }
+}
+
+/// `items[i]`, `m[k]`, and fields and indexes of them that have an index on
+/// the way, with no optional chain: a place that holds an element.
+fn is_element_place(expr: &Expr) -> bool {
+    fn walk(expr: &Expr, found_index: bool) -> bool {
+        match expr {
+            Expr::Index { base, .. } => walk(base, true),
+            Expr::Field {
+                base,
+                optional: false,
+                ..
+            } => walk(base, found_index),
+            Expr::Ident(_, _) | Expr::SelfVal(_) => found_index,
+            _ => false,
+        }
+    }
+    walk(expr, false)
+}
+
+/// Whether a `?.` is on the way of an assignment target.
+fn has_optional_chain(expr: &Expr) -> bool {
+    match expr {
+        Expr::Field { base, optional, .. } => *optional || has_optional_chain(base),
+        Expr::Index { base, .. } => has_optional_chain(base),
         _ => false,
     }
 }

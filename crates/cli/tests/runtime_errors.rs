@@ -44,7 +44,7 @@ fn index_out_of_bounds_names_the_assignment() {
     );
 
     assert!(
-        line.ends_with("list index 5 out of bounds (len 2) at /main.rsx:3:5"),
+        line.ends_with("index 5 is out of bounds for a list of length 2 at /main.rsx:3:5"),
         "{line}"
     );
 }
@@ -81,6 +81,45 @@ fn overflow_names_the_operation() {
 
     assert!(
         line.ends_with("Int overflow in `+` at /main.rsx:3:16"),
+        "{line}"
+    );
+}
+
+#[test]
+fn a_missing_index_on_the_way_of_a_write_names_the_assignment() {
+    let line = run(
+        "nested_index",
+        "struct C {\n    n: Int,\n}\n\nfn main() {\n    var cs = [C { n: 1 }]\n    cs[5].n = 2\n}\n",
+    );
+
+    assert!(
+        line.ends_with("index 5 is out of bounds for a list of length 1 at /main.rsx:7:5"),
+        "{line}"
+    );
+}
+
+#[test]
+fn a_missing_key_on_the_way_of_a_write_names_the_assignment() {
+    let line = run(
+        "nested_key",
+        "fn main() {\n    var m: Map<String, List<Int>> = {}\n    m[\"a\"][0] = 1\n}\n",
+    );
+
+    assert!(
+        line.ends_with("key \"a\" is not in the map at /main.rsx:3:5"),
+        "{line}"
+    );
+}
+
+#[test]
+fn a_missing_index_in_a_mut_self_call_names_the_call() {
+    let line = run(
+        "nested_call",
+        "struct C {\n    n: Int,\n}\n\nimpl C {\n    fn inc(mut self) {\n        self.n += 1\n    }\n}\n\nfn main() {\n    var cs = [C { n: 1 }]\n    cs[3].inc()\n}\n",
+    );
+
+    assert!(
+        line.ends_with("index 3 is out of bounds for a list of length 1 at /main.rsx:13:5"),
         "{line}"
     );
 }

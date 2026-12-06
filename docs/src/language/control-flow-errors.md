@@ -89,7 +89,7 @@ let indexes = 0..items.len()                  // every index of `items`
 
 ## Run-time Errors and Habits From Other Languages
 
-A run-time error (division by zero, an index out of bounds in `v[i] = x`, a failed `requires` or `assert`, an `Int` or `Decimal` overflow) stops `rsc run` with `runtime error: <message> at file:line:col`: the place of the failing expression, for `requires` the line of the condition in the declaration.
+A run-time error (division by zero, an index out of bounds in `v[i] = x` or `cs[i].n = x`, a failed `requires` or `assert`, an `Int` or `Decimal` overflow) stops `rsc run` with `runtime error: <message> at file:line:col`: the place of the failing expression, for `requires` the line of the condition in the declaration.
 
 A habit from another language is one error whose help names the form to write: `null` (use `None` with a `T?` type), `if x` on an `Int` (`if x != 0`), `===` (`==`), `.length` (`.len()`), `t.0` (`let (a, b) = t`), `1e300` (write the number out), `(x) => x + 1` (`fn(x) { x + 1 }`), `a ? 1 : 2` (`if a { 1 } else { 2 }`), `xs.map(...)` (`for x in xs { ... }`), `(Int?)?` (use a `Result` or an enum).
 

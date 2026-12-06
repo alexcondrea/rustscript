@@ -51,6 +51,40 @@ The base `String` has one method, `.len()` (characters). With `use std/text` a f
 
 Reading a `List<T>` or `Map<K, V>` by index **never panics**—it always returns an optional, `T?`. Writing out of bounds, `items[5] = 3` on a shorter list, is a runtime error.
 
+### Changing an Element in Place
+
+On a `var` (or in a `mut self` method), an element is a place that can be assigned: `cs[0].n = 5`, `cs[0].n += 1`, `m["a"][0] = 3`, `grid[1][2] = 7`, `p.items[0] = x`, and a `mut self` method of an element is called on it, `cs[0].inc()`. Reading `cs[0]` as a value is still the optional `C?`.
+
+```rust
+struct Counter {
+    n: Int,
+}
+
+impl Counter {
+    fn inc(mut self) {
+        self.n += 1
+    }
+}
+
+fn main() {
+    var counters = [Counter { n: 1 }, Counter { n: 10 }]
+    counters[0].n = 5
+    counters[1].inc()
+
+    var grid = [[0, 0], [0, 0]]
+    grid[1][0] = 7
+
+    var scores: Map<String, List<Int>> = { "ann": [1, 2] }
+    scores["ann"][0] = 3
+    println("${counters[0]?.n} ${counters[1]?.n} ${grid} ${scores}")
+}
+```
+
+- **A missing element on the way is a run-time error**, never an insert: `index 5 is out of bounds for a list of length 2` and `key "a" is not in the map`, each followed by `at file:line:col`. Only the last step `m[k] = v` on a map adds a missing key, as before. `m[k] += 1` on a missing key stays the error that asks for a start value: `m[k] = (m[k] ?? 0) + 1`.
+- **A `let` does not change its elements:** `cs[0].n = 5` on `let cs = ...` is the error "`cs` is a `let`, so its elements cannot change" (declare it with `var`).
+- **An optional chain is read only:** `user?.name = x` is an error; read the value with `let Some(u) = user else { ... }`, change `u`, and write it back.
+- **Copies stay apart:** `let b = a` and then `a[0].n = 5` leaves `b[0].n` as it was, for lists, maps, nested lists and values a closure captured.
+
 ### `List<T>`
 
 ```rust

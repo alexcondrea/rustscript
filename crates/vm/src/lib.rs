@@ -490,6 +490,11 @@ pub enum Instr {
         base: Reg,
         index: Reg,
     },
+    IndexExisting {
+        dst: Reg,
+        base: Reg,
+        index: Reg,
+    },
     Jump {
         target: usize,
     },
@@ -1032,6 +1037,17 @@ impl FnCompiler {
                 self.compile_expr(base, br);
                 self.compile_expr(index, ir);
                 self.emit(Instr::Index {
+                    dst,
+                    base: br,
+                    index: ir,
+                });
+            }
+            IrExpr::IndexExisting { base, index } => {
+                let br = self.alloc_reg();
+                let ir = self.alloc_reg();
+                self.compile_expr(base, br);
+                self.compile_expr(index, ir);
+                self.emit(Instr::IndexExisting {
                     dst,
                     base: br,
                     index: ir,
@@ -2099,6 +2115,30 @@ impl Vm {
                         other => return Err(format!("cannot index into `{other}`")),
                     };
                 }
+                Instr::IndexExisting { dst, base, index } => {
+                    let idx_val = &regs[*index as usize];
+                    regs[*dst as usize] = match &regs[*base as usize] {
+                        Value::List(items) => match idx_val {
+                            Value::Int(i) if *i >= 0 && (*i as usize) < items.len() => {
+                                items[*i as usize].clone()
+                            }
+                            other => {
+                                return Err(format!(
+                                    "index {other} is out of bounds for a list of length {}",
+                                    items.len()
+                                ));
+                            }
+                        },
+                        Value::Map(entries) => entries
+                            .iter()
+                            .find(|(k, _)| k == idx_val)
+                            .map(|(_, v)| v.clone())
+                            .ok_or_else(|| {
+                                format!("key {} is not in the map", idx_val.debug_str())
+                            })?,
+                        other => return Err(format!("cannot index into `{other}`")),
+                    };
+                }
                 Instr::Jump { target } => ip = *target,
                 Instr::JumpIfFalse { cond, target } => {
                     if regs[*cond as usize] == Value::Bool(false) {
@@ -2970,7 +3010,7 @@ fn mutate_cow_path(
                 let (_, slot) = m_mut
                     .iter_mut()
                     .find(|(k, _)| k == key)
-                    .ok_or_else(|| format!("missing map key `{key}`"))?;
+                    .ok_or_else(|| format!("key {} is not in the map", key.debug_str()))?;
                 mutate_cow_path(slot, rest, new_val)
             }
         }
@@ -2979,7 +3019,7 @@ fn mutate_cow_path(
             let i = *idx as usize;
             if i >= l_mut.len() {
                 return Err(format!(
-                    "list index {idx} out of bounds (len {})",
+                    "index {idx} is out of bounds for a list of length {}",
                     l_mut.len()
                 ));
             }

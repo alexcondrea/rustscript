@@ -535,6 +535,12 @@ pub enum IrExpr {
         base: Box<IrExpr>,
         index: Box<IrExpr>,
     },
+    /// The element an assignment or a `mut self` call changes, on the way to
+    /// the place: the element itself, and a run-time error when it is missing.
+    IndexExisting {
+        base: Box<IrExpr>,
+        index: Box<IrExpr>,
+    },
     CallFn {
         func_id: FuncId,
         args: Vec<IrExpr>,
@@ -1232,6 +1238,18 @@ impl<'a> Lowerer<'a> {
         IrExpr::Seq(ir_stmts, Box::new(tail_ir))
     }
 
+    /// Whether `expr` has an index on the way that a `mut self` call changes
+    /// the element of.
+    fn is_changed_element(&self, expr: &ast::Expr) -> bool {
+        match expr {
+            ast::Expr::Index { span, .. } if self.env.place_index_spans.contains(span) => true,
+            ast::Expr::Index { base, .. } | ast::Expr::Field { base, .. } => {
+                self.is_changed_element(base)
+            }
+            _ => false,
+        }
+    }
+
     fn lower_lvalue(&mut self, expr: &ast::Expr) -> Option<IrLValue> {
         match expr {
             ast::Expr::Ident(name, _) => Some(IrLValue::Var(name.clone())),
@@ -1446,6 +1464,12 @@ impl<'a> Lowerer<'a> {
                     }
                 }
             }
+            ast::Expr::Index { base, index, span } if self.env.place_index_spans.contains(span) => {
+                IrExpr::IndexExisting {
+                    base: Box::new(self.lower_expr(base)),
+                    index: Box::new(self.lower_expr(index)),
+                }
+            }
             ast::Expr::Index { base, index, .. } => IrExpr::Index {
                 base: Box::new(self.lower_expr(base)),
                 index: Box::new(self.lower_expr(index)),
@@ -1475,7 +1499,18 @@ impl<'a> Lowerer<'a> {
                 type_args,
                 args,
                 span,
-            } => self.lower_method_call(receiver, method, *optional, type_args, args, *span),
+            } => {
+                let call =
+                    self.lower_method_call(receiver, method, *optional, type_args, args, *span);
+                if self.is_changed_element(receiver) {
+                    IrExpr::Located {
+                        span: *span,
+                        expr: Box::new(call),
+                    }
+                } else {
+                    call
+                }
+            }
             ast::Expr::Try(inner, _) => IrExpr::Try {
                 expr: Box::new(self.lower_expr(inner)),
                 in_test: self.in_test,
@@ -2266,6 +2301,10 @@ fn walk_vars(expr: &IrExpr, out: &mut BTreeSet<String>, written: &mut BTreeSet<S
             end: rhs,
         }
         | IrExpr::Index {
+            base: lhs,
+            index: rhs,
+        }
+        | IrExpr::IndexExisting {
             base: lhs,
             index: rhs,
         } => {

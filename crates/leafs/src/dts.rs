@@ -192,6 +192,7 @@ mod tests {
         assert!(diags.is_empty(), "diags: {diags:#?}");
         let env = rsc_typeck::TypeEnv {
             consts: Default::default(),
+            place_index_spans: Default::default(),
             structs: Default::default(),
             enums: Default::default(),
             interfaces: Default::default(),
