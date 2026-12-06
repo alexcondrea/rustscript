@@ -315,6 +315,19 @@ pub fn extendable_type_name(ty: &Ty) -> Option<&'static str> {
     })
 }
 
+/// An upper-case name as a binding is written: `STEP` as `step`, `Total`
+/// as `total`.
+fn lower_case_name(name: &str) -> String {
+    if name.chars().all(|c| !c.is_lowercase()) {
+        name.to_lowercase()
+    } else {
+        let mut chars = name.chars();
+        chars.next().map_or(String::new(), |first| {
+            first.to_lowercase().chain(chars).collect()
+        })
+    }
+}
+
 /// Whether `expr` names a place a change can be written back to: a name,
 /// `self`, or a field or element of one.
 fn is_place(expr: &Expr) -> bool {
@@ -1651,14 +1664,22 @@ impl TypeChecker {
         }
     }
 
-    /// A parameter cannot shadow a `const`, as a `let` cannot: inside the
-    /// body the name would mean two things.
+    /// A parameter cannot take the name of a `const` where a `let` cannot:
+    /// an upper-case one, which inside the body would mean two things.
     fn report_parameter_named_like_a_const(&mut self, name: &str, ty: Option<&Ty>, span: Span) {
-        if !self.env.consts.contains_key(name) {
+        if !name.starts_with(|c: char| c.is_uppercase()) {
             return;
         }
-        let shown = rsc_diagnostics::display_name(name);
-        let lower = shown.to_lowercase();
+        let module = self.module_of(span);
+        let is_const = self.env.consts.contains_key(name)
+            || self.env.consts.iter().any(|(internal, info)| {
+                rsc_diagnostics::display_name(internal) == name
+                    && self.module_of(info.span) == module
+            });
+        if !is_const {
+            return;
+        }
+        let lower = lower_case_name(name);
         let suggestion = match ty {
             Some(ty) => format!("{lower}: {}", ty.display()),
             None => lower,
@@ -1666,7 +1687,7 @@ impl TypeChecker {
         self.diagnostics.push(
             Diagnostic::error(
                 "typeck",
-                format!("`{shown}` is a `const`, so the parameter `{shown}` cannot bind it"),
+                format!("`{name}` is a `const`, so the parameter `{name}` cannot bind it"),
                 span,
             )
             .with_help(format!("pick another name, as in `{suggestion}`")),
@@ -7977,14 +7998,7 @@ impl TypeChecker {
         }
         let name = &path[0];
         let shown = rsc_diagnostics::display_name(name);
-        let lower = if name.chars().all(|c| !c.is_lowercase()) {
-            shown.to_lowercase()
-        } else {
-            let mut chars = shown.chars();
-            chars.next().map_or(String::new(), |first| {
-                first.to_lowercase().chain(chars).collect()
-            })
-        };
+        let lower = lower_case_name(shown);
         let is_const = self.env.consts.contains_key(name);
         let message = if is_const {
             match in_let {

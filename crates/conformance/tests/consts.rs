@@ -404,3 +404,35 @@ fn let_tuple_with_an_upper_case_name_is_one_error() {
         )
     );
 }
+
+#[test]
+fn parameter_with_the_name_of_a_const_in_a_folder_module_is_one_error() {
+    let limits = "const N: Int = 5\n\npub fn f(N: Int) -> Int {\n    N\n}\n";
+    let main = "use limits\n\nfn main() {\n    println(\"${limits::f(1)}\")\n}\n";
+    let errors = ProjectFixture::new(&[
+        ("app/src/main.rsx", main),
+        ("app/src/limits/limits.rsx", limits),
+    ])
+    .check();
+
+    assert_eq!(
+        errors
+            .iter()
+            .map(|e| (e.message.clone(), e.help.clone().unwrap_or_default()))
+            .collect::<Vec<_>>(),
+        vec![pair(
+            "`N` is a `const`, so the parameter `N` cannot bind it",
+            "pick another name, as in `n: Int`"
+        )]
+    );
+}
+
+#[test]
+fn lower_case_parameter_may_shadow_a_lower_case_const_like_a_let() {
+    let source = "const step: Int = 2\n\nfn f(step: Int) -> Int {\n    step\n}\n\nfn main() {\n    println(\"${f(1)}\")\n}\n";
+
+    assert_eq!(
+        run_source(source).map(|out| out.trim().to_string()),
+        Ok("1".to_string())
+    );
+}
