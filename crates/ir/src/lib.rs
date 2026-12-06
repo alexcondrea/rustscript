@@ -953,7 +953,9 @@ impl<'a> Lowerer<'a> {
             type_arg,
             args: call_args,
         };
-        self.push_scope();
+        // The conditions are written where the method is declared: only the
+        // parameters are in scope, never a local of the caller.
+        let caller_scopes = std::mem::replace(&mut self.local_scopes, vec![BTreeSet::new()]);
         for name in &info.requires_names {
             self.declare_local(name);
         }
@@ -965,7 +967,7 @@ impl<'a> Lowerer<'a> {
                 else_br: Box::new(Self::requirement_failure(&info.name, requirement)),
             };
         }
-        self.pop_scope();
+        self.local_scopes = caller_scopes;
         IrExpr::Seq(evaluated, Box::new(IrExpr::Seq(bound, Box::new(guarded))))
     }
 
@@ -1032,7 +1034,7 @@ impl<'a> Lowerer<'a> {
             writeback,
             args: call_args,
         };
-        self.push_scope();
+        let caller_scopes = std::mem::replace(&mut self.local_scopes, vec![BTreeSet::new()]);
         self.declare_local("self");
         for param in &info.params {
             self.declare_local(&param.name);
@@ -1045,7 +1047,7 @@ impl<'a> Lowerer<'a> {
                 else_br: Box::new(Self::requirement_failure(&info.name, requirement)),
             };
         }
-        self.pop_scope();
+        self.local_scopes = caller_scopes;
         IrExpr::Seq(
             evaluated,
             Box::new(IrExpr::Seq(bound, Box::new(guarded_call))),

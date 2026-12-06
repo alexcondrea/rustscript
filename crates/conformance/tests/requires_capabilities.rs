@@ -230,3 +230,54 @@ fn contract_of_a_leaf_declares_a_condition_on_a_plain_function() {
         Err("`repeat` requires `times > 0`: at least once".to_string())
     );
 }
+
+const MIN_STORE: &str = "const min: Int = 2\n\ncapability Store {\n    fn save(n: Int) -> Int\n        requires n > min else \"above the minimum\"\n}\n";
+
+#[test]
+fn capability_condition_on_a_const_is_folded_at_the_call() {
+    let source =
+        format!("{MIN_STORE}\npub fn main() !Store {{\n    println(\"${{Store.save(1)}}\")\n}}\n");
+
+    assert_eq!(
+        messages(&source),
+        vec!["`Store.save` requires `n > min`".to_string()]
+    );
+}
+
+#[test]
+fn capability_condition_reads_the_const_even_when_the_caller_has_a_local_of_that_name() {
+    let source = format!(
+        "{MIN_STORE}\npub fn main() !Store {{\n    let min = 0\n    var n = 1\n    println(\"${{Store.save(n)}} ${{min}}\")\n}}\n"
+    );
+
+    assert_eq!(
+        run_source(&source),
+        Err("`Store.save` requires `n > min`: above the minimum".to_string())
+    );
+}
+
+const MIN_SIZED: &str = "const min: Int = 2\n\ninterface Sized {\n    fn grow(self, n: Int) -> Int\n        requires n > min else \"above the minimum\"\n}\n\nstruct Box {}\n\nimpl Sized for Box {\n    fn grow(self, n: Int) -> Int {\n        n\n    }\n}\n";
+
+#[test]
+fn interface_condition_on_a_const_is_folded_at_the_call() {
+    let source = format!(
+        "{MIN_SIZED}\nfn main() {{\n    let b: Sized = Box {{}}\n    println(\"${{b.grow(1)}}\")\n}}\n"
+    );
+
+    assert_eq!(
+        messages(&source),
+        vec!["`Sized.grow` requires `n > min`".to_string()]
+    );
+}
+
+#[test]
+fn interface_condition_reads_the_const_even_when_the_caller_has_a_local_of_that_name() {
+    let source = format!(
+        "{MIN_SIZED}\nfn main() {{\n    let min = 0\n    var n = 1\n    let b: Sized = Box {{}}\n    println(\"${{b.grow(n)}} ${{min}}\")\n}}\n"
+    );
+
+    assert_eq!(
+        run_source(&source),
+        Err("`Sized.grow` requires `n > min`: above the minimum".to_string())
+    );
+}
