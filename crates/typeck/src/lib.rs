@@ -3655,6 +3655,8 @@ impl TypeChecker {
                     }
                     self.report_struct_pattern(pattern, expr_text(value));
                     self.bind_pattern(pattern, &final_ty, false);
+                } else if self.report_upper_case_binding(pattern, &final_ty, Some(expr_text(value)))
+                {
                 } else {
                     if self.is_refutable_pattern(pattern, &final_ty) {
                         self.diagnostics.push(
@@ -7643,6 +7645,66 @@ impl TypeChecker {
 
     // --- Pattern Binding & Exhaustiveness ---
 
+    /// A bare upper-case name in a pattern is read as an enum variant, so
+    /// it cannot bind a value. When the value is no enum that is one error
+    /// naming the name (and the `const` it would shadow), and the name is
+    /// bound anyway so its uses are not reported again.
+    fn report_upper_case_binding(
+        &mut self,
+        pat: &Pattern,
+        scrutinee: &Ty,
+        in_let: Option<Option<String>>,
+    ) -> bool {
+        let Pattern::Variant {
+            path,
+            kind: VariantPatternKind::Unit,
+            span,
+        } = pat
+        else {
+            return false;
+        };
+        let resolved = self.resolve(scrutinee);
+        if path.len() != 1
+            || matches!(resolved, Ty::Enum { .. } | Ty::Error)
+            || self.env.structs.contains_key(&path[0])
+            || matches!(path[0].as_str(), "None")
+        {
+            return false;
+        }
+        let name = &path[0];
+        let shown = rsc_diagnostics::display_name(name);
+        let lower = if name.chars().all(|c| !c.is_lowercase()) {
+            shown.to_lowercase()
+        } else {
+            let mut chars = shown.chars();
+            chars.next().map_or(String::new(), |first| {
+                first.to_lowercase().chain(chars).collect()
+            })
+        };
+        let is_const = self.env.consts.contains_key(name);
+        let message = if is_const {
+            match in_let {
+                Some(_) => format!("`{shown}` is a `const`, so `let {shown}` cannot bind it"),
+                None => format!("`{shown}` is a `const`, so a pattern cannot bind it"),
+            }
+        } else {
+            format!(
+                "`{shown}` starts with an upper-case letter, so a pattern reads it as an enum variant"
+            )
+        };
+        let help = match in_let {
+            Some(value) => format!(
+                "pick another name, as in `let {lower} = {}`",
+                value.as_deref().unwrap_or("...")
+            ),
+            None => format!("pick another name, as in `{lower}`"),
+        };
+        self.diagnostics
+            .push(Diagnostic::error("typeck", message, *span).with_help(help));
+        self.define_local(name.clone(), resolved, false);
+        true
+    }
+
     fn is_refutable_pattern(&self, pat: &Pattern, scrut_ty: &Ty) -> bool {
         match pat {
             Pattern::Wildcard(_) | Pattern::Ident(_, _) => false,
@@ -7880,7 +7942,9 @@ impl TypeChecker {
                 } else if let Ty::Enum { name, .. } = &resolved {
                     (name.clone(), path[0].clone())
                 } else {
-                    if resolved != Ty::Error {
+                    if resolved != Ty::Error
+                        && !self.report_upper_case_binding(pat, &resolved, None)
+                    {
                         self.diagnostics.push(Diagnostic::error(
                             "typeck",
                             format!(

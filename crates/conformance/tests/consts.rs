@@ -229,3 +229,30 @@ fn a_const_is_a_field_default() {
         "3"
     );
 }
+
+#[test]
+fn let_with_the_name_of_a_const_is_one_error() {
+    let source =
+        "const STEP: Int = 1\n\nfn main() {\n    let STEP = 100\n    println(\"${STEP}\")\n}\n";
+
+    assert_eq!(
+        one_error(source),
+        pair(
+            "`STEP` is a `const`, so `let STEP` cannot bind it",
+            "pick another name, as in `let step = 100`"
+        )
+    );
+}
+
+#[test]
+fn let_with_an_upper_case_name_is_one_error() {
+    let source = "fn main() {\n    let STEP = 100\n    println(\"${STEP}\")\n}\n";
+
+    assert_eq!(
+        one_error(source),
+        pair(
+            "`STEP` starts with an upper-case letter, so a pattern reads it as an enum variant",
+            "pick another name, as in `let step = 100`"
+        )
+    );
+}
