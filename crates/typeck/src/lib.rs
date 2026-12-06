@@ -2384,8 +2384,9 @@ impl TypeChecker {
         }
     }
 
-    /// What a `pub` function, method or field names in its type is seen from
-    /// outside the module, so the types it names must be `pub` too.
+    /// What a `pub` function, method (also of a `pub interface`) or field
+    /// names in its type is seen from outside the module, so the types it
+    /// names must be `pub` too.
     fn report_private_types_in_pub_signatures(&mut self, module: &Module) {
         let mut declared: HashMap<(String, &str), bool> = HashMap::new();
         for item in &module.items {
@@ -2421,6 +2422,15 @@ impl TypeChecker {
                     if let Some(owner) = self.importable_module_of(f.sig.span) {
                         for name in private_types(&owner, &signature_types(&f.sig)) {
                             found.push((f.sig.name.clone(), name, f.sig.span));
+                        }
+                    }
+                }
+                Item::Interface(i) if i.is_pub => {
+                    for method in &i.methods {
+                        if let Some(owner) = self.importable_module_of(method.span) {
+                            for name in private_types(&owner, &signature_types(method)) {
+                                found.push((method.name.clone(), name, method.span));
+                            }
                         }
                     }
                 }

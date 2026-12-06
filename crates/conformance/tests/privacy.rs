@@ -544,3 +544,33 @@ fn pub_const_of_a_private_type_in_a_single_file_is_fine() {
         Vec::<String>::new()
     );
 }
+
+#[test]
+fn pub_interface_method_returning_a_private_type_is_an_error() {
+    assert_eq!(
+        errors_of_module(
+            "struct Secret {\n    pub v: Int,\n}\n\npub interface Source {\n    fn secret(self) -> Secret\n}\n"
+        ),
+        leak("secret")
+    );
+}
+
+#[test]
+fn pub_interface_method_taking_a_private_type_is_an_error() {
+    assert_eq!(
+        errors_of_module(
+            "struct Secret {\n    pub v: Int,\n}\n\npub interface Sink {\n    fn take(self, secret: Secret) -> Int\n}\n"
+        ),
+        leak("take")
+    );
+}
+
+#[test]
+fn private_interface_method_using_a_private_type_is_fine() {
+    assert_eq!(
+        errors_of_module(
+            "struct Secret {\n    pub v: Int,\n}\n\ninterface Source {\n    fn secret(self) -> Secret\n}\n"
+        ),
+        Vec::new()
+    );
+}
