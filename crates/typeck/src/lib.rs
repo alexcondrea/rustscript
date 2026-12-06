@@ -154,6 +154,8 @@ pub struct FnInfo {
     /// order of `params`: the interface names them for a method that
     /// implements it.
     pub requires_names: Vec<String>,
+    /// What each type parameter must support, the `impl`'s bounds first.
+    pub bounds: Vec<(String, Bound)>,
 }
 
 #[derive(Debug, Clone)]
@@ -161,6 +163,17 @@ pub struct InterfaceInfo {
     pub name: String,
     pub type_params: Vec<String>,
     pub methods: BTreeMap<String, FnInfo>,
+}
+
+/// A bound that a call puts on the type it gave a generic parameter.
+struct PendingBound {
+    callee: String,
+    is_method: bool,
+    param: String,
+    bound: Bound,
+    ty: Ty,
+    span: Span,
+    scope: Option<HashMap<String, Bound>>,
 }
 
 /// A `const`: its declared type and the value it stands for.
@@ -1023,6 +1036,7 @@ pub fn check_module_scoped(module: &Module, scopes: ExtensionScopes) -> (TypeEnv
         checker.require_comparable(&ty, span);
     }
     checker.check_bodies(module);
+    checker.report_pending_bounds();
     let mut diagnostics = checker.diagnostics;
     diagnostics.append(&mut checker.warnings);
     (checker.env, diagnostics)
@@ -1129,6 +1143,12 @@ struct TypeChecker {
     /// Set while the base of an assignment target or of a `mut self` call is
     /// checked: an index on the way is the element, not an optional.
     place_chain: bool,
+    /// What the type parameters of the function being checked must support.
+    /// `None` outside the body of a function.
+    current_bounds: Option<HashMap<String, Bound>>,
+    /// The bounds of the generics that calls name, checked when the types of
+    /// the whole function are known.
+    pending_bounds: Vec<PendingBound>,
     statement_ifs: BTreeSet<Span>,
     /// Functions whose call changes nothing: no capability, no printing.
     pure_functions: HashSet<String>,
@@ -1207,6 +1227,8 @@ impl TypeChecker {
             duplicate_definitions: BTreeSet::new(),
             defaults_naming_a_parameter: BTreeSet::new(),
             place_chain: false,
+            current_bounds: None,
+            pending_bounds: Vec::new(),
             statement_ifs: BTreeSet::new(),
             pure_functions: HashSet::new(),
             declarations_known: false,
@@ -1795,6 +1817,10 @@ impl TypeChecker {
     fn is_comparable_guarded(&self, ty: &Ty, seen: &mut BTreeSet<String>) -> bool {
         match ty {
             Ty::Fn { .. } => false,
+            Ty::Param(name) => match &self.current_bounds {
+                Some(bounds) => bounds.contains_key(name),
+                None => true,
+            },
             Ty::List(inner) | Ty::Option(inner) => self.is_comparable_guarded(inner, seen),
             Ty::Map(a, b) | Ty::Result(a, b) => {
                 self.is_comparable_guarded(a, seen) && self.is_comparable_guarded(b, seen)
@@ -1841,11 +1867,134 @@ impl TypeChecker {
             return;
         }
         let ty = self.resolve(ty);
-        if !self.is_comparable(&ty) && self.comparisons_reported.insert(span) {
+        if let Some(param) = self.unbounded_param(&ty, Bound::Equatable) {
+            self.report_unbounded_param(&param, Bound::Equatable, span);
+        } else if !self.is_comparable(&ty) && self.comparisons_reported.insert(span) {
             self.diagnostics.push(
                 Diagnostic::error("typeck", "functions cannot be compared", span)
                     .with_help("compare the values the functions return"),
             );
+        }
+    }
+
+    /// A type parameter inside `ty` that the function being checked does not
+    /// bound as `bound` asks.
+    fn unbounded_param(&self, ty: &Ty, bound: Bound) -> Option<String> {
+        let scope = self.current_bounds.as_ref()?;
+        let mut found = None;
+        walk_params(ty, &mut |name| {
+            let holds = match scope.get(name) {
+                Some(Bound::Ordered) => true,
+                Some(Bound::Equatable) => bound == Bound::Equatable,
+                None => false,
+            };
+            if !holds && found.is_none() {
+                found = Some(name.to_string());
+            }
+        });
+        found
+    }
+
+    fn report_unbounded_param(&mut self, param: &str, bound: Bound, span: Span) {
+        if !self.comparisons_reported.insert(span) {
+            return;
+        }
+        let (message, written) = match bound {
+            Bound::Equatable => (
+                format!("`{param}` may not be comparable"),
+                format!("write `<{param}: Equatable>`"),
+            ),
+            Bound::Ordered => (
+                format!("`{param}` may not be ordered"),
+                format!("write `<{param}: Ordered>`"),
+            ),
+        };
+        self.diagnostics
+            .push(Diagnostic::error("typeck", message, span).with_help(written));
+    }
+
+    /// Whether values of `ty` can be put in order with `<`: what `<` accepts.
+    fn is_ordered(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Int | Ty::Float | Ty::Decimal | Ty::String | Ty::DateTime => true,
+            Ty::Param(name) => match &self.current_bounds {
+                Some(bounds) => bounds.get(name) == Some(&Bound::Ordered),
+                None => true,
+            },
+            Ty::Error | Ty::Var(_) | Ty::Dynamic | Ty::Never => true,
+            _ => false,
+        }
+    }
+
+    /// The bounds that a call of `info` puts on what it gave the type
+    /// parameters, checked once the types of the function are known.
+    fn require_bounds(
+        &mut self,
+        info: &FnInfo,
+        mapping: &HashMap<String, Ty>,
+        callee: &str,
+        is_method: bool,
+        span: Span,
+    ) {
+        for (param, bound) in &info.bounds {
+            if let Some(ty) = mapping.get(param) {
+                self.pending_bounds.push(PendingBound {
+                    callee: callee.to_string(),
+                    is_method,
+                    param: param.clone(),
+                    bound: *bound,
+                    ty: ty.clone(),
+                    span,
+                    scope: self.current_bounds.clone(),
+                });
+            }
+        }
+    }
+
+    fn report_pending_bounds_of_function(&mut self) {
+        self.report_pending_bounds();
+        self.current_bounds = None;
+    }
+
+    fn report_pending_bounds(&mut self) {
+        for pending in std::mem::take(&mut self.pending_bounds) {
+            let ty = self.resolve(&pending.ty);
+            let outer = std::mem::replace(&mut self.current_bounds, pending.scope.clone());
+            let unbounded = self.unbounded_param(&ty, pending.bound);
+            let holds = match pending.bound {
+                Bound::Equatable => self.is_comparable(&ty),
+                Bound::Ordered => self.is_ordered(&ty),
+            };
+            self.current_bounds = outer;
+            if let Some(param) = unbounded {
+                self.report_unbounded_param(&param, pending.bound, pending.span);
+            } else if !holds && self.comparisons_reported.insert(pending.span) {
+                let callee = rsc_diagnostics::display_name(&pending.callee);
+                let (message, help) = match pending.bound {
+                    Bound::Equatable => (
+                        format!(
+                            "`{callee}` needs `{}: Equatable`, and `{}` cannot be compared",
+                            pending.param,
+                            ty.display()
+                        ),
+                        "compare the values the functions return".to_string(),
+                    ),
+                    Bound::Ordered => (
+                        format!(
+                            "`{callee}` needs `{}: Ordered`, and `{}` cannot be ordered",
+                            pending.param,
+                            ty.display()
+                        ),
+                        if pending.is_method {
+                            "use a key that can be ordered: an `Int`, `Float`, `Decimal`, `String` or `DateTime`, such as a field".to_string()
+                        } else {
+                            format!("compare a field instead, e.g. `{callee}(a.x, b.x)`")
+                        },
+                    ),
+                };
+                self.diagnostics
+                    .push(Diagnostic::error("typeck", message, pending.span).with_help(help));
+            }
         }
     }
 
@@ -2384,7 +2533,7 @@ impl TypeChecker {
                     let is_function_table = cap.name.contains(MODULE_SEPARATOR);
                     let mut methods = HashMap::new();
                     for m in &cap.methods {
-                        let mut fn_info = self.lower_fn_sig(m, &[]);
+                        let mut fn_info = self.lower_fn_sig(m, &[], &[]);
                         if !is_function_table {
                             fn_info.caps.insert(cap.name.clone());
                         }
@@ -2403,7 +2552,7 @@ impl TypeChecker {
                 Item::Interface(iface) => {
                     let mut methods = BTreeMap::new();
                     for m in &iface.methods {
-                        let mut fn_info = self.lower_fn_sig(m, &iface.type_params);
+                        let mut fn_info = self.lower_fn_sig(m, &iface.type_params, &[]);
                         if !m.requires.is_empty() {
                             fn_info.name = format!("{}.{}", iface.name, m.name);
                         }
@@ -2414,7 +2563,7 @@ impl TypeChecker {
                     }
                 }
                 Item::Fn(f) => {
-                    let info = self.lower_fn_sig(&f.sig, &[]);
+                    let info = self.lower_fn_sig(&f.sig, &[], &[]);
                     self.env.functions.insert(f.sig.name.clone(), info);
                 }
                 Item::Const(c) => {
@@ -2432,7 +2581,7 @@ impl TypeChecker {
                 // Reported as a function without a body; its calls are still
                 // checked against the signature, so that is the only error.
                 Item::FnSig(sig) => {
-                    let info = self.lower_fn_sig(sig, &[]);
+                    let info = self.lower_fn_sig(sig, &[], &[]);
                     self.env.functions.entry(sig.name.clone()).or_insert(info);
                 }
                 Item::Impl(imp) if self.is_extension_impl(imp) => self.register_extensions(imp),
@@ -2444,7 +2593,7 @@ impl TypeChecker {
                     }
                     let own = self.module_of(imp.span);
                     for m in &imp.methods {
-                        let info = self.lower_fn_sig(&m.sig, &imp.type_params);
+                        let info = self.lower_fn_sig(&m.sig, &imp.type_params, &imp.bounds);
                         let key = (imp.target.clone(), m.sig.name.clone());
                         if let (None, false, Some(module)) = (&imp.interface, m.sig.is_pub, &own) {
                             self.private_methods.insert(key.clone(), module.clone());
@@ -2556,7 +2705,12 @@ impl TypeChecker {
         );
     }
 
-    fn lower_fn_sig(&mut self, sig: &FnSig, outer_type_params: &[String]) -> FnInfo {
+    fn lower_fn_sig(
+        &mut self,
+        sig: &FnSig,
+        outer_type_params: &[String],
+        outer_bounds: &[TypeBound],
+    ) -> FnInfo {
         let mut all_tps: Vec<String> = outer_type_params.to_vec();
         for tp in &sig.type_params {
             if !all_tps.contains(tp) {
@@ -2591,6 +2745,11 @@ impl TypeChecker {
             caps: sig.capabilities.iter().cloned().collect(),
             requires: sig.requires.clone(),
             requires_names,
+            bounds: outer_bounds
+                .iter()
+                .chain(sig.bounds.iter())
+                .map(|bound| (bound.param.clone(), bound.bound))
+                .collect(),
         }
     }
 
@@ -3281,6 +3440,7 @@ impl TypeChecker {
 
     fn check_fn_decl(&mut self, decl: &FnDecl, info: &FnInfo, receiver: Option<(Ty, Receiver)>) {
         self.current_fn_name = info.name.clone();
+        self.current_bounds = Some(info.bounds.iter().cloned().collect());
         self.current_fn_sig_span = Some(decl.sig.span);
         self.current_fn_had_caps = !decl.sig.capabilities.is_empty();
         self.current_ret = info.ret.clone();
@@ -3318,6 +3478,7 @@ impl TypeChecker {
         let expected_ret = info.ret.clone();
         self.unify(&expected_ret, &body_ty, decl.body.span);
         self.pop_scope();
+        self.report_pending_bounds_of_function();
 
         if self.diagnostics.len() == diagnostics_before && !self.skipped_part {
             for effect in &decl.sig.capabilities {
@@ -4950,7 +5111,14 @@ impl TypeChecker {
                 }
                 self.unify(&l, &r, span);
                 let resolved = self.resolve(&l);
-                if !matches!(
+                if let Ty::Param(param) = &resolved
+                    && self.current_bounds.is_some()
+                {
+                    if !self.is_ordered(&resolved) {
+                        let param = param.clone();
+                        self.report_unbounded_param(&param, Bound::Ordered, span);
+                    }
+                } else if !matches!(
                     resolved,
                     Ty::Int | Ty::Float | Ty::Decimal | Ty::String | Ty::DateTime | Ty::Error
                 ) {
@@ -5857,6 +6025,7 @@ impl TypeChecker {
         }
 
         self.check_call_requirements(fn_info, None, args, span);
+        self.require_bounds(fn_info, &mapping, &fn_info.name, false, span);
 
         self.instantiate(&fn_info.ret, &mapping)
     }
@@ -6035,7 +6204,7 @@ impl TypeChecker {
                 );
                 continue;
             }
-            let info = self.lower_fn_sig(sig, &imp.type_params);
+            let info = self.lower_fn_sig(sig, &imp.type_params, &imp.bounds);
             self.env
                 .extensions
                 .entry(key)
@@ -6366,7 +6535,7 @@ impl TypeChecker {
         }
         self.check_call_requirements(m_info, Some(receiver_expr), args, span);
         let ret = self.instantiate(&m_info.ret, &mapping);
-        self.require_equality_of_extension(type_name, method, &receiver_args, &ret, args, span);
+        self.require_bounds(m_info, &mapping, method, true, span);
         if found.is_native && !m_info.requires.is_empty() {
             self.env.guarded_native_calls.insert(
                 span,
@@ -6390,33 +6559,6 @@ impl TypeChecker {
             );
         }
         Some(ret)
-    }
-
-    /// The methods of the standard modules that find a value by equality: a
-    /// list looks for an element, a map for a key, and `group_by` makes a map
-    /// of the keys its function returns.
-    fn require_equality_of_extension(
-        &mut self,
-        type_name: &str,
-        method: &str,
-        receiver_args: &[Ty],
-        ret: &Ty,
-        args: &[CallArg],
-        span: Span,
-    ) {
-        match (type_name, method) {
-            ("List", "contains") | ("Map", "contains_key") => {
-                if let (Some(compared), Some(arg)) = (receiver_args.first(), args.first()) {
-                    self.require_comparable(compared, arg.span);
-                }
-            }
-            ("List", "group_by") => {
-                if let Ty::Map(key, _) = ret {
-                    self.require_comparable(key, span);
-                }
-            }
-            _ => {}
-        }
     }
 
     /// The `map` or `filter` method that a module adds to a list: `for` is
@@ -7038,6 +7180,7 @@ impl TypeChecker {
                     for c in &m_info.caps {
                         self.require_capability(c, span);
                     }
+                    self.require_bounds(&m_info, &mapping, method, true, span);
                     self.advise_for_instead_of_a_list_function(&m_info, args, span);
                     let min_args = m_info.params.iter().filter(|p| !p.has_default).count();
                     let max_args = m_info.params.len();
@@ -8336,6 +8479,27 @@ fn has_optional_chain(expr: &Expr) -> bool {
         Expr::Field { base, optional, .. } => *optional || has_optional_chain(base),
         Expr::Index { base, .. } => has_optional_chain(base),
         _ => false,
+    }
+}
+
+/// Calls `visit` with the name of every type parameter inside `ty`.
+fn walk_params(ty: &Ty, visit: &mut dyn FnMut(&str)) {
+    match ty {
+        Ty::Param(name) => visit(name),
+        Ty::List(inner) | Ty::Option(inner) => walk_params(inner, visit),
+        Ty::Map(a, b) | Ty::Result(a, b) => {
+            walk_params(a, visit);
+            walk_params(b, visit);
+        }
+        Ty::Tuple(parts) => parts.iter().for_each(|part| walk_params(part, visit)),
+        Ty::Struct { args, .. } | Ty::Enum { args, .. } | Ty::Interface { args, .. } => {
+            args.iter().for_each(|arg| walk_params(arg, visit));
+        }
+        Ty::Fn { params, ret, .. } => {
+            params.iter().for_each(|param| walk_params(param, visit));
+            walk_params(ret, visit);
+        }
+        _ => {}
     }
 }
 

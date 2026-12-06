@@ -745,23 +745,78 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// The type parameters of a struct, an enum or an interface: none of
+    /// them takes a bound.
     fn parse_type_params(&mut self) -> Vec<String> {
+        let (params, bounds) = self.parse_bounded_type_params("f");
+        if let Some(bound) = bounds.first() {
+            self.report(
+                Diagnostic::error(
+                    "parser",
+                    "a generic type takes no bound",
+                    bound.span,
+                )
+                .with_help(
+                    "write the bound on the function or the `impl` that needs it, as in `fn max<T: Ordered>(a: T, b: T) -> T`",
+                ),
+            );
+        }
+        params
+    }
+
+    /// The type parameters of a function or an `impl`, each with at most one
+    /// bound: `<T: Ordered, U>`. `function` names the function in the help of
+    /// a bound that is not `Equatable` or `Ordered`.
+    fn parse_bounded_type_params(&mut self, function: &str) -> (Vec<String>, Vec<TypeBound>) {
         let mut params = Vec::new();
+        let mut bounds = Vec::new();
         if self.eat(&TokenKind::Lt) {
             while self.kind() != &TokenKind::Gt && self.kind() != &TokenKind::Eof {
                 let before = self.pos;
-                let (name, _) = self.expect_ident("type parameter");
-                params.push(name);
+                let (name, name_span) = self.expect_ident("type parameter");
+                params.push(name.clone());
                 if self.kind() == &TokenKind::Colon {
-                    self.expect(&TokenKind::Gt);
-                    while !matches!(
-                        self.kind(),
-                        TokenKind::Gt | TokenKind::LParen | TokenKind::LBrace | TokenKind::Eof
-                    ) {
-                        self.advance();
+                    self.advance();
+                    let (written, bound_span) = self.expect_ident("bound");
+                    let span = name_span.merge(bound_span);
+                    match written.as_str() {
+                        "Equatable" => bounds.push(TypeBound {
+                            param: name,
+                            bound: Bound::Equatable,
+                            span,
+                        }),
+                        "Ordered" => bounds.push(TypeBound {
+                            param: name,
+                            bound: Bound::Ordered,
+                            span,
+                        }),
+                        _ => self.report(
+                            Diagnostic::error(
+                                "parser",
+                                "a generic takes only `Equatable` or `Ordered` as a bound",
+                                bound_span,
+                            )
+                            .with_help(format!(
+                                "take the interface as the parameter type: `fn {function}(x: {written})`"
+                            )),
+                        ),
                     }
-                    self.eat(&TokenKind::Gt);
-                    return params;
+                    if self.kind() == &TokenKind::Plus {
+                        self.report(
+                            Diagnostic::error(
+                                "parser",
+                                "a generic takes one bound",
+                                self.cur().span,
+                            )
+                            .with_help("`Ordered` implies `Equatable`: write `<T: Ordered>`"),
+                        );
+                        while !matches!(
+                            self.kind(),
+                            TokenKind::Comma | TokenKind::Gt | TokenKind::Eof
+                        ) {
+                            self.advance();
+                        }
+                    }
                 }
                 if !self.eat(&TokenKind::Comma) {
                     break;
@@ -770,7 +825,7 @@ impl<'a> Parser<'a> {
             }
             self.expect(&TokenKind::Gt);
         }
-        params
+        (params, bounds)
     }
 
     fn parse_struct(&mut self, is_pub: bool, start: Span) -> StructDecl {
@@ -937,7 +992,7 @@ impl<'a> Parser<'a> {
 
     fn parse_impl(&mut self, start: Span) -> ImplDecl {
         self.expect(&TokenKind::Impl);
-        let type_params = self.parse_type_params();
+        let (type_params, bounds) = self.parse_bounded_type_params("f");
         let (first_name, _) = self.expect_ident("target or interface name");
         let mut first_type_args = Vec::new();
         let first_args_start = self.cur().span;
@@ -1061,6 +1116,7 @@ impl<'a> Parser<'a> {
         let end = self.expect(&TokenKind::RBrace);
         ImplDecl {
             type_params,
+            bounds,
             interface,
             interface_type_args,
             target,
@@ -1212,7 +1268,7 @@ impl<'a> Parser<'a> {
     fn parse_fn_sig(&mut self, is_pub: bool, start: Span, allow_self: bool) -> FnSig {
         self.expect(&TokenKind::Fn);
         let (name, _) = self.expect_ident("function name");
-        let type_params = self.parse_type_params();
+        let (type_params, bounds) = self.parse_bounded_type_params(&name);
         self.expect(&TokenKind::LParen);
 
         let mut receiver = Receiver::None;
@@ -1266,6 +1322,7 @@ impl<'a> Parser<'a> {
             is_pub,
             name,
             type_params,
+            bounds,
             receiver,
             params,
             return_type,

@@ -557,9 +557,22 @@ impl<'a> Formatter<'a> {
     }
 
     fn format_type_params(&mut self, params: &[String]) {
+        self.format_bounded_type_params(params, &[]);
+    }
+
+    fn format_bounded_type_params(&mut self, params: &[String], bounds: &[TypeBound]) {
         if !params.is_empty() {
             self.push_char('<');
-            self.push_str(&params.join(", "));
+            for (index, param) in params.iter().enumerate() {
+                if index > 0 {
+                    self.push_str(", ");
+                }
+                self.push_str(param);
+                if let Some(bound) = bounds.iter().find(|bound| &bound.param == param) {
+                    self.push_str(": ");
+                    self.push_str(bound.bound.name());
+                }
+            }
             self.push_char('>');
         }
     }
@@ -772,7 +785,7 @@ impl<'a> Formatter<'a> {
 
     fn format_impl(&mut self, im: &ImplDecl) {
         self.push_str("impl");
-        self.format_type_params(&im.type_params);
+        self.format_bounded_type_params(&im.type_params, &im.bounds);
         self.push_char(' ');
         if let Some(iface) = &im.interface {
             self.push_str(iface);
@@ -885,7 +898,7 @@ impl<'a> Formatter<'a> {
         }
         self.push_str("fn ");
         self.push_str(&sig.name);
-        self.format_type_params(&sig.type_params);
+        self.format_bounded_type_params(&sig.type_params, &sig.bounds);
 
         let inline_ok = self.try_inline(sig.span, |this| {
             this.push_char('(');

@@ -170,7 +170,13 @@ fn if_without_else_as_a_child_of_an_element_stays_allowed() {
 fn list_contains_of_functions_is_an_error() {
     let source = "use std/list\n\nfn main() {\n    let f = fn() { 1 }\n    let fs = [f]\n    println(\"${fs.contains(f)}\")\n}\n";
 
-    assert_eq!(errors(source), not_compared());
+    assert_eq!(
+        errors(source),
+        vec![(
+            "`contains` needs `T: Equatable`, and `fn() -> Int` cannot be compared".to_string(),
+            "compare the values the functions return".to_string()
+        )]
+    );
 }
 
 #[test]
@@ -185,14 +191,26 @@ fn list_contains_of_values_without_functions_is_fine() {
 fn list_contains_of_a_struct_that_holds_a_function_is_an_error() {
     let source = "use std/list\n\nstruct H {\n    run: fn() -> Int,\n}\n\nfn main() {\n    let a = H { run: fn() { 1 } }\n    let hs = [a]\n    println(\"${hs.contains(a)}\")\n}\n";
 
-    assert_eq!(errors(source), not_compared());
+    assert_eq!(
+        errors(source),
+        vec![(
+            "`contains` needs `T: Equatable`, and `H` cannot be compared".to_string(),
+            "compare the values the functions return".to_string()
+        )]
+    );
 }
 
 #[test]
 fn map_contains_key_of_a_function_is_an_error() {
     let source = "use std/map\n\nfn empty<K>() -> Map<K, Int> {\n    {}\n}\n\nfn main() {\n    let f = fn() { 1 }\n    let m = empty()\n    println(\"${m.contains_key(f)}\")\n}\n";
 
-    assert_eq!(errors(source), not_compared());
+    assert_eq!(
+        errors(source),
+        vec![(
+            "`contains_key` needs `K: Equatable`, and `fn() -> Int` cannot be compared".to_string(),
+            "compare the values the functions return".to_string()
+        )]
+    );
 }
 
 #[test]
@@ -248,5 +266,11 @@ fn map_key_of_a_recursive_struct_without_functions_is_fine() {
 fn group_by_a_function_is_an_error() {
     let source = "use std/list\n\nfn main() {\n    let ns = [1, 2]\n    let groups = ns.group_by(fn(n) { fn() { n } })\n    println(\"${groups.len()}\")\n}\n";
 
-    assert_eq!(errors(source), not_compared());
+    assert_eq!(
+        errors(source),
+        vec![(
+            "`group_by` needs `K: Equatable`, and `fn() -> Int` cannot be compared".to_string(),
+            "compare the values the functions return".to_string()
+        )]
+    );
 }

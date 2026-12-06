@@ -207,6 +207,10 @@
           "match": "\\b(Int|Float|Decimal|Bool|String|Bytes|DateTime|Html|Json|Unit|List|Map|Option|Result|SqlParam|Error|Request|Response|Method|ProcOutput)\\b"
         },
         {
+          "name": "support.type.bound.rustscript",
+          "match": "\\b(Equatable|Ordered)\\b"
+        },
+        {
           "name": "entity.name.type.rustscript",
           "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
         }

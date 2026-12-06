@@ -27,6 +27,7 @@ Everything a program can write without an import, with what each entry is for. T
 | Written | What it is for |
 | :--- | :--- |
 | `fn first<T>(items: List<T>) -> T?`, `struct Box<T> { value: T }` | a function or a type that works for any type put in its place |
+| `fn max<T: Ordered>(a: T, b: T) -> T`, `fn has<T: Equatable>(items: List<T>, x: T) -> Bool`, `impl<T: Ordered> Box { ... }` | what a type parameter must support: `Equatable` for `==`, `!=` and lookups by equality, `Ordered` (which includes `Equatable`) for `<`, `>`, `<=`, `>=` and sorting; a type parameter without a bound supports neither |
 | `fn area(self) -> Float` | the value a method is called on |
 | `-> Int` | the type of what a function gives back; without it, nothing |
 | `fn load() -> Int !Sql` | the capabilities a function uses, which its callers must name too |

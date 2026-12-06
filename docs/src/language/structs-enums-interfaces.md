@@ -129,3 +129,42 @@ impl Notifier for RecordingNotifier {
     }
 }
 ```
+
+## Generics & Their Bounds (`Equatable`, `Ordered`)
+
+A function or an `impl` can work for any type put in its place: `fn first<T>(items: List<T>) -> T?`. Inside the body a bare `T` can be passed around, stored and returned, and nothing else: comparing two of them has to be asked for with a bound, one bound per parameter:
+
+```rust
+fn max<T: Ordered>(a: T, b: T) -> T {
+    if a > b { a } else { b }
+}
+
+fn has<T: Equatable>(items: List<T>, x: T) -> Bool {
+    for item in items {
+        if item == x {
+            return true
+        }
+    }
+    false
+}
+
+struct Box<T> {
+    value: T,
+}
+
+impl<T: Ordered> Box {
+    fn bigger(self, other: T) -> Bool {
+        self.value > other
+    }
+}
+
+fn main() {
+    println("${max(3, 8)} ${has(["a", "b"], "b")} ${Box { value: 5 }.bigger(3)}")
+}
+```
+
+- **`Equatable`** allows `==`, `!=` and the methods that find a value by equality (`contains`, `contains_key`, `group_by` keys, a map used by key). Every type holds it unless a function sits inside, however deep.
+- **`Ordered`** allows `<`, `>`, `<=` and `>=` and sorting (`sort_by_key`); it includes `Equatable`. `Int`, `Float`, `Decimal`, `String` and `DateTime` are ordered, nothing else is: not a `Bool`, a list, a struct or a function.
+- **A bare `T` supports neither:** `a == b` is the error "`T` may not be comparable" (help: write `<T: Equatable>`), `a < b` is "`T` may not be ordered" (help: write `<T: Ordered>`), and so is a method that compares its elements, called on a `List<T>` or a `Map<T, ...>`.
+- **A call must give the parameter a type that holds the bound:** ``max(a, b)`` with two `Point`s is the error "`max` needs `T: Ordered`, and `Point` cannot be ordered" (help: compare a field instead, e.g. `max(a.x, b.x)`); `eq(double, double)` for a function `double` is "`eq` needs `T: Equatable`, and `fn(Int) -> Int` cannot be compared".
+- **An interface is not a bound:** `fn f<T: Named>(x: T)` is the error "a generic takes only `Equatable` or `Ordered` as a bound", and the help is the form to write: `fn f(x: Named)`. An interface is a value type already, so the parameter takes it directly. A struct or an enum takes no bound at all; the bound goes on the `impl` or the function that needs it.

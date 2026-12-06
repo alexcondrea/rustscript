@@ -270,7 +270,13 @@ fn rest_before_the_last_element_is_one_error() {
 fn bound_on_a_type_parameter_is_one_error() {
     let source = "interface Named {\n    fn name(self) -> String\n}\n\nfn f<T: Named>(x: T) -> String {\n    x.name()\n}\n";
 
-    assert_eq!(one_error(source).0, "expected `>`, found `:`");
+    assert_eq!(
+        one_error(source),
+        (
+            "a generic takes only `Equatable` or `Ordered` as a bound".to_string(),
+            "take the interface as the parameter type: `fn f(x: Named)`".to_string()
+        )
+    );
 }
 
 #[test]

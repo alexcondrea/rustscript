@@ -94,6 +94,8 @@ pub struct InterfaceDecl {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImplDecl {
     pub type_params: Vec<String>,
+    /// The bounds written in the type parameters (`impl<T: Ordered> ...`).
+    pub bounds: Vec<TypeBound>,
     pub interface: Option<String>,
     pub interface_type_args: Vec<TypeExpr>,
     pub target: String,
@@ -108,6 +110,30 @@ pub struct ImplDecl {
     /// The module whose files declare this `impl`, as a file writes it in a
     /// `use` line (`std/text`, `billing`); empty until a pass fills it in.
     pub module: String,
+    pub span: Span,
+}
+
+/// What a generic parameter must support: `Ordered` implies `Equatable`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bound {
+    Equatable,
+    Ordered,
+}
+
+impl Bound {
+    pub fn name(self) -> &'static str {
+        match self {
+            Bound::Equatable => "Equatable",
+            Bound::Ordered => "Ordered",
+        }
+    }
+}
+
+/// `T: Ordered` in the type parameters of a function or an `impl`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeBound {
+    pub param: String,
+    pub bound: Bound,
     pub span: Span,
 }
 
@@ -150,6 +176,8 @@ pub struct FnSig {
     pub is_pub: bool,
     pub name: String,
     pub type_params: Vec<String>,
+    /// The bounds written in the type parameters (`<T: Ordered>`).
+    pub bounds: Vec<TypeBound>,
     pub receiver: Receiver,
     pub params: Vec<Param>,
     pub return_type: Option<TypeExpr>,

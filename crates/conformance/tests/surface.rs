@@ -324,6 +324,7 @@ node_parts!(INTERFACE_PARTS, interface_fields, InterfaceDecl {
 });
 node_parts!(IMPL_PARTS, impl_fields, ImplDecl {
     type_params => ["part:type-parameters"],
+    bounds => ["part:type-bounds"],
     interface => [],
     interface_type_args => [],
     target => [],
@@ -356,6 +357,7 @@ node_parts!(SIGNATURE_PARTS, signature_fields, FnSig {
     is_pub => [],
     name => [],
     type_params => ["part:type-parameters"],
+    bounds => ["part:type-bounds"],
     receiver => [],
     params => [],
     return_type => ["part:return-type"],
