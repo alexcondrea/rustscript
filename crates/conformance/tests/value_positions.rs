@@ -274,3 +274,54 @@ fn group_by_a_function_is_an_error() {
         )]
     );
 }
+
+const NAMED: &str = "interface Named {\n    fn name(self) -> String\n}\n\nstruct F {\n    n: Int,\n}\n\nimpl Named for F {\n    fn name(self) -> String {\n        \"f\"\n    }\n}\n";
+
+fn interface_not_compared() -> Vec<(String, String)> {
+    vec![(
+        "interface values cannot be compared".to_string(),
+        "compare what a method of `Named` returns, as in `a.name() == b.name()`".to_string(),
+    )]
+}
+
+#[test]
+fn equals_on_interface_values_is_an_error() {
+    let source = format!(
+        "{NAMED}\nfn main() {{\n    let a: Named = F {{ n: 1 }}\n    let b: Named = F {{ n: 1 }}\n    println(\"${{a == b}}\")\n}}\n"
+    );
+
+    assert_eq!(errors(&source), interface_not_compared());
+}
+
+#[test]
+fn equals_on_lists_of_interface_values_is_an_error() {
+    let source = format!(
+        "{NAMED}\nfn main() {{\n    let a: List<Named> = [F {{ n: 1 }}]\n    let b: List<Named> = [F {{ n: 1 }}]\n    println(\"${{a == b}}\")\n}}\n"
+    );
+
+    assert_eq!(errors(&source), interface_not_compared());
+}
+
+#[test]
+fn an_interface_is_not_an_equatable_argument() {
+    let source = format!(
+        "{NAMED}\nfn eq<T: Equatable>(a: T, b: T) -> Bool {{\n    a == b\n}}\n\nfn main() {{\n    let a: Named = F {{ n: 1 }}\n    println(\"${{eq(a, a)}}\")\n}}\n"
+    );
+
+    assert_eq!(
+        errors(&source),
+        vec![(
+            "`eq` needs `T: Equatable`, and `Named` cannot be compared".to_string(),
+            "compare what a method of `Named` returns, as in `a.name() == b.name()`".to_string(),
+        )]
+    );
+}
+
+#[test]
+fn comparing_what_an_interface_method_returns_is_fine() {
+    let source = format!(
+        "{NAMED}\nfn main() {{\n    let a: Named = F {{ n: 1 }}\n    let b: Named = F {{ n: 2 }}\n    println(\"${{a.name() == b.name()}}\")\n}}\n"
+    );
+
+    assert_eq!(errors(&source), []);
+}

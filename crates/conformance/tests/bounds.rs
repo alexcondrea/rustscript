@@ -290,3 +290,36 @@ fn an_ordered_function_passed_as_a_value_for_an_ordered_type_is_fine() {
     let source = format!("{LT}\nfn apply(f: fn(Int, Int) -> Bool) -> Bool {{\n    f(1, 2)\n}}");
     assert_eq!(printed(&source, "    println(\"${apply(lt)}\")"), "true");
 }
+
+#[test]
+fn a_generic_struct_of_an_equatable_parameter_is_compared() {
+    let items = "struct Box<T> {\n    v: T,\n}\n\nfn same<U: Equatable>(a: Box<U>, b: Box<U>) -> Bool {\n    a == b\n}\n";
+    assert_eq!(
+        printed(
+            items,
+            "    println(\"${same(Box { v: 1 }, Box { v: 1 })} ${same(Box { v: 1 }, Box { v: 2 })}\")"
+        ),
+        "true false"
+    );
+}
+
+#[test]
+fn a_generic_enum_of_an_equatable_parameter_is_compared() {
+    let items = "enum Slot<T> {\n    Empty,\n    Full(T),\n}\n\nfn same<U: Equatable>(a: Slot<U>, b: Slot<U>) -> Bool {\n    a == b\n}\n";
+    assert_eq!(
+        printed(
+            items,
+            "    println(\"${same(Slot::Full(1), Slot::Full(1))}\")"
+        ),
+        "true"
+    );
+}
+
+#[test]
+fn a_generic_struct_of_an_unbounded_parameter_is_still_an_error() {
+    let source = "struct Box<T> {\n    v: T,\n}\n\nfn same<U>(a: Box<U>, b: Box<U>) -> Bool {\n    a == b\n}\n";
+    assert_eq!(
+        errors(source),
+        vec![pair("`U` may not be comparable", "write `<U: Equatable>`")]
+    );
+}

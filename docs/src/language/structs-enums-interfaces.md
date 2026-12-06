@@ -163,7 +163,7 @@ fn main() {
 }
 ```
 
-- **`Equatable`** allows `==`, `!=` and the methods that find a value by equality (`contains`, `contains_key`, `group_by` keys, a map used by key). Every type holds it unless a function sits inside, however deep.
+- **`Equatable`** allows `==`, `!=` and the methods that find a value by equality (`contains`, `contains_key`, `group_by` keys, a map used by key). Every type holds it unless a function or an interface value sits inside, however deep; `Box<U>` holds it when `U` does.
 - **`Ordered`** allows `<`, `>`, `<=` and `>=` and sorting (`sort_by_key`); it includes `Equatable`. `Int`, `Float`, `Decimal`, `String` and `DateTime` are ordered, nothing else is: not a `Bool`, a list, a struct or a function.
 - **A bare `T` supports neither:** `a == b` is the error "`T` may not be comparable" (help: write `<T: Equatable>`), `a < b` is "`T` may not be ordered" (help: write `<T: Ordered>`), and so is a method that compares its elements, called on a `List<T>` or a `Map<T, ...>`.
 - **A call must give the parameter a type that holds the bound:** ``max(a, b)`` with two `Point`s is the error "`max` needs `T: Ordered`, and `Point` cannot be ordered" (help: compare a field instead, e.g. `max(a.x, b.x)`); `eq(double, double)` for a function `double` is "`eq` needs `T: Equatable`, and `fn(Int) -> Int` cannot be compared". The same holds where a generic function is passed or bound as a value: `apply(lt)` with `f: fn(Bool, Bool) -> Bool` is "`lt` needs `T: Ordered`, and `Bool` cannot be ordered".

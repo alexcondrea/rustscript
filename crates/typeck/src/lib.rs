@@ -166,6 +166,13 @@ pub struct InterfaceInfo {
 }
 
 /// A bound that a call puts on the type it gave a generic parameter.
+/// Why values of a type cannot be compared with `==`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Incomparable {
+    Function,
+    Interface(String),
+}
+
 /// Where a generic function gets the types of its bounded parameters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BoundSite {
@@ -306,6 +313,39 @@ pub fn extendable_type_name(ty: &Ty) -> Option<&'static str> {
         Ty::String => "String",
         _ => return None,
     })
+}
+
+/// `ty` with the type parameters in `mapping` replaced by their arguments.
+fn with_type_args(ty: &Ty, mapping: &HashMap<String, Ty>) -> Ty {
+    let each =
+        |parts: &[Ty]| -> Vec<Ty> { parts.iter().map(|t| with_type_args(t, mapping)).collect() };
+    match ty {
+        Ty::Param(name) => mapping.get(name).cloned().unwrap_or_else(|| ty.clone()),
+        Ty::List(inner) => Ty::List(Box::new(with_type_args(inner, mapping))),
+        Ty::Option(inner) => Ty::Option(Box::new(with_type_args(inner, mapping))),
+        Ty::Map(a, b) => Ty::Map(
+            Box::new(with_type_args(a, mapping)),
+            Box::new(with_type_args(b, mapping)),
+        ),
+        Ty::Result(a, b) => Ty::Result(
+            Box::new(with_type_args(a, mapping)),
+            Box::new(with_type_args(b, mapping)),
+        ),
+        Ty::Tuple(parts) => Ty::Tuple(each(parts)),
+        Ty::Struct { name, args } => Ty::Struct {
+            name: name.clone(),
+            args: each(args),
+        },
+        Ty::Enum { name, args } => Ty::Enum {
+            name: name.clone(),
+            args: each(args),
+        },
+        Ty::Interface { name, args } => Ty::Interface {
+            name: name.clone(),
+            args: each(args),
+        },
+        _ => ty.clone(),
+    }
 }
 
 /// Whether `name` is a built-in type that modules can add methods to.
@@ -1820,55 +1860,94 @@ impl TypeChecker {
         );
     }
 
-    /// Whether two values of the type can be compared: no function sits
-    /// inside, however deep through structs, enums, lists, maps, options,
-    /// results and tuples. This is the one rule for `==`, `!=`, map keys,
-    /// `contains` and every other lookup by equality.
-    fn is_comparable(&self, ty: &Ty) -> bool {
-        self.is_comparable_guarded(ty, &mut BTreeSet::new())
+    /// What keeps two values of `ty` from being compared, if anything: a
+    /// function or an interface value inside, however deep through structs,
+    /// enums, lists, maps, options, results and tuples. This is the one rule
+    /// for `==`, `!=`, map keys, `contains` and every other lookup by
+    /// equality.
+    fn incomparable_part(&self, ty: &Ty) -> Option<Incomparable> {
+        self.incomparable_guarded(ty, &mut BTreeSet::new())
     }
 
-    fn is_comparable_guarded(&self, ty: &Ty, seen: &mut BTreeSet<String>) -> bool {
+    fn incomparable_guarded(&self, ty: &Ty, seen: &mut BTreeSet<String>) -> Option<Incomparable> {
         match ty {
-            Ty::Fn { .. } => false,
+            Ty::Fn { .. } => Some(Incomparable::Function),
+            // An implementer may hold a function, and which one is known
+            // only when the program runs.
+            Ty::Interface { name, .. } => Some(Incomparable::Interface(name.clone())),
             Ty::Param(name) => match &self.current_bounds {
-                Some(bounds) => bounds.contains_key(name),
-                None => true,
+                Some(bounds) if !bounds.contains_key(name) => Some(Incomparable::Function),
+                _ => None,
             },
-            Ty::List(inner) | Ty::Option(inner) => self.is_comparable_guarded(inner, seen),
-            Ty::Map(a, b) | Ty::Result(a, b) => {
-                self.is_comparable_guarded(a, seen) && self.is_comparable_guarded(b, seen)
-            }
+            Ty::List(inner) | Ty::Option(inner) => self.incomparable_guarded(inner, seen),
+            Ty::Map(a, b) | Ty::Result(a, b) => self
+                .incomparable_guarded(a, seen)
+                .or_else(|| self.incomparable_guarded(b, seen)),
             Ty::Tuple(parts) => parts
                 .iter()
-                .all(|part| self.is_comparable_guarded(part, seen)),
+                .find_map(|part| self.incomparable_guarded(part, seen)),
             Ty::Struct { name, args } | Ty::Enum { name, args } => {
-                if !args.iter().all(|arg| self.is_comparable_guarded(arg, seen)) {
-                    return false;
+                if let Some(part) = args
+                    .iter()
+                    .find_map(|arg| self.incomparable_guarded(arg, seen))
+                {
+                    return Some(part);
                 }
                 if !seen.insert(name.clone()) {
-                    return true;
+                    return None;
                 }
-                if let Some(info) = self.env.structs.get(name) {
-                    return info
-                        .fields
-                        .iter()
-                        .all(|field| self.is_comparable_guarded(&field.ty, seen));
-                }
-                let Some(info) = self.env.enums.get(name) else {
-                    return true;
+                let type_params = match (self.env.structs.get(name), self.env.enums.get(name)) {
+                    (Some(info), _) => &info.type_params,
+                    (None, Some(info)) => &info.type_params,
+                    (None, None) => return None,
                 };
-                info.variants.values().all(|variant| match variant {
-                    VariantInfo::Unit => true,
-                    VariantInfo::Tuple(parts) => parts
-                        .iter()
-                        .all(|part| self.is_comparable_guarded(part, seen)),
-                    VariantInfo::Struct(fields) => fields
-                        .iter()
-                        .all(|field| self.is_comparable_guarded(&field.ty, seen)),
-                })
+                let mapping: HashMap<String, Ty> = type_params
+                    .iter()
+                    .cloned()
+                    .zip(args.iter().cloned())
+                    .collect();
+                let mut field =
+                    |ty: &Ty| self.incomparable_guarded(&with_type_args(ty, &mapping), seen);
+                if let Some(info) = self.env.structs.get(name) {
+                    return info.fields.iter().find_map(|f| field(&f.ty));
+                }
+                self.env
+                    .enums
+                    .get(name)?
+                    .variants
+                    .values()
+                    .find_map(|variant| match variant {
+                        VariantInfo::Unit => None,
+                        VariantInfo::Tuple(parts) => parts.iter().find_map(&mut field),
+                        VariantInfo::Struct(fields) => fields.iter().find_map(|f| field(&f.ty)),
+                    })
             }
-            _ => true,
+            _ => None,
+        }
+    }
+
+    /// The help for a comparison of a type that cannot be compared.
+    fn incomparable_help(&self, part: &Incomparable) -> String {
+        match part {
+            Incomparable::Function => "compare the values the functions return".to_string(),
+            Incomparable::Interface(name) => {
+                let method = self.env.interfaces.get(name).and_then(|info| {
+                    let mut names: Vec<&String> = info
+                        .methods
+                        .iter()
+                        .filter(|(_, m)| m.receiver != Receiver::None && m.params.is_empty())
+                        .map(|(method, _)| method)
+                        .collect();
+                    names.sort();
+                    names.first().map(|method| method.to_string())
+                });
+                match method {
+                    Some(method) => format!(
+                        "compare what a method of `{name}` returns, as in `a.{method}() == b.{method}()`"
+                    ),
+                    None => format!("compare what a method of `{name}` returns"),
+                }
+            }
         }
     }
 
@@ -1883,11 +1962,16 @@ impl TypeChecker {
         let ty = self.resolve(ty);
         if let Some(param) = self.unbounded_param(&ty, Bound::Equatable) {
             self.report_unbounded_param(&param, Bound::Equatable, span);
-        } else if !self.is_comparable(&ty) && self.comparisons_reported.insert(span) {
-            self.diagnostics.push(
-                Diagnostic::error("typeck", "functions cannot be compared", span)
-                    .with_help("compare the values the functions return"),
-            );
+        } else if let Some(part) = self.incomparable_part(&ty)
+            && self.comparisons_reported.insert(span)
+        {
+            let message = match part {
+                Incomparable::Function => "functions cannot be compared",
+                Incomparable::Interface(_) => "interface values cannot be compared",
+            };
+            let help = self.incomparable_help(&part);
+            self.diagnostics
+                .push(Diagnostic::error("typeck", message, span).with_help(help));
         }
     }
 
@@ -1975,8 +2059,9 @@ impl TypeChecker {
             let ty = self.resolve(&pending.ty);
             let outer = std::mem::replace(&mut self.current_bounds, pending.scope.clone());
             let unbounded = self.unbounded_param(&ty, pending.bound);
+            let incomparable = self.incomparable_part(&ty);
             let holds = match pending.bound {
-                Bound::Equatable => self.is_comparable(&ty),
+                Bound::Equatable => incomparable.is_none(),
                 Bound::Ordered => self.is_ordered(&ty),
             };
             self.current_bounds = outer;
@@ -1991,7 +2076,9 @@ impl TypeChecker {
                             pending.param,
                             ty.display()
                         ),
-                        "compare the values the functions return".to_string(),
+                        self.incomparable_help(
+                            incomparable.as_ref().unwrap_or(&Incomparable::Function),
+                        ),
                     ),
                     Bound::Ordered => (
                         format!(
