@@ -215,6 +215,10 @@ pub struct TypeEnv {
     /// an assignment or a `mut self` call changes: they are the element
     /// itself, and a missing one is a run-time error.
     pub place_index_spans: BTreeSet<Span>,
+    /// The parameters of a user method called with fewer arguments than it
+    /// has, by the span of the call: the method is found by name at run
+    /// time, so lowering fills the defaults from these.
+    pub method_defaults: BTreeMap<Span, Vec<ParamInfo>>,
 }
 
 /// A method that a module adds to a built-in type.
@@ -1201,6 +1205,7 @@ impl TypeChecker {
                 extension_calls: BTreeMap::new(),
                 guarded_native_calls: BTreeMap::new(),
                 place_index_spans: BTreeSet::new(),
+                method_defaults: BTreeMap::new(),
             },
             extension_scopes: ExtensionScopes::default(),
             struct_modules: HashMap::new(),
@@ -7185,6 +7190,7 @@ impl TypeChecker {
                             self.unify_value(&exp_t, &act_t, &a.value, a.span);
                         }
                         self.check_call_requirements(&m_info, Some(receiver_expr), args, span);
+                        self.record_method_defaults(&m_info, args, span);
                         self.instantiate(&m_info.ret, &mapping)
                     } else {
                         self.report_no_method(receiver_expr, &resolved, method, args, span)
@@ -7246,6 +7252,7 @@ impl TypeChecker {
                         self.unify_value(&exp_t, &act_t, &a.value, a.span);
                     }
                     self.check_call_requirements(&m_info, Some(receiver_expr), args, span);
+                    self.record_method_defaults(&m_info, args, span);
                     self.instantiate(&m_info.ret, &mapping)
                 } else {
                     self.report_no_method(receiver_expr, &resolved, method, args, span)
@@ -7257,8 +7264,14 @@ impl TypeChecker {
         }
     }
 
-    /// Whether the program declares something called `name`, so that it is
-    /// not mistaken for the Rust type of the same name.
+    /// A call that leaves out arguments gets the defaults of the signature
+    /// it was checked against: for an interface value the interface's.
+    fn record_method_defaults(&mut self, info: &FnInfo, args: &[CallArg], span: Span) {
+        if args.len() < info.params.len() {
+            self.env.method_defaults.insert(span, info.params.clone());
+        }
+    }
+
     /// Whether the program declares a method `method` on the type `ty`.
     fn declares_method(&self, ty: &Ty, method: &str) -> bool {
         match ty {
@@ -7276,6 +7289,8 @@ impl TypeChecker {
         }
     }
 
+    /// Whether the program declares something called `name`, so that it is
+    /// not mistaken for the Rust type of the same name.
     fn is_declared_name(&self, name: &str) -> bool {
         self.env.structs.contains_key(name)
             || self.env.enums.contains_key(name)

@@ -87,3 +87,51 @@ fn struct_field_default_names_its_const_even_when_the_caller_has_a_local_of_that
 
     assert_eq!(run_source(source).unwrap().trim(), "2 100");
 }
+
+#[test]
+fn method_call_fills_a_left_out_default() {
+    let source = "struct A {}\n\nimpl A {\n    fn f(self, m: Int, n: Int = 3) -> Int {\n        m * 100 + n\n    }\n}\n\nfn main() {\n    let a = A {}\n    println(\"${a.f(1)} ${a.f(1, 4)}\")\n}\n";
+
+    assert_eq!(run_source(source).unwrap().trim(), "103 104");
+}
+
+#[test]
+fn method_of_an_interface_impl_fills_a_left_out_default() {
+    let source = "interface Scaled {\n    fn scale(self, m: Int, n: Int = 3) -> Int\n}\n\nstruct A {}\n\nimpl Scaled for A {\n    fn scale(self, m: Int, n: Int = 3) -> Int {\n        m * 100 + n\n    }\n}\n\nfn main() {\n    let a = A {}\n    println(\"${a.scale(1)}\")\n}\n";
+
+    assert_eq!(run_source(source).unwrap().trim(), "103");
+}
+
+#[test]
+fn interface_dispatch_fills_the_default_the_interface_declares() {
+    let source = "interface Scaled {\n    fn scale(self, m: Int, n: Int = 3) -> Int\n}\n\nstruct A {}\n\nimpl Scaled for A {\n    fn scale(self, m: Int, n: Int = 7) -> Int {\n        m * 100 + n\n    }\n}\n\nfn main() {\n    let a: Scaled = A {}\n    println(\"${a.scale(1)}\")\n}\n";
+
+    assert_eq!(run_source(source).unwrap().trim(), "103");
+}
+
+#[test]
+fn optional_chain_method_call_fills_a_left_out_default() {
+    let source = "struct A {}\n\nimpl A {\n    fn f(self, m: Int, n: Int = 3) -> Int {\n        m * 100 + n\n    }\n}\n\nfn main() {\n    let a: A? = Some(A {})\n    println(\"${a?.f(1) ?? 0}\")\n}\n";
+
+    assert_eq!(run_source(source).unwrap().trim(), "103");
+}
+
+#[test]
+fn method_default_names_its_const_even_when_the_caller_has_a_local_of_that_name() {
+    let source = "const step: Int = 2\n\nstruct A {}\n\nimpl A {\n    fn f(self, n: Int = step) -> Int {\n        n\n    }\n}\n\nfn main() {\n    let step = 100\n    let a = A {}\n    println(\"${a.f()} ${step}\")\n}\n";
+
+    assert_eq!(run_source(source).unwrap().trim(), "2 100");
+}
+
+#[test]
+fn method_default_in_another_module_names_that_modules_private_const() {
+    use rsc_conformance::ProjectFixture;
+    let limits = "const cap_default: Int = 5\n\npub struct Limit {}\n\nimpl Limit {\n    pub fn capped(self, n: Int, cap: Int = cap_default) -> Int {\n        n * cap\n    }\n}\n\npub fn limit() -> Limit {\n    Limit {}\n}\n";
+    let main = "use limits\n\nfn main() {\n    let cap_default = 100\n    println(\"${limits::limit().capped(2)} ${cap_default}\")\n}\n";
+    let project = ProjectFixture::new(&[
+        ("app/src/main.rsx", main),
+        ("app/src/limits/limits.rsx", limits),
+    ]);
+
+    assert_eq!(project.run().unwrap_or_else(|e| e), "10 100");
+}

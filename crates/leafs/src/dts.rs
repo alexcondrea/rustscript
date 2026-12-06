@@ -193,6 +193,7 @@ mod tests {
         let env = rsc_typeck::TypeEnv {
             consts: Default::default(),
             place_index_spans: Default::default(),
+            method_defaults: Default::default(),
             structs: Default::default(),
             enums: Default::default(),
             interfaces: Default::default(),

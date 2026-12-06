@@ -990,7 +990,10 @@ impl<'a> Lowerer<'a> {
                 .map(|known| known.info.clone())
         });
         let Some(info) = guarded else {
-            let ir_args = args.iter().map(|a| self.lower_expr(&a.value)).collect();
+            let ir_args = match self.env.method_defaults.get(&span).cloned() {
+                Some(params) => self.fill_default_args(&params, args),
+                None => args.iter().map(|a| self.lower_expr(&a.value)).collect(),
+            };
             return IrExpr::CallMethodByName {
                 method: method.to_string(),
                 type_arg,
