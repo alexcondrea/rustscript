@@ -89,7 +89,7 @@ let indexes = 0..items.len()                  // every index of `items`
 
 An `if` without `else` is a statement: its value is `()`. Written where a value is read (`let x = if c { 1 }`, an argument, a returned value, a field, the last line of a block whose value is read) it is a compile error, `` an `if` without `else` has no value ``, help: add `else { ... }`. A conditional child of an `<Html>` element (`${if show { <b>"x"</b> }}`) stays allowed.
 
-A function is never equal to another. `==` and `!=` on functions, or on values that hold one (a struct, an enum or a list with a function inside), and a function type as the key of a `Map` are compile errors, `` functions cannot be compared ``, help: compare the values the functions return.
+A function is never equal to another. `==` and `!=` on functions, or on values that hold one (a struct, an enum or a list with a function inside), and a function type, or a type that holds one, as the key of a `Map` (in a type, a literal, `m[k]`, `remove`), as the argument of `contains` or `contains_key`, or as the key `group_by` returns, are compile errors, `` functions cannot be compared ``, help: compare the values the functions return.
 
 ## Closures
 

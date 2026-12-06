@@ -1004,6 +1004,10 @@ pub fn check_module_scoped(module: &Module, scopes: ExtensionScopes) -> (TypeEnv
     let mut checker = TypeChecker::new();
     checker.extension_scopes = scopes;
     checker.collect_declarations(module);
+    checker.declarations_known = true;
+    for (ty, span) in std::mem::take(&mut checker.comparisons_to_check) {
+        checker.require_comparable(&ty, span);
+    }
     checker.check_bodies(module);
     let mut diagnostics = checker.diagnostics;
     diagnostics.append(&mut checker.warnings);
@@ -1107,6 +1111,11 @@ struct TypeChecker {
     duplicate_definitions: BTreeSet<Span>,
     defaults_naming_a_parameter: BTreeSet<Span>,
     statement_ifs: BTreeSet<Span>,
+    /// Set once every struct and enum has its fields, so that a type can be
+    /// asked whether its values compare.
+    declarations_known: bool,
+    comparisons_to_check: Vec<(Ty, Span)>,
+    comparisons_reported: BTreeSet<Span>,
     /// Calls whose named arguments are already reported, so that every call
     /// is reported once.
     named_arguments_reported: BTreeSet<Span>,
@@ -1175,6 +1184,9 @@ impl TypeChecker {
             duplicate_definitions: BTreeSet::new(),
             defaults_naming_a_parameter: BTreeSet::new(),
             statement_ifs: BTreeSet::new(),
+            declarations_known: false,
+            comparisons_to_check: Vec::new(),
+            comparisons_reported: BTreeSet::new(),
             diagnostics: Vec::new(),
             warnings: Vec::new(),
         }
@@ -1734,49 +1746,68 @@ impl TypeChecker {
         );
     }
 
-    fn report_functions_compared(&mut self, span: Span) {
-        self.diagnostics.push(
-            Diagnostic::error("typeck", "functions cannot be compared", span)
-                .with_help("compare the values the functions return"),
-        );
+    /// Whether two values of the type can be compared: no function sits
+    /// inside, however deep through structs, enums, lists, maps, options,
+    /// results and tuples. This is the one rule for `==`, `!=`, map keys,
+    /// `contains` and every other lookup by equality.
+    fn is_comparable(&self, ty: &Ty) -> bool {
+        self.is_comparable_guarded(ty, &mut BTreeSet::new())
     }
 
-    /// Whether a value of the type holds a function somewhere inside.
-    fn contains_function(&self, ty: &Ty, seen: &mut BTreeSet<String>) -> bool {
+    fn is_comparable_guarded(&self, ty: &Ty, seen: &mut BTreeSet<String>) -> bool {
         match ty {
-            Ty::Fn { .. } => true,
-            Ty::List(inner) | Ty::Option(inner) => self.contains_function(inner, seen),
+            Ty::Fn { .. } => false,
+            Ty::List(inner) | Ty::Option(inner) => self.is_comparable_guarded(inner, seen),
             Ty::Map(a, b) | Ty::Result(a, b) => {
-                self.contains_function(a, seen) || self.contains_function(b, seen)
+                self.is_comparable_guarded(a, seen) && self.is_comparable_guarded(b, seen)
             }
-            Ty::Tuple(parts) => parts.iter().any(|part| self.contains_function(part, seen)),
+            Ty::Tuple(parts) => parts
+                .iter()
+                .all(|part| self.is_comparable_guarded(part, seen)),
             Ty::Struct { name, args } | Ty::Enum { name, args } => {
-                if args.iter().any(|arg| self.contains_function(arg, seen)) {
-                    return true;
+                if !args.iter().all(|arg| self.is_comparable_guarded(arg, seen)) {
+                    return false;
                 }
                 if !seen.insert(name.clone()) {
-                    return false;
+                    return true;
                 }
                 if let Some(info) = self.env.structs.get(name) {
                     return info
                         .fields
                         .iter()
-                        .any(|field| self.contains_function(&field.ty, seen));
+                        .all(|field| self.is_comparable_guarded(&field.ty, seen));
                 }
                 let Some(info) = self.env.enums.get(name) else {
-                    return false;
+                    return true;
                 };
-                info.variants.values().any(|variant| match variant {
-                    VariantInfo::Unit => false,
-                    VariantInfo::Tuple(parts) => {
-                        parts.iter().any(|part| self.contains_function(part, seen))
-                    }
+                info.variants.values().all(|variant| match variant {
+                    VariantInfo::Unit => true,
+                    VariantInfo::Tuple(parts) => parts
+                        .iter()
+                        .all(|part| self.is_comparable_guarded(part, seen)),
                     VariantInfo::Struct(fields) => fields
                         .iter()
-                        .any(|field| self.contains_function(&field.ty, seen)),
+                        .all(|field| self.is_comparable_guarded(&field.ty, seen)),
                 })
             }
-            _ => false,
+            _ => true,
+        }
+    }
+
+    /// Reports `ty` at `span` when its values cannot be compared. A type read
+    /// before the fields of the structs and enums are known is reported once
+    /// they are.
+    fn require_comparable(&mut self, ty: &Ty, span: Span) {
+        if !self.declarations_known {
+            self.comparisons_to_check.push((ty.clone(), span));
+            return;
+        }
+        let ty = self.resolve(ty);
+        if !self.is_comparable(&ty) && self.comparisons_reported.insert(span) {
+            self.diagnostics.push(
+                Diagnostic::error("typeck", "functions cannot be compared", span)
+                    .with_help("compare the values the functions return"),
+            );
         }
     }
 
@@ -1847,9 +1878,7 @@ impl TypeChecker {
                             ));
                             Ty::Map(Box::new(Ty::Error), Box::new(Ty::Error))
                         } else {
-                            if self.contains_function(&lowered_args[0], &mut BTreeSet::new()) {
-                                self.report_functions_compared(args[0].span());
-                            }
+                            self.require_comparable(&lowered_args[0], args[0].span());
                             Ty::Map(
                                 Box::new(lowered_args[0].clone()),
                                 Box::new(lowered_args[1].clone()),
@@ -3166,7 +3195,8 @@ impl TypeChecker {
                     let base_ty = self.check_expr(base, None);
                     let element = match self.resolve(&base_ty) {
                         Ty::Map(key, element) => {
-                            self.check_expr(index, Some(&key));
+                            let idx_ty = self.check_expr(index, Some(&key));
+                            self.require_comparable(&idx_ty, index.span());
                             Some((*element, "key is missing"))
                         }
                         Ty::List(element) => {
@@ -3210,7 +3240,8 @@ impl TypeChecker {
                     let base_ty = self.check_expr(base, None);
                     match self.resolve(&base_ty) {
                         Ty::Map(k_ty, v_ty) => {
-                            self.check_expr(index, Some(&k_ty));
+                            let idx_ty = self.check_expr(index, Some(&k_ty));
+                            self.require_comparable(&idx_ty, index.span());
                             let rhs_ty = self.check_expr(value, Some(&v_ty));
                             self.unify(&v_ty, &rhs_ty, *span);
                         }
@@ -3511,10 +3542,7 @@ impl TypeChecker {
                 for (k, v) in entries {
                     let kt = self.check_expr(k, Some(&k_ty));
                     self.unify(&k_ty, &kt, *span);
-                    let key = self.resolve(&kt);
-                    if self.contains_function(&key, &mut BTreeSet::new()) {
-                        self.report_functions_compared(k.span());
-                    }
+                    self.require_comparable(&kt, k.span());
                     let vt = self.check_expr(v, Some(&v_ty));
                     self.unify(&v_ty, &vt, *span);
                 }
@@ -3578,6 +3606,7 @@ impl TypeChecker {
                     Ty::Map(k, v) => {
                         let idx_ty = self.check_expr(index, Some(&k));
                         self.unify(&k, &idx_ty, index.span());
+                        self.require_comparable(&idx_ty, index.span());
                         // Safe lookup: `map[k]` ALWAYS returns `V?`!
                         Ty::Option(v)
                     }
@@ -4359,10 +4388,7 @@ impl TypeChecker {
                     self.unify(&l, &r, span);
                 }
                 self.report_comparison_with_a_truth_value(op, lhs, &l, rhs, &r, span);
-                let compared = self.resolve(&l);
-                if self.contains_function(&compared, &mut BTreeSet::new()) {
-                    self.report_functions_compared(span);
-                }
+                self.require_comparable(&l, span);
                 Ty::Bool
             }
             BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq => {
@@ -5715,6 +5741,7 @@ impl TypeChecker {
         }
         self.check_call_requirements(m_info, Some(receiver_expr), args, span);
         let ret = self.instantiate(&m_info.ret, &mapping);
+        self.require_equality_of_extension(type_name, method, &receiver_args, &ret, args, span);
         if found.is_native && !m_info.requires.is_empty() {
             self.env.guarded_native_calls.insert(
                 span,
@@ -5738,6 +5765,33 @@ impl TypeChecker {
             );
         }
         Some(ret)
+    }
+
+    /// The methods of the standard modules that find a value by equality: a
+    /// list looks for an element, a map for a key, and `group_by` makes a map
+    /// of the keys its function returns.
+    fn require_equality_of_extension(
+        &mut self,
+        type_name: &str,
+        method: &str,
+        receiver_args: &[Ty],
+        ret: &Ty,
+        args: &[CallArg],
+        span: Span,
+    ) {
+        match (type_name, method) {
+            ("List", "contains") | ("Map", "contains_key") => {
+                if let (Some(compared), Some(arg)) = (receiver_args.first(), args.first()) {
+                    self.require_comparable(compared, arg.span);
+                }
+            }
+            ("List", "group_by") => {
+                if let Ty::Map(key, _) = ret {
+                    self.require_comparable(key, span);
+                }
+            }
+            _ => {}
+        }
     }
 
     /// The `map` or `filter` method that a module adds to a list: `for` is
@@ -6263,6 +6317,9 @@ impl TypeChecker {
             (Ty::Map(k, v), "remove") => {
                 self.check_mutable_lvalue(receiver_expr);
                 self.expect_arg_types("remove", args, &[*k.clone()], span);
+                if let Some(arg) = args.first() {
+                    self.require_comparable(k, arg.span);
+                }
                 Ty::Option(v.clone())
             }
 

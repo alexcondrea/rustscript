@@ -82,7 +82,7 @@ There is no `as` cast and no `.to_int()`, `.to_float()`, `.to_decimal()` or `.to
 ### Zero `#[derive(...)]` Clutter
 
 Every plain `struct` and `enum` composed of value types automatically supports:
-- Structural equality (`==`, `!=`); a function is never equal to another, so comparing functions, or values that hold one (a `struct`, `enum`, `List`, ... with a function inside), and using a function type as a `Map` key are the error "functions cannot be compared" (help: compare the values the functions return)
+- Structural equality (`==`, `!=`); a function is never equal to another, so comparing functions, or values that hold one (a `struct`, `enum`, `List`, ... with a function inside), and using a function type, or a type that holds one, as a `Map` key (a literal, an annotation, a field, an index `m[k]`, `remove`), as the argument of `List.contains` or `Map.contains_key`, or as the key `group_by` returns, are the error "functions cannot be compared" (help: compare the values the functions return)
 - Readable debug formatting (`"${degree}"`)
 - Deterministic JSON encoding & strict JSON decoding (`json::encode(v)`, `json::decode<Degree>(raw)`)
 - Positional & named SQL row decoding (`Sql.query<DegreeRow>(...)`)

@@ -163,3 +163,90 @@ fn if_without_else_as_a_child_of_an_element_stays_allowed() {
 
     assert_eq!(errors(source), []);
 }
+
+// --- functions in every place that compares ---
+
+#[test]
+fn list_contains_of_functions_is_an_error() {
+    let source = "use std/list\n\nfn main() {\n    let f = fn() { 1 }\n    let fs = [f]\n    println(\"${fs.contains(f)}\")\n}\n";
+
+    assert_eq!(errors(source), not_compared());
+}
+
+#[test]
+fn list_contains_of_values_without_functions_is_fine() {
+    let source =
+        "use std/list\n\nfn main() {\n    let a = [1, 2]\n    println(\"${a.contains(2)}\")\n}\n";
+
+    assert_eq!(errors(source), []);
+}
+
+#[test]
+fn list_contains_of_a_struct_that_holds_a_function_is_an_error() {
+    let source = "use std/list\n\nstruct H {\n    run: fn() -> Int,\n}\n\nfn main() {\n    let a = H { run: fn() { 1 } }\n    let hs = [a]\n    println(\"${hs.contains(a)}\")\n}\n";
+
+    assert_eq!(errors(source), not_compared());
+}
+
+#[test]
+fn map_contains_key_of_a_function_is_an_error() {
+    let source = "use std/map\n\nfn empty<K>() -> Map<K, Int> {\n    {}\n}\n\nfn main() {\n    let f = fn() { 1 }\n    let m = empty()\n    println(\"${m.contains_key(f)}\")\n}\n";
+
+    assert_eq!(errors(source), not_compared());
+}
+
+#[test]
+fn map_remove_by_a_function_is_an_error() {
+    let source = "fn empty<K>() -> Map<K, Int> {\n    {}\n}\n\nfn main() {\n    let f = fn() { 1 }\n    var m = empty()\n    println(\"${m.remove(f)}\")\n}\n";
+
+    assert_eq!(errors(source), not_compared());
+}
+
+#[test]
+fn map_index_by_a_function_is_an_error() {
+    let source = "fn empty<K>() -> Map<K, Int> {\n    {}\n}\n\nfn main() {\n    let f = fn() { 1 }\n    let m = empty()\n    println(\"${m[f]}\")\n}\n";
+
+    assert_eq!(errors(source), not_compared());
+}
+
+#[test]
+fn map_index_assign_by_a_function_is_an_error() {
+    let source = "fn empty<K>() -> Map<K, Int> {\n    {}\n}\n\nfn main() {\n    let f = fn() { 1 }\n    var m = empty()\n    m[f] = 1\n    println(\"ok\")\n}\n";
+
+    assert_eq!(errors(source), not_compared());
+}
+
+#[test]
+fn map_field_keyed_by_a_function_is_an_error() {
+    let source = "struct Table {\n    names: Map<fn() -> Int, String>,\n}\n\nfn main() {\n    println(\"ok\")\n}\n";
+
+    assert_eq!(errors(source), not_compared());
+}
+
+#[test]
+fn map_field_keyed_by_a_struct_that_holds_a_function_is_an_error_wherever_it_is_declared() {
+    let source = "struct Table {\n    names: Map<Key, String>,\n}\n\nstruct Key {\n    run: fn() -> Int,\n}\n\nfn main() {\n    println(\"ok\")\n}\n";
+
+    assert_eq!(errors(source), not_compared());
+}
+
+#[test]
+fn map_key_enum_that_holds_a_function_is_an_error_in_a_signature() {
+    let source = "enum Key {\n    Call(fn() -> Int),\n    Idle,\n}\n\nfn count(names: Map<Key, String>) -> Int {\n    names.len()\n}\n\nfn main() {\n    println(\"ok\")\n}\n";
+
+    assert_eq!(errors(source), not_compared());
+}
+
+#[test]
+fn map_key_of_a_recursive_struct_without_functions_is_fine() {
+    let source = "struct Node {\n    next: Node?,\n    id: Int,\n}\n\nfn count(names: Map<Node, String>) -> Int {\n    names.len()\n}\n\nfn main() {\n    println(\"ok\")\n}\n";
+
+    assert_eq!(errors(source), []);
+}
+
+#[test]
+fn group_by_a_function_is_an_error() {
+    let source = "use std/list\n\nfn main() {\n    let ns = [1, 2]\n    let groups = ns.group_by(fn(n) { fn() { n } })\n    println(\"${groups.len()}\")\n}\n";
+
+    assert_eq!(errors(source), not_compared());
+}
