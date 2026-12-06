@@ -1011,6 +1011,9 @@ impl<'a> Resolver<'a> {
         if let Some(return_type) = &mut sig.return_type {
             self.type_expr(return_type);
         }
+        for requirement in &mut sig.requires {
+            self.expr(&mut requirement.condition);
+        }
     }
 
     fn function(&mut self, function: &mut FnDecl) {

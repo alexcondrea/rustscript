@@ -163,7 +163,7 @@ fn condition_that_names_something_but_a_parameter_is_an_error() {
     assert_eq!(
         messages(source),
         vec![
-            "a `requires` condition can read only the parameters of `f`: `limit` is not one"
+            "a `requires` condition can read only the parameters of `f` and `const`s: `limit` is neither"
                 .to_string()
         ]
     );
@@ -423,4 +423,80 @@ fn closure_parameter_that_hides_a_constant_let_is_not_a_constant() {
     );
 
     assert_eq!(run_source(&source), Ok("2".to_string()));
+}
+
+const ABOVE_MIN: &str = "const MIN: Int = 2\n\nfn above(n: Int) -> Int\n    requires n > MIN else \"above the minimum\"\n{\n    n\n}\n";
+
+#[test]
+fn condition_that_reads_a_const_is_fine() {
+    let source = format!("{ABOVE_MIN}\nfn main() {{\n    println(\"${{above(3)}}\")\n}}\n");
+
+    assert_eq!(
+        run_source(&source).map(|out| out.trim().to_string()),
+        Ok("3".to_string())
+    );
+}
+
+#[test]
+fn call_that_breaks_a_condition_on_a_const_is_an_error_at_the_call() {
+    let source = format!("{ABOVE_MIN}\nfn main() {{\n    println(\"${{above(1)}}\")\n}}\n");
+
+    assert_eq!(
+        messages(&source),
+        vec!["`above` requires `n > MIN`".to_string()]
+    );
+}
+
+#[test]
+fn call_that_breaks_a_condition_on_a_const_stops_when_it_runs() {
+    let source = format!(
+        "{ABOVE_MIN}\nfn main() {{\n    var n = 1\n    n = n + 0\n    println(\"${{above(n)}}\")\n}}\n"
+    );
+
+    assert!(
+        run_source(&source)
+            .unwrap_err()
+            .contains("`above` requires `n > MIN`: above the minimum")
+    );
+}
+
+#[test]
+fn default_that_breaks_a_condition_on_a_const_is_an_error_at_the_default() {
+    let source = "const MIN: Int = 2\n\nfn above(n: Int = 1) -> Int\n    requires n > MIN else \"above the minimum\"\n{\n    n\n}\n";
+
+    assert_eq!(
+        messages(source),
+        vec!["the default of `n` breaks `n > MIN`".to_string()]
+    );
+}
+
+#[test]
+fn condition_on_a_const_of_another_module_is_fine() {
+    let limits = "const MIN: Int = 2\n\npub fn above(n: Int) -> Int\n    requires n > MIN else \"above the minimum\"\n{\n    n\n}\n";
+    let main = "use limits\n\nfn main() {\n    println(\"${limits::above(3)}\")\n}\n";
+    let project = ProjectFixture::new(&[
+        ("app/src/main.rsx", main),
+        ("app/src/limits/limits.rsx", limits),
+    ]);
+
+    assert_eq!(project.run().unwrap_or_else(|e| e), "3");
+}
+
+#[test]
+fn call_from_another_module_that_breaks_a_condition_on_a_const_is_an_error() {
+    let limits = "const MIN: Int = 2\n\npub fn above(n: Int) -> Int\n    requires n > MIN else \"above the minimum\"\n{\n    n\n}\n";
+    let main = "use limits\n\nfn main() {\n    println(\"${limits::above(1)}\")\n}\n";
+    let project = ProjectFixture::new(&[
+        ("app/src/main.rsx", main),
+        ("app/src/limits/limits.rsx", limits),
+    ]);
+
+    assert_eq!(
+        project
+            .check()
+            .into_iter()
+            .map(|diagnostic| diagnostic.message)
+            .collect::<Vec<_>>(),
+        vec!["`above` requires `n > MIN`".to_string()]
+    );
 }

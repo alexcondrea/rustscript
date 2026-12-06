@@ -3391,17 +3391,24 @@ impl TypeChecker {
                 ))
             })
             .collect();
-        for requirement in &sig.requires {
-            if let Some(refused) =
-                requires::not_allowed(&requirement.condition, &parameters, &sig.name)
-            {
+        let is_const = |name: &str| self.env.consts.contains_key(name);
+        let refusals: Vec<Option<requires::NotAllowed>> = sig
+            .requires
+            .iter()
+            .map(|requirement| {
+                requires::not_allowed(&requirement.condition, &parameters, &is_const, &sig.name)
+            })
+            .collect();
+        for (requirement, refused) in sig.requires.iter().zip(refusals) {
+            if let Some(refused) = refused {
                 self.diagnostics.push(
                     Diagnostic::error("typeck", refused.message, refused.span)
                         .with_help(requires::CONDITION_HELP),
                 );
                 continue;
             }
-            if requires::divides_by_zero(&requirement.condition, &HashMap::new()) {
+            let consts = self.consts_read(&requirement.condition, &parameters);
+            if requires::divides_by_zero(&requirement.condition, &consts) {
                 self.diagnostics.push(
                     Diagnostic::error(
                         "typeck",
@@ -3416,15 +3423,22 @@ impl TypeChecker {
             requires::parameters_read(&requirement.condition, &mut read);
             let bound: Option<HashMap<String, requires::Const>> = read
                 .iter()
-                .map(|name| Some((name.clone(), defaults.get(name)?.0.clone())))
+                .map(|name| {
+                    let value = match defaults.get(name) {
+                        Some((value, _)) => value.clone(),
+                        None => consts.get(name)?.clone(),
+                    };
+                    Some((name.clone(), value))
+                })
                 .collect();
+            let first_default = read.iter().find(|name| defaults.contains_key(*name));
             if let Some(bound) = bound
-                && !read.is_empty()
                 && requires::evaluate(&requirement.condition, &bound)
                     == Some(requires::Const::Bool(false))
-                && let Some((_, span)) = read.first().and_then(|name| defaults.get(name))
+                && let Some((broken, (_, span))) =
+                    first_default.and_then(|name| Some((name, defaults.get(name)?)))
             {
-                let broken = read.first().cloned().unwrap_or_default();
+                let broken = broken.clone();
                 self.diagnostics.push(
                     Diagnostic::error(
                         "typeck",
@@ -3486,6 +3500,24 @@ impl TypeChecker {
         requires::constant_with(&info.value, &|inner| self.constant_named(inner, depth + 1))
     }
 
+    /// The values of the `const`s a condition reads, by name; a parameter
+    /// is never one.
+    fn consts_read(
+        &self,
+        condition: &Expr,
+        parameters: &[String],
+    ) -> HashMap<String, requires::Const> {
+        let mut read = Vec::new();
+        requires::parameters_read(condition, &mut read);
+        read.into_iter()
+            .filter(|name| !parameters.contains(name))
+            .filter_map(|name| {
+                let value = self.constant_named(&name, 0)?;
+                Some((name, value))
+            })
+            .collect()
+    }
+
     /// The value of a default that is a constant.
     fn constant_of_default(&self, expr: &Expr) -> Option<requires::Const> {
         requires::constant_with(expr, &|name| self.constant_named(name, 0))
@@ -3525,13 +3557,16 @@ impl TypeChecker {
                 given.insert(name.clone(), constant);
             }
         }
+        let mut parameters = info.requires_names.clone();
+        parameters.push("self".to_string());
         for requirement in &info.requires {
             let mut read = Vec::new();
             requires::parameters_read(&requirement.condition, &mut read);
+            let consts = self.consts_read(&requirement.condition, &parameters);
             let bound: Option<HashMap<String, requires::Const>> = read
                 .iter()
                 .map(|name| {
-                    let value = given.get(name)?.clone();
+                    let value = given.get(name).or_else(|| consts.get(name))?.clone();
                     Some((name.clone(), value))
                 })
                 .collect();
@@ -3549,8 +3584,12 @@ impl TypeChecker {
                 );
                 continue;
             }
-            let only_defaults =
-                !read.is_empty() && read.iter().all(|name| !explicit.contains(name));
+            let parameters_read: Vec<&String> = read
+                .iter()
+                .filter(|name| !consts.contains_key(*name))
+                .collect();
+            let only_defaults = !parameters_read.is_empty()
+                && parameters_read.iter().all(|name| !explicit.contains(*name));
             if only_defaults {
                 continue;
             }

@@ -59,7 +59,7 @@ fn capability_condition_that_reads_something_but_a_parameter_is_an_error_at_the_
     assert_eq!(
         messages(source),
         vec![
-            "a `requires` condition can read only the parameters of `save`: `limit` is not one"
+            "a `requires` condition can read only the parameters of `save` and `const`s: `limit` is neither"
                 .to_string()
         ]
     );
@@ -205,7 +205,7 @@ fn interface_condition_that_reads_something_but_a_parameter_is_an_error() {
     assert_eq!(
         messages(source),
         vec![
-            "a `requires` condition can read only the parameters of `scale`: `limit` is not one"
+            "a `requires` condition can read only the parameters of `scale` and `const`s: `limit` is neither"
                 .to_string()
         ]
     );

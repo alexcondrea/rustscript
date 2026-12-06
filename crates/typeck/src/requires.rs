@@ -8,7 +8,7 @@ use rsc_diagnostics::Span;
 use rsc_parser::ast::{BinOp, Expr, UnaryOp};
 
 /// What a condition is made of, for the help of an error.
-pub(crate) const CONDITION_HELP: &str = "a condition reads the parameters with literals, `==` `!=` `<` `<=` `>` `>=` `&&` `||` `!` `+` `-` `*` `/` `%`, fields and `len()`";
+pub(crate) const CONDITION_HELP: &str = "a condition reads the parameters and `const`s with literals, `==` `!=` `<` `<=` `>` `>=` `&&` `||` `!` `+` `-` `*` `/` `%`, fields and `len()`";
 
 /// A value a condition can be evaluated on at compile time.
 #[derive(Debug, Clone, PartialEq)]
@@ -163,7 +163,8 @@ pub(crate) fn arithmetic_fault(
     fault
 }
 
-/// The parameters a condition reads, `self` included.
+/// The names a condition reads: its parameters, `self` included, and the
+/// `const`s.
 pub(crate) fn parameters_read(expr: &Expr, found: &mut Vec<String>) {
     match expr {
         Expr::SelfVal(_) => found.push("self".to_string()),
@@ -387,10 +388,12 @@ pub(crate) struct NotAllowed {
 }
 
 /// The first part of `expr` that a condition may not contain: anything but
-/// the parameters, literals, the operators, fields and the method `len`.
+/// the parameters, `const`s, literals, the operators, fields and the method
+/// `len`.
 pub(crate) fn not_allowed(
     expr: &Expr,
     parameters: &[String],
+    is_const: &dyn Fn(&str) -> bool,
     function: &str,
 ) -> Option<NotAllowed> {
     let refuse = |message: String, span: Span| Some(NotAllowed { message, span });
@@ -411,25 +414,26 @@ pub(crate) fn not_allowed(
             }
         }
         Expr::Ident(name, span) => {
-            if parameters.contains(name) {
+            if parameters.contains(name) || is_const(name) {
                 None
             } else {
+                let name = rsc_diagnostics::display_name(name);
                 refuse(
                     format!(
-                        "a `requires` condition can read only the parameters of `{function}`: `{name}` is not one"
+                        "a `requires` condition can read only the parameters of `{function}` and `const`s: `{name}` is neither"
                     ),
                     *span,
                 )
             }
         }
-        Expr::Unary { expr, .. } => not_allowed(expr, parameters, function),
+        Expr::Unary { expr, .. } => not_allowed(expr, parameters, is_const, function),
         Expr::Binary {
             op: BinOp::NullCoalesce,
             span,
             ..
         } => refuse("a `requires` condition cannot use `??`".to_string(), *span),
-        Expr::Binary { lhs, rhs, .. } => not_allowed(lhs, parameters, function)
-            .or_else(|| not_allowed(rhs, parameters, function)),
+        Expr::Binary { lhs, rhs, .. } => not_allowed(lhs, parameters, is_const, function)
+            .or_else(|| not_allowed(rhs, parameters, is_const, function)),
         Expr::Field {
             base,
             optional,
@@ -439,7 +443,7 @@ pub(crate) fn not_allowed(
             if *optional {
                 refuse("a `requires` condition cannot use `?.`".to_string(), *span)
             } else {
-                not_allowed(base, parameters, function)
+                not_allowed(base, parameters, is_const, function)
             }
         }
         Expr::MethodCall {
@@ -451,7 +455,7 @@ pub(crate) fn not_allowed(
             ..
         } => {
             if method == "len" && args.is_empty() && !optional {
-                not_allowed(receiver, parameters, function)
+                not_allowed(receiver, parameters, is_const, function)
             } else {
                 let callee = match &**receiver {
                     Expr::Ident(name, _) => format!("{name}.{method}"),
