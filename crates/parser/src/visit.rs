@@ -51,6 +51,12 @@ pub fn identifiers(node: &Expr) -> Vec<String> {
     found
 }
 
+/// Every expression inside `node`, `node` itself included.
+pub fn each_subexpr(node: &Expr, visit: &mut dyn FnMut(&Expr)) {
+    let mut copy = node.clone();
+    expr(&mut copy, &mut |part| visit(part));
+}
+
 /// Whether `name` is read anywhere in `node`.
 pub fn mentions(node: &Expr, name: &str) -> bool {
     let mut copy = node.clone();

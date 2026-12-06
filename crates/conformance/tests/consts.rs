@@ -256,3 +256,86 @@ fn let_with_an_upper_case_name_is_one_error() {
         )
     );
 }
+
+#[test]
+fn const_that_overflows_an_int_is_an_error_at_the_const() {
+    assert_eq!(
+        one_error("const BIG: Int = 9223372036854775807 + 1\n\nfn main() {}\n"),
+        pair(
+            "the value of `BIG` overflows an `Int`",
+            "write a value that fits in an `Int`, at most 9223372036854775807"
+        )
+    );
+}
+
+#[test]
+fn const_that_overflows_through_another_const_is_one_error() {
+    let source = "const BIG: Int = 9223372036854775807\nconst TWICE: Int = BIG * 2\nconst MORE: Int = TWICE + 1\n\nfn main() {}\n";
+
+    assert_eq!(
+        one_error(source),
+        pair(
+            "the value of `TWICE` overflows an `Int`",
+            "write a value that fits in an `Int`, at most 9223372036854775807"
+        )
+    );
+}
+
+#[test]
+fn const_that_divides_by_zero_is_an_error_at_the_const() {
+    assert_eq!(
+        one_error("const D: Int = 1 / 0\n\nfn main() {}\n"),
+        pair(
+            "the value of `D` divides by zero",
+            "divide by a value other than `0`"
+        )
+    );
+}
+
+#[test]
+fn const_remainder_by_zero_is_an_error_at_the_const() {
+    assert_eq!(
+        one_error("const D: Int = 5 % (2 - 2)\n\nfn main() {}\n"),
+        pair(
+            "the value of `D` divides by zero",
+            "divide by a value other than `0`"
+        )
+    );
+}
+
+#[test]
+fn const_decimal_division_by_zero_is_an_error_at_the_const() {
+    assert_eq!(
+        one_error("const D: Decimal = 1.5d / 0d\n\nfn main() {}\n"),
+        pair(
+            "the value of `D` divides by zero",
+            "divide by a value other than `0`"
+        )
+    );
+}
+
+#[test]
+fn const_decimal_that_overflows_is_an_error_at_the_const() {
+    let digits = "9".repeat(37);
+    let source =
+        format!("const D: Decimal = {digits}d * {digits}d * {digits}d\n\nfn main() {{}}\n");
+
+    assert_eq!(
+        one_error(&source),
+        pair(
+            "the value of `D` overflows a `Decimal`",
+            "write a value with fewer digits"
+        )
+    );
+}
+
+#[test]
+fn const_arithmetic_that_fits_is_fine() {
+    assert_eq!(
+        printed(
+            "const A: Int = 9223372036854775807 - 1 + 1\nconst B: Decimal = 1.5d / 2d",
+            "println(\"${A} ${B}\")"
+        ),
+        "9223372036854775807 0.75"
+    );
+}

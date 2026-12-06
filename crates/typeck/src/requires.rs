@@ -110,6 +110,59 @@ pub(crate) fn constant_with(expr: &Expr, lookup: &dyn Fn(&str) -> Option<Const>)
     }
 }
 
+/// What is wrong with the arithmetic of a constant value.
+pub(crate) enum Fault {
+    Overflow(&'static str),
+    DivideByZero,
+}
+
+/// The first operation in `expr` whose operands are constants and that
+/// overflows or divides by zero, checked as the VM does it.
+pub(crate) fn arithmetic_fault(
+    expr: &Expr,
+    lookup: &dyn Fn(&str) -> Option<Const>,
+) -> Option<Fault> {
+    let mut fault = None;
+    rsc_parser::visit::each_subexpr(expr, &mut |part| {
+        let Expr::Binary { op, lhs, rhs, .. } = part else {
+            return;
+        };
+        if fault.is_some()
+            || !matches!(
+                op,
+                BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem
+            )
+        {
+            return;
+        }
+        let (Some(left), Some(right)) = (constant_with(lhs, lookup), constant_with(rhs, lookup))
+        else {
+            return;
+        };
+        let divides = matches!(op, BinOp::Div | BinOp::Rem);
+        fault = match (left, right) {
+            (Const::Int(_), Const::Int(0)) if divides => Some(Fault::DivideByZero),
+            (Const::Decimal(_, _), Const::Decimal(0, _)) if divides => Some(Fault::DivideByZero),
+            (Const::Int(a), Const::Int(b)) => match op {
+                BinOp::Add => a.checked_add(b),
+                BinOp::Sub => a.checked_sub(b),
+                BinOp::Mul => a.checked_mul(b),
+                BinOp::Div => a.checked_div(b),
+                _ => a.checked_rem(b),
+            }
+            .is_none()
+            .then_some(Fault::Overflow("an `Int`")),
+            (Const::Decimal(a, a_scale), Const::Decimal(b, b_scale)) if !divides => {
+                evaluate_decimals(*op, (a, a_scale), (b, b_scale))
+                    .is_none()
+                    .then_some(Fault::Overflow("a `Decimal`"))
+            }
+            _ => None,
+        };
+    });
+    fault
+}
+
 /// The parameters a condition reads, `self` included.
 pub(crate) fn parameters_read(expr: &Expr, found: &mut Vec<String>) {
     match expr {

@@ -2914,9 +2914,38 @@ impl TypeChecker {
             self.current_fn_name = format!("{}::<const>", constant.name);
             self.current_fn_sig_span = None;
             self.allowed_caps.clear();
+            let before = self.diagnostics.len();
             let found = self.check_expr(&constant.value, Some(&info.ty));
             self.unify_value(&info.ty, &found, &constant.value, constant.span);
+            if self.diagnostics.len() == before {
+                self.report_constant_arithmetic(constant);
+            }
         }
+    }
+
+    /// The value of a `const` is worked out when the program is compiled,
+    /// so an operation that cannot be done is told at the `const`.
+    fn report_constant_arithmetic(&mut self, constant: &ConstDecl) {
+        let name = rsc_diagnostics::display_name(&constant.name);
+        let fault =
+            requires::arithmetic_fault(&constant.value, &|inner| self.constant_named(inner, 0));
+        let (message, help) = match fault {
+            Some(requires::Fault::Overflow(kind)) if kind == "an `Int`" => (
+                format!("the value of `{name}` overflows {kind}"),
+                "write a value that fits in an `Int`, at most 9223372036854775807",
+            ),
+            Some(requires::Fault::Overflow(kind)) => (
+                format!("the value of `{name}` overflows {kind}"),
+                "write a value with fewer digits",
+            ),
+            Some(requires::Fault::DivideByZero) => (
+                format!("the value of `{name}` divides by zero"),
+                "divide by a value other than `0`",
+            ),
+            None => return,
+        };
+        self.diagnostics
+            .push(Diagnostic::error("typeck", message, constant.span).with_help(help));
     }
 
     fn find_constant_cycle(
