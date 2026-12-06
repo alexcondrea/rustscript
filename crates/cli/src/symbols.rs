@@ -492,6 +492,26 @@ pub fn extract_symbols_json(target: &Path) -> String {
                     });
                 }
             }
+            Item::Const(decl) => {
+                let (file, line, col) = loc_for(&sm, decl.span);
+                let vis = if decl.is_pub { "pub " } else { "" };
+                let detail = format!("{vis}const {}: {}", decl.name, format_type_expr(&decl.ty));
+                symbols_by_name.insert(
+                    (decl.name.clone(), module_of(decl.span)),
+                    SymbolEntry {
+                        name: decl.name.clone(),
+                        module: module_of(decl.span),
+                        kind: "const",
+                        signature: detail.clone(),
+                        detail,
+                        file,
+                        line,
+                        col,
+                        fields: Vec::new(),
+                        methods: Vec::new(),
+                    },
+                );
+            }
             Item::Use(_) | Item::Test(_) => {}
         }
     }

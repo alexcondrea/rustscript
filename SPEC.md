@@ -448,6 +448,10 @@ Building a rich SPA in Svelte, React, or Vue? Serve your built bundle via `Http.
 
 ## 5. Modules, Capabilities (`!Sql, !Http`), Concurrency & Testing
 
+### `const`
+
+A top-level item `const MAX: Int = 10` (`pub const MAX: Int = 10` for other modules) names a value known when the program is compiled. The type is required (`const MAX = 10` is the error "`const MAX` needs its type"). The value is a literal, a unary or binary operator on constants, another `const`, or a list, map, tuple, struct or enum literal (also `Some(..)`, `Ok(..)`, `Err(..)` and `None`) of constants; a cycle of `const`s is an error that names the cycle, and anything else (a call, a capability, a name that is not a `const`) is the error "a `const` holds a value known when the program is compiled". A `const` is used by its bare name inside its module and as `limits::MAX` from another module after `use limits`, under the rules functions follow for `pub`, `use` and qualification (a private one is "const `MAX` is private to module `limits`"; it is never imported by name). Assigning to one is the error "`MAX` is a `const`" (help: copy it into a `var`). `requires` folding and parameter defaults treat a `const` as a constant, and a `const` may be a default value. A `const` inside a function is the error "a `const` is a top-level item".
+
 ### Modules & Explicit `use`
 
 A package has modules, and a module is a folder. Zero `mod.rs` files.

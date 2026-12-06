@@ -390,11 +390,13 @@ impl<'a> Formatter<'a> {
 
     fn format_module_items_in_order(&mut self, items: &[Item]) {
         let mut prev_is_use = false;
+        let mut prev_is_const = false;
         let mut prev_end_line: Option<usize> = None;
 
         for (idx, item) in items.iter().enumerate() {
             let span = item_span(item);
             let is_use = matches!(item, Item::Use(_));
+            let is_const = matches!(item, Item::Const(_));
             let item_start_line = self.line_of(span.start);
 
             let has_leading_comments = self
@@ -403,8 +405,8 @@ impl<'a> Formatter<'a> {
                 .is_some_and(|c| c.start < span.start);
 
             if idx > 0 {
-                if prev_is_use && is_use {
-                    // Consecutive `use` items stay together without blank lines unless separated by a blank-lined comment.
+                if (prev_is_use && is_use) || (prev_is_const && is_const) {
+                    // Consecutive `use` items, and consecutive `const` items, stay together without blank lines unless separated by a blank-lined comment.
                 } else {
                     self.out.push('\n');
                     // Reset prev_end_line so comments immediately after the separator blank line
@@ -414,11 +416,12 @@ impl<'a> Formatter<'a> {
             }
 
             if has_leading_comments {
-                let mut comment_prev = if idx == 0 || (prev_is_use && is_use) {
-                    prev_end_line
-                } else {
-                    None
-                };
+                let mut comment_prev =
+                    if idx == 0 || (prev_is_use && is_use) || (prev_is_const && is_const) {
+                        prev_end_line
+                    } else {
+                        None
+                    };
                 self.emit_comments_before(span.start, &mut comment_prev);
                 if let Some(last_c_line) = comment_prev
                     && last_c_line + 1 < item_start_line
@@ -433,6 +436,7 @@ impl<'a> Formatter<'a> {
             self.out.push('\n');
 
             prev_is_use = is_use;
+            prev_is_const = is_const;
             prev_end_line = Some(end_line);
         }
     }
@@ -482,7 +486,10 @@ impl<'a> Formatter<'a> {
         for (idx, item) in other_items.iter().enumerate() {
             let span = item_span(item);
             let item_start_line = self.line_of(span.start);
-            if idx > 0 {
+            let both_const = idx > 0
+                && matches!(item, Item::Const(_))
+                && matches!(other_items[idx - 1], Item::Const(_));
+            if idx > 0 && !both_const {
                 self.out.push('\n');
             }
             let mut comment_prev = None;
@@ -515,10 +522,23 @@ impl<'a> Formatter<'a> {
             Item::Interface(i) => self.format_interface(i),
             Item::Impl(im) => self.format_impl(im),
             Item::Capability(c) => self.format_capability(c),
+            Item::Const(c) => self.format_const(c),
             Item::Fn(f) => self.format_fn_decl(f),
             Item::FnSig(sig) => self.format_fn_sig(sig, true),
             Item::Test(t) => self.format_test(t),
         }
+    }
+
+    fn format_const(&mut self, c: &ConstDecl) {
+        if c.is_pub {
+            self.push_str("pub ");
+        }
+        self.push_str("const ");
+        self.push_str(&c.name);
+        self.push_str(": ");
+        self.format_type(&c.ty);
+        self.push_str(" = ");
+        self.format_expr(&c.value, true);
     }
 
     fn format_use(&mut self, u: &UseDecl) {
@@ -2146,6 +2166,7 @@ fn item_span(item: &Item) -> Span {
         Item::Interface(i) => i.span,
         Item::Impl(im) => im.span,
         Item::Capability(c) => c.span,
+        Item::Const(c) => c.span,
         Item::Fn(f) => f.span,
         Item::FnSig(sig) => sig.span,
         Item::Test(t) => t.span,

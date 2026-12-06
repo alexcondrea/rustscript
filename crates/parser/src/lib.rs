@@ -540,6 +540,7 @@ impl<'a> Parser<'a> {
                 | TokenKind::Interface
                 | TokenKind::Impl
                 | TokenKind::Capability
+                | TokenKind::Const
                 | TokenKind::Use
                 | TokenKind::Test
                 | TokenKind::Eof
@@ -596,6 +597,7 @@ impl<'a> Parser<'a> {
                 Some(Item::Impl(self.parse_impl(start)))
             }
             TokenKind::Capability => Some(Item::Capability(self.parse_capability(is_pub, start))),
+            TokenKind::Const => self.parse_const(is_pub, start).map(Item::Const),
             TokenKind::Fn => Some(self.parse_fn_item(is_pub, start)),
             TokenKind::Test => {
                 if is_pub {
@@ -616,12 +618,40 @@ impl<'a> Parser<'a> {
                         cur.span,
                     )
                     .with_help(
-                        "top-level files contain `use`, `struct`, `enum`, `interface`, `impl`, `capability`, `fn`, or `test`",
+                        "top-level files contain `use`, `struct`, `enum`, `interface`, `impl`, `capability`, `fn`, `const`, or `test`",
                     ),
                 );
                 None
             }
         }
+    }
+
+    fn parse_const(&mut self, is_pub: bool, start: Span) -> Option<ConstDecl> {
+        self.expect(&TokenKind::Const);
+        let (name, name_span) = self.expect_ident("constant name");
+        if self.kind() != &TokenKind::Colon {
+            self.report(
+                Diagnostic::error(
+                    "parser",
+                    format!("`const {name}` needs its type"),
+                    name_span,
+                )
+                .with_help("write the type after the name, as in `const MAX: Int = 10`"),
+            );
+            return None;
+        }
+        self.advance();
+        let ty = self.parse_type();
+        self.expect(&TokenKind::Eq);
+        let value = self.parse_expr();
+        self.eat_semi();
+        Some(ConstDecl {
+            is_pub,
+            name,
+            ty,
+            value,
+            span: start.merge(self.prev_span()),
+        })
     }
 
     fn parse_use(&mut self) -> UseDecl {
@@ -1134,6 +1164,7 @@ impl<'a> Parser<'a> {
                 | TokenKind::Interface
                 | TokenKind::Impl
                 | TokenKind::Capability
+                | TokenKind::Const
                 | TokenKind::Fn
                 | TokenKind::Test
         );
@@ -1536,6 +1567,17 @@ impl<'a> Parser<'a> {
                 }
                 TokenKind::Var => {
                     stmts.push(self.parse_var_stmt());
+                }
+                TokenKind::Const => {
+                    let start = self.cur().span;
+                    self.report(
+                        Diagnostic::error("parser", "a `const` is a top-level item", start)
+                            .with_help(
+                                "write it outside the function, or use `let` for a value inside it",
+                            ),
+                    );
+                    let start = self.cur().span;
+                    self.parse_const(false, start);
                 }
                 _ => {
                     let expr = self.parse_expr();

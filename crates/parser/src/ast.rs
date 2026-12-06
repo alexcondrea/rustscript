@@ -16,11 +16,22 @@ pub enum Item {
     Interface(InterfaceDecl),
     Impl(ImplDecl),
     Capability(CapabilityDecl),
+    Const(ConstDecl),
     Fn(FnDecl),
     /// A function without a body: what the contract of a native leaf declares
     /// for a function that the leaf's library implements.
     FnSig(FnSig),
     Test(TestDecl),
+}
+
+/// `const MAX: Int = 10`: a named value known when the program is compiled.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConstDecl {
+    pub is_pub: bool,
+    pub name: String,
+    pub ty: TypeExpr,
+    pub value: Expr,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq)]

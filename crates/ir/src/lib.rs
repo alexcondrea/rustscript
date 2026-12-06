@@ -612,6 +612,7 @@ pub fn lower_module(module: &ast::Module, env: &TypeEnv) -> IrProgram {
         enums: HashMap::new(),
         functions: Vec::new(),
         fn_by_name: HashMap::new(),
+        const_names: BTreeSet::new(),
         method_ids: HashMap::new(),
         tests: Vec::new(),
         local_scopes: vec![BTreeSet::new()],
@@ -627,6 +628,9 @@ struct Lowerer<'a> {
     enums: HashMap<String, IrEnumDef>,
     functions: Vec<IrFunction>,
     fn_by_name: HashMap<String, FuncId>,
+    /// The `const`s: each is a function without parameters whose body is
+    /// its value, called where the name is used.
+    const_names: BTreeSet<String>,
     method_ids: HashMap<(String, String), (FuncId, bool)>,
     tests: Vec<IrTest>,
     local_scopes: Vec<BTreeSet<String>>,
@@ -681,6 +685,33 @@ impl<'a> Lowerer<'a> {
     }
 
     fn run(&mut self, module: &ast::Module) -> IrProgram {
+        // Pre-allocate FuncIds so mutually recursive functions & methods resolve directly
+        for item in &module.items {
+            match item {
+                ast::Item::Fn(f) => {
+                    let id = self.reserve_func(f.sig.name.clone());
+                    self.fn_by_name.insert(f.sig.name.clone(), id);
+                }
+                ast::Item::Const(c) => {
+                    let id = self.reserve_func(c.name.clone());
+                    self.fn_by_name.insert(c.name.clone(), id);
+                    self.const_names.insert(c.name.clone());
+                }
+                ast::Item::Impl(imp) => {
+                    let owner = self.impl_owner(imp);
+                    for m in &imp.methods {
+                        let fq = format!("{}::{}", owner, m.sig.name);
+                        let id = self.reserve_func(fq.clone());
+                        let mutates = m.sig.receiver == Receiver::MutSelf;
+                        self.method_ids
+                            .insert((owner.clone(), m.sig.name.clone()), (id, mutates));
+                        self.fn_by_name.insert(fq, id);
+                    }
+                }
+                _ => {}
+            }
+        }
+
         for (name, s_info) in &self.env.structs {
             let fields = s_info
                 .fields
@@ -708,28 +739,6 @@ impl<'a> Lowerer<'a> {
                     variants: e_info.variants.clone().into_iter().collect(),
                 },
             );
-        }
-
-        // Pre-allocate FuncIds so mutually recursive functions & methods resolve directly
-        for item in &module.items {
-            match item {
-                ast::Item::Fn(f) => {
-                    let id = self.reserve_func(f.sig.name.clone());
-                    self.fn_by_name.insert(f.sig.name.clone(), id);
-                }
-                ast::Item::Impl(imp) => {
-                    let owner = self.impl_owner(imp);
-                    for m in &imp.methods {
-                        let fq = format!("{}::{}", owner, m.sig.name);
-                        let id = self.reserve_func(fq.clone());
-                        let mutates = m.sig.receiver == Receiver::MutSelf;
-                        self.method_ids
-                            .insert((owner.clone(), m.sig.name.clone()), (id, mutates));
-                        self.fn_by_name.insert(fq, id);
-                    }
-                }
-                _ => {}
-            }
         }
 
         // Lower function, method, and test bodies
@@ -772,6 +781,14 @@ impl<'a> Lowerer<'a> {
                         self.functions[id].mutates_self = mutates;
                         self.functions[id].body = body;
                     }
+                }
+                ast::Item::Const(c) => {
+                    let id = self.fn_by_name[&c.name];
+                    self.in_test = false;
+                    self.push_scope();
+                    let body = self.lower_expr(&c.value);
+                    self.pop_scope();
+                    self.functions[id].body = body;
                 }
                 ast::Item::Test(t) => {
                     let id = self.reserve_func(format!("test::{}", t.name));
@@ -1258,6 +1275,14 @@ impl<'a> Lowerer<'a> {
                 }
                 if self.is_local(name) {
                     return IrExpr::Var(name.clone());
+                }
+                if self.const_names.contains(name)
+                    && let Some(&fid) = self.fn_by_name.get(name)
+                {
+                    return IrExpr::CallFn {
+                        func_id: fid,
+                        args: Vec::new(),
+                    };
                 }
                 if let Some(&fid) = self.fn_by_name.get(name) {
                     return IrExpr::MakeClosure {

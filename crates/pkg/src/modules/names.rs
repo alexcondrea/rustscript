@@ -10,7 +10,7 @@ use rsc_parser::ast::{
     Param, Pattern, Stmt, TypeExpr, VariantKind, VariantPatternKind,
 };
 
-use super::{FileScope, ModuleInfo, Project, ROOT_MODULE_HELP};
+use super::{FileScope, ItemKind, ModuleInfo, Project, ROOT_MODULE_HELP};
 
 pub(super) struct Resolver<'a> {
     project: &'a Project,
@@ -454,8 +454,30 @@ impl<'a> Resolver<'a> {
                     span,
                 )
                 .with_help(format!(
-                    "add `{}` at the top of the file; `{written}(...)` then calls the function",
-                    self.project.use_line(self.scope, module, None)
+                    "add `{}` at the top of the file; `{written}{}` then {}",
+                    self.project.use_line(self.scope, module, None),
+                    if declaration.kind == ItemKind::Const {
+                        ""
+                    } else {
+                        "(...)"
+                    },
+                    if declaration.kind == ItemKind::Const {
+                        "is the value"
+                    } else {
+                        "calls the function"
+                    }
+                )),
+            );
+        } else if !declaration.is_pub && declaration.kind == ItemKind::Const {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "modules",
+                    format!("const `{name}` is private to module `{use_path}`"),
+                    span,
+                )
+                .with_help(format!(
+                    "only `pub` consts can be used from another {}: declare it `pub const {name}` in `{use_path}`",
+                    self.project.place_of(module)
                 )),
             );
         } else if !declaration.is_pub {
@@ -488,6 +510,10 @@ impl<'a> Resolver<'a> {
         as_type: bool,
     ) -> Option<Qualified> {
         let own = self.own();
+        let is_const = own
+            .functions
+            .get(name)
+            .is_some_and(|declaration| declaration.kind == ItemKind::Const);
         let found = if own.types.contains_key(name) {
             Qualified::Type(own.internal(name))
         } else if own.functions.contains_key(name) && !as_type {
@@ -497,6 +523,7 @@ impl<'a> Resolver<'a> {
         };
         let (what, plain) = match found {
             Qualified::Type(_) => ("a type", format!("`{name}`")),
+            Qualified::Function(_) if is_const => ("a const", format!("`{name}`")),
             Qualified::Function(_) => ("a function", format!("`{name}(...)`")),
         };
         self.diagnostics.push(
@@ -1059,6 +1086,11 @@ impl<'a> Resolver<'a> {
             }
             // A capability is known under its own name everywhere.
             Item::Capability(decl) => self.signatures(&mut decl.methods),
+            Item::Const(decl) => {
+                self.type_expr(&mut decl.ty);
+                self.expr(&mut decl.value);
+                decl.name = self.own().internal(&decl.name);
+            }
             Item::Fn(function) => {
                 self.function(function);
                 function.sig.name = self.own().internal(&function.sig.name);

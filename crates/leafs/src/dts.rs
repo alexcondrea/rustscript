@@ -191,6 +191,7 @@ mod tests {
         let (module, diags) = parse_source(0, src);
         assert!(diags.is_empty(), "diags: {diags:#?}");
         let env = rsc_typeck::TypeEnv {
+            consts: Default::default(),
             structs: Default::default(),
             enums: Default::default(),
             interfaces: Default::default(),

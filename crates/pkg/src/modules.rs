@@ -76,6 +76,7 @@ pub(crate) struct Resolution {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ItemKind {
     Function,
+    Const,
     Struct,
     Enum,
     Interface,
@@ -85,6 +86,7 @@ impl ItemKind {
     fn keyword(self) -> &'static str {
         match self {
             ItemKind::Function => "fn",
+            ItemKind::Const => "const",
             ItemKind::Struct => "struct",
             ItemKind::Enum => "enum",
             ItemKind::Interface => "interface",
@@ -349,6 +351,12 @@ impl Project {
                             &f.sig.name,
                             f.sig.is_pub,
                             ItemKind::Function,
+                        ),
+                        Item::Const(c) => (
+                            &mut modules[module].functions,
+                            &c.name,
+                            c.is_pub,
+                            ItemKind::Const,
                         ),
                         Item::Struct(s) => (
                             &mut modules[module].types,

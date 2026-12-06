@@ -306,11 +306,11 @@ fn comparing_an_int_with_none_never_prints_an_inference_variable() {
 
 #[test]
 fn top_level_item_help_lists_every_item_kind() {
-    let help = one_error("const MAX = 5\n").1;
+    let help = one_error("static MAX = 5\n").1;
 
     assert_eq!(
         help,
-        "top-level files contain `use`, `struct`, `enum`, `interface`, `impl`, `capability`, `fn`, or `test`"
+        "top-level files contain `use`, `struct`, `enum`, `interface`, `impl`, `capability`, `fn`, `const`, or `test`"
     );
 }
 

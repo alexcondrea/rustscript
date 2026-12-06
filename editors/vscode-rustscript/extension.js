@@ -458,7 +458,8 @@ class RustScriptCompletionProvider {
         enum: vscode.CompletionItemKind.Enum,
         interface: vscode.CompletionItemKind.Interface,
         capability: vscode.CompletionItemKind.Module,
-        fn: vscode.CompletionItemKind.Function
+        fn: vscode.CompletionItemKind.Function,
+        const: vscode.CompletionItemKind.Constant
       };
       const item = new vscode.CompletionItem(s.name, kindMap[s.kind] || vscode.CompletionItemKind.Variable);
       item.detail = s.detail || s.signature;

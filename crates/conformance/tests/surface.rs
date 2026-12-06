@@ -14,9 +14,9 @@ use std::{collections::BTreeSet, fs, path::PathBuf};
 
 use rsc_conformance::check_source;
 use rsc_parser::{
-    AssignOp, BinOp, Block, CallArg, CapabilityDecl, ClosureParam, EnumDecl, Expr, FieldDecl,
-    FieldPattern, FnDecl, FnSig, HtmlAttr, HtmlChild, HtmlElement, ImplDecl, InterfaceDecl,
-    InterpPart, Item, MatchArm, MockArm, Param, Pattern, Receiver, Stmt, StructDecl,
+    AssignOp, BinOp, Block, CallArg, CapabilityDecl, ClosureParam, ConstDecl, EnumDecl, Expr,
+    FieldDecl, FieldPattern, FnDecl, FnSig, HtmlAttr, HtmlChild, HtmlElement, ImplDecl,
+    InterfaceDecl, InterpPart, Item, MatchArm, MockArm, Param, Pattern, Receiver, Stmt, StructDecl,
     StructInitField, TestDecl, TypeExpr, UnaryOp, UseDecl, VariantDecl, VariantKind,
     VariantPatternKind,
 };
@@ -46,6 +46,7 @@ node_kinds!(ITEMS, item_key, Item {
     Item::Interface(..) => "item:interface",
     Item::Impl(..) => "item:impl",
     Item::Capability(..) => "item:capability",
+    Item::Const(..) => "item:const",
     Item::Fn(..) => "item:fn",
     Item::FnSig(..) => "item:fn-declaration",
     Item::Test(..) => "item:test",
@@ -338,6 +339,13 @@ node_parts!(CAPABILITY_PARTS, capability_fields, CapabilityDecl {
     methods => [],
     span => [],
 });
+node_parts!(CONST_PARTS, const_fields, ConstDecl {
+    is_pub => [],
+    name => [],
+    ty => [],
+    value => [],
+    span => [],
+});
 node_parts!(PARAMETER_PARTS, parameter_fields, Param {
     name => [],
     ty => [],
@@ -443,6 +451,7 @@ fn keys_of_the_compiler() -> BTreeSet<String> {
         INTERFACE_PARTS,
         IMPL_PARTS,
         CAPABILITY_PARTS,
+        CONST_PARTS,
         PARAMETER_PARTS,
         SIGNATURE_PARTS,
         FUNCTION_PARTS,

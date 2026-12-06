@@ -14,6 +14,7 @@ Everything a program can write without an import, with what each entry is for. T
 | `interface Shape { fn area(self) -> Float; }` | a set of methods several types can provide |
 | `impl Point { ... }`, `impl Shape for Circle { ... }`, `impl String { pub fn shout(self) -> String { ... } }` | the methods of a type, or how it provides an interface; a method without `pub` is called only inside its module, and a method of an interface impl is as visible as the interface; on a built-in type a module adds methods that only files importing the module have |
 | `capability Mailer { fn send(to: String) }` | a named group of calls into the outside world, tracked as `!Mailer` |
+| `const MAX: Int = 10`, `pub const LIMITS: List<Int> = [1, 2]` | a name for a value known when the program is compiled (literals, operators, other `const`s, list, map, tuple, struct and enum literals); used by its name in its module and as `module::MAX` from another, if `pub` |
 | `fn add(a: Int, b: Int = 1) -> Int { a + b }` | a function |
 | `pub fn slugify(title: String) -> String` | a function a native leaf provides, declared in its contract only |
 | `test "adds" { ... }` | a test next to the code it checks |
@@ -234,6 +235,7 @@ Everything a program can write without an import, with what each entry is for. T
 | `interface` | starts an interface |
 | `impl` | starts the methods of a type |
 | `capability` | starts a capability |
+| `const` | starts a constant |
 | `use` | starts an import |
 | `let` | starts a binding that does not change |
 | `var` | starts a binding that may change |

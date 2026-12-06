@@ -6,7 +6,7 @@ use rsc_leafs::{check_imports, leaf_contract};
 use rsc_parser::ast::{Item, Module, UseDecl};
 use rsc_parser::not_an_import_message;
 
-use super::{FileScope, PackageInfo, Project, ROOT_MODULE_HELP, SHARED_ERROR, list_of};
+use super::{FileScope, ItemKind, PackageInfo, Project, ROOT_MODULE_HELP, SHARED_ERROR, list_of};
 
 /// A folder or package and a standard module that one file would both call
 /// by `qualifier`.
@@ -337,6 +337,22 @@ impl Project {
                     .entry(target)
                     .or_default()
                     .push(symbol.clone());
+            } else if info
+                .functions
+                .get(symbol)
+                .is_some_and(|declaration| declaration.kind == ItemKind::Const)
+            {
+                diagnostics.push(
+                    Diagnostic::error(
+                        "imports",
+                        format!("`{symbol}` is a const: a const is not imported by name"),
+                        import.span,
+                    )
+                    .with_help(format!(
+                        "use it through its module: `{}` and then `{qualifier}::{symbol}`; the braces of a `use` line hold types and capabilities, never consts",
+                        use_line_without(symbol)
+                    )),
+                );
             } else if info.functions.contains_key(symbol) {
                 diagnostics.push(
                     Diagnostic::error(

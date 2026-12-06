@@ -31,6 +31,7 @@ pub enum TokenKind {
     False,
     SelfKw,
     Mut,
+    Const,
 
     // Identifiers & Literals
     Ident(String),
@@ -123,6 +124,7 @@ pub const KEYWORDS: &[(&str, TokenKind)] = &[
     ("false", TokenKind::False),
     ("self", TokenKind::SelfKw),
     ("mut", TokenKind::Mut),
+    ("const", TokenKind::Const),
 ];
 
 impl TokenKind {
@@ -153,6 +155,7 @@ impl TokenKind {
             TokenKind::False => "`false`",
             TokenKind::SelfKw => "`self`",
             TokenKind::Mut => "`mut`",
+            TokenKind::Const => "`const`",
             TokenKind::Ident(_) => "identifier",
             TokenKind::IntLit(_) => "integer literal",
             TokenKind::FloatLit(_) => "float literal",

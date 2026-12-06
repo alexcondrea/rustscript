@@ -63,6 +63,29 @@ pub fn main() {
 - **A nested folder** is imported with its path and called by the last part: `use billing/tax`, then `tax::rate()`.
 - **A function as a value** is written the same way: `amounts.sort_by_key(maths::double)`.
 
+## Constants
+
+A top-level `const` names a value that is known when the program is compiled. Its type is always written:
+
+```rust
+const MAX: Int = 10
+const LIMIT: Int = MAX * 2 + 1
+const NAMES: List<String> = ["ann", "bob"]
+
+fn capped(n: Int, cap: Int = MAX) -> Int {
+    if n > cap { cap } else { n }
+}
+
+fn main() {
+    println("${capped(15)} ${LIMIT} ${NAMES}")
+}
+```
+
+- **What a value may be:** a literal, a unary or binary operator on constants, another `const` (a cycle of `const`s is an error that names them), and a list, map, tuple, struct or enum literal built from constants. A call, a capability or a `let` is the error "a `const` holds a value known when the program is compiled".
+- **Use:** by its bare name inside its module, as `limits::MAX` from another module after `use limits`, written like a call without the parentheses. Only a `pub const` leaves its folder; a private one is the same error a private function gets. A `const` is never imported by name.
+- **It does not change:** `MAX = 2` is the error "`MAX` is a `const`". Copy it into a `var` to change the copy.
+- **Constant where constants are read:** a `const` counts as a constant in the conditions of `requires` (`page(ZERO)` is rejected when the program is checked) and it can be the default value of a parameter or a field.
+
 ## What Leaves a Folder
 
 Only `pub` functions and types are visible outside their folder. Everything else stays inside the module, so two modules can each have a private `fee()` or `Row`, and a public `total()`, without meeting.

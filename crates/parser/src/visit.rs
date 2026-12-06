@@ -34,8 +34,21 @@ pub fn for_each_expr_mut(item: &mut Item, visit: &mut dyn FnMut(&mut Expr)) {
             block(&mut decl.body, visit);
         }
         Item::FnSig(sig) => signature(sig, visit),
+        Item::Const(decl) => expr(&mut decl.value, visit),
         Item::Test(decl) => block(&mut decl.body, visit),
     }
+}
+
+/// The names that `node` reads, each as often as it is read.
+pub fn identifiers(node: &Expr) -> Vec<String> {
+    let mut copy = node.clone();
+    let mut found = Vec::new();
+    expr(&mut copy, &mut |part| {
+        if let Expr::Ident(read, _) = part {
+            found.push(read.clone());
+        }
+    });
+    found
 }
 
 /// Whether `name` is read anywhere in `node`.

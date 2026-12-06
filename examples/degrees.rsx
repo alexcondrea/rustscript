@@ -11,11 +11,13 @@ pub capability Sql {
     fn query_optional<T>(sql: String, params: List<Int> = []) -> Result<T?, String>
 }
 
+const DEFAULT_YEARS: Int = 3
+
 pub struct DegreeRow {
     pub id: Int,
     pub code: String,
     pub tuition: Decimal = 0.00d,
-    pub years: Int = 3,
+    pub years: Int = DEFAULT_YEARS,
 }
 
 pub struct DegreeLabelRow {
@@ -64,7 +66,7 @@ pub fn DegreeCatalog(degrees: List<Degree>, lang: String) -> Html {
     </section>
 }
 
-pub fn list_degrees(min_years: Int = 3) -> Result<List<Degree>, String> !Sql {
+pub fn list_degrees(min_years: Int = DEFAULT_YEARS) -> Result<List<Degree>, String> !Sql {
     let rows = Sql.query<DegreeRow>(
         """
         SELECT id, code, tuition, years

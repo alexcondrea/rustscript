@@ -163,8 +163,18 @@ pub struct InterfaceInfo {
     pub methods: BTreeMap<String, FnInfo>,
 }
 
+/// A `const`: its declared type and the value it stands for.
+#[derive(Debug, Clone)]
+pub struct ConstInfo {
+    pub ty: Ty,
+    pub value: Expr,
+    pub is_pub: bool,
+    pub span: Span,
+}
+
 #[derive(Debug, Clone)]
 pub struct TypeEnv {
+    pub consts: HashMap<String, ConstInfo>,
     pub structs: HashMap<String, StructInfo>,
     pub enums: HashMap<String, EnumInfo>,
     pub interfaces: HashMap<String, InterfaceInfo>,
@@ -1149,6 +1159,7 @@ impl TypeChecker {
     fn new() -> Self {
         Self {
             env: TypeEnv {
+                consts: HashMap::new(),
                 structs: HashMap::new(),
                 enums: HashMap::new(),
                 interfaces: HashMap::new(),
@@ -1987,6 +1998,7 @@ impl TypeChecker {
         for item in &module.items {
             let (kind, name, span, seen) = match item {
                 Item::Fn(f) => ("function", &f.sig.name, f.sig.span, &mut functions),
+                Item::Const(c) => ("const", &c.name, c.span, &mut functions),
                 Item::Struct(s) => ("type", &s.name, s.span, &mut types),
                 Item::Enum(e) => ("type", &e.name, e.span, &mut types),
                 Item::Interface(i) => ("interface", &i.name, i.span, &mut types),
@@ -2079,7 +2091,8 @@ impl TypeChecker {
                 }
                 Item::Interface(interface) => signatures.extend(interface.methods.iter()),
                 Item::Capability(capability) => signatures.extend(capability.methods.iter()),
-                Item::Use(_) | Item::Struct(_) | Item::Enum(_) | Item::Test(_) => {}
+                Item::Use(_) | Item::Struct(_) | Item::Enum(_) | Item::Const(_) | Item::Test(_) => {
+                }
             }
         }
         for sig in signatures {
@@ -2213,6 +2226,7 @@ impl TypeChecker {
             Item::Enum(e) => e.span,
             Item::Interface(i) => i.span,
             Item::Capability(c) => c.span,
+            Item::Const(c) => c.span,
             Item::Use(_) | Item::Impl(_) | Item::FnSig(_) | Item::Test(_) => return false,
         };
         self.duplicate_definitions.contains(&span)
@@ -2393,6 +2407,18 @@ impl TypeChecker {
                 Item::Fn(f) => {
                     let info = self.lower_fn_sig(&f.sig, &[]);
                     self.env.functions.insert(f.sig.name.clone(), info);
+                }
+                Item::Const(c) => {
+                    let ty = self.lower_type_expr(&c.ty, &[]);
+                    self.env.consts.insert(
+                        c.name.clone(),
+                        ConstInfo {
+                            ty,
+                            value: c.value.clone(),
+                            is_pub: c.is_pub,
+                            span: c.span,
+                        },
+                    );
                 }
                 // Reported as a function without a body; its calls are still
                 // checked against the signature, so that is the only error.
@@ -2590,6 +2616,8 @@ impl TypeChecker {
             }
         }
 
+        self.check_constants(module);
+
         for item in &module.items {
             if self.is_duplicate_definition(item) {
                 continue;
@@ -2677,6 +2705,189 @@ impl TypeChecker {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// The value of every `const`: a cycle among them is one error, a value
+    /// that is not known when the program is compiled is one error, and the
+    /// value is checked against the declared type.
+    fn check_constants(&mut self, module: &Module) {
+        let constants: Vec<&ConstDecl> = module
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Const(c) if !self.is_duplicate_definition(item) => Some(c),
+                _ => None,
+            })
+            .collect();
+        let mut reported: BTreeSet<Vec<String>> = BTreeSet::new();
+        for constant in &constants {
+            let mut path = vec![constant.name.clone()];
+            self.find_constant_cycle(&mut path, &mut reported);
+        }
+        let in_cycle: BTreeSet<String> = reported.iter().flatten().cloned().collect();
+        for constant in constants {
+            if in_cycle.contains(&constant.name) {
+                continue;
+            }
+            if !self.check_constant_value(&constant.value) {
+                continue;
+            }
+            let Some(info) = self.env.consts.get(&constant.name).cloned() else {
+                continue;
+            };
+            self.current_fn_name = format!("{}::<const>", constant.name);
+            self.current_fn_sig_span = None;
+            self.allowed_caps.clear();
+            let found = self.check_expr(&constant.value, Some(&info.ty));
+            self.unify_value(&info.ty, &found, &constant.value, constant.span);
+        }
+    }
+
+    fn find_constant_cycle(
+        &mut self,
+        path: &mut Vec<String>,
+        reported: &mut BTreeSet<Vec<String>>,
+    ) {
+        let Some(current) = path.last().cloned() else {
+            return;
+        };
+        let Some(info) = self.env.consts.get(&current) else {
+            return;
+        };
+        let mut next: Vec<String> = Vec::new();
+        for name in rsc_parser::visit::identifiers(&info.value) {
+            if self.env.consts.contains_key(&name) && !next.contains(&name) {
+                next.push(name);
+            }
+        }
+        let span = info.span;
+        for name in next {
+            if let Some(start) = path.iter().position(|seen| *seen == name) {
+                let cycle: Vec<String> = path[start..].to_vec();
+                let mut key = cycle.clone();
+                key.sort();
+                if reported.insert(key) {
+                    let mut shown: Vec<String> = cycle
+                        .iter()
+                        .map(|n| format!("`{}`", rsc_diagnostics::display_name(n)))
+                        .collect();
+                    shown.push(shown[0].clone());
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "typeck",
+                            format!(
+                                "`const`s cannot use each other in a cycle: {}",
+                                shown.join(" -> ")
+                            ),
+                            span,
+                        )
+                        .with_help("give one of them a value of its own, written with literals"),
+                    );
+                }
+                continue;
+            }
+            if path.len() < 64 {
+                path.push(name);
+                self.find_constant_cycle(path, reported);
+                path.pop();
+            }
+        }
+    }
+
+    /// Whether `expr` is known when the program is compiled: literals,
+    /// operators on constants, other `const`s, and list, map, tuple, struct
+    /// and enum literals of constants. Reports the first part that is not.
+    fn check_constant_value(&mut self, expr: &Expr) -> bool {
+        let refused: Option<(Span, String)> = self.not_a_constant(expr);
+        let Some((span, help)) = refused else {
+            return true;
+        };
+        self.diagnostics.push(
+            Diagnostic::error(
+                "typeck",
+                "a `const` holds a value known when the program is compiled",
+                span,
+            )
+            .with_help(help),
+        );
+        false
+    }
+
+    fn not_a_constant(&self, expr: &Expr) -> Option<(Span, String)> {
+        let literals = "write the value out with literals, operators, other `const`s, or a list, map, tuple, struct or enum literal of them".to_string();
+        match expr {
+            Expr::Unit(_)
+            | Expr::Int(_, _)
+            | Expr::Float(_, _)
+            | Expr::Decimal(_, _)
+            | Expr::Bool(_, _)
+            | Expr::String(_, _) => None,
+            Expr::Ident(name, _) => {
+                if name == "None" || self.env.consts.contains_key(name) {
+                    None
+                } else if self.env.functions.contains_key(name) {
+                    Some((
+                        expr.span(),
+                        format!(
+                            "a function is not a constant: call `{}` where the value is used, or write the value out",
+                            rsc_diagnostics::display_name(name)
+                        ),
+                    ))
+                } else {
+                    // An unknown name is reported by the check of the value.
+                    None
+                }
+            }
+            Expr::Path(_, _) => None,
+            Expr::Unary { expr: inner, .. } => self.not_a_constant(inner),
+            Expr::Binary { lhs, rhs, .. } => self
+                .not_a_constant(lhs)
+                .or_else(|| self.not_a_constant(rhs)),
+            Expr::Tuple(parts, _) | Expr::List(parts, _) => {
+                parts.iter().find_map(|part| self.not_a_constant(part))
+            }
+            Expr::Map(entries, _) => entries.iter().find_map(|(key, value)| {
+                self.not_a_constant(key)
+                    .or_else(|| self.not_a_constant(value))
+            }),
+            Expr::StructLit { spread, fields, .. } => spread
+                .as_ref()
+                .and_then(|spread| self.not_a_constant(spread))
+                .or_else(|| {
+                    fields
+                        .iter()
+                        .find_map(|field| self.not_a_constant(&field.value))
+                }),
+            Expr::Call { callee, args, .. } => match callee.as_ref() {
+                Expr::Ident(name, _)
+                    if matches!(name.as_str(), "Some" | "Ok" | "Err")
+                        && !self.env.functions.contains_key(name) =>
+                {
+                    args.iter().find_map(|arg| self.not_a_constant(&arg.value))
+                }
+                Expr::Path(_, _) => args.iter().find_map(|arg| self.not_a_constant(&arg.value)),
+                _ => Some((
+                    expr.span(),
+                    "a call runs when the program runs: write the value out, or call the function where the value is used".to_string(),
+                )),
+            },
+            Expr::MethodCall { receiver, .. } => {
+                let capability = matches!(receiver.as_ref(), Expr::Ident(name, _) if self.env.capabilities.contains_key(name));
+                Some((
+                    expr.span(),
+                    if capability {
+                        "a capability acts when the program runs: call it where the value is used".to_string()
+                    } else {
+                        "a method call runs when the program runs: write the value out, or call the method where the value is used".to_string()
+                    },
+                ))
+            }
+            Expr::Interpolated(_, _) => Some((
+                expr.span(),
+                "write the text out without `${...}`".to_string(),
+            )),
+            _ => Some((expr.span(), literals)),
         }
     }
 
@@ -2836,7 +3047,7 @@ impl TypeChecker {
                 let default = param.default.as_ref()?;
                 Some((
                     param.name.clone(),
-                    (requires::constant_of(default)?, default.span()),
+                    (self.constant_of_default(default)?, default.span()),
                 ))
             })
             .collect();
@@ -2920,9 +3131,24 @@ impl TypeChecker {
     /// The value of an expression that is a constant at this point: a
     /// literal, an operator on constants, or a `let` of a constant.
     fn constant_of_argument(&self, expr: &Expr) -> Option<requires::Const> {
-        requires::constant_with(expr, &|name| {
-            self.lookup_local(name).and_then(|binding| binding.constant)
+        requires::constant_with(expr, &|name| match self.lookup_local(name) {
+            Some(binding) => binding.constant,
+            None => self.constant_named(name, 0),
         })
+    }
+
+    /// The value of the `const` `name`, where it can be worked out.
+    fn constant_named(&self, name: &str, depth: usize) -> Option<requires::Const> {
+        if depth > 32 {
+            return None;
+        }
+        let info = self.env.consts.get(name)?;
+        requires::constant_with(&info.value, &|inner| self.constant_named(inner, depth + 1))
+    }
+
+    /// The value of a default that is a constant.
+    fn constant_of_default(&self, expr: &Expr) -> Option<requires::Const> {
+        requires::constant_with(expr, &|name| self.constant_named(name, 0))
     }
 
     /// A call whose arguments are constants and break a `requires` line is
@@ -2951,7 +3177,10 @@ impl TypeChecker {
         }
         for (param, name) in info.params.iter().zip(&info.requires_names) {
             if !given.contains_key(name)
-                && let Some(constant) = param.default_expr.as_ref().and_then(requires::constant_of)
+                && let Some(constant) = param
+                    .default_expr
+                    .as_ref()
+                    .and_then(|default| self.constant_of_default(default))
             {
                 given.insert(name.clone(), constant);
             }
@@ -3438,7 +3667,16 @@ impl TypeChecker {
         match expr {
             Expr::Ident(name, span) => {
                 self.mark_changed(name);
-                if let Some(binding) = self.lookup_local(name) {
+                if self.lookup_local(name).is_none() && self.env.consts.contains_key(name) {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "typeck",
+                            format!("`{}` is a `const`", rsc_diagnostics::display_name(name)),
+                            *span,
+                        )
+                        .with_help("copy it into a `var`"),
+                    );
+                } else if let Some(binding) = self.lookup_local(name) {
                     if self.belongs_outside_current_closure(name) {
                         self.report_closure_mutation(name, *span);
                     } else if !binding.mutable {
@@ -3548,6 +3786,10 @@ impl TypeChecker {
                 if let Some(b) = self.lookup_local(name) {
                     self.mark_read(name);
                     return b.ty;
+                }
+
+                if let Some(constant) = self.env.consts.get(name) {
+                    return constant.ty.clone();
                 }
 
                 if let Some(fn_info) = self.env.functions.get(name).cloned() {
