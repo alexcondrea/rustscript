@@ -1641,6 +1641,28 @@ impl TypeChecker {
         }
     }
 
+    /// A parameter cannot shadow a `const`, as a `let` cannot: inside the
+    /// body the name would mean two things.
+    fn report_parameter_named_like_a_const(&mut self, name: &str, ty: Option<&Ty>, span: Span) {
+        if !self.env.consts.contains_key(name) {
+            return;
+        }
+        let shown = rsc_diagnostics::display_name(name);
+        let lower = shown.to_lowercase();
+        let suggestion = match ty {
+            Some(ty) => format!("{lower}: {}", ty.display()),
+            None => lower,
+        };
+        self.diagnostics.push(
+            Diagnostic::error(
+                "typeck",
+                format!("`{shown}` is a `const`, so the parameter `{shown}` cannot bind it"),
+                span,
+            )
+            .with_help(format!("pick another name, as in `{suggestion}`")),
+        );
+    }
+
     fn define_parameter(&mut self, name: String, ty: Ty) {
         self.define_local(name.clone(), ty, false);
         if let Some(binding) = self
@@ -3618,7 +3640,8 @@ impl TypeChecker {
                 self.check_expr(def_expr, Some(&p.ty));
             }
         }
-        for p in &info.params {
+        for (p, written) in info.params.iter().zip(&decl.sig.params) {
+            self.report_parameter_named_like_a_const(&p.name, Some(&p.ty), written.span);
             self.define_parameter(p.name.clone(), p.ty.clone());
         }
 
@@ -4737,6 +4760,8 @@ impl TypeChecker {
                     } else {
                         self.fresh_var()
                     };
+                    let written = p.ty.is_some().then_some(&p_ty);
+                    self.report_parameter_named_like_a_const(&p.name, written, p.span);
                     self.define_parameter(p.name.clone(), p_ty.clone());
                     param_tys.push(p_ty);
                 }

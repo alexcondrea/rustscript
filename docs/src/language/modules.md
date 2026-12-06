@@ -84,6 +84,7 @@ fn main() {
 - **What a value may be:** a literal, a unary or binary operator on constants, another `const` (a cycle of `const`s is an error that names them), and a list, map, tuple, struct or enum literal built from constants. A call, a capability or a `let` is the error "a `const` holds a value known when the program is compiled".
 - **Use:** by its bare name inside its module, as `limits::MAX` from another module after `use limits`, written like a call without the parentheses. Only a `pub const` leaves its folder; a private one is the same error a private function gets. A `const` is never imported by name.
 - **It does not change:** `MAX = 2` is the error "`MAX` is a `const`". Copy it into a `var` to change the copy.
+- **It is not shadowed:** `let MAX = 2` and a parameter named `MAX` (`fn f(MAX: Int)`, also in a closure) are errors whose help picks another name (`max: Int`).
 - **Constant where constants are read:** a `const` counts as a constant in the conditions of `requires` (`page(ZERO)` is rejected when the program is checked) and it can be the default value of a parameter or a field.
 
 ## What Leaves a Folder

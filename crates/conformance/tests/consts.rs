@@ -339,3 +339,42 @@ fn const_arithmetic_that_fits_is_fine() {
         "9223372036854775807 0.75"
     );
 }
+
+#[test]
+fn parameter_with_the_name_of_a_const_is_one_error() {
+    let source = "const N: Int = 5\n\nfn f(N: Int) -> Int {\n    N\n}\n\nfn main() {\n    println(\"${f(1)}\")\n}\n";
+
+    assert_eq!(
+        one_error(source),
+        pair(
+            "`N` is a `const`, so the parameter `N` cannot bind it",
+            "pick another name, as in `n: Int`"
+        )
+    );
+}
+
+#[test]
+fn method_parameter_with_the_name_of_a_const_is_one_error() {
+    let source = "const N: Int = 5\n\nstruct S {}\n\nimpl S {\n    fn f(self, N: Int) -> Int {\n        N\n    }\n}\n\nfn main() {\n    println(\"${S {}.f(1)}\")\n}\n";
+
+    assert_eq!(
+        one_error(source),
+        pair(
+            "`N` is a `const`, so the parameter `N` cannot bind it",
+            "pick another name, as in `n: Int`"
+        )
+    );
+}
+
+#[test]
+fn closure_parameter_with_the_name_of_a_const_is_one_error() {
+    let source = "const Y: Int = 5\n\nfn main() {\n    let f = fn(Y: Int) -> Int { Y }\n    println(\"${f(1)}\")\n}\n";
+
+    assert_eq!(
+        one_error(source),
+        pair(
+            "`Y` is a `const`, so the parameter `Y` cannot bind it",
+            "pick another name, as in `y: Int`"
+        )
+    );
+}
