@@ -1602,6 +1602,57 @@ impl<'a> Parser<'a> {
             )
     }
 
+    /// `-5.abs()` is `-(5.abs())`: the minus applies to the result of the
+    /// call, which is rarely what is meant. Reported when no parentheses stand
+    /// between the minus and a number or path that the call or field is on.
+    fn report_minus_before_a_call(&mut self, minus: Span, operand: &Expr) {
+        let mut root = operand;
+        let mut calls = false;
+        loop {
+            match root {
+                Expr::MethodCall { receiver, .. } => {
+                    calls = true;
+                    root = receiver;
+                }
+                Expr::Field { base, .. } => {
+                    calls = true;
+                    root = base;
+                }
+                _ => break,
+            }
+        }
+        if !calls
+            || !matches!(
+                root,
+                Expr::Int(..) | Expr::Float(..) | Expr::Decimal(..) | Expr::Path(..)
+            )
+        {
+            return;
+        }
+        let between = Span::new(minus.file_id, minus.end, operand.span().start);
+        if self.text_of(between).is_some_and(|gap| gap.contains('(')) {
+            return;
+        }
+        let whole = self.text_of(operand.span()).map(str::to_string);
+        let head = self.text_of(root.span()).map(str::to_string);
+        let help = match (whole, head) {
+            (Some(whole), Some(head)) => {
+                let rest = whole.strip_prefix(head.as_str()).unwrap_or("");
+                format!("write `(-{head}){rest}` or `-({whole})`")
+            }
+            _ => "write the number in parentheses, `(-5).abs()`, or the call, `-(5.abs())`"
+                .to_string(),
+        };
+        self.report(
+            Diagnostic::error(
+                "parser",
+                "a minus in front of a method call applies to the result of the call",
+                minus.merge(operand.span()),
+            )
+            .with_help(help),
+        );
+    }
+
     /// `condition ? a : b`, reported once and consumed.
     fn reject_ternary(&mut self, condition: Expr) -> Expr {
         let then_value = self.parse_expr_bp(1);
@@ -2148,6 +2199,7 @@ impl<'a> Parser<'a> {
             TokenKind::Minus => {
                 let start = self.advance().span;
                 let expr = self.parse_expr_bp(UNARY_BP);
+                self.report_minus_before_a_call(start, &expr);
                 let span = start.merge(self.prev_span());
                 Expr::Unary {
                     op: UnaryOp::Neg,

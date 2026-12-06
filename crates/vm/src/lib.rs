@@ -2559,6 +2559,15 @@ impl Vm {
                 .checked_abs()
                 .map(|n| (false, Value::Int(n)))
                 .ok_or_else(|| "Int overflow in `abs`".to_string()),
+            (Value::Float(v), "abs") => Ok((false, Value::Float(v.abs()))),
+            (Value::Decimal(d), "abs") => {
+                let magnitude = if d.mantissa < 0 {
+                    d.checked_neg().ok_or("Decimal overflow in `abs`")?
+                } else {
+                    *d
+                };
+                Ok((false, Value::Decimal(magnitude)))
+            }
             (Value::Float(v), "ceil" | "floor" | "round") => {
                 let whole = match method {
                     "ceil" => v.ceil(),

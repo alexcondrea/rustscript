@@ -428,8 +428,8 @@ pub fn extension_owner(imp: &ImplDecl) -> String {
 /// is listed here, and a "no method" error shows the same list, so what the
 /// compiler says a type has cannot drift from what it accepts.
 const INT_METHODS: &[&str] = &["abs"];
-const FLOAT_METHODS: &[&str] = &["ceil", "floor", "round"];
-const DECIMAL_METHODS: &[&str] = &["ceil", "floor", "round"];
+const FLOAT_METHODS: &[&str] = &["abs", "ceil", "floor", "round"];
+const DECIMAL_METHODS: &[&str] = &["abs", "ceil", "floor", "round"];
 const BOOL_METHODS: &[&str] = &[];
 const STRING_METHODS: &[&str] = &["len"];
 const BYTES_METHODS: &[&str] = &["len", "to_utf8"];
@@ -6475,6 +6475,14 @@ impl TypeChecker {
             (Ty::Int, "abs") => {
                 self.expect_arg_types("abs", args, &[], span);
                 Ty::Int
+            }
+            (Ty::Float, "abs") => {
+                self.expect_arg_types("abs", args, &[], span);
+                Ty::Float
+            }
+            (Ty::Decimal, "abs") => {
+                self.expect_arg_types("abs", args, &[], span);
+                Ty::Decimal
             }
             (Ty::Float, "ceil" | "floor" | "round") => {
                 self.expect_arg_types(method, args, &[], span);

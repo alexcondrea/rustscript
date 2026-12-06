@@ -27,6 +27,16 @@ The digits of a `Decimal` without the point are at most `17014118346046923173168
 
 A value becomes text by interpolation, `"${count}"`; there is no `.to_string()` on numbers, `Bool` or `String`.
 
+A string has these escapes: `\n`, `\r`, `\t`, `\"`, `\\`, `\u{e9}` (1 to 6 hex digits of a Unicode scalar value between braces; anything else is an error) and `\${` for a literal `${`.
+
+```rust
+# fn main() {
+println("caf\u{e9} \u{1F600} \${not_interpolated}")
+# }
+```
+
+`n.abs()`, `f.abs()` and `d.abs()` give a number without its sign and keep its type; `abs` of the smallest `Int`, or of the one `Decimal` that cannot be negated, is a runtime error. A minus binds looser than a method call, so `-5.abs()` would be `-(5.abs())`: it is an error that asks for `(-5).abs()` or `-(5.abs())`.
+
 The base `String` has one method, `.len()` (characters). With `use std/text` a file also has `.is_empty()`, `.trim()`, `.to_upper()`, `.to_lower()`, `.contains(s)`, `.starts_with(s)`, `.ends_with(s)`, `.replace(from, to)`, `.split(sep)` and `.chars()`; see [Lists, Maps & Texts](../standard-leafs/lists-maps-and-texts.md).
 
 - `text.chars()` is a `List<String>` with one one-character `String` per character (`"héllo".chars().len() == 5`). It is the one way through the characters: `for c in text.chars() { ... }`. `for c in text` is a compile error.

@@ -409,7 +409,7 @@ class RustScriptDefinitionProvider {
 
 // Methods of the base language, and those a standard module adds to a type
 // in the files that import it.
-const BASE_METHODS = ["len", "push", "pop", "remove", "to_utf8", "render"];
+const BASE_METHODS = ["abs", "len", "push", "pop", "remove", "to_utf8", "render"];
 const STD_MODULE_METHODS = {
   "std/list": ["all", "any", "contains", "find", "fold", "group_by", "is_empty", "join", "sort_by", "sort_by_key", "sum"],
   "std/map": ["contains_key", "is_empty", "keys", "values"],

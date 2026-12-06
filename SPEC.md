@@ -48,6 +48,8 @@ RustScript makes application primitives first-class citizens from day one:
 
 `Decimal` addition, subtraction and multiplication are exact. Division keeps six fractional digits and truncates the rest toward zero, it does not round: `10d / 3d` is `3.333333`, `2d / 3d` is `0.666666`, `-2d / 3d` is `-0.666666`, `1d / 3000000d` is `0`. Trailing zeros are dropped, but never below the larger scale of the two operands (`1.10d / 1d` is `1.10`). `%` is the exact remainder of a division, with the sign of the left operand (`7.5d % 2d` is `1.5`, `-7.5d % 2d` is `-1.5`); `% 0d` is the runtime error `division by zero`. Division by zero is a runtime error. So is a result that does not fit: the digits of a `Decimal` without the point are a 128-bit integer, at most `170141183460469231731687303715884105727` (39 digits, so every 38-digit number fits and some 39-digit ones do), and it has at most 255 fractional digits. A literal that needs more is a compile error that names the limit, and an operation that would need more stops the program with `Decimal overflow in ...` instead of returning a wrong number. Comparisons never overflow.
 
+`n.abs()`, `f.abs()` and `d.abs()` give the number without its sign, in its own type; `abs` of the smallest `Int` or of the one `Decimal` that cannot be negated is a runtime error. A minus binds looser than a method call or a field access, so `-5.abs()` is `-(5.abs())` and a minus directly in front of one on a number or path is the error "a minus in front of a method call applies to the result of the call" (help: `(-5).abs()` or `-(5.abs())`). A string has the escapes `\n`, `\r`, `\t`, `\"`, `\\`, `\u{e9}` (1 to 6 hex digits of a Unicode scalar value; `\u{D800}` or `\u{110000}` is an error) and `\${` for a literal `${`.
+
 ### Converting Between Number Types, and Rounding
 
 Numbers never convert silently, and there is one way per direction: a function of the target type, `Target.from_source(value)`. Text is read with `Target.parse(text)`.
@@ -58,7 +60,7 @@ Numbers never convert silently, and there is one way per direction: a function o
 | `Int` → `Float` | `Float.from_int(n)` | The nearest `Float` (exact up to 2^53). |
 | `Decimal` → `Int` | `Int.from_decimal(d)` | Cuts off the fraction, toward zero: `19.99d` is `19`, `-19.99d` is `-19`. A value outside the `Int` range is a runtime error. |
 | `Float` → `Int` | `Int.from_float(f)` | Cuts off the fraction, toward zero. `NaN`, an infinity or a value outside the `Int` range is a runtime error. |
-| `Float` → `Int`, rounded | `f.round()`, `f.floor()`, `f.ceil()` | The nearest `Int` (halves away from zero), the next `Int` down, the next `Int` up: `2.5.round()` is `3`, `(0.0 - 2.5).floor()` is `-3`, `2.1.ceil()` is `3`. The same runtime error when the result does not fit. |
+| `Float` → `Int`, rounded | `f.round()`, `f.floor()`, `f.ceil()` | The nearest `Int` (halves away from zero), the next `Int` down, the next `Int` up: `2.5.round()` is `3`, `(-2.5).floor()` is `-3`, `2.1.ceil()` is `3`. The same runtime error when the result does not fit. |
 | `Decimal` → `Float` | `Float.from_decimal(d)` | The nearest `Float`. |
 | `Float` → `Decimal` | none | Not every `Float` is a decimal number. Go through its text: `Decimal.parse("${f}")` returns a `Decimal?`. |
 | `String` → number | `Int.parse(s)`, `Float.parse(s)`, `Decimal.parse(s)` | Return `Int?`, `Float?`, `Decimal?`: `None` when the text is not a number. |

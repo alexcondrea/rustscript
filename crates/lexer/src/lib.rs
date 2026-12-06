@@ -771,6 +771,12 @@ impl<'a> Lexer<'a> {
                             b't' => buf.push('\t'),
                             b'"' => buf.push('"'),
                             b'\\' => buf.push('\\'),
+                            b'u' => {
+                                let escape_start = self.pos - 2;
+                                if let Some(ch) = self.lex_unicode_escape(escape_start) {
+                                    buf.push(ch);
+                                }
+                            }
                             b'$' => {
                                 if self.peek() != Some(b'{') {
                                     self.diagnostics.push(
@@ -794,7 +800,7 @@ impl<'a> Lexer<'a> {
                                         self.span(self.pos - 2, self.pos),
                                     )
                                     .with_help(
-                                        "valid escapes are `\\n`, `\\r`, `\\t`, `\\\"`, `\\\\` and `\\${` for a literal `${`",
+                                        "valid escapes are `\\n`, `\\r`, `\\t`, `\\\"`, `\\\\`, `\\u{e9}` and `\\${` for a literal `${`",
                                     ),
                                 );
                             }
@@ -817,6 +823,55 @@ impl<'a> Lexer<'a> {
             )
             .with_help("add a closing `\"`"),
         );
+    }
+
+    /// The rest of `\u{...}`, after the `u`: 1 to 6 hex digits of a Unicode
+    /// scalar value between braces. One error for a form that is not that.
+    fn lex_unicode_escape(&mut self, escape_start: usize) -> Option<char> {
+        let digits_start = self.pos;
+        if self.peek() != Some(b'{') {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "lexer",
+                    "`\\u` is written with its digits between braces",
+                    self.span(escape_start, self.pos),
+                )
+                .with_help("write `\\u{e9}`: 1 to 6 hex digits of a Unicode scalar value"),
+            );
+            return None;
+        }
+        self.pos += 1;
+        let hex_start = self.pos;
+        while self
+            .peek()
+            .is_some_and(|b| b != b'}' && b != b'"' && b != b'\n')
+        {
+            self.pos += 1;
+        }
+        let hex = self.src[hex_start..self.pos].to_string();
+        let closed = self.peek() == Some(b'}');
+        if closed {
+            self.pos += 1;
+        }
+        let value = (closed && (1..=6).contains(&hex.len()))
+            .then(|| u32::from_str_radix(&hex, 16).ok())
+            .flatten()
+            .and_then(char::from_u32);
+        if value.is_none() {
+            let written = &self.src[escape_start..self.pos.max(digits_start)];
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "lexer",
+                    format!("`{written}` is not a Unicode character"),
+                    self.span(escape_start, self.pos),
+                )
+                .with_help(format!(
+                    "write 1 to 6 hex digits of a Unicode scalar value, as in `\\u{{e9}}`; `D800` to `DFFF` and values above `10FFFF` are not characters{}",
+                    if closed { "" } else { " (and close the braces with `}`)" }
+                )),
+            );
+        }
+        value
     }
 
     fn lex_triple_string(&mut self) {
@@ -1004,6 +1059,23 @@ fn unescape_multiline(s: &str) -> String {
                     '"' => out.push('"'),
                     '\\' => out.push('\\'),
                     '$' => out.push('$'),
+                    'u' => {
+                        let rest = chars.as_str();
+                        let escaped = rest
+                            .strip_prefix('{')
+                            .and_then(|inner| inner.split_once('}'))
+                            .filter(|(hex, _)| (1..=6).contains(&hex.len()))
+                            .and_then(|(hex, _)| u32::from_str_radix(hex, 16).ok())
+                            .and_then(char::from_u32);
+                        match escaped {
+                            Some(ch) => {
+                                out.push(ch);
+                                let used = rest.find('}').map_or(0, |at| at + 1);
+                                chars = rest[used..].chars();
+                            }
+                            None => out.push_str("\\u"),
+                        }
+                    }
                     other => {
                         out.push('\\');
                         out.push(other);

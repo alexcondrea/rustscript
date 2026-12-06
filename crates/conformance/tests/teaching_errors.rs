@@ -320,7 +320,7 @@ fn unknown_escape_help_agrees_with_the_dollar_error() {
 
     assert_eq!(
         one_error(&source).1,
-        "valid escapes are `\\n`, `\\r`, `\\t`, `\\\"`, `\\\\` and `\\${` for a literal `${`"
+        "valid escapes are `\\n`, `\\r`, `\\t`, `\\\"`, `\\\\`, `\\u{e9}` and `\\${` for a literal `${`"
     );
 }
 

@@ -168,12 +168,14 @@ Everything a program can write without an import, with what each entry is for. T
 | `Int.parse(text)` | read a whole number from a text, as an optional |
 | `Int.from_decimal(d)` | a decimal as a whole number, fraction cut off |
 | `Int.from_float(f)` | a float as a whole number, fraction cut off |
+| `f.abs()` | the number without its sign, as a float |
 | `f.ceil()` | the next whole number upwards, as an `Int` |
 | `f.floor()` | the next whole number downwards, as an `Int` |
 | `f.round()` | the nearest whole number, as an `Int` |
 | `Float.parse(text)` | read a float from a text, as an optional |
 | `Float.from_int(n)` | a whole number as a float |
 | `Float.from_decimal(d)` | a decimal as a float |
+| `d.abs()` | the number without its sign, as a decimal; the one value that cannot be negated is a run-time error |
 | `d.ceil()` | the next whole number upwards, as an `Int`; one that does not fit is a run-time error |
 | `d.floor()` | the next whole number downwards, as an `Int`; one that does not fit is a run-time error |
 | `d.round(2)` | the decimal with exactly that many fractional digits |
