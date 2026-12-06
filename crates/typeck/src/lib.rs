@@ -4024,6 +4024,32 @@ impl TypeChecker {
         }
     }
 
+    /// The receiver of a method that changes it (`mut self`, `push`, `pop`,
+    /// `remove`): a place to write back to, never the value an optional
+    /// chain read.
+    /// `chain_wrapper` is the variant an optional chain unwrapped the
+    /// receiver from (`Some`, or `Ok` for a `Result`), if any.
+    fn check_changed_receiver(&mut self, receiver: &Expr, chain_wrapper: Option<&str>) {
+        match chain_wrapper {
+            Some(wrapper) => self.report_read_only_chain(receiver, wrapper, receiver.span()),
+            None => self.check_mutable_lvalue(receiver),
+        }
+    }
+
+    fn report_read_only_chain(&mut self, base: &Expr, wrapper: &str, span: Span) {
+        let text = expr_text(base).unwrap_or_else(|| "place".to_string());
+        let write_back = if matches!(base, Expr::Index { .. }) {
+            format!("{text} = value")
+        } else {
+            format!("{text} = {wrapper}(value)")
+        };
+        self.diagnostics.push(
+            Diagnostic::error("typeck", "an optional chain is read only", span).with_help(format!(
+                "read the value with `let {wrapper}(value) = {text} else {{ return }}`, change `value`, and write it back with `{write_back}`"
+            )),
+        );
+    }
+
     fn check_mutable_lvalue(&mut self, expr: &Expr) {
         self.check_mutable_place(expr, false);
     }
@@ -4092,13 +4118,7 @@ impl TypeChecker {
                 ..
             } => {
                 if *optional {
-                    let text = expr_text(base).unwrap_or_else(|| "place".to_string());
-                    self.diagnostics.push(
-                        Diagnostic::error("typeck", "an optional chain is read only", *span)
-                            .with_help(format!(
-                                "read the value with `let Some(value) = {text} else {{ return }}`, change `value`, and write it back with `{text} = Some(value)`"
-                            )),
-                    );
+                    self.report_read_only_chain(base, "Some", *span);
                 }
                 self.check_mutable_place(base, through_index);
             }
@@ -6965,8 +6985,20 @@ impl TypeChecker {
             (resolved_recv, false)
         };
 
-        let ret_ty =
-            self.check_instance_method(receiver, &unwrapped, method, type_args, args, span);
+        let chain_wrapper = match (optional, wrap_opt) {
+            (false, _) => None,
+            (true, true) => Some("Some"),
+            (true, false) => Some("Ok"),
+        };
+        let ret_ty = self.check_instance_method(
+            receiver,
+            &unwrapped,
+            method,
+            chain_wrapper,
+            type_args,
+            args,
+            span,
+        );
         if wrap_opt {
             match ret_ty {
                 Ty::Option(_) | Ty::Error => ret_ty,
@@ -7104,11 +7136,13 @@ impl TypeChecker {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn check_instance_method(
         &mut self,
         receiver_expr: &Expr,
         recv_ty: &Ty,
         method: &str,
+        chain_wrapper: Option<&'static str>,
         type_args: &[TypeExpr],
         args: &[CallArg],
         span: Span,
@@ -7225,12 +7259,12 @@ impl TypeChecker {
                 Ty::Int
             }
             (Ty::List(elem), "push") => {
-                self.check_mutable_lvalue(receiver_expr);
+                self.check_changed_receiver(receiver_expr, chain_wrapper);
                 self.expect_arg_types("push", args, &[*elem.clone()], span);
                 Ty::Unit
             }
             (Ty::List(elem), "pop") => {
-                self.check_mutable_lvalue(receiver_expr);
+                self.check_changed_receiver(receiver_expr, chain_wrapper);
                 self.expect_arg_types("pop", args, &[], span);
                 Ty::Option(elem.clone())
             }
@@ -7240,7 +7274,7 @@ impl TypeChecker {
                 Ty::Int
             }
             (Ty::Map(k, v), "remove") => {
-                self.check_mutable_lvalue(receiver_expr);
+                self.check_changed_receiver(receiver_expr, chain_wrapper);
                 self.expect_arg_types("remove", args, &[*k.clone()], span);
                 if let Some(arg) = args.first() {
                     self.require_comparable(k, arg.span);
@@ -7253,7 +7287,7 @@ impl TypeChecker {
                 if let Some(iface_info) = self.env.interfaces.get(name).cloned() {
                     if let Some(m_info) = iface_info.methods.get(method).cloned() {
                         if m_info.receiver == Receiver::MutSelf {
-                            self.check_mutable_lvalue(receiver_expr);
+                            self.check_changed_receiver(receiver_expr, chain_wrapper);
                         }
                         let mut mapping = HashMap::new();
                         for (i, tp) in iface_info.type_params.iter().enumerate() {
@@ -7310,7 +7344,7 @@ impl TypeChecker {
                 {
                     self.report_private_method(name, method, span);
                     if m_info.receiver == Receiver::MutSelf {
-                        self.check_mutable_lvalue(receiver_expr);
+                        self.check_changed_receiver(receiver_expr, chain_wrapper);
                     }
                     let mut mapping = HashMap::new();
                     for (i, tp) in m_info.type_params.iter().enumerate() {

@@ -225,3 +225,56 @@ fn a_field_that_holds_a_list_copies_on_write() {
         "Some(1) Some(5)"
     );
 }
+
+fn read_only(text: &str, write_back: &str) -> Vec<(String, String)> {
+    vec![pair(
+        "an optional chain is read only",
+        &format!(
+            "read the value with `let Some(value) = {text} else {{ return }}`, change `value`, and write it back with `{write_back}`"
+        ),
+    )]
+}
+
+#[test]
+fn a_mut_self_call_through_an_optional_chain_is_read_only() {
+    assert_eq!(
+        errors("var o: C? = Some(C { n: 1 })\no?.inc()\nprintln(\"done\")"),
+        read_only("o", "o = Some(value)")
+    );
+}
+
+#[test]
+fn a_mut_self_call_through_an_optional_element_is_read_only() {
+    assert_eq!(
+        errors("var cs = [C { n: 1 }]\ncs[0]?.inc()\nprintln(\"done\")"),
+        read_only("cs[0]", "cs[0] = value")
+    );
+}
+
+#[test]
+fn a_mut_self_call_through_an_optional_field_is_read_only() {
+    let source = format!(
+        "{ITEMS}struct W {{ c: C? }}\n\nfn main() {{\n    var w = W {{ c: Some(C {{ n: 1 }}) }}\n    w.c?.inc()\n    println(\"done\")\n}}\n"
+    );
+    let found: Vec<(String, String)> = check_source(&source)
+        .into_iter()
+        .map(|e| (e.message, e.help.unwrap_or_default()))
+        .collect();
+    assert_eq!(found, read_only("w.c", "w.c = Some(value)"));
+}
+
+#[test]
+fn a_push_through_an_optional_chain_is_read_only() {
+    assert_eq!(
+        errors("var xs: List<Int>? = Some([1])\nxs?.push(2)\nprintln(\"done\")"),
+        read_only("xs", "xs = Some(value)")
+    );
+}
+
+#[test]
+fn a_reading_method_through_an_optional_chain_is_fine() {
+    assert_eq!(
+        run("let cs = [C { n: 1 }]\nprintln(\"${cs[0]?.n ?? 0}\")"),
+        "1"
+    );
+}
