@@ -2320,6 +2320,13 @@ impl TypeChecker {
                         }
                     }
                 }
+                Item::Const(c) if c.is_pub => {
+                    if let Some(owner) = self.importable_module_of(c.span) {
+                        for name in private_types(&owner, &[&c.ty]) {
+                            found.push((c.name.clone(), name, c.span));
+                        }
+                    }
+                }
                 Item::Impl(imp) if imp.interface.is_none() => {
                     let target_is_private =
                         self.importable_module_of(imp.span).is_some_and(|owner| {

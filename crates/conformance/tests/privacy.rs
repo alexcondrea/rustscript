@@ -509,3 +509,38 @@ fn pub_enum_variant_of_a_pub_type_is_fine() {
         Vec::new()
     );
 }
+
+// --- private types in a `pub` const ---
+
+#[test]
+fn pub_const_of_a_private_type_is_an_error() {
+    assert_eq!(
+        errors_of_module(
+            "struct Secret {\n    pub v: Int,\n}\n\npub const ORIGIN: Secret = Secret { v: 0 }\n"
+        ),
+        leak("ORIGIN")
+    );
+}
+
+#[test]
+fn private_const_of_a_private_type_is_fine() {
+    assert_eq!(
+        errors_of_module(
+            "struct Secret {\n    pub v: Int,\n}\n\nconst ORIGIN: Secret = Secret { v: 0 }\n"
+        ),
+        Vec::new()
+    );
+}
+
+#[test]
+fn pub_const_of_a_private_type_in_a_single_file_is_fine() {
+    assert_eq!(
+        check_source(
+            "struct Secret {\n    v: Int,\n}\n\npub const ORIGIN: Secret = Secret { v: 0 }\n\nfn main() {}\n"
+        )
+        .iter()
+        .map(|diagnostic| diagnostic.message.clone())
+        .collect::<Vec<_>>(),
+        Vec::<String>::new()
+    );
+}
