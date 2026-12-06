@@ -87,6 +87,12 @@ let indexes = 0..items.len()                  // every index of `items`
 - `break` and `continue` belong to the `for` loop they are written in. Inside a closure they are a compile error ("`break` cannot leave a closure"): return a value from the closure and write `break` in the loop. A `for` loop written inside the closure body has its own `break`.
 - `for i in a..b` builds no list. Anywhere else a range becomes a real list in memory (at most 10,000,000 elements, more is a runtime error).
 
+## Run-time Errors and Habits From Other Languages
+
+A run-time error (division by zero, an index out of bounds in `v[i] = x`, a failed `requires` or `assert`, an `Int` or `Decimal` overflow) stops `rsc run` with `runtime error: <message> at file:line:col`: the place of the failing expression, for `requires` the line of the condition in the declaration.
+
+A habit from another language is one error whose help names the form to write: `null` (use `None` with a `T?` type), `if x` on an `Int` (`if x != 0`), `===` (`==`), `.length` (`.len()`), `t.0` (`let (a, b) = t`), `1e300` (write the number out), `(x) => x + 1` (`fn(x) { x + 1 }`), `a ? 1 : 2` (`if a { 1 } else { 2 }`), `xs.map(...)` (`for x in xs { ... }`), `(Int?)?` (use a `Result` or an enum).
+
 ## `if` Without `else`, Comparing Functions
 
 An `if` without `else` is a statement: its value is `()`. Written where a value is read (`let x = if c { 1 }`, an argument, a returned value, a field, the last line of a block whose value is read) it is a compile error, `` an `if` without `else` has no value ``, help: add `else { ... }`. A conditional child of an `<Html>` element (`${if show { <b>"x"</b> }}`) stays allowed.

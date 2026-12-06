@@ -600,6 +600,32 @@ impl<'a> Lexer<'a> {
             }
         }
 
+        if matches!(self.peek(), Some(b'e' | b'E')) {
+            let sign = usize::from(matches!(self.peek_at(1), Some(b'+' | b'-')));
+            if self.peek_at(1 + sign).is_some_and(|b| b.is_ascii_digit()) {
+                let digits_from = self.pos + 1 + sign;
+                self.pos = digits_from;
+                while self.peek().is_some_and(|b| b.is_ascii_digit()) {
+                    self.pos += 1;
+                }
+                let written = &self.src[start..self.pos];
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "lexer",
+                        format!("a number is not written with an exponent: `{written}`"),
+                        self.span(start, self.pos),
+                    )
+                    .with_help(match written_out(written) {
+                        Some(number) => format!("write the number out: `{number}`"),
+                        None => "write the number out in full: a `Float` has no exponent form"
+                            .to_string(),
+                    }),
+                );
+                self.push(TokenKind::FloatLit(0.0), start, self.pos);
+                return;
+            }
+        }
+
         let is_decimal =
             self.peek() == Some(b'd') && !self.peek_at(1).is_some_and(is_ident_continue);
         self.report_other_spelling_of_number(start, is_float, is_decimal);
@@ -613,6 +639,7 @@ impl<'a> Lexer<'a> {
             self.pos += 1;
             if let Some(diagnostic) = decimal_literal_error(&num_raw, self.span(start, self.pos)) {
                 self.diagnostics.push(diagnostic);
+                self.push(TokenKind::DecimalLit("0".to_string()), start, self.pos);
                 return;
             }
             self.push(TokenKind::DecimalLit(num_raw), start, self.pos);
@@ -767,7 +794,7 @@ impl<'a> Lexer<'a> {
                                         self.span(self.pos - 2, self.pos),
                                     )
                                     .with_help(
-                                        "valid escapes are `\\n`, `\\r`, `\\t`, `\\\"`, `\\\\`, `\\$`",
+                                        "valid escapes are `\\n`, `\\r`, `\\t`, `\\\"`, `\\\\` and `\\${` for a literal `${`",
                                     ),
                                 );
                             }
@@ -998,6 +1025,16 @@ fn is_ident_continue(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80
 }
 
+/// `1.5e3` as the `Float` literal `1500.0`, when that is short enough to read.
+fn written_out(with_exponent: &str) -> Option<String> {
+    let value: f64 = with_exponent.replace('_', "").parse().ok()?;
+    let mut text = format!("{value}");
+    if !text.contains('.') {
+        text.push_str(".0");
+    }
+    (value.is_finite() && text.len() <= 24).then_some(text)
+}
+
 /// A `Decimal` keeps its digits in a 128-bit integer and has at most 255
 /// fractional digits; a literal beyond that cannot be stored.
 fn decimal_literal_error(literal: &str, span: Span) -> Option<Diagnostic> {
@@ -1011,7 +1048,7 @@ fn decimal_literal_error(literal: &str, span: Span) -> Option<Diagnostic> {
     while !kept.is_empty() && !fits(kept) {
         kept = &kept[..kept.len() - 1];
     }
-    let limit = "the digits of a `Decimal` without the point are at most `170141183460469231731687303715884105727` (39 digits) and it has at most 255 fractional digits";
+    let limit = "a `Decimal` has at most 39 digits and 255 fractional digits";
     let help = if fits(kept) {
         let nearest = if kept.is_empty() {
             whole.to_string()
@@ -1020,14 +1057,16 @@ fn decimal_literal_error(literal: &str, span: Span) -> Option<Diagnostic> {
         };
         format!("{limit}; the nearest literal that fits is `{nearest}d`")
     } else {
-        format!("{limit}; a whole part this large does not fit")
+        format!("{limit}; this whole part is too large")
     };
-    Some(Diagnostic::error(
-        "lexer",
-        format!("decimal literal `{literal}d` does not fit in a `Decimal`: the digits without the point are at most 170141183460469231731687303715884105727 and there are at most 255 fractional digits"),
-        span,
+    Some(
+        Diagnostic::error(
+            "lexer",
+            format!("decimal literal `{literal}d` does not fit in a `Decimal`"),
+            span,
+        )
+        .with_help(help),
     )
-    .with_help(help))
 }
 
 #[cfg(test)]

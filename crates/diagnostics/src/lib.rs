@@ -286,6 +286,13 @@ impl SourceMap {
         self.files.get(id as usize)
     }
 
+    /// `file:line:col` of the start of `span`.
+    pub fn location(&self, span: Span) -> Option<String> {
+        let file = self.get(span.file_id)?;
+        let (line, col) = file.line_col(span.start);
+        Some(format!("{}:{line}:{col}", file.name))
+    }
+
     pub fn render(&self, diag: &Diagnostic) -> String {
         let mut out = String::new();
         let sev = match diag.severity {

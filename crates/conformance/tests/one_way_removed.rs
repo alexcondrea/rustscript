@@ -475,7 +475,7 @@ fn guard_on_a_binding_is_one_error() {
         only(source),
         pair(
             "a guard on a pattern that matches everything is an `if`",
-            "write `if x > 5 { 1 } else { ... }`"
+            "write `if n > 5 { 1 } else { ... }`"
         )
     );
 }

@@ -561,6 +561,8 @@ pub struct BytecodeChunk {
     pub num_regs: usize,
     pub mutates_self: bool,
     pub code: Vec<Instr>,
+    /// Where each instruction stands in the source, where that is known.
+    pub spans: Vec<Option<rsc_diagnostics::Span>>,
 }
 
 #[derive(Debug, Clone)]
@@ -612,6 +614,8 @@ struct FnCompiler {
     next_reg: Reg,
     scopes: Vec<HashMap<String, Reg>>,
     code: Vec<Instr>,
+    spans: Vec<Option<rsc_diagnostics::Span>>,
+    current_span: Option<rsc_diagnostics::Span>,
     loops: Vec<LoopPatch>,
 }
 
@@ -620,6 +624,8 @@ fn compile_function(func: &IrFunction) -> BytecodeChunk {
         next_reg: 0,
         scopes: vec![HashMap::new()],
         code: Vec::new(),
+        spans: Vec::new(),
+        current_span: None,
         loops: Vec::new(),
     };
 
@@ -635,7 +641,7 @@ fn compile_function(func: &IrFunction) -> BytecodeChunk {
 
     let ret_reg = c.alloc_reg();
     c.compile_expr(&func.body, ret_reg);
-    c.code.push(Instr::Return { src: ret_reg });
+    c.emit(Instr::Return { src: ret_reg });
 
     BytecodeChunk {
         id: func.id,
@@ -644,6 +650,7 @@ fn compile_function(func: &IrFunction) -> BytecodeChunk {
         num_regs: c.next_reg as usize,
         mutates_self: func.mutates_self,
         code: c.code,
+        spans: c.spans,
     }
 }
 
@@ -680,6 +687,7 @@ impl FnCompiler {
     fn emit(&mut self, instr: Instr) -> usize {
         let idx = self.code.len();
         self.code.push(instr);
+        self.spans.push(self.current_span);
         idx
     }
 
@@ -910,6 +918,11 @@ impl FnCompiler {
                     start: start_reg,
                     end: end_reg,
                 });
+            }
+            IrExpr::Located { span, expr } => {
+                let outer = self.current_span.replace(*span);
+                self.compile_expr(expr, dst);
+                self.current_span = outer;
             }
             IrExpr::Binary { op, lhs, rhs } => {
                 // Short-circuit `&&` and `||`
@@ -1483,6 +1496,9 @@ pub struct Vm {
     host_caps: HashMap<String, HostCapabilityHandler>,
     builtin_ext: Option<HostCapabilityHandler>,
     call_depth: usize,
+    /// Where the first run-time error stood in the source: `None` until one
+    /// happened, then `Some` of the place, if it is known.
+    error_span: Arc<Mutex<Option<Option<rsc_diagnostics::Span>>>>,
     pub stdout: Vec<String>,
 }
 
@@ -1558,8 +1574,17 @@ impl Vm {
             host_caps: HashMap::new(),
             builtin_ext: None,
             call_depth: 0,
+            error_span: Arc::default(),
             stdout: Vec::new(),
         }
+    }
+
+    /// The place in the source of the run-time error that stopped the program.
+    pub fn error_span(&self) -> Option<rsc_diagnostics::Span> {
+        self.error_span
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .flatten()
     }
 
     pub fn program(&self) -> &Arc<CompiledProgram> {
@@ -1622,6 +1647,7 @@ impl Vm {
         let Some(entry) = self.program.entry_fn else {
             return Ok(Value::Unit);
         };
+        *self.error_span.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.on_a_stack_for_the_call_depth(|vm| vm.call_func(entry, &[], &[]))
     }
 
@@ -1756,11 +1782,30 @@ impl Vm {
         regs: &mut [Value],
         shared: &mut FrameSharedVars,
     ) -> Result<(Option<Value>, Value), String> {
+        let mut failed_at = 0usize;
+        let result = self.run_code_at(chunk, regs, shared, &mut failed_at);
+        if result.is_err() {
+            let mut slot = self.error_span.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.is_none() {
+                *slot = Some(chunk.spans.get(failed_at).copied().flatten());
+            }
+        }
+        result
+    }
+
+    fn run_code_at(
+        &mut self,
+        chunk: &BytecodeChunk,
+        regs: &mut [Value],
+        shared: &mut FrameSharedVars,
+        failed_at: &mut usize,
+    ) -> Result<(Option<Value>, Value), String> {
         let mock_depth_on_entry = self.mock_stack.len();
         let mut ip = 0usize;
 
         while ip < chunk.code.len() {
             let instr = &chunk.code[ip];
+            *failed_at = ip;
             ip += 1;
 
             if !shared.bound.is_empty() {
@@ -2314,6 +2359,7 @@ impl Vm {
                 let mocks = self.mock_stack.clone();
                 let shared_vars = self.shared_vars.clone();
                 let shared_handler_lock = self.shared_handler_lock.clone();
+                let error_span = self.error_span.clone();
                 let in_shared_handler = self.in_shared_handler;
                 // A task continues the call chain of its parent, so recursion
                 // through `concurrent` reaches the limit like any other.
@@ -2329,6 +2375,7 @@ impl Vm {
                             let mocks = mocks.clone();
                             let shared_vars = shared_vars.clone();
                             let shared_handler_lock = shared_handler_lock.clone();
+                            let error_span = error_span.clone();
                             let caps = caps.clone();
                             let ext = ext.clone();
                             std::thread::Builder::new()
@@ -2343,6 +2390,7 @@ impl Vm {
                                         host_caps: caps,
                                         builtin_ext: ext,
                                         call_depth,
+                                        error_span,
                                         stdout: Vec::new(),
                                     };
                                     ON_VM_STACK.set(true);

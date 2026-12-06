@@ -616,7 +616,7 @@ impl<'a> Parser<'a> {
                         cur.span,
                     )
                     .with_help(
-                        "top-level files contain `use`, `struct`, `enum`, `impl`, `capability`, `fn`, or `test`",
+                        "top-level files contain `use`, `struct`, `enum`, `interface`, `impl`, `capability`, `fn`, or `test`",
                     ),
                 );
                 None
@@ -722,6 +722,17 @@ impl<'a> Parser<'a> {
                 let before = self.pos;
                 let (name, _) = self.expect_ident("type parameter");
                 params.push(name);
+                if self.kind() == &TokenKind::Colon {
+                    self.expect(&TokenKind::Gt);
+                    while !matches!(
+                        self.kind(),
+                        TokenKind::Gt | TokenKind::LParen | TokenKind::LBrace | TokenKind::Eof
+                    ) {
+                        self.advance();
+                    }
+                    self.eat(&TokenKind::Gt);
+                    return params;
+                }
                 if !self.eat(&TokenKind::Comma) {
                     break;
                 }
@@ -1377,6 +1388,11 @@ impl<'a> Parser<'a> {
                     let end = self.expect(&TokenKind::RParen);
                     if elems.len() == 1 {
                         let inner = elems.pop().unwrap();
+                        if matches!(inner, TypeExpr::Optional(..))
+                            && self.kind() == &TokenKind::Question
+                        {
+                            return self.reject_nested_optional(inner, start.merge(end));
+                        }
                         let help = match type_text(&inner) {
                             Some(text) => format!("write `{text}`"),
                             None => "write the type without the parentheses".to_string(),
@@ -1474,10 +1490,32 @@ impl<'a> Parser<'a> {
         };
 
         while self.eat(&TokenKind::Question) {
+            if matches!(base, TypeExpr::Optional(..)) {
+                let whole = base.span().merge(self.prev_span());
+                return self.reject_nested_optional(base, whole);
+            }
             let span = base.span().merge(self.prev_span());
             base = TypeExpr::Optional(Box::new(base), span);
         }
         base
+    }
+
+    /// `(Int?)?`: an optional holds a value or nothing, never an optional.
+    fn reject_nested_optional(&mut self, inner: TypeExpr, span: Span) -> TypeExpr {
+        while self.eat(&TokenKind::Question) {}
+        let span = span.merge(self.prev_span());
+        let value = match &inner {
+            TypeExpr::Optional(value, _) => type_text(value),
+            _ => None,
+        }
+        .unwrap_or_else(|| "T".to_string());
+        self.report(
+            Diagnostic::error("parser", "an optional of an optional is not allowed", span)
+                .with_help(format!(
+                    "to tell more than \"a value or nothing\" apart, use a `Result<{value}, String>`, or an enum with a variant for each case: `enum Lookup {{ Found({value}), Missing, Unset }}`"
+                )),
+        );
+        inner
     }
 
     // --- Blocks & Statements ---
@@ -1545,6 +1583,119 @@ impl<'a> Parser<'a> {
         };
         self.advance();
         Some(op)
+    }
+
+    /// Whether the next token, on the line of the last one, begins a value:
+    /// what follows the `?` of a ternary `a ? 1 : 2`.
+    fn starts_a_value_on_this_line(&self) -> bool {
+        !self.cur().had_newline
+            && matches!(
+                self.kind(),
+                TokenKind::IntLit(_)
+                    | TokenKind::FloatLit(_)
+                    | TokenKind::DecimalLit(_)
+                    | TokenKind::StringLit(_)
+                    | TokenKind::InterpStart
+                    | TokenKind::True
+                    | TokenKind::False
+                    | TokenKind::Ident(_)
+            )
+    }
+
+    /// `condition ? a : b`, reported once and consumed.
+    fn reject_ternary(&mut self, condition: Expr) -> Expr {
+        let then_value = self.parse_expr_bp(1);
+        let colon = self.eat(&TokenKind::Colon);
+        let else_value = if colon {
+            Some(self.parse_expr_bp(1))
+        } else {
+            None
+        };
+        let span = condition.span().merge(self.prev_span());
+        let text =
+            |parser: &Self, expr: &Expr| parser.text_of(expr.span()).unwrap_or("...").to_string();
+        let written = format!(
+            "if {} {{ {} }} else {{ {} }}",
+            text(self, &condition),
+            text(self, &then_value),
+            else_value
+                .as_ref()
+                .map_or("...".to_string(), |value| text(self, value))
+        );
+        self.report(
+            Diagnostic::error("parser", "`a ? b : c` is not used in RustScript", span)
+                .with_help(format!("write `{written}`")),
+        );
+        Expr::Unit(span)
+    }
+
+    /// `t.0`, reported once.
+    fn reject_tuple_index(&mut self, tuple: &Expr) {
+        let index = self.advance().span;
+        let text = self.text_of(tuple.span()).unwrap_or("t").to_string();
+        self.report(
+            Diagnostic::error(
+                "parser",
+                "a tuple has no numbered fields",
+                tuple.span().merge(index),
+            )
+            .with_help(format!("take a tuple apart with `let (a, b) = {text}`")),
+        );
+    }
+
+    /// `a === b` and `a !== b`, reported once.
+    fn report_triple_comparison(&mut self, op: BinOp, span: Span) {
+        let (wrong, right) = match op {
+            BinOp::Eq => ("===", "=="),
+            _ => ("!==", "!="),
+        };
+        let written = self
+            .text_of(span)
+            .map(|text| text.replacen(wrong, right, 1))
+            .unwrap_or_else(|| format!("a {right} b"));
+        self.report(
+            Diagnostic::error(
+                "parser",
+                format!("`{wrong}` is not used in RustScript"),
+                span,
+            )
+            .with_help(format!("write `{written}`")),
+        );
+    }
+
+    /// `(x) => x + 1`, reported once and consumed.
+    fn reject_arrow_closure(&mut self, start: Span) -> Expr {
+        let params = self
+            .text_of(start.merge(self.prev_span()))
+            .map(str::to_string);
+        self.advance();
+        let body = if self.kind() == &TokenKind::LBrace {
+            let block = self.parse_block();
+            Expr::Block(block)
+        } else {
+            self.parse_expr()
+        };
+        let span = start.merge(self.prev_span());
+        let body_text = self.text_of(body.span()).map(str::to_string);
+        let written = match (params, body_text) {
+            (Some(params), Some(body)) => {
+                let body = body
+                    .strip_prefix('{')
+                    .and_then(|inner| inner.strip_suffix('}'))
+                    .map_or(body.clone(), |inner| inner.trim().to_string());
+                format!("fn{params} {{ {body} }}")
+            }
+            _ => "fn(x) { ... }".to_string(),
+        };
+        self.report(
+            Diagnostic::error(
+                "parser",
+                "`(x) => body` is not a closure in RustScript",
+                span,
+            )
+            .with_help(format!("a closure is written `{written}`")),
+        );
+        Expr::Unit(span)
     }
 
     fn parse_let_stmt(&mut self) -> Stmt {
@@ -1623,6 +1774,10 @@ impl<'a> Parser<'a> {
             match self.kind() {
                 TokenKind::Question => {
                     let q_span = self.advance().span;
+                    if self.starts_a_value_on_this_line() {
+                        lhs = self.reject_ternary(lhs);
+                        continue;
+                    }
                     let span = lhs.span().merge(q_span);
                     lhs = Expr::Try(Box::new(lhs), span);
                     continue;
@@ -1630,6 +1785,10 @@ impl<'a> Parser<'a> {
                 TokenKind::Dot | TokenKind::QuestionDot => {
                     let optional = self.kind() == &TokenKind::QuestionDot;
                     self.advance();
+                    if let TokenKind::IntLit(_) = self.kind() {
+                        self.reject_tuple_index(&lhs);
+                        continue;
+                    }
                     let (member, m_span) = self.expect_ident("field or method name");
                     let type_args = self.try_parse_call_type_args();
                     if !type_args.is_empty() || self.kind() == &TokenKind::LParen {
@@ -1768,9 +1927,18 @@ impl<'a> Parser<'a> {
             if l_bp < min_bp {
                 break;
             }
-            self.advance();
+            let op_span = self.advance().span;
+            let triple = matches!(op, BinOp::Eq | BinOp::NotEq)
+                && self.kind() == &TokenKind::Eq
+                && self.cur().span.start == op_span.end;
+            if triple {
+                self.advance();
+            }
             let rhs = self.parse_expr_bp(r_bp);
             let span = lhs.span().merge(rhs.span());
+            if triple {
+                self.report_triple_comparison(op, span);
+            }
             lhs = Expr::Binary {
                 op,
                 lhs: Box::new(lhs),
@@ -2006,6 +2174,11 @@ impl<'a> Parser<'a> {
                     return Expr::Unit(start.merge(self.prev_span()));
                 }
                 let first = self.parse_expr();
+                if self.kind() == &TokenKind::RParen && self.peek_kind(1) == &TokenKind::FatArrow {
+                    self.allow_struct_lit = prev;
+                    self.expect(&TokenKind::RParen);
+                    return self.reject_arrow_closure(start);
+                }
                 if self.eat(&TokenKind::Comma) {
                     let mut elems = vec![first];
                     while self.kind() != &TokenKind::RParen && self.kind() != &TokenKind::Eof {
@@ -2018,6 +2191,9 @@ impl<'a> Parser<'a> {
                     }
                     self.allow_struct_lit = prev;
                     let end = self.expect(&TokenKind::RParen);
+                    if self.kind() == &TokenKind::FatArrow {
+                        return self.reject_arrow_closure(start);
+                    }
                     if elems.len() == 1 {
                         self.report(
                             Diagnostic::error(
@@ -2451,7 +2627,17 @@ impl<'a> Parser<'a> {
         if self.kind() == &TokenKind::LBrace {
             self.parse_block();
         }
-        Expr::Unit(start.merge(self.prev_span()))
+        self.consumed_loop(start)
+    }
+
+    /// What stands in the place of a loop that was reported.
+    fn consumed_loop(&self, start: Span) -> Expr {
+        let span = start.merge(self.prev_span());
+        Expr::Block(Block {
+            stmts: Vec::new(),
+            tail: None,
+            span,
+        })
     }
 
     /// Rust's endless `loop { ... }`, reported and consumed like `while`.
@@ -2462,7 +2648,7 @@ impl<'a> Parser<'a> {
                 .with_help(ONLY_LOOP_HELP),
         );
         self.parse_block();
-        Expr::Unit(start.merge(self.prev_span()))
+        self.consumed_loop(start)
     }
 
     fn parse_for_expr(&mut self) -> Expr {
@@ -3018,7 +3204,27 @@ impl<'a> Parser<'a> {
                     }
                     if self.eat(&TokenKind::DotDot) || self.eat(&TokenKind::DotDotDot) {
                         has_rest = true;
-                        self.eat(&TokenKind::Comma);
+                        let dots = self.prev_span();
+                        if self.eat(&TokenKind::Comma) && self.kind() != &TokenKind::RBracket {
+                            self.report(
+                                Diagnostic::error(
+                                    "parser",
+                                    "the rest of a list pattern comes last",
+                                    dots,
+                                )
+                                .with_help(
+                                    "a list pattern is matched from the front: write `[first, ..]`, or read the last element by its index, `items[items.len() - 1]`",
+                                ),
+                            );
+                            while self.kind() != &TokenKind::RBracket
+                                && self.kind() != &TokenKind::Eof
+                            {
+                                let before = self.pos;
+                                self.parse_pattern();
+                                self.eat(&TokenKind::Comma);
+                                self.skip_token_if_stuck(before);
+                            }
+                        }
                         break;
                     }
                     elements.push(self.parse_pattern());

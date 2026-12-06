@@ -450,6 +450,7 @@ struct ExecutableBundle {
     leafs: Vec<LoadedLeaf>,
     watched_files: Vec<PathBuf>,
     latest_mtime: Option<SystemTime>,
+    source_map: SourceMap,
 }
 
 impl ExecutableBundle {
@@ -475,6 +476,7 @@ fn load_executable(target: &Path) -> Result<ExecutableBundle, String> {
             leafs: proj.leafs,
             watched_files: proj.loaded_files,
             latest_mtime,
+            source_map: proj.source_map,
         });
     }
 
@@ -490,6 +492,7 @@ fn load_executable(target: &Path) -> Result<ExecutableBundle, String> {
         leafs: Vec::new(),
         watched_files: files,
         latest_mtime: bundle.latest_mtime,
+        source_map: bundle.source_map,
     })
 }
 
@@ -827,14 +830,21 @@ fn cmd_run(target: &Path) -> ExitCode {
 
     let mut vm = exec.make_vm(sql_state);
 
-    match rsc_vm::on_vm_stack(move || vm.run_main()) {
+    let (result, at) = rsc_vm::on_vm_stack(move || {
+        let result = vm.run_main();
+        (result, vm.error_span())
+    });
+    match result {
         Ok(Value::Result { is_ok: false, val }) => {
             eprintln!("runtime error: main() returned Err({})", val.debug_str());
             ExitCode::FAILURE
         }
         Ok(_) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("runtime error: {err}");
+            match at.and_then(|span| exec.source_map.location(span)) {
+                Some(location) => eprintln!("runtime error: {err} at {location}"),
+                None => eprintln!("runtime error: {err}"),
+            }
             ExitCode::FAILURE
         }
     }

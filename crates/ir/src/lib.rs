@@ -514,6 +514,12 @@ pub enum IrExpr {
         lhs: Box<IrExpr>,
         rhs: Box<IrExpr>,
     },
+    /// `expr`, standing where `span` is written in the source: a run-time
+    /// error of the instructions it becomes names that place.
+    Located {
+        span: rsc_diagnostics::Span,
+        expr: Box<IrExpr>,
+    },
     /// The `Int`s from `start` up to, not including, `end`, as a list. A
     /// backend may run a `ForLoop` over a `Range` without building that list.
     Range {
@@ -798,17 +804,20 @@ impl<'a> Lowerer<'a> {
 
     /// What a failed `requires` line of `function` does when the call runs.
     fn requirement_failure(function: &str, requirement: &ast::Requirement) -> IrExpr {
-        IrExpr::CallBuiltin {
-            group: "Core".into(),
-            method: "requires_failed".into(),
-            type_arg: None,
-            args: vec![IrExpr::String(format!(
-                "`{}` requires `{}`: {}",
-                rsc_diagnostics::display_name(function),
-                requirement.text,
-                requirement.message
-            ))],
-            writeback: None,
+        IrExpr::Located {
+            span: requirement.span,
+            expr: Box::new(IrExpr::CallBuiltin {
+                group: "Core".into(),
+                method: "requires_failed".into(),
+                type_arg: None,
+                args: vec![IrExpr::String(format!(
+                    "`{}` requires `{}`: {}",
+                    rsc_diagnostics::display_name(function),
+                    requirement.text,
+                    requirement.message
+                ))],
+                writeback: None,
+            }),
         }
     }
 
@@ -1145,7 +1154,10 @@ impl<'a> Lowerer<'a> {
                     });
                 }
                 ast::Stmt::Assign {
-                    target, op, value, ..
+                    target,
+                    op,
+                    value,
+                    span: assign_span,
                 } => {
                     let lval = self
                         .lower_lvalue(target)
@@ -1174,10 +1186,18 @@ impl<'a> Lowerer<'a> {
                             rhs: Box::new(rhs_ir),
                         },
                     };
-                    ir_stmts.push(IrStmt::Assign {
+                    let assignment = IrStmt::Assign {
                         target: lval,
                         value: final_val,
-                    });
+                    };
+                    if matches!(target, ast::Expr::Ident(..)) {
+                        ir_stmts.push(assignment);
+                    } else {
+                        ir_stmts.push(IrStmt::Expr(IrExpr::Located {
+                            span: *assign_span,
+                            expr: Box::new(IrExpr::Seq(vec![assignment], Box::new(IrExpr::Unit))),
+                        }));
+                    }
                 }
                 ast::Stmt::Expr(e) => {
                     let e_ir = self.lower_expr(e);
@@ -1292,7 +1312,7 @@ impl<'a> Lowerer<'a> {
                 start: Box::new(self.lower_expr(start)),
                 end: Box::new(self.lower_expr(end)),
             },
-            ast::Expr::Binary { op, lhs, rhs, .. } => {
+            ast::Expr::Binary { op, lhs, rhs, span } => {
                 if *op == BinOp::NullCoalesce {
                     // Desugar `lhs ?? rhs` -> `match lhs { Some($v) => $v, None => rhs }`
                     let v_name = self.fresh_tmp("coal");
@@ -1332,10 +1352,21 @@ impl<'a> Lowerer<'a> {
                     BinOp::Or => IrBinOp::Or,
                     BinOp::NullCoalesce => unreachable!(),
                 };
-                IrExpr::Binary {
+                let binary = IrExpr::Binary {
                     op: ir_op,
                     lhs: Box::new(self.lower_expr(lhs)),
                     rhs: Box::new(self.lower_expr(rhs)),
+                };
+                if matches!(
+                    ir_op,
+                    IrBinOp::Add | IrBinOp::Sub | IrBinOp::Mul | IrBinOp::Div | IrBinOp::Rem
+                ) {
+                    IrExpr::Located {
+                        span: *span,
+                        expr: Box::new(binary),
+                    }
+                } else {
+                    binary
                 }
             }
             ast::Expr::Field {
@@ -1398,8 +1429,20 @@ impl<'a> Lowerer<'a> {
                 callee,
                 type_args,
                 args,
+                span,
                 ..
-            } => self.lower_call(callee, type_args, args),
+            } => {
+                let call = self.lower_call(callee, type_args, args);
+                if matches!(callee.as_ref(), ast::Expr::Ident(name, _) if matches!(name.as_str(), "assert" | "assert_eq"))
+                {
+                    IrExpr::Located {
+                        span: *span,
+                        expr: Box::new(call),
+                    }
+                } else {
+                    call
+                }
+            }
             ast::Expr::MethodCall {
                 receiver,
                 method,
@@ -2189,6 +2232,7 @@ fn walk_vars(expr: &IrExpr, out: &mut BTreeSet<String>, written: &mut BTreeSet<S
             out.extend(captures.iter().cloned());
         }
         IrExpr::Unary { expr: e, .. }
+        | IrExpr::Located { expr: e, .. }
         | IrExpr::GetField { base: e, .. }
         | IrExpr::Try { expr: e, .. } => walk_vars(e, out, written),
         IrExpr::Binary { lhs, rhs, .. }

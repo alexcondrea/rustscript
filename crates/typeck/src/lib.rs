@@ -1024,6 +1024,8 @@ struct LocalBinding {
     /// The value of a `let` whose initializer is a constant: a `requires`
     /// condition is evaluated on it at a call.
     constant: Option<requires::Const>,
+    /// A parameter of the function or closure.
+    parameter: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1537,8 +1539,20 @@ impl TypeChecker {
                     mutable,
                     tracked: None,
                     constant: None,
+                    parameter: false,
                 },
             );
+        }
+    }
+
+    fn define_parameter(&mut self, name: String, ty: Ty) {
+        self.define_local(name.clone(), ty, false);
+        if let Some(binding) = self
+            .scopes
+            .last_mut()
+            .and_then(|scope| scope.get_mut(&name))
+        {
+            binding.parameter = true;
         }
     }
 
@@ -1567,6 +1581,7 @@ impl TypeChecker {
                     mutable,
                     tracked: Some(id),
                     constant: None,
+                    parameter: false,
                 },
             );
         }
@@ -2852,7 +2867,7 @@ impl TypeChecker {
         self.push_scope();
         self.define_local("self".into(), self_ty, false);
         for p in &info.params {
-            self.define_local(p.name.clone(), p.ty.clone(), false);
+            self.define_parameter(p.name.clone(), p.ty.clone());
         }
         self.check_requirements(sig);
         self.pop_scope();
@@ -2993,7 +3008,7 @@ impl TypeChecker {
             }
         }
         for p in &info.params {
-            self.define_local(p.name.clone(), p.ty.clone(), false);
+            self.define_parameter(p.name.clone(), p.ty.clone());
         }
 
         self.check_requirements(&decl.sig);
@@ -3052,16 +3067,30 @@ impl TypeChecker {
             return;
         }
         let fn_name = &self.current_fn_name;
-        let mut diag = Diagnostic::error(
-            "capability",
-            format!(
-                "function `{fn_name}` uses capability `{cap}`, which requires `!{cap}` in its signature"
-            ),
-            span,
-        )
-        .with_help(format!(
-            "add `!{cap}` to `{fn_name}`'s signature or wrap the call in `mock {cap} {{ ... }} in {{ ... }}`"
-        ));
+        let (message, help) = if self.in_test {
+            (
+                format!("a test cannot declare `!{cap}`, so it cannot call `{cap}` as it is"),
+                format!(
+                    "tests have no effects in their signature: wrap the call in `mock {cap} {{ ... }} in {{ ... }}`"
+                ),
+            )
+        } else if fn_name.ends_with("::<default>") {
+            (
+                format!("a default value cannot use capability `{cap}`"),
+                "a default value is computed without effects: write the field or parameter at the call, or compute the value in a function that declares the effect"
+                    .to_string(),
+            )
+        } else {
+            (
+                format!(
+                    "function `{fn_name}` uses capability `{cap}`, which requires `!{cap}` in its signature"
+                ),
+                format!(
+                    "add `!{cap}` to `{fn_name}`'s signature or wrap the call in `mock {cap} {{ ... }} in {{ ... }}`"
+                ),
+            )
+        };
+        let mut diag = Diagnostic::error("capability", message, span).with_help(help);
 
         if !self.in_test
             && let Some(sig_span) = self.current_fn_sig_span
@@ -3357,9 +3386,11 @@ impl TypeChecker {
                                 format!("cannot mutate immutable binding `{name}`"),
                                 *span,
                             )
-                            .with_help(format!(
-                                "declare `{name}` as mutable with `var {name} = ...`"
-                            )),
+                            .with_help(if binding.parameter {
+                                format!("a parameter cannot be changed: copy it into a `var` with `var {name}2 = {name}` and change that")
+                            } else {
+                                format!("declare `{name}` as mutable with `var {name} = ...`")
+                            }),
                         );
                     }
                 }
@@ -3486,7 +3517,13 @@ impl TypeChecker {
                     );
                     return Ty::Error;
                 }
-                let help = rust_type_help(name).unwrap_or_else(|| {
+                let help = rust_type_help(name)
+                    .or_else(|| {
+                        matches!(name.as_str(), "null" | "undefined" | "nil" | "NULL").then(|| {
+                            "RustScript has no null: use `None` with a `T?` type".to_string()
+                        })
+                    })
+                    .unwrap_or_else(|| {
                     "check the spelling; a capability is imported as in `use std/sql::{Sql}`, a function of another module is called as `module::name(...)` after `use module`, built-in types and functions need no import".to_string()
                 });
                 self.diagnostics.push(
@@ -3753,7 +3790,26 @@ impl TypeChecker {
                 span,
             } => {
                 let c_ty = self.check_expr(cond, Some(&Ty::Bool));
-                self.unify(&Ty::Bool, &c_ty, cond.span());
+                match self.resolve(&c_ty) {
+                    found @ (Ty::Int | Ty::Float | Ty::Decimal | Ty::String | Ty::Option(_)) => {
+                        let text = condition_text(cond);
+                        let help = match (&found, text) {
+                            (Ty::Int, Some(text)) => format!("write `if {text} != 0`"),
+                            (Ty::Float, Some(text)) => format!("write `if {text} != 0.0`"),
+                            (Ty::Decimal, Some(text)) => format!("write `if {text} != 0d`"),
+                            (Ty::String, Some(text)) => format!("write `if {text} != \"\"`"),
+                            (Ty::Option(_), Some(text)) => format!("write `if {text} != None`"),
+                            _ => "write a comparison that gives a `Bool`".to_string(),
+                        };
+                        self.diagnostics.push(
+                            Diagnostic::error("typeck", "an `if` needs a `Bool`", cond.span())
+                                .with_help(help),
+                        );
+                    }
+                    _ => {
+                        self.unify(&Ty::Bool, &c_ty, cond.span());
+                    }
+                }
                 let then_ty = self.check_block(then_branch, expected);
                 if let Some(else_e) = else_branch {
                     if let Expr::Block(block) = else_e.as_ref()
@@ -3886,6 +3942,35 @@ impl TypeChecker {
                 if self.resolve(&scrut_ty) == Ty::Bool {
                     self.report_match_on_a_bool(scrutinee, arms, *span);
                 }
+                if let Ty::Interface { name, .. } = self.resolve(&scrut_ty)
+                    && let Some(arm) = arms
+                        .iter()
+                        .find(|arm| matches!(arm.pattern, Pattern::Variant { .. }))
+                {
+                    let value = expr_text(scrutinee).unwrap_or_else(|| "value".to_string());
+                    let method = self
+                        .env
+                        .interfaces
+                        .get(&name)
+                        .and_then(|info| info.methods.values().next())
+                        .map(|method| {
+                            let blanks: Vec<&str> = method.params.iter().map(|_| "...").collect();
+                            format!("`{value}.{}({})`", method.name, blanks.join(", "))
+                        });
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "typeck",
+                            "an interface value is matched by calling its methods",
+                            arm.pattern.span(),
+                        )
+                        .with_help(match method {
+                            Some(call) => format!("ask `{name}` through its methods, as in {call}"),
+                            None => format!("ask `{name}` through its methods"),
+                        }),
+                    );
+                    self.skipped_part = true;
+                    return Ty::Error;
+                }
                 let result_ty = expected.cloned().unwrap_or_else(|| self.fresh_var());
 
                 for arm in arms {
@@ -3895,7 +3980,9 @@ impl TypeChecker {
                     if let Some(guard) = &arm.guard {
                         let g_ty = self.check_expr(guard, Some(&Ty::Bool));
                         self.unify(&Ty::Bool, &g_ty, guard.span());
-                        self.report_guard_on_a_pattern_that_matches_everything(arm, guard);
+                        self.report_guard_on_a_pattern_that_matches_everything(
+                            arm, guard, scrutinee,
+                        );
                     }
                     let b_ty = self.check_expr(&arm.body, Some(&result_ty));
                     self.unify(&result_ty, &b_ty, arm.span);
@@ -3933,7 +4020,7 @@ impl TypeChecker {
                     } else {
                         self.fresh_var()
                     };
-                    self.define_local(p.name.clone(), p_ty.clone(), false);
+                    self.define_parameter(p.name.clone(), p_ty.clone());
                     param_tys.push(p_ty);
                 }
 
@@ -4443,6 +4530,34 @@ impl TypeChecker {
             }
             BinOp::Eq | BinOp::NotEq => {
                 let l = self.check_expr(lhs, None);
+                if matches!(rhs, Expr::Ident(none, _) if none == "None")
+                    && let found @ (Ty::Int
+                    | Ty::Float
+                    | Ty::Decimal
+                    | Ty::Bool
+                    | Ty::String
+                    | Ty::List(_)
+                    | Ty::Map(_, _)
+                    | Ty::Struct { .. }
+                    | Ty::Enum { .. }) = self.resolve(&l)
+                {
+                    let subject = expr_text(lhs).unwrap_or_else(|| "this value".to_string());
+                    let kind = found.display();
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "typeck",
+                            format!(
+                                "`{subject}` is {} `{kind}`, not an optional",
+                                if kind.starts_with(['A', 'E', 'I', 'O', 'U']) { "an" } else { "a" }
+                            ),
+                            span,
+                        )
+                        .with_help(format!(
+                            "only a `T?` is compared with `None`: compare `{subject}` with a `{kind}`, or declare it as `{kind}?`"
+                        )),
+                    );
+                    return Ty::Bool;
+                }
                 let r = self.check_expr(rhs, Some(&l));
                 if !self.report_int_mixed_with_decimal(lhs, &l, rhs, &r) {
                     self.unify(&l, &r, span);
@@ -4560,12 +4675,25 @@ impl TypeChecker {
     /// A guard on a binding or `_` is a condition on the whole value: it is an
     /// `if`. A guard on a pattern that can fail stays, because a failing guard
     /// goes on with the next arm.
-    fn report_guard_on_a_pattern_that_matches_everything(&mut self, arm: &MatchArm, guard: &Expr) {
+    fn report_guard_on_a_pattern_that_matches_everything(
+        &mut self,
+        arm: &MatchArm,
+        guard: &Expr,
+        scrutinee: &Expr,
+    ) {
         if !matches!(arm.pattern, Pattern::Wildcard(_) | Pattern::Ident(..)) {
             return;
         }
-        let condition = condition_text(guard).unwrap_or_else(|| "...".to_string());
-        let body = expr_text(&arm.body).unwrap_or_else(|| "...".to_string());
+        let value = condition_text(scrutinee).unwrap_or_else(|| "...".to_string());
+        let named = |text: Option<String>| {
+            let text = text.unwrap_or_else(|| "...".to_string());
+            match &arm.pattern {
+                Pattern::Ident(binding, _) => replace_name(&text, binding, &value),
+                _ => text,
+            }
+        };
+        let condition = named(condition_text(guard));
+        let body = named(expr_text(&arm.body));
         self.diagnostics.push(
             Diagnostic::error(
                 "typeck",
@@ -4821,11 +4949,16 @@ impl TypeChecker {
             Ty::Json => Ty::Option(Box::new(Ty::Json)),
             Ty::Error => Ty::Error,
             other => {
-                self.diagnostics.push(Diagnostic::error(
+                let mut diagnostic = Diagnostic::error(
                     "typeck",
                     format!("type `{}` has no field `{field}`", other.display()),
                     span,
-                ));
+                );
+                if field == "length" && matches!(other, Ty::List(_) | Ty::Map(_, _) | Ty::String) {
+                    let value = expr_text(base).unwrap_or_else(|| "value".to_string());
+                    diagnostic = diagnostic.with_help(format!("write `{value}.len()`"));
+                }
+                self.diagnostics.push(diagnostic);
                 Ty::Error
             }
         };
@@ -5177,7 +5310,23 @@ impl TypeChecker {
                     args: e_info.type_params.iter().map(|_| Ty::Error).collect(),
                 };
             }
+            let self_method = self
+                .env
+                .methods
+                .get(&(e_name.clone(), v_name.clone()))
+                .is_some_and(|info| info.receiver != Receiver::None);
             let hint = match (e_name.as_str(), v_name.as_str()) {
+                _ if self_method => {
+                    let texts: Option<Vec<String>> =
+                        args.iter().map(|arg| condition_text(&arg.value)).collect();
+                    match texts.as_deref() {
+                        Some([receiver, rest @ ..]) => format!(
+                            "call it on a value: `{receiver}.{v_name}({})`",
+                            rest.join(", ")
+                        ),
+                        _ => format!("call it on a value: `value.{v_name}()`"),
+                    }
+                }
                 ("List", "from") => {
                     "use `[...]` directly instead of `List::from([...])`".to_string()
                 }
@@ -5766,16 +5915,37 @@ impl TypeChecker {
                 for arg in args {
                     self.check_expr(&arg.value, None);
                 }
+                let named = |module: &str| {
+                    if module.is_empty() {
+                        "the root module".to_string()
+                    } else {
+                        format!("`{module}`")
+                    }
+                };
+                let help = match (first.module.is_empty(), second.module.is_empty()) {
+                    (true, false) | (false, true) => {
+                        let imported = if first.module.is_empty() {
+                            &second.module
+                        } else {
+                            &first.module
+                        };
+                        format!(
+                            "rename `{method}` in the root module, or remove the line `use {imported}`"
+                        )
+                    }
+                    _ => "remove the `use` line of one of the two modules".to_string(),
+                };
                 self.diagnostics.push(
                     Diagnostic::error(
                         "typeck",
                         format!(
-                            "`{method}` of `{type_name}` comes from both `{}` and `{}`",
-                            first.module, second.module
+                            "`{method}` of `{type_name}` comes from both {} and {}",
+                            named(&first.module),
+                            named(&second.module)
                         ),
                         span,
                     )
-                    .with_help("remove the `use` line of one of the two modules"),
+                    .with_help(help),
                 );
                 return Some(Ty::Error);
             }
@@ -6632,6 +6802,10 @@ impl TypeChecker {
     ) -> Option<String> {
         let receiver = expr_text(receiver_expr);
         let first_argument = args.first().and_then(|argument| expr_text(&argument.value));
+        if matches!(recv_ty, Ty::List(_)) && is_list_function_name(method) {
+            let items = receiver.as_deref().unwrap_or("items");
+            return Some(format!("write `for x in {items} {{ ... }}`"));
+        }
         if is_to_text_method(method)
             && let Some(help) = to_text_help(recv_ty, receiver.as_deref())
         {
@@ -7032,6 +7206,7 @@ impl TypeChecker {
                 mutable,
                 tracked: None,
                 constant: None,
+                parameter: false,
             });
             if let Some(scope) = self.scopes.last_mut() {
                 scope.insert(name, binding);
@@ -7841,6 +8016,31 @@ impl TypeChecker {
             }),
         }
     }
+}
+
+/// `text` with the name `name` replaced by `with` wherever it stands alone.
+fn replace_name(text: &str, name: &str, with: &str) -> String {
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut out = String::new();
+    let mut word = String::new();
+    let flush = |word: &mut String, out: &mut String| {
+        if word == name {
+            out.push_str(with);
+        } else {
+            out.push_str(word);
+        }
+        word.clear();
+    };
+    for c in text.chars() {
+        if is_word(c) {
+            word.push(c);
+        } else {
+            flush(&mut word, &mut out);
+            out.push(c);
+        }
+    }
+    flush(&mut word, &mut out);
+    out
 }
 
 /// A call as the program would write it, for a help.
