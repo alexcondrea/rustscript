@@ -139,7 +139,7 @@ pub fn main() {
         years: 3,
         labels: {"en": "Computer Science", "ro": "Informatică"},
     }
-    var honors = Degree { ...base }
+    var honors = base
     honors.add_honors_year(300.25d)
 
     let html = DegreeCatalog([base, honors], "ro").render()

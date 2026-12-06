@@ -272,3 +272,32 @@ fn expr(node: &mut Expr, visit: &mut dyn FnMut(&mut Expr)) {
         }
     }
 }
+
+/// Calls `visit` on every expression of `body` (read only), an expression
+/// before its parts.
+pub fn for_each_expr_in_block(body: &Block, visit: &mut dyn FnMut(&Expr)) {
+    let mut copy = body.clone();
+    block(&mut copy, &mut |part| visit(part));
+}
+
+/// Calls `visit` on every statement of `body`, also those of the blocks inside it.
+pub fn for_each_stmt_in_block(body: &Block, visit: &mut dyn FnMut(&Stmt)) {
+    for stmt in &body.stmts {
+        visit(stmt);
+    }
+    for_each_expr_in_block(body, &mut |part| {
+        let inner: Option<&Block> = match part {
+            Expr::Block(inner) => Some(inner),
+            Expr::If { then_branch, .. } => Some(then_branch),
+            Expr::For { body, .. } | Expr::Closure { body, .. } | Expr::Mock { body, .. } => {
+                Some(body)
+            }
+            _ => None,
+        };
+        if let Some(inner) = inner {
+            for stmt in &inner.stmts {
+                visit(stmt);
+            }
+        }
+    });
+}

@@ -1111,6 +1111,8 @@ struct TypeChecker {
     duplicate_definitions: BTreeSet<Span>,
     defaults_naming_a_parameter: BTreeSet<Span>,
     statement_ifs: BTreeSet<Span>,
+    /// Functions whose call changes nothing: no capability, no printing.
+    pure_functions: HashSet<String>,
     /// Set once every struct and enum has its fields, so that a type can be
     /// asked whether its values compare.
     declarations_known: bool,
@@ -1184,6 +1186,7 @@ impl TypeChecker {
             duplicate_definitions: BTreeSet::new(),
             defaults_naming_a_parameter: BTreeSet::new(),
             statement_ifs: BTreeSet::new(),
+            pure_functions: HashSet::new(),
             declarations_known: false,
             comparisons_to_check: Vec::new(),
             comparisons_reported: BTreeSet::new(),
@@ -2221,6 +2224,7 @@ impl TypeChecker {
     }
 
     fn collect_declarations(&mut self, module: &Module) {
+        self.pure_functions = pure_functions(module);
         self.report_duplicate_definitions(module);
         self.report_duplicate_methods(module);
         self.report_defaults_naming_a_parameter(module);
@@ -3091,13 +3095,15 @@ impl TypeChecker {
         self.push_scope();
         let mut diverged = false;
 
-        for stmt in &block.stmts {
+        for (index, stmt) in block.stmts.iter().enumerate() {
+            self.report_list_built_by_pushing(block, index);
             let st_ty = self.check_stmt(stmt);
             if st_ty == Ty::Never {
                 diverged = true;
             }
             if let Stmt::Expr(expr) = stmt {
                 self.report_ignored_result(&st_ty, expr.span());
+                self.report_unused_value(expr, &st_ty);
             }
         }
 
@@ -3572,7 +3578,14 @@ impl TypeChecker {
                 spread,
                 fields,
                 span,
-            } => self.check_struct_or_enum_lit(path, type_args, spread.as_deref(), fields, *span),
+            } => {
+                if let Some(base) = spread
+                    && fields.is_empty()
+                {
+                    self.report_copy_without_change(base, *span);
+                }
+                self.check_struct_or_enum_lit(path, type_args, spread.as_deref(), fields, *span)
+            }
             Expr::Unary {
                 op,
                 expr: inner,
@@ -3593,6 +3606,7 @@ impl TypeChecker {
                         resolved
                     }
                     UnaryOp::Not => {
+                        self.report_negated_comparison(inner, *span);
                         self.unify(&Ty::Bool, &resolved, *span);
                         Ty::Bool
                     }
@@ -3797,6 +3811,8 @@ impl TypeChecker {
                 body,
                 span,
             } => {
+                self.report_index_loop(binding, iter, body);
+                self.report_pair_taken_apart_in_body(binding, iter, body);
                 let iter_ty = self.check_expr(iter, None);
                 let elem_ty = match self.resolve(&iter_ty) {
                     Ty::List(t) => *t,
@@ -3958,6 +3974,16 @@ impl TypeChecker {
 
                 if self.closure_cap_collector.is_none() {
                     self.used_fn_caps.extend(used_caps.iter().cloned());
+                }
+                if let Some(written) = &explicit_back
+                    && !written.is_empty()
+                    && *written == used_caps
+                {
+                    let names: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
+                    self.warnings.push(
+                        Diagnostic::warning("the effect of a closure is found out", *span)
+                            .with_help(format!("write `fn({}) {{ ... }}`", names.join(", "))),
+                    );
                 }
                 let caps = explicit_back.unwrap_or(used_caps);
 
@@ -4375,6 +4401,9 @@ impl TypeChecker {
     }
 
     fn check_binary(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr, span: Span) -> Ty {
+        if op == BinOp::Sub && matches!(lhs, Expr::Int(0, _)) {
+            self.report_zero_minus(rhs, span);
+        }
         match op {
             BinOp::NullCoalesce => {
                 let l_ty = self.check_expr(lhs, None);
@@ -4904,6 +4933,22 @@ impl TypeChecker {
                     return Ty::Unit;
                 }
                 "concurrent" => {
+                    if args.len() < 2 {
+                        let help = match args.first().map(|arg| call_text(&arg.value)) {
+                            Some(Some(text)) => format!("call it directly: `{text}`"),
+                            Some(None) => "call it directly, without `concurrent`".to_string(),
+                            None => "remove the call".to_string(),
+                        };
+                        self.diagnostics.push(
+                            Diagnostic::error(
+                                "typeck",
+                                "`concurrent` runs two or more calls",
+                                span,
+                            )
+                            .with_help(help),
+                        );
+                    }
+                    let too_few = args.len() < 2;
                     let mut out_tys = Vec::new();
                     for a in args {
                         let f_ty = self.check_expr(&a.value, None);
@@ -4926,6 +4971,9 @@ impl TypeChecker {
                                 out_tys.push(other);
                             }
                         }
+                    }
+                    if too_few {
+                        return Ty::Error;
                     }
                     return Ty::Tuple(out_tys);
                 }
@@ -7468,6 +7516,311 @@ impl TypeChecker {
         }
     }
 
+    /// `0 - x` is `-x`.
+    fn report_zero_minus(&mut self, operand: &Expr, span: Span) {
+        let text = condition_text(operand);
+        let negated = text.map(|text| match operand {
+            Expr::Ident(..) | Expr::Int(..) | Expr::Float(..) | Expr::SelfVal(_) => {
+                format!("-{text}")
+            }
+            Expr::Field { .. } | Expr::Index { .. } | Expr::MethodCall { .. } => format!("-{text}"),
+            _ => format!("-({text})"),
+        });
+        let mut warning = Diagnostic::warning("`0 - x` is a negation", span);
+        warning = match negated {
+            Some(negated) => {
+                let help = format!("write `{negated}`");
+                let atomic = matches!(operand, Expr::Ident(..) | Expr::Int(..) | Expr::Float(..));
+                let warning = warning.with_help(help);
+                if atomic {
+                    warning.with_fix(span, negated)
+                } else {
+                    warning
+                }
+            }
+            None => warning.with_help("write `-` before the value"),
+        };
+        self.warnings.push(warning);
+    }
+
+    /// `!(a == b)` is `a != b`.
+    fn report_negated_comparison(&mut self, inner: &Expr, span: Span) {
+        let Expr::Binary { op, lhs, rhs, .. } = inner else {
+            return;
+        };
+        let opposite = match op {
+            BinOp::Eq => BinOp::NotEq,
+            BinOp::NotEq => BinOp::Eq,
+            _ => return,
+        };
+        let warning = Diagnostic::warning("a negated comparison has an operator of its own", span);
+        let warning = match (condition_text(lhs), condition_text(rhs)) {
+            (Some(left), Some(right)) => {
+                let written = format!("{left} {} {right}", binary_symbol(opposite));
+                warning
+                    .with_help(format!("write `{written}`"))
+                    .with_fix(span, written)
+            }
+            _ => warning.with_help(format!(
+                "write the comparison with `{}`",
+                binary_symbol(opposite)
+            )),
+        };
+        self.warnings.push(warning);
+    }
+
+    /// `P { ...base }` is `base`.
+    fn report_copy_without_change(&mut self, base: &Expr, span: Span) {
+        let text = expr_text(base);
+        let warning = Diagnostic::warning("a copy with no field changed is the value itself", span);
+        self.warnings.push(match text {
+            Some(text) => warning
+                .with_help(format!("write `{text}`"))
+                .with_fix(span, text),
+            None => warning.with_help("write the value itself"),
+        });
+    }
+
+    /// A statement that only computes a value nobody reads.
+    fn report_unused_value(&mut self, expr: &Expr, ty: &Ty) {
+        let resolved = self.resolve(ty);
+        if matches!(
+            resolved,
+            Ty::Unit | Ty::Never | Ty::Error | Ty::Result(_, _)
+        ) {
+            return;
+        }
+        let without_effect = match expr {
+            Expr::Int(..)
+            | Expr::Float(..)
+            | Expr::Decimal(..)
+            | Expr::Bool(..)
+            | Expr::String(..)
+            | Expr::Interpolated(..)
+            | Expr::SelfVal(_)
+            | Expr::Ident(..)
+            | Expr::Path(..)
+            | Expr::Tuple(..)
+            | Expr::List(..)
+            | Expr::Map(..)
+            | Expr::StructLit { .. }
+            | Expr::Unary { .. }
+            | Expr::Binary { .. }
+            | Expr::Field { .. }
+            | Expr::Index { .. } => true,
+            Expr::Call { callee, .. } => {
+                matches!(callee.as_ref(), Expr::Ident(name, _) if self.pure_functions.contains(name))
+            }
+            _ => false,
+        };
+        if without_effect {
+            self.warnings.push(
+                Diagnostic::warning("the value of this expression is not used", expr.span())
+                    .with_help("bind it with `let` or remove it"),
+            );
+        }
+    }
+
+    /// `for i in 0..xs.len() { ... xs[i] ... }` where `i` only indexes `xs`.
+    fn report_index_loop(&mut self, binding: &Pattern, iter: &Expr, body: &Block) {
+        let Pattern::Ident(index, _) = binding else {
+            return;
+        };
+        let Expr::Range { start, end, .. } = iter else {
+            return;
+        };
+        let (
+            Expr::Int(0, _),
+            Expr::MethodCall {
+                receiver,
+                method,
+                args,
+                ..
+            },
+        ) = (start.as_ref(), end.as_ref())
+        else {
+            return;
+        };
+        let (Expr::Ident(list, _), "len", true) =
+            (receiver.as_ref(), method.as_str(), args.is_empty())
+        else {
+            return;
+        };
+        let mut uses_of_index = 0;
+        let mut indexed = 0;
+        let mut changes_list = false;
+        rsc_parser::visit::for_each_expr_in_block(body, &mut |part| match part {
+            Expr::Ident(name, _) if name == index => uses_of_index += 1,
+            Expr::Index {
+                base, index: at, ..
+            } if matches!(base.as_ref(), Expr::Ident(name, _) if name == list)
+                && matches!(at.as_ref(), Expr::Ident(name, _) if name == index) =>
+            {
+                indexed += 1;
+            }
+            Expr::MethodCall { receiver, .. } if matches!(receiver.as_ref(), Expr::Ident(name, _) if name == list) =>
+            {
+                changes_list = true;
+            }
+            _ => {}
+        });
+        rsc_parser::visit::for_each_stmt_in_block(body, &mut |stmt| {
+            if let Stmt::Assign { target, .. } = stmt
+                && rsc_parser::visit::mentions(target, list)
+            {
+                changes_list = true;
+            }
+        });
+        if indexed == 0 || indexed != uses_of_index || changes_list {
+            return;
+        }
+        self.warnings.push(
+            Diagnostic::warning(
+                format!("an index that only reads `{list}` is a loop over `{list}`"),
+                iter.span(),
+            )
+            .with_help(format!("write `for x in {list}`")),
+        );
+    }
+
+    /// `for kv in m { let (k, v) = kv ... }` is `for (k, v) in m`.
+    fn report_pair_taken_apart_in_body(&mut self, binding: &Pattern, iter: &Expr, body: &Block) {
+        let Pattern::Ident(pair, _) = binding else {
+            return;
+        };
+        let Some(Stmt::Let {
+            pattern: Pattern::Tuple(parts, _),
+            value: Expr::Ident(taken, _),
+            else_block: None,
+            span,
+            ..
+        }) = body.stmts.first()
+        else {
+            return;
+        };
+        if taken != pair {
+            return;
+        }
+        let names: Option<Vec<&str>> = parts
+            .iter()
+            .map(|part| match part {
+                Pattern::Ident(name, _) => Some(name.as_str()),
+                Pattern::Wildcard(_) => Some("_"),
+                _ => None,
+            })
+            .collect();
+        let Some(names) = names else {
+            return;
+        };
+        let rest = Block {
+            stmts: body.stmts[1..].to_vec(),
+            tail: body.tail.clone(),
+            span: body.span,
+        };
+        let mut still_read = false;
+        rsc_parser::visit::for_each_expr_in_block(&rest, &mut |part| {
+            if matches!(part, Expr::Ident(name, _) if name == pair) {
+                still_read = true;
+            }
+        });
+        if still_read {
+            return;
+        }
+        let map = expr_text(iter).unwrap_or_else(|| "...".to_string());
+        self.warnings.push(
+            Diagnostic::warning("a pair is taken apart in the `for`", *span)
+                .with_help(format!("write `for ({}) in {map}`", names.join(", "))),
+        );
+    }
+
+    /// `var acc = []` followed by one `for` that only pushes to it.
+    fn report_list_built_by_pushing(&mut self, block: &Block, index: usize) {
+        let Some(Stmt::Var {
+            name,
+            value: Expr::List(initial, _),
+            span,
+            ..
+        }) = block.stmts.get(index)
+        else {
+            return;
+        };
+        if !initial.is_empty() {
+            return;
+        }
+        let Some(Stmt::Expr(Expr::For {
+            binding,
+            iter,
+            body,
+            ..
+        })) = block.stmts.get(index + 1)
+        else {
+            return;
+        };
+        let pushed = match (body.stmts.as_slice(), body.tail.as_deref()) {
+            ([Stmt::Expr(only)], None) => Some(only),
+            ([], Some(only)) => Some(only),
+            _ => None,
+        };
+        let Some(Expr::MethodCall {
+            receiver,
+            method,
+            args,
+            ..
+        }) = pushed
+        else {
+            return;
+        };
+        if !matches!(receiver.as_ref(), Expr::Ident(target, _) if target == name)
+            || method != "push"
+            || args.len() != 1
+            || rsc_parser::visit::mentions(&args[0].value, name)
+            || rsc_parser::visit::mentions(iter, name)
+        {
+            return;
+        }
+        let rest = Block {
+            stmts: block.stmts[index + 2..].to_vec(),
+            tail: block.tail.clone(),
+            span: block.span,
+        };
+        let mut changed_later = false;
+        rsc_parser::visit::for_each_expr_in_block(&rest, &mut |part| {
+            if let Expr::MethodCall { receiver, .. } = part
+                && matches!(receiver.as_ref(), Expr::Ident(target, _) if target == name)
+            {
+                changed_later = true;
+            }
+        });
+        rsc_parser::visit::for_each_stmt_in_block(&rest, &mut |stmt| {
+            if let Stmt::Assign { target, .. } = stmt
+                && rsc_parser::visit::mentions(target, name)
+            {
+                changed_later = true;
+            }
+        });
+        if changed_later {
+            return;
+        }
+        let element = match binding {
+            Pattern::Ident(name, _) => name.clone(),
+            Pattern::Wildcard(_) => "_".to_string(),
+            _ => "...".to_string(),
+        };
+        let items = expr_text(iter).unwrap_or_else(|| "...".to_string());
+        let value = expr_text(&args[0].value)
+            .or_else(|| condition_text(&args[0].value))
+            .unwrap_or_else(|| "...".to_string());
+        self.warnings.push(
+            Diagnostic::warning(
+                "a list built by pushing in a loop is a `for` expression",
+                *span,
+            )
+            .with_help(format!(
+                "write `let {name} = for {element} in {items} {{ {value} }}`"
+            )),
+        );
+    }
+
     fn pattern_is_catch_all(&self, pat: &Pattern) -> bool {
         match pat {
             Pattern::Wildcard(_) | Pattern::Ident(_, _) => true,
@@ -7488,6 +7841,77 @@ impl TypeChecker {
             }),
         }
     }
+}
+
+/// A call as the program would write it, for a help.
+fn call_text(expr: &Expr) -> Option<String> {
+    let Expr::Call { callee, args, .. } = expr else {
+        return expr_text(expr);
+    };
+    let arguments: Option<Vec<String>> = args
+        .iter()
+        .map(|arg| {
+            if arg.label.is_some() {
+                None
+            } else {
+                condition_text(&arg.value)
+            }
+        })
+        .collect();
+    Some(format!(
+        "{}({})",
+        callee_text(callee),
+        arguments?.join(", ")
+    ))
+}
+
+/// The functions of `module` whose call has no effect: no capability, no
+/// printing or asserting, only calls of such functions, no method calls.
+fn pure_functions(module: &Module) -> HashSet<String> {
+    let mut functions: HashMap<&str, &FnDecl> = HashMap::new();
+    for item in &module.items {
+        if let Item::Fn(decl) = item
+            && decl.sig.capabilities.is_empty()
+        {
+            functions.insert(decl.sig.name.as_str(), decl);
+        }
+    }
+    let mut pure: HashSet<&str> = functions.keys().copied().collect();
+    loop {
+        let impure: Vec<&str> = pure
+            .iter()
+            .copied()
+            .filter(|name| {
+                let mut impure = false;
+                rsc_parser::visit::for_each_expr_in_block(&functions[name].body, &mut |part| {
+                    match part {
+                        Expr::MethodCall { .. } | Expr::Mock { .. } | Expr::Closure { .. } => {
+                            impure = true;
+                        }
+                        Expr::Call { callee, .. } => match callee.as_ref() {
+                            Expr::Ident(called, _) => {
+                                if !matches!(called.as_str(), "Some" | "Ok" | "Err")
+                                    && !pure.contains(called.as_str())
+                                {
+                                    impure = true;
+                                }
+                            }
+                            _ => impure = true,
+                        },
+                        _ => {}
+                    }
+                });
+                impure
+            })
+            .collect();
+        if impure.is_empty() {
+            break;
+        }
+        for name in impure {
+            pure.remove(name);
+        }
+    }
+    pure.into_iter().map(str::to_string).collect()
 }
 
 /// Whether every value the pattern `later` matches is also matched by `earlier`.

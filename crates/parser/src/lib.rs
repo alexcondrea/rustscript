@@ -1980,7 +1980,7 @@ impl<'a> Parser<'a> {
             TokenKind::Minus => {
                 let start = self.advance().span;
                 let expr = self.parse_expr_bp(UNARY_BP);
-                let span = start.merge(expr.span());
+                let span = start.merge(self.prev_span());
                 Expr::Unary {
                     op: UnaryOp::Neg,
                     expr: Box::new(expr),
@@ -1990,7 +1990,7 @@ impl<'a> Parser<'a> {
             TokenKind::Bang => {
                 let start = self.advance().span;
                 let expr = self.parse_expr_bp(UNARY_BP);
-                let span = start.merge(expr.span());
+                let span = start.merge(self.prev_span());
                 Expr::Unary {
                     op: UnaryOp::Not,
                     expr: Box::new(expr),
