@@ -301,3 +301,25 @@ fn main() {
 
     assert_eq!(messages(&check_source(source)), Vec::<&str>::new());
 }
+
+#[test]
+fn const_and_function_with_one_name_say_what_the_two_are() {
+    let source =
+        "const N: Int = 5\n\nfn N() -> Int {\n    1\n}\n\nfn main() {\n    println(\"${N}\")\n}\n";
+
+    assert_eq!(
+        messages(&check_source(source)),
+        ["a `const` and a function are both named `N`"]
+    );
+}
+
+#[test]
+fn struct_and_interface_with_one_name_say_what_the_two_are() {
+    let source =
+        "struct Named {\n    n: Int,\n}\n\ninterface Named {\n    fn name(self) -> String\n}\n";
+
+    assert_eq!(
+        messages(&check_source(source)),
+        ["a type and an interface are both named `Named`"]
+    );
+}

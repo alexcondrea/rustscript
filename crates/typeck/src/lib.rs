@@ -315,6 +315,16 @@ pub fn extendable_type_name(ty: &Ty) -> Option<&'static str> {
     })
 }
 
+/// Whether `expr` names a place a change can be written back to: a name,
+/// `self`, or a field or element of one.
+fn is_place(expr: &Expr) -> bool {
+    match expr {
+        Expr::Ident(..) | Expr::SelfVal(_) => true,
+        Expr::Field { base, .. } | Expr::Index { base, .. } => is_place(base),
+        _ => false,
+    }
+}
+
 /// `ty` with the type parameters in `mapping` replaced by their arguments.
 fn with_type_args(ty: &Ty, mapping: &HashMap<String, Ty>) -> Ty {
     let each =
@@ -2277,8 +2287,8 @@ impl TypeChecker {
                 }
             }
         }
-        let mut functions: HashMap<&str, Span> = HashMap::new();
-        let mut types: HashMap<&str, Span> = HashMap::new();
+        let mut functions: HashMap<&str, (&str, Span)> = HashMap::new();
+        let mut types: HashMap<&str, (&str, Span)> = HashMap::new();
         for item in &module.items {
             let (kind, name, span, seen) = match item {
                 Item::Fn(f) => ("function", &f.sig.name, f.sig.span, &mut functions),
@@ -2290,20 +2300,27 @@ impl TypeChecker {
                 Item::Use(_) | Item::Impl(_) | Item::FnSig(_) | Item::Test(_) => continue,
             };
             match seen.get(name.as_str()) {
-                Some(first) => {
+                Some(&(first_kind, first)) => {
                     self.duplicate_definitions.insert(span);
+                    let message = if first_kind == kind {
+                        format!("{kind} `{name}` is defined twice")
+                    } else {
+                        let shown = rsc_diagnostics::display_name(name);
+                        let [a, b] = [first_kind, kind].map(|kind| match kind {
+                            "const" => "a `const`".to_string(),
+                            "interface" => "an interface".to_string(),
+                            other => format!("a {other}"),
+                        });
+                        format!("{a} and {b} are both named `{shown}`")
+                    };
                     self.diagnostics.push(
-                        Diagnostic::error(
-                            "typeck",
-                            format!("{kind} `{name}` is defined twice"),
-                            span,
-                        )
-                        .with_related("first defined", *first)
-                        .with_help(DUPLICATE_DEFINITION_HELP),
+                        Diagnostic::error("typeck", message, span)
+                            .with_related("first defined", first)
+                            .with_help(DUPLICATE_DEFINITION_HELP),
                     );
                 }
                 None => {
-                    seen.insert(name, span);
+                    seen.insert(name, (kind, span));
                 }
             }
         }
@@ -4101,9 +4118,41 @@ impl TypeChecker {
     /// chain read.
     /// `chain_wrapper` is the variant an optional chain unwrapped the
     /// receiver from (`Some`, or `Ok` for a `Result`), if any.
-    fn check_changed_receiver(&mut self, receiver: &Expr, chain_wrapper: Option<&str>) {
+    fn check_changed_receiver(
+        &mut self,
+        receiver: &Expr,
+        method: &str,
+        args: &[CallArg],
+        chain_wrapper: Option<&str>,
+    ) {
         match chain_wrapper {
             Some(wrapper) => self.report_read_only_chain(receiver, wrapper, receiver.span()),
+            None if !is_place(receiver) => {
+                let what = if matches!(method, "push" | "pop" | "remove") {
+                    format!("`{method}` changes the value it is called on")
+                } else {
+                    format!("`{method}` is a `mut self` method")
+                };
+                let written: Option<Vec<String>> =
+                    args.iter().map(|arg| expr_text(&arg.value)).collect();
+                let args = written.map_or_else(|| "...".to_string(), |all| all.join(", "));
+                let help = match call_text(receiver) {
+                    Some(text) => format!(
+                        "keep the value in a `var` first: `var value = {text}`, then `value.{method}({args})`"
+                    ),
+                    None => format!(
+                        "keep the value in a `var` first, then call `{method}` on the `var`"
+                    ),
+                };
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        format!("{what}, so it needs a `var` or a field or element of one"),
+                        receiver.span(),
+                    )
+                    .with_help(help),
+                );
+            }
             None => self.check_mutable_lvalue(receiver),
         }
     }
@@ -7333,12 +7382,12 @@ impl TypeChecker {
                 Ty::Int
             }
             (Ty::List(elem), "push") => {
-                self.check_changed_receiver(receiver_expr, chain_wrapper);
+                self.check_changed_receiver(receiver_expr, method, args, chain_wrapper);
                 self.expect_arg_types("push", args, &[*elem.clone()], span);
                 Ty::Unit
             }
             (Ty::List(elem), "pop") => {
-                self.check_changed_receiver(receiver_expr, chain_wrapper);
+                self.check_changed_receiver(receiver_expr, method, args, chain_wrapper);
                 self.expect_arg_types("pop", args, &[], span);
                 Ty::Option(elem.clone())
             }
@@ -7348,7 +7397,7 @@ impl TypeChecker {
                 Ty::Int
             }
             (Ty::Map(k, v), "remove") => {
-                self.check_changed_receiver(receiver_expr, chain_wrapper);
+                self.check_changed_receiver(receiver_expr, method, args, chain_wrapper);
                 self.expect_arg_types("remove", args, &[*k.clone()], span);
                 if let Some(arg) = args.first() {
                     self.require_comparable(k, arg.span);
@@ -7361,7 +7410,7 @@ impl TypeChecker {
                 if let Some(iface_info) = self.env.interfaces.get(name).cloned() {
                     if let Some(m_info) = iface_info.methods.get(method).cloned() {
                         if m_info.receiver == Receiver::MutSelf {
-                            self.check_changed_receiver(receiver_expr, chain_wrapper);
+                            self.check_changed_receiver(receiver_expr, method, args, chain_wrapper);
                         }
                         let mut mapping = HashMap::new();
                         for (i, tp) in iface_info.type_params.iter().enumerate() {
@@ -7418,7 +7467,7 @@ impl TypeChecker {
                 {
                     self.report_private_method(name, method, span);
                     if m_info.receiver == Receiver::MutSelf {
-                        self.check_changed_receiver(receiver_expr, chain_wrapper);
+                        self.check_changed_receiver(receiver_expr, method, args, chain_wrapper);
                     }
                     let mut mapping = HashMap::new();
                     for (i, tp) in m_info.type_params.iter().enumerate() {
@@ -7923,11 +7972,7 @@ impl TypeChecker {
             return false;
         };
         let resolved = self.resolve(scrutinee);
-        if path.len() != 1
-            || matches!(resolved, Ty::Enum { .. } | Ty::Error)
-            || self.env.structs.contains_key(&path[0])
-            || matches!(path[0].as_str(), "None")
-        {
+        if !self.is_upper_case_binding(pat, &resolved) {
             return false;
         }
         let name = &path[0];
@@ -7964,6 +8009,23 @@ impl TypeChecker {
         true
     }
 
+    /// A bare upper-case name where the value is no enum: a mistaken
+    /// binding, reported by [`Self::report_upper_case_binding`].
+    fn is_upper_case_binding(&self, pat: &Pattern, scrutinee: &Ty) -> bool {
+        let Pattern::Variant {
+            path,
+            kind: VariantPatternKind::Unit,
+            ..
+        } = pat
+        else {
+            return false;
+        };
+        path.len() == 1
+            && !matches!(self.resolve(scrutinee), Ty::Enum { .. } | Ty::Error)
+            && !self.env.structs.contains_key(&path[0])
+            && path[0] != "None"
+    }
+
     fn is_refutable_pattern(&self, pat: &Pattern, scrut_ty: &Ty) -> bool {
         match pat {
             Pattern::Wildcard(_) | Pattern::Ident(_, _) => false,
@@ -7980,7 +8042,8 @@ impl TypeChecker {
             Pattern::Literal(_) | Pattern::List { .. } => true,
             Pattern::Variant { path, .. } => {
                 // Single-variant struct/enum destructuring is irrefutable; multi-variant is refutable
-                !(path.len() == 1 && self.env.structs.contains_key(&path[0]))
+                !(path.len() == 1 && self.env.structs.contains_key(&path[0])
+                    || self.is_upper_case_binding(pat, scrut_ty))
             }
         }
     }
@@ -8066,6 +8129,11 @@ impl TypeChecker {
             if let Some(scope) = self.scopes.last_mut() {
                 scope.insert(name, binding);
             }
+        }
+        // An upper-case name that was reported and bound anyway, so that its
+        // uses are not reported again.
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.extend(bound);
         }
     }
 

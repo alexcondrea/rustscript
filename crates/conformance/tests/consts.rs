@@ -378,3 +378,29 @@ fn closure_parameter_with_the_name_of_a_const_is_one_error() {
         )
     );
 }
+
+#[test]
+fn for_with_an_upper_case_name_is_one_error() {
+    let source = "fn main() {\n    let xs = [1, 2]\n    for X in xs {\n        println(\"${X}\")\n    }\n}\n";
+
+    assert_eq!(
+        one_error(source),
+        pair(
+            "`X` starts with an upper-case letter, so a pattern reads it as an enum variant",
+            "pick another name, as in `x`"
+        )
+    );
+}
+
+#[test]
+fn let_tuple_with_an_upper_case_name_is_one_error() {
+    let source = "fn main() {\n    let (A, b) = (1, 2)\n    println(\"${A} ${b}\")\n}\n";
+
+    assert_eq!(
+        one_error(source),
+        pair(
+            "`A` starts with an upper-case letter, so a pattern reads it as an enum variant",
+            "pick another name, as in `a`"
+        )
+    );
+}

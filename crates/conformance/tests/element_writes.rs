@@ -278,3 +278,21 @@ fn a_reading_method_through_an_optional_chain_is_fine() {
         "1"
     );
 }
+
+#[test]
+fn a_mut_self_call_on_a_returned_value_asks_for_a_var() {
+    let source = format!(
+        "{ITEMS}fn mk() -> C {{\n    C {{ n: 1 }}\n}}\n\nfn main() {{\n    mk().inc()\n    println(\"done\")\n}}\n"
+    );
+    let found: Vec<(String, String)> = check_source(&source)
+        .into_iter()
+        .map(|e| (e.message, e.help.unwrap_or_default()))
+        .collect();
+    assert_eq!(
+        found,
+        vec![pair(
+            "`inc` is a `mut self` method, so it needs a `var` or a field or element of one",
+            "keep the value in a `var` first: `var value = mk()`, then `value.inc()`"
+        )]
+    );
+}

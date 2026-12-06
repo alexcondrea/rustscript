@@ -93,7 +93,7 @@ Only `pub` functions and types are visible outside their folder. Everything else
 
 A field or a method without `pub` stays in its module as well: another module cannot read or assign the field, name it in a struct literal, or call the method. See [What Stays in Its Module](structs-enums-interfaces.md#what-stays-in-its-module).
 
-Two functions, or two types, with one name in the same module are an error that points at both definitions.
+Two functions, or two types, with one name in the same module are an error that points at both definitions. A `const` and a function share the names of functions, and the error says what the two are: "a `const` and a function are both named `N`".
 
 ## Methods that a Module Adds to a Type
 
