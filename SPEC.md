@@ -326,6 +326,8 @@ fn route(req: Request) -> Result<Response, Error> {
 }
 ```
 
+An arm that earlier arms without a guard already cover (a literal written twice, anything after `_` or a binding, `[a, b]` after `[a, ..]`, a second `Some(..)`) can never match: the error "this arm can never match" (help: remove it or move it above the arm that covers it). A guarded arm never makes a later arm unreachable. Two `test` blocks of one name in a file are the error "a test named `x` already exists", and a method mocked twice in one `mock` is "`get` is mocked twice in this `mock`".
+
 A pattern takes apart an enum variant (`OrderStatus::Paid { receipt_id }`), a tuple, a list, `Some`, `Ok` and `Err`; a plain struct is read by its fields. `let Point { x } = point` is a compile error whose help is `point.x`.
 
 An `if` without `else` is a statement: its value is `()`. Used as a value (`let x = if c { 1 }`, an argument, a returned value, a field, the last line of a block whose value is read) it is the error "an `if` without `else` has no value" (help: add `else { ... }`); the only places that read the branch of an `if` without `else` for a value are the `${...}` children of an `<Html>` element.

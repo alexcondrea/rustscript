@@ -42,6 +42,8 @@ match (req.method, req.segments) {
 # }
 ```
 
+An arm that earlier arms without a guard already cover (a literal written twice, anything after `_` or a binding, a second `Some(..)`) can never match and is an error: remove it or move it above the arm that covers it. A guarded arm never makes a later arm unreachable.
+
 ## `for` Expressions (Comprehensions)
 
 `for` is an expression: when its body ends with a value, it evaluates directly to `List<U>`, and `continue` skips an element cleanly:

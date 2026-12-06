@@ -1946,6 +1946,24 @@ impl TypeChecker {
     /// capabilities share another. Without this the later definition would
     /// silently replace the earlier one.
     fn report_duplicate_definitions(&mut self, module: &Module) {
+        let mut tests: HashMap<&str, Span> = HashMap::new();
+        for item in &module.items {
+            if let Item::Test(test) = item {
+                if let Some(first) = tests.get(test.name.as_str()) {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "typeck",
+                            format!("a test named `{}` already exists", test.name),
+                            test.span,
+                        )
+                        .with_related("first defined", *first)
+                        .with_help("rename one of them"),
+                    );
+                } else {
+                    tests.insert(&test.name, test.span);
+                }
+            }
+        }
         let mut functions: HashMap<&str, Span> = HashMap::new();
         let mut types: HashMap<&str, Span> = HashMap::new();
         for item in &module.items {
@@ -3868,6 +3886,7 @@ impl TypeChecker {
                     self.pop_scope();
                 }
 
+                self.report_unreachable_arms(arms);
                 self.check_exhaustiveness(&scrut_ty, arms, *span);
                 self.resolve(&result_ty)
             }
@@ -3963,7 +3982,19 @@ impl TypeChecker {
                     return self.check_block(body, expected);
                 };
 
+                let mut mocked: HashSet<&str> = HashSet::new();
                 for arm in arms {
+                    if !mocked.insert(arm.method.as_str()) {
+                        self.diagnostics.push(
+                            Diagnostic::error(
+                                "typeck",
+                                format!("`{}` is mocked twice in this `mock`", arm.method),
+                                arm.span,
+                            )
+                            .with_help("remove one arm"),
+                        );
+                        continue;
+                    }
                     if let Some(m_info) = cap_methods.get(&arm.method) {
                         self.push_scope();
                         let mut mapping = HashMap::new();
@@ -7417,6 +7448,26 @@ impl TypeChecker {
         }
     }
 
+    /// An arm that earlier arms without a guard already cover can never match:
+    /// one error on it.
+    fn report_unreachable_arms(&mut self, arms: &[MatchArm]) {
+        for (index, arm) in arms.iter().enumerate() {
+            let covered = arms[..index].iter().any(|earlier| {
+                earlier.guard.is_none() && pattern_covers(&earlier.pattern, &arm.pattern)
+            });
+            if covered {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "exhaustiveness",
+                        "this arm can never match",
+                        arm.pattern.span(),
+                    )
+                    .with_help("remove it or move it above the arm that covers it"),
+                );
+            }
+        }
+    }
+
     fn pattern_is_catch_all(&self, pat: &Pattern) -> bool {
         match pat {
             Pattern::Wildcard(_) | Pattern::Ident(_, _) => true,
@@ -7436,6 +7487,78 @@ impl TypeChecker {
                     .unwrap_or(true)
             }),
         }
+    }
+}
+
+/// Whether every value the pattern `later` matches is also matched by `earlier`.
+fn pattern_covers(earlier: &Pattern, later: &Pattern) -> bool {
+    match (earlier, later) {
+        (Pattern::Wildcard(_) | Pattern::Ident(..), _) => true,
+        (Pattern::Literal(a), Pattern::Literal(b)) => match (a.as_ref(), b.as_ref()) {
+            (Expr::Int(x, _), Expr::Int(y, _)) => x == y,
+            (Expr::Bool(x, _), Expr::Bool(y, _)) => x == y,
+            (Expr::String(x, _), Expr::String(y, _)) => x == y,
+            _ => false,
+        },
+        (Pattern::Tuple(a, _), Pattern::Tuple(b, _)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| pattern_covers(x, y))
+        }
+        (
+            Pattern::List {
+                elements: a,
+                has_rest: a_rest,
+                ..
+            },
+            Pattern::List {
+                elements: b,
+                has_rest: b_rest,
+                ..
+            },
+        ) => {
+            let long_enough = if *a_rest {
+                b.len() >= a.len()
+            } else {
+                !*b_rest && b.len() == a.len()
+            };
+            long_enough && a.iter().zip(b).all(|(x, y)| pattern_covers(x, y))
+        }
+        (
+            Pattern::Variant {
+                path: a_path,
+                kind: a_kind,
+                ..
+            },
+            Pattern::Variant {
+                path: b_path,
+                kind: b_kind,
+                ..
+            },
+        ) => {
+            a_path.last() == b_path.last()
+                && match (a_kind, b_kind) {
+                    (VariantPatternKind::Unit, VariantPatternKind::Unit) => true,
+                    (VariantPatternKind::Tuple(a), VariantPatternKind::Tuple(b)) => {
+                        a.len() == b.len() && a.iter().zip(b).all(|(x, y)| pattern_covers(x, y))
+                    }
+                    (
+                        VariantPatternKind::Struct { fields: a },
+                        VariantPatternKind::Struct { fields: b },
+                    ) => a.iter().all(|field| match &field.pattern {
+                        None => true,
+                        Some(pattern) => b
+                            .iter()
+                            .find(|other| other.name == field.name)
+                            .is_some_and(|other| match &other.pattern {
+                                Some(inner) => pattern_covers(pattern, inner),
+                                None => {
+                                    matches!(pattern, Pattern::Wildcard(_) | Pattern::Ident(..))
+                                }
+                            }),
+                    }),
+                    _ => false,
+                }
+        }
+        _ => false,
     }
 }
 
