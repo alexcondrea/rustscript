@@ -982,6 +982,7 @@ struct CachedExec {
     watched_files: Vec<PathBuf>,
     program: Arc<CompiledProgram>,
     leafs: Vec<LoadedLeaf>,
+    source_map: SourceMap,
 }
 
 fn cmd_dev(args: &[String]) -> ExitCode {
@@ -1096,6 +1097,11 @@ fn cmd_dev(args: &[String]) -> ExitCode {
         watched_files: exec.watched_files,
         program: exec.program,
         leafs: exec.leafs,
+        source_map: exec.source_map,
+    }));
+    let located = Arc::clone(&cache);
+    rsc_leafs::server::set_error_locator(Arc::new(move |span| {
+        located.lock().ok()?.source_map.location(span)
     }));
 
     let target_clone = target.clone();
@@ -1112,6 +1118,7 @@ fn cmd_dev(args: &[String]) -> ExitCode {
                 let _ = fs::write(&dts_clone, refreshed_dts);
                 guard.program = refreshed.program;
                 guard.leafs = refreshed.leafs;
+                guard.source_map = refreshed.source_map;
                 guard.watched_files = refreshed.watched_files;
                 guard.mtime = refreshed.latest_mtime;
                 println!(

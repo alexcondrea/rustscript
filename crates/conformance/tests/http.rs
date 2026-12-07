@@ -59,7 +59,7 @@ use std/http::{Http, Request, Response, Error}
 
 test "decoded query" {
     let found = mock Http {
-        get(_url, _headers) => Ok(http::text("mocked"))
+        get(_url, _headers, _timeout_ms) => Ok(http::text("mocked"))
     } in {
         Request.get("/x?q=a+b").query["q"] ?? "<missing>"
     }
@@ -93,4 +93,68 @@ pub fn main() {
     );
 
     assert_eq!(output, Ok("true".into()));
+}
+
+#[test]
+fn header_set_on_a_request_is_read_by_its_lowercase_name() {
+    let source = r#"
+use std/http::{Request}
+
+pub fn main() {
+    let req = Request.get("/x").with_header("Authorization", "Bearer t")
+    println(req.headers["authorization"] ?? "<missing>")
+}
+"#;
+
+    assert_eq!(run_source(source), Ok("Bearer t".into()));
+}
+
+#[test]
+fn path_segment_of_a_test_request_is_percent_decoded() {
+    let source = r#"
+use std/http::{Request}
+
+pub fn main() {
+    println("${Request.get("/items/a%20b+c%2Fd%26e?x=1").segments}")
+}
+"#;
+
+    assert_eq!(run_source(source), Ok(r#"["items", "a b+c/d&e"]"#.into()));
+}
+
+#[test]
+fn status_outside_the_http_range_is_a_runtime_error() {
+    let source = r#"
+use std/http
+
+pub fn main() {
+    println("${http::text("x", 42).status}")
+}
+"#;
+
+    assert_eq!(
+        run_source(source),
+        Err("`http::text`: 42 is not an HTTP status; use one from 100 to 599, such as 200, 404 or 500".into())
+    );
+}
+
+#[test]
+fn timeout_that_is_not_positive_is_refused() {
+    let source = r#"
+use std/http::{Http, Response, Error}
+
+fn fetch() -> Result<Response, Error> !Http {
+    Http.get("http://127.0.0.1:9/", {}, 0)
+}
+
+test "refused" {
+    let answer = mock Http { get(_u, _h, _t) => Ok(http::text("x")) } in { fetch() }
+    println("${answer}")
+}
+"#;
+
+    assert_eq!(
+        run_test_source(source),
+        Err("`Http.get` requires `timeout_ms > 0`".into())
+    );
 }

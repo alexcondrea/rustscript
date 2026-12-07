@@ -25,6 +25,8 @@ pub struct Request {
 }
 // Helpers: Request.get(url), Request.post(url, body = ""), req.with_header(k, v), req.accepts_html()
 // `query` is URL-decoded in tests and in `rsc dev` alike: `?q=a+b&l=Sci%20ence` gives "a b" and "Sci ence".
+// `segments` are percent-decoded after the path is split at `/`: `/items/a%20b+c%2Fd` gives ["items", "a b+c/d"].
+// Header names are lowercase: `rsc dev` gives them so, and `with_header("Authorization", v)` stores "authorization".
 // `http::parse_query(raw)` decodes a form body (`application/x-www-form-urlencoded`) the same way.
 
 pub struct Response {
@@ -67,12 +69,30 @@ pub capability Http {
     fn static_file(dir: String, req: Request) -> Response?
 
     // Outbound network (!Http required)
-    fn get(url: String, headers: Map<String, String> = {}) -> Result<Response, Error>
-    fn post_json<T, R>(url: String, body: T) -> Result<R, Error>
+    fn get(url: String, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<Response, Error>
+    fn post_json<T, R>(url: String, body: T, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<R, Error>
 }
 ```
 
+### The Client: `Http.get` and `Http.post_json`
+
+- **`Http.get` answers with the response, whatever its status.** A `404` is `Ok(Response { status: 404, ... })`; the caller looks at `status`. `Err` means no response: the connection failed, the body could not be read to its end, or the timeout passed.
+- **`Http.post_json` answers with the body decoded into `R`.** Only a `2xx` response has an `R`, so any other status is an `Err` whose message has the status and the body: `HTTP 422: {"error":"invalid"}`.
+- **Both take `headers`**, sent as given (`{ "authorization": "Bearer ${token}" }`); `post_json` sends `content-type: application/json` unless `headers` names another.
+- **Both give up after `timeout_ms`** (30 seconds unless given) for connecting, sending and reading each: `Err` with the message `timeout after 30000 ms`. A timeout of `0` or less is refused.
+- **A body that is not UTF-8** is in `raw_body` as it came; `body` has it with the bad bytes replaced.
+
+### What `rsc dev` Sends for What `routes` Answers
+
+- **A status from 100 to 599 only.** `http::text("x", 42)` is a runtime error at the call; a `Response { status: 1000 }` that reaches the server is not sent either. Both become a `500`.
+- **Header names and values as HTTP allows them.** A name with a space or a value with a line break becomes a `500`.
+- **An `Err` from `routes` and a runtime error become a `500` whose body is `{"error":"internal error"}`.** The message, which can hold SQL or file paths, goes to the log of the server with the method, the path and, for a runtime error, the place: `GET /x: runtime error: ... at app.rsx:12:9`.
+- **A method that `Method` has no variant for** (`PROPFIND`, `TRACE`) is answered with `405` without calling `routes`.
+- **A header sent more than once** is one entry with the values joined by `, ` (by `; ` for `cookie`).
+
 ### Server-Sent Events (SSE) & Multipart Uploads
+
+`data` is sent line by line; `event` and `id` are one line each, so a line break in them is a runtime error instead of a forged line. A stream stays with its response through `with_header` and through `Response { ...res, status: 201 }`.
 
 ```rust
 # use std/http::{Method, Request, Response, SseEvent, Error}

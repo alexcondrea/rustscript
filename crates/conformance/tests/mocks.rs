@@ -315,7 +315,7 @@ fn fetch() -> Result<Response, Error> !Http {
 }
 
 test "functions stay real" {
-    let status = mock Http { get(_u, _h) => Ok(http::text("x", 201)) } in {
+    let status = mock Http { get(_u, _h, _t) => Ok(http::text("x", 201)) } in {
         match fetch() {
             Ok(res) => res.status,
             Err(_) => 0,

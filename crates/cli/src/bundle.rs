@@ -652,6 +652,8 @@ fn execute_extracted_bundle(bundle_root: &Path) -> ExitCode {
         let name = proj.manifest.package.name.clone();
 
         let prog = proj.program.clone();
+        let source_map = proj.source_map.clone();
+        rsc_leafs::server::set_error_locator(Arc::new(move |span| source_map.location(span)));
         let leafs = Arc::new(Mutex::new(proj.leafs));
         let sql_clone = sql_state.clone();
         let make_vm = Arc::new(move || -> Result<Vm, String> {

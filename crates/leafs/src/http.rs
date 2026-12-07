@@ -19,10 +19,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
             let Some(data) = args.first() else {
                 return Err("`http::json` expects data argument".into());
             };
-            let status = match args.get(1) {
-                Some(Value::Int(s)) => *s,
-                _ => 200,
-            };
+            let status = status_arg(args.get(1), 200, "http::json")?;
             Ok(make_response(
                 status,
                 vec![("content-type", "application/json; charset=utf-8")],
@@ -33,10 +30,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
             let Some(markup) = args.first() else {
                 return Err("`http::html` expects markup argument".into());
             };
-            let status = match args.get(1) {
-                Some(Value::Int(s)) => *s,
-                _ => 200,
-            };
+            let status = status_arg(args.get(1), 200, "http::html")?;
             let body = match markup {
                 Value::Html(h) => h.render(),
                 other => other.to_string(),
@@ -51,10 +45,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
             let Some(Value::String(body)) = args.first() else {
                 return Err("`http::text` expects String body".into());
             };
-            let status = match args.get(1) {
-                Some(Value::Int(s)) => *s,
-                _ => 200,
-            };
+            let status = status_arg(args.get(1), 200, "http::text")?;
             Ok(make_response(
                 status,
                 vec![("content-type", "text/plain; charset=utf-8")],
@@ -69,10 +60,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
                 Some(Value::String(ct)) => ct.as_str(),
                 _ => "application/octet-stream",
             };
-            let status = match args.get(2) {
-                Some(Value::Int(s)) => *s,
-                _ => 200,
-            };
+            let status = status_arg(args.get(2), 200, "http::bytes")?;
             Ok(make_response_with_raw(
                 status,
                 vec![("content-type", content_type)],
@@ -169,10 +157,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
             let Some(Value::String(location)) = args.first() else {
                 return Err("`http::redirect` expects location String".into());
             };
-            let status = match args.get(1) {
-                Some(Value::Int(s)) => *s,
-                _ => 302,
-            };
+            let status = status_arg(args.get(1), 302, "http::redirect")?;
             Ok(make_response(
                 status,
                 vec![("location", location.as_str())],
@@ -203,7 +188,8 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
             let Some(Value::String(url)) = args.first() else {
                 return Err("`Http.get` expects `url: String`".into());
             };
-            let mut req = ureq::get(url);
+            let timeout_ms = timeout_arg(args.get(2));
+            let mut req = agent_with_timeout(timeout_ms).get(url);
             if let Some(Value::Map(headers)) = args.get(1) {
                 for (k, v) in headers.iter() {
                     if let (Value::String(ks), Value::String(vs)) = (k, v) {
@@ -212,10 +198,13 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
                 }
             }
             match req.call() {
-                Ok(resp) | Err(ureq::Error::Status(_, resp)) => {
-                    Ok(make_http_ok(ureq_resp_to_value(resp)))
+                Ok(resp) | Err(ureq::Error::Status(_, resp)) => match ureq_resp_to_value(resp) {
+                    Ok(value) => Ok(make_http_ok(value)),
+                    Err(e) => Ok(make_http_err(transport_message(&e, timeout_ms))),
+                },
+                Err(ureq::Error::Transport(t)) => {
+                    Ok(make_http_err(transport_message(&t, timeout_ms)))
                 }
-                Err(ureq::Error::Transport(t)) => Ok(make_http_err(t.to_string())),
             }
         }
         "post_json" => {
@@ -226,22 +215,33 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
                 return Err("`Http.post_json` expects `body` argument".into());
             };
             let payload = body_val.to_json()?;
-            let resp = match ureq::post(url)
-                .set("content-type", "application/json")
-                .send_string(&payload)
-            {
+            let timeout_ms = timeout_arg(args.get(3));
+            let mut req = agent_with_timeout(timeout_ms)
+                .post(url)
+                .set("content-type", "application/json");
+            if let Some(Value::Map(headers)) = args.get(2) {
+                for (k, v) in headers.iter() {
+                    if let (Value::String(ks), Value::String(vs)) = (k, v) {
+                        req = req.set(ks, vs);
+                    }
+                }
+            }
+            let resp = match req.send_string(&payload) {
                 Ok(r) => r,
                 Err(ureq::Error::Status(code, r)) => {
-                    let body_txt = r.into_string().unwrap_or_default();
+                    let body_txt = match read_body(r) {
+                        Ok((text, _)) => text,
+                        Err(e) => return Ok(make_http_err(transport_message(&e, timeout_ms))),
+                    };
                     return Ok(make_http_err(format!("HTTP {code}: {body_txt}")));
                 }
                 Err(ureq::Error::Transport(t)) => {
-                    return Ok(make_http_err(t.to_string()));
+                    return Ok(make_http_err(transport_message(&t, timeout_ms)));
                 }
             };
-            let raw = match resp.into_string() {
-                Ok(s) => s,
-                Err(e) => return Ok(make_http_err(format!("failed reading HTTP body: {e}"))),
+            let raw = match read_body(resp) {
+                Ok((text, _)) => text,
+                Err(e) => return Ok(make_http_err(transport_message(&e, timeout_ms))),
             };
             let parsed: serde_json::Value = match serde_json::from_str(&raw) {
                 Ok(v) => v,
@@ -282,7 +282,17 @@ pub(crate) fn query_map(raw: &str) -> Value {
     Value::Map(Arc::new(entries))
 }
 
+/// A segment of a request path (`a%20b` → `a b`): percent escapes are
+/// decoded, `+` stays a plus, a malformed escape stays as written.
+pub(crate) fn decode_path_segment(raw: &str) -> String {
+    percent_decode(raw, false)
+}
+
 fn decode_query_component(raw: &str) -> String {
+    percent_decode(raw, true)
+}
+
+fn percent_decode(raw: &str, plus_is_space: bool) -> String {
     let bytes = raw.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -297,7 +307,7 @@ fn decode_query_component(raw: &str) -> String {
                 decoded.push(byte);
                 i += 3;
             }
-            (b'+', None) => {
+            (b'+', None) if plus_is_space => {
                 decoded.push(b' ');
                 i += 1;
             }
@@ -310,7 +320,54 @@ fn decode_query_component(raw: &str) -> String {
     String::from_utf8_lossy(&decoded).into_owned()
 }
 
-fn ureq_resp_to_value(resp: ureq::Response) -> Value {
+/// The default of `timeout_ms` when the argument is missing.
+const DEFAULT_TIMEOUT_MS: u64 = 30_000;
+
+fn timeout_arg(arg: Option<&Value>) -> u64 {
+    match arg {
+        Some(Value::Int(ms)) => u64::try_from(*ms).unwrap_or(DEFAULT_TIMEOUT_MS),
+        _ => DEFAULT_TIMEOUT_MS,
+    }
+}
+
+/// An agent whose connect, read and write each give up after `timeout_ms`.
+fn agent_with_timeout(timeout_ms: u64) -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_millis(timeout_ms))
+        .build()
+}
+
+/// What went wrong on the way, with a timeout said as one.
+fn transport_message(error: &(dyn std::error::Error + 'static), timeout_ms: u64) -> String {
+    let mut cause: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(current) = cause {
+        if let Some(io) = current.downcast_ref::<std::io::Error>()
+            && matches!(
+                io.kind(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+            )
+        {
+            return format!("timeout after {timeout_ms} ms");
+        }
+        cause = current.source();
+    }
+    error.to_string()
+}
+
+/// The body as text, and as bytes when it is not UTF-8.
+fn read_body(resp: ureq::Response) -> Result<(String, Option<Vec<u8>>), std::io::Error> {
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut resp.into_reader(), &mut bytes)?;
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok((text, None)),
+        Err(not_text) => {
+            let bytes = not_text.into_bytes();
+            Ok((String::from_utf8_lossy(&bytes).into_owned(), Some(bytes)))
+        }
+    }
+}
+
+fn ureq_resp_to_value(resp: ureq::Response) -> Result<Value, std::io::Error> {
     let status = resp.status() as i64;
     let headers: Vec<(Value, Value)> = resp
         .headers_names()
@@ -323,16 +380,40 @@ fn ureq_resp_to_value(resp: ureq::Response) -> Value {
             ))
         })
         .collect();
-    let body = resp.into_string().unwrap_or_default();
-    Value::Struct(Arc::new(StructVal {
+    let (body, raw) = read_body(resp)?;
+    Ok(Value::Struct(Arc::new(StructVal {
         name: "Response".to_string(),
         fields: vec![
             ("status".to_string(), Value::Int(status)),
             ("headers".to_string(), Value::Map(Arc::new(headers))),
             ("body".to_string(), Value::String(Arc::new(body))),
-            ("raw_body".to_string(), Value::Option(None)),
+            (
+                "raw_body".to_string(),
+                Value::Option(raw.map(|bytes| Box::new(Value::Bytes(Arc::new(bytes))))),
+            ),
         ],
-    }))
+    })))
+}
+
+/// The status argument of a response builder: one from 100 to 599.
+fn status_arg(arg: Option<&Value>, default: i64, builder: &str) -> Result<i64, String> {
+    let status = match arg {
+        Some(Value::Int(status)) => *status,
+        _ => default,
+    };
+    check_status(status).map_err(|message| format!("`{builder}`: {message}"))?;
+    Ok(status)
+}
+
+/// A status a response can be sent with: 100 to 599.
+pub(crate) fn check_status(status: i64) -> Result<(), String> {
+    if (100..=599).contains(&status) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{status} is not an HTTP status; use one from 100 to 599, such as 200, 404 or 500"
+        ))
+    }
 }
 
 pub(crate) fn make_response(status: i64, headers: Vec<(&str, &str)>, body: String) -> Value {
@@ -383,6 +464,13 @@ pub(crate) fn format_sse_event(val: &Value) -> Result<String, String> {
     let event = get_str("event");
     let data = get_str("data");
     let id = get_str("id");
+    for (field, value) in [("event", event), ("id", id)] {
+        if value.contains(['\n', '\r']) {
+            return Err(format!(
+                "the `{field}` of an `SseEvent` cannot contain a line break: {value:?}; put lines into `data`, which is sent line by line"
+            ));
+        }
+    }
 
     let mut out = String::new();
     if !event.is_empty() {

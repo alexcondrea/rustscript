@@ -31,7 +31,9 @@ impl Request {
         var segments: List<String> = []
         for seg in path.split("/") {
             if !seg.is_empty() {
-                segments.push(seg)
+                // Decoded like a query value, except that `+` stays a plus.
+                let escaped = seg.replace("+", "%2B").replace("&", "%26")
+                segments.push(http::parse_query("s=${escaped}")["s"] ?? seg)
             }
         }
         Request {
@@ -49,14 +51,15 @@ impl Request {
         Request { ...base, method: Method::Post, body: body, raw_body: Bytes.from_utf8(body) }
     }
 
+    // Header names of a request are lowercase, as `rsc dev` gives them.
     pub fn with_header(self, name: String, value: String) -> Request {
         var next_headers = self.headers
-        next_headers[name] = value
+        next_headers[name.to_lower()] = value
         Request { ...self, headers: next_headers }
     }
 
     pub fn accepts_html(self) -> Bool {
-        let accept = self.headers["accept"] ?? self.headers["Accept"] ?? ""
+        let accept = self.headers["accept"] ?? ""
         accept.contains("text/html")
     }
 }
@@ -108,6 +111,12 @@ pub fn redirect(location: String, status: Int = 302) -> Response
 
 pub capability Http {
     fn static_file(dir: String, req: Request) -> Response?
-    fn get(url: String, headers: Map<String, String> = {}) -> Result<Response, Error>
-    fn post_json<T, R>(url: String, body: T) -> Result<R, Error>
+    // Any status is an `Ok(Response)`; `Err` is a failed connection, a
+    // body that cannot be read or the timeout.
+    fn get(url: String, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<Response, Error>
+        requires timeout_ms > 0 else "a timeout is a positive number of milliseconds"
+    // The answer is decoded into `R`, so a status outside 200-299 is an
+    // `Err` whose message has the status and the body.
+    fn post_json<T, R>(url: String, body: T, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<R, Error>
+        requires timeout_ms > 0 else "a timeout is a positive number of milliseconds"
 }

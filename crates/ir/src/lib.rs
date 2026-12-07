@@ -1739,29 +1739,36 @@ impl<'a> Lowerer<'a> {
                 return IrExpr::Unit;
             };
 
-            let mut stmts = Vec::new();
-            let spread_var = spread.map(|sp| {
+            if let Some(sp) = spread {
+                let mut stmts = Vec::new();
+                // A copy of the spread value with the given fields replaced:
+                // what a leaf keeps inside a value (the producer of an SSE
+                // stream in a `Response`) stays with it.
                 let tmp = self.fresh_tmp("spread");
                 let sp_ir = self.lower_expr(sp);
                 stmts.push(IrStmt::Let {
                     name: tmp.clone(),
                     value: sp_ir,
                 });
-                tmp
-            });
+                for decl_f in &s_info.fields {
+                    if let Some(given) = fields.iter().find(|f| f.name == decl_f.name) {
+                        let value = self.lower_expr(&given.value);
+                        stmts.push(IrStmt::Assign {
+                            target: IrLValue::Field {
+                                base: Box::new(IrLValue::Var(tmp.clone())),
+                                field: decl_f.name.clone(),
+                            },
+                            value,
+                        });
+                    }
+                }
+                return IrExpr::Seq(stmts, Box::new(IrExpr::Var(tmp)));
+            }
 
             let mut ordered_fields = Vec::with_capacity(s_info.fields.len());
             for decl_f in &s_info.fields {
                 if let Some(given) = fields.iter().find(|f| f.name == decl_f.name) {
                     ordered_fields.push((decl_f.name.clone(), self.lower_expr(&given.value)));
-                } else if let Some(sp_var) = &spread_var {
-                    ordered_fields.push((
-                        decl_f.name.clone(),
-                        IrExpr::GetField {
-                            base: Box::new(IrExpr::Var(sp_var.clone())),
-                            field: decl_f.name.clone(),
-                        },
-                    ));
                 } else if let Some(def_e) = &decl_f.default_expr {
                     ordered_fields.push((decl_f.name.clone(), self.lower_default(def_e)));
                 } else {
@@ -1769,14 +1776,9 @@ impl<'a> Lowerer<'a> {
                 }
             }
 
-            let make = IrExpr::MakeStruct {
+            IrExpr::MakeStruct {
                 name: s_name.clone(),
                 fields: ordered_fields,
-            };
-            if stmts.is_empty() {
-                make
-            } else {
-                IrExpr::Seq(stmts, Box::new(make))
             }
         } else {
             let e_name = &path[0];

@@ -291,11 +291,13 @@ fn rsc_dev_serves_a_type_of_a_module_and_names_functions_as_written() {
     );
 
     let (invoice, deep) = (get(&address, "/invoice"), get(&address, "/deep"));
+    let log = fs::read_to_string(project.dir.join("server.log")).unwrap_or_default();
 
     assert!(
         invoice.ends_with("{\"id\":1,\"amount\":12}")
-            && deep.contains("call depth exceeded 1000 nested calls in `depth`"),
-        "invoice: {invoice}\ndeep: {deep}"
+            && deep.ends_with("{\"error\":\"internal error\"}")
+            && log.contains("call depth exceeded 1000 nested calls in `depth`"),
+        "invoice: {invoice}\ndeep: {deep}\nlog: {log}"
     );
 }
 

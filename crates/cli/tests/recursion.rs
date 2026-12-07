@@ -201,9 +201,12 @@ fn rsc_dev_answers_runaway_recursion_with_an_error_and_keeps_serving() {
     );
 
     let (deep, after) = (get(&address, "/deep"), get(&address, "/other"));
+    let log = fs::read_to_string(project.dir.join("server.log")).unwrap_or_default();
 
     assert!(
-        deep.contains("call depth exceeded") && after.ends_with("fine"),
-        "deep: {deep}\nafter: {after}"
+        deep.starts_with("HTTP/1.1 500")
+            && log.contains("call depth exceeded")
+            && after.ends_with("fine"),
+        "deep: {deep}\nafter: {after}\nlog: {log}"
     );
 }

@@ -14,6 +14,8 @@ pub mod env;
 pub mod fs;
 pub mod http;
 pub mod json;
+#[cfg(test)]
+mod live_tests;
 pub mod log;
 pub mod proc;
 pub mod server;
