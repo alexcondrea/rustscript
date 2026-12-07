@@ -243,3 +243,132 @@ fn return_in_a_closure_inside_a_mock_arm_is_fine() {
         Vec::new()
     );
 }
+
+const SAVE_WITH_PARTIAL_MOCK: &str = r#"use std/fs::{Fs, Error}
+
+fn save(path: String) -> Result<(), Error> !Fs {
+    if Fs.exists(path) {
+        Fs.write_text(path, "real write from a test")
+    } else {
+        Ok(())
+    }
+}
+
+test "only exists is mocked" {
+    let path = "PATH"
+    let saved = mock Fs { exists(_p) => true } in { save(path) }
+    assert_eq(saved, Ok(()))
+}
+"#;
+
+#[test]
+fn method_a_mock_leaves_out_fails_the_test() {
+    let path = std::env::temp_dir().join(format!("rsc_partial_mock_{}.txt", std::process::id()));
+    let source = SAVE_WITH_PARTIAL_MOCK.replace("PATH", &path.display().to_string());
+
+    assert_eq!(
+        run_test_source(&source),
+        Err("`Fs.write_text` is not mocked in this `mock Fs`; add an arm `write_text(...) => ...` to it".into())
+    );
+}
+
+#[test]
+fn method_a_mock_leaves_out_does_not_run_for_real() {
+    let path =
+        std::env::temp_dir().join(format!("rsc_partial_mock_real_{}.txt", std::process::id()));
+    let source = SAVE_WITH_PARTIAL_MOCK.replace("PATH", &path.display().to_string());
+
+    let _ = run_test_source(&source);
+
+    assert!(!path.exists());
+}
+
+#[test]
+fn method_of_an_outer_mock_answers_inside_an_inner_mock() {
+    let source = r#"use std/sql::{Sql, Error}
+
+fn both() -> Result<Int, Error> !Sql {
+    let _ = Sql.execute("DELETE FROM a")?
+    let rows = Sql.query<Int>("SELECT 1")?
+    Ok(rows.len())
+}
+
+test "nested" {
+    let found = mock Sql { query(_s, _p) => Ok([1, 2]) } in {
+        let label = "rows"
+        let counted = mock Sql { execute(_s, _p) => Ok(0) } in { both() }
+        "${label} ${counted}"
+    }
+    println(found)
+}
+"#;
+
+    assert_eq!(run_test_source(source), Ok("rows Ok(2)".into()));
+}
+
+#[test]
+fn functions_of_a_module_run_inside_a_mock_of_its_capability() {
+    let source = r#"use std/http::{Http, Response, Error}
+
+fn fetch() -> Result<Response, Error> !Http {
+    Http.get("http://example.invalid")
+}
+
+test "functions stay real" {
+    let status = mock Http { get(_u, _h) => Ok(http::text("x", 201)) } in {
+        match fetch() {
+            Ok(res) => res.status,
+            Err(_) => 0,
+        }
+    }
+    println("${status} ${http::json(1).status}")
+}
+"#;
+
+    assert_eq!(run_test_source(source), Ok("201 200".into()));
+}
+
+#[test]
+fn mock_arm_answer_of_the_wrong_type_for_a_generic_method_fails_at_the_call() {
+    let source = r#"use std/sql::{Sql, Error}
+
+pub struct Degree { pub code: String }
+
+fn first_code() -> Result<String, Error> !Sql {
+    let rows = Sql.query<Degree>("SELECT code FROM degree")?
+    let Some(degree) = rows[0] else { return Ok("none") }
+    Ok(degree.code)
+}
+
+test "ints for a struct query" {
+    let code = mock Sql { query(_s, _p) => Ok([1, 2]) } in { first_code() }
+    assert_eq(code, Ok("x"))
+}
+"#;
+
+    assert_eq!(
+        run_test_source(source),
+        Err("the `mock Sql` arm `query` answered `Ok([1, 2])`, but this call expects `Result<List<Degree>, Error>`; answer with a value of that type".into())
+    );
+}
+
+#[test]
+fn mock_arm_answer_of_the_right_type_for_a_generic_method_passes() {
+    let source = r#"use std/sql::{Sql, Error}
+
+pub struct Degree { pub code: String }
+
+fn first_code() -> Result<String, Error> !Sql {
+    let rows = Sql.query<Degree>("SELECT code FROM degree")?
+    let Some(degree) = rows[0] else { return Ok("none") }
+    Ok(degree.code)
+}
+
+test "a struct for a struct query" {
+    let code = mock Sql { query(_s, _p) => Ok([Degree { code: "x" }]) } in { first_code() }
+    println("${code}")
+}
+"#;
+
+    assert_eq!(run_test_source(source), Ok("Ok(\"x\")".into()));
+}

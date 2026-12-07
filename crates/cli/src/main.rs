@@ -886,6 +886,9 @@ fn cmd_test(target: &Path) -> ExitCode {
                     println!("        {line}");
                 }
             }
+            if let Some(location) = o.error_span.and_then(|span| exec.source_map.location(span)) {
+                println!("        at {location}");
+            }
         }
     }
 

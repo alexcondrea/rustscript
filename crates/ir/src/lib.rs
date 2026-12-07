@@ -579,7 +579,12 @@ pub enum IrExpr {
     CallCapability {
         cap: String,
         method: String,
+        /// The type argument the leaf decodes into: the type parameter that
+        /// the return type of the method names (`R` of `post_json<T, R>`).
         type_arg: Option<Ty>,
+        /// The return type of a generic method with the type arguments of
+        /// this call: what a `mock` arm must answer with.
+        ret_ty: Option<Ty>,
         args: Vec<IrExpr>,
     },
     Seq(Vec<IrStmt>, Box<IrExpr>),
@@ -944,6 +949,7 @@ impl<'a> Lowerer<'a> {
         cap: &str,
         method: &str,
         type_arg: Option<Ty>,
+        ret_ty: Option<Ty>,
         info: Option<&rsc_typeck::FnInfo>,
         args: Vec<IrExpr>,
     ) -> IrExpr {
@@ -952,6 +958,7 @@ impl<'a> Lowerer<'a> {
                 cap: cap.to_string(),
                 method: method.to_string(),
                 type_arg,
+                ret_ty,
                 args,
             };
         };
@@ -974,6 +981,7 @@ impl<'a> Lowerer<'a> {
             cap: cap.to_string(),
             method: method.to_string(),
             type_arg,
+            ret_ty,
             args: call_args,
         };
         // The conditions are written where the method is declared: only the
@@ -2034,7 +2042,24 @@ impl<'a> Lowerer<'a> {
                 } else {
                     args.iter().map(|a| self.lower_expr(&a.value)).collect()
                 };
-                return self.capability_call(target, method, first_type_arg, info, ordered);
+                let lowered: Vec<Ty> = type_args
+                    .iter()
+                    .map(|te| self.lower_simple_type(te))
+                    .collect();
+                let (type_arg, ret_ty) = match info {
+                    Some(m_info) if !m_info.type_params.is_empty() && !lowered.is_empty() => {
+                        let decoded = m_info
+                            .type_params
+                            .iter()
+                            .position(|param| mentions_param(&m_info.ret, param))
+                            .and_then(|index| lowered.get(index).cloned())
+                            .or(first_type_arg);
+                        let ret = substitute_params(&m_info.ret, &m_info.type_params, &lowered);
+                        (decoded, Some(ret))
+                    }
+                    _ => (first_type_arg, None),
+                };
+                return self.capability_call(target, method, type_arg, ret_ty, info, ordered);
             }
             if let Some(&(fid, _)) = self.method_ids.get(&(target.clone(), method.to_string())) {
                 let ordered = if let Some(m_info) =
@@ -2457,6 +2482,54 @@ fn collect_lval_vars(lv: &IrLValue, out: &mut BTreeSet<String>) {
             collect_lval_vars(base, out);
             collect_free_vars(index, out);
         }
+    }
+}
+
+/// Whether `ty` names the type parameter `param`.
+fn mentions_param(ty: &Ty, param: &str) -> bool {
+    match ty {
+        Ty::Param(name) => name == param,
+        Ty::List(inner) | Ty::Option(inner) => mentions_param(inner, param),
+        Ty::Map(key, value) | Ty::Result(key, value) => {
+            mentions_param(key, param) || mentions_param(value, param)
+        }
+        Ty::Tuple(parts)
+        | Ty::Struct { args: parts, .. }
+        | Ty::Enum { args: parts, .. }
+        | Ty::Interface { args: parts, .. } => parts.iter().any(|part| mentions_param(part, param)),
+        _ => false,
+    }
+}
+
+/// `ty` with each of `params` replaced by the type at its place in `args`.
+fn substitute_params(ty: &Ty, params: &[String], args: &[Ty]) -> Ty {
+    let go = |inner: &Ty| Box::new(substitute_params(inner, params, args));
+    let all = |parts: &[Ty]| -> Vec<Ty> {
+        parts
+            .iter()
+            .map(|part| substitute_params(part, params, args))
+            .collect()
+    };
+    match ty {
+        Ty::Param(name) => params
+            .iter()
+            .position(|param| param == name)
+            .and_then(|index| args.get(index).cloned())
+            .unwrap_or_else(|| ty.clone()),
+        Ty::List(inner) => Ty::List(go(inner)),
+        Ty::Option(inner) => Ty::Option(go(inner)),
+        Ty::Map(key, value) => Ty::Map(go(key), go(value)),
+        Ty::Result(ok, err) => Ty::Result(go(ok), go(err)),
+        Ty::Tuple(parts) => Ty::Tuple(all(parts)),
+        Ty::Struct { name, args: parts } => Ty::Struct {
+            name: name.clone(),
+            args: all(parts),
+        },
+        Ty::Enum { name, args: parts } => Ty::Enum {
+            name: name.clone(),
+            args: all(parts),
+        },
+        other => other.clone(),
     }
 }
 

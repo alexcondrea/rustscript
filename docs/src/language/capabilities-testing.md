@@ -99,6 +99,22 @@ test "purge runs both statements" {
 
 A closure (`fn(x) { ... }`) still captures values and cannot change a variable of the enclosing function; only `mock` handlers share them.
 
+### A Mock Replaces the Whole Capability
+
+Inside `mock Fs { ... } in { ... }` nothing of `Fs` runs for real. A method the `mock` does not list fails the test where it is called, and nothing is written:
+
+```text
+  FAIL  only exists is mocked
+        `Fs.write_text` is not mocked in this `mock Fs`; add an arm `write_text(...) => ...` to it
+        at app.rsx:5:9
+```
+
+A `mock` inside the block of another `mock` of the same capability answers what it lists and leaves the rest to the outer one. The functions of a module (`http::json`, `crypto::sha256`) are no capability methods and run as they are inside a `mock Http` or `mock Crypto`.
+
+### An Arm Answers With the Type of the Call
+
+An arm of a generic method such as `Sql.query<T>` is checked against the method as declared, where `T` can be anything. When the call runs, its answer is checked against the type the call asks for: an arm that answers `Ok([1, 2])` for `Sql.query<Degree>(...)` fails the test at the call with ``the `mock Sql` arm `query` answered `Ok([1, 2])`, but this call expects `Result<List<Degree>, Error>` `` instead of failing later where a field of a `Degree` is read.
+
 ### Mocks Never See Bad Arguments
 
 A method of a capability can declare `requires` lines (see [Conditions on Arguments](control-flow-errors.md#conditions-on-arguments-requires)). They are checked at the call, before it reaches the leaf or the arm of a `mock`, so a test that calls with a bad argument fails the way production does, with the message of the capability, and the arm does not run:
@@ -130,4 +146,4 @@ An arm cannot have a `requires` line of its own: what the capability refuses is 
 
 - Zero global monkey-patching (safe for parallel test execution).
 - No flaky wall-clock or network calls in unit tests.
-- Real in-memory SQLite (`:memory:`) can still be used for integration tests whenever you want full SQL fidelity.
+- A test that calls a function with `!Sql` mocks `Sql`: an unmocked capability call in a `test` is a compile error, so no test reaches a database by accident. The SQL itself is checked by running the program (`rsc run`, `rsc dev`), which opens a real SQLite database.

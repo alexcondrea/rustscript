@@ -401,6 +401,53 @@ impl Value {
     }
 }
 
+/// Whether `value` is a value of `ty`, as far as a value shows it: a
+/// generic argument, a function or an interface is taken as it is.
+fn value_has_type(value: &Value, ty: &Ty) -> bool {
+    match (ty, value) {
+        (Ty::Unit, Value::Unit)
+        | (Ty::Bool, Value::Bool(_))
+        | (Ty::Int, Value::Int(_))
+        | (Ty::Float, Value::Float(_))
+        | (Ty::Decimal, Value::Decimal(_))
+        | (Ty::String, Value::String(_))
+        | (Ty::Bytes, Value::Bytes(_))
+        | (Ty::DateTime, Value::DateTime(_))
+        | (Ty::Html, Value::Html(_)) => true,
+        (Ty::Json, Value::Enum(e)) => e.enum_name == "Json",
+        (Ty::Option(_), Value::Option(None)) => true,
+        (Ty::Option(inner), Value::Option(Some(v))) => value_has_type(v, inner),
+        (Ty::List(inner), Value::List(items)) => items.iter().all(|v| value_has_type(v, inner)),
+        (Ty::Map(key, val), Value::Map(entries)) => entries
+            .iter()
+            .all(|(k, v)| value_has_type(k, key) && value_has_type(v, val)),
+        (Ty::Tuple(parts), Value::Tuple(items)) => {
+            parts.len() == items.len()
+                && parts
+                    .iter()
+                    .zip(items.iter())
+                    .all(|(t, v)| value_has_type(v, t))
+        }
+        (Ty::Result(ok, err), Value::Result { is_ok, val }) => {
+            value_has_type(val, if *is_ok { ok } else { err })
+        }
+        (Ty::Struct { name, .. }, Value::Struct(s)) => s.name == *name,
+        (Ty::Enum { name, .. }, Value::Enum(e)) => e.enum_name == *name,
+        (
+            Ty::SqlParam
+            | Ty::Interface { .. }
+            | Ty::Fn { .. }
+            | Ty::Param(_)
+            | Ty::Dynamic
+            | Ty::Var(_)
+            | Ty::Never
+            | Ty::Error,
+            _,
+        ) => true,
+        _ => false,
+    }
+}
+
 /// `s` as a JSON string: `"`, `\\` and the common control characters with
 /// a backslash, every other control character as `\u00XX`.
 fn json_quote_into(s: &str, out: &mut String) {
@@ -585,6 +632,7 @@ pub enum Instr {
         cap: String,
         method: String,
         type_arg: Option<Ty>,
+        ret_ty: Option<Ty>,
         args: Vec<Reg>,
     },
     PushMock {
@@ -1188,6 +1236,7 @@ impl FnCompiler {
                 cap,
                 method,
                 type_arg,
+                ret_ty,
                 args,
             } => {
                 let arg_regs = self.compile_args(args);
@@ -1196,6 +1245,7 @@ impl FnCompiler {
                     cap: cap.clone(),
                     method: method.clone(),
                     type_arg: type_arg.clone(),
+                    ret_ty: ret_ty.clone(),
                     args: arg_regs,
                 });
             }
@@ -1665,6 +1715,8 @@ pub struct TestOutcome {
     pub name: String,
     pub passed: bool,
     pub error: Option<String>,
+    /// Where the run-time error that failed the test stood, if known.
+    pub error_span: Option<rsc_diagnostics::Span>,
 }
 
 impl Vm {
@@ -1769,16 +1821,19 @@ impl Vm {
         let mut results = Vec::with_capacity(tests.len());
         for (name, fid) in tests {
             self.mock_stack.clear();
+            *self.error_span.lock().unwrap_or_else(|e| e.into_inner()) = None;
             match self.call_func(fid, &[], &[]) {
                 Ok(_) => results.push(TestOutcome {
                     name,
                     passed: true,
                     error: None,
+                    error_span: None,
                 }),
                 Err(err) => results.push(TestOutcome {
                     name,
                     passed: false,
                     error: Some(err),
+                    error_span: self.error_span(),
                 }),
             }
         }
@@ -2300,12 +2355,18 @@ impl Vm {
                     cap,
                     method,
                     type_arg,
+                    ret_ty,
                     args,
                 } => {
                     let call_args: Vec<Value> =
                         args.iter().map(|&r| regs[r as usize].clone()).collect();
-                    regs[*dst as usize] =
-                        self.dispatch_capability(cap, method, type_arg.as_ref(), &call_args)?;
+                    regs[*dst as usize] = self.dispatch_capability(
+                        cap,
+                        method,
+                        type_arg.as_ref(),
+                        ret_ty.as_ref(),
+                        &call_args,
+                    )?;
                 }
                 Instr::PushMock {
                     capability,
@@ -2369,22 +2430,41 @@ impl Vm {
         cap: &str,
         method: &str,
         type_arg: Option<&Ty>,
+        ret_ty: Option<&Ty>,
         args: &[Value],
     ) -> Result<Value, String> {
+        let mut mocked = false;
         for (mock_cap, handlers) in self.mock_stack.iter().rev() {
             if mock_cap == cap {
+                mocked = true;
                 if let Some(MockHandler {
                     closure: Value::Closure(cl),
                     shared,
                 }) = handlers.get(method).cloned()
                 {
-                    return self.call_mock_handler(&cl, args, &shared);
-                } else if !self.host_caps.contains_key(cap) {
-                    return Err(format!(
-                        "`mock {cap}` did not provide a handler for `{cap}.{method}`"
-                    ));
+                    let answer = self.call_mock_handler(&cl, args, &shared)?;
+                    // The arm is checked against the method as declared, where
+                    // `T` can be anything; the call knows what `T` is.
+                    if let Some(expected) = ret_ty
+                        && !value_has_type(&answer, expected)
+                    {
+                        return Err(format!(
+                            "the `mock {cap}` arm `{method}` answered `{}`, but this call expects `{}`; answer with a value of that type",
+                            answer.debug_str(),
+                            display_name(&expected.display())
+                        ));
+                    }
+                    return Ok(answer);
                 }
             }
+        }
+        // Inside a `mock` of the capability nothing real runs: a method the
+        // mock leaves out would otherwise write files or touch the database
+        // in the middle of a test.
+        if mocked {
+            return Err(format!(
+                "`{cap}.{method}` is not mocked in this `mock {cap}`; add an arm `{method}(...) => ...` to it"
+            ));
         }
         if let Some(host_fn) = self.host_caps.get(cap).cloned() {
             if let Some(ty) = type_arg {

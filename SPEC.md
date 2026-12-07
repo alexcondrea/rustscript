@@ -612,6 +612,8 @@ test "count_degrees returns mocked count" {
 }
 ```
 
+A `mock` replaces the whole capability: inside `mock Fs { ... } in { ... }`, a method of `Fs` that the `mock` does not list fails the test at the call (`` `Fs.write_text` is not mocked in this `mock Fs` ``), and nothing of `Fs` runs for real. An arm of a generic method is checked when the call runs against the type the call asks for: `Ok([1, 2])` for `Sql.query<Degree>(...)` fails the test at the call, naming `Result<List<Degree>, Error>`.
+
 A handler shares the `var`s of the function the `mock` is written in: what it changes is seen by the next call, by the block after `in`, and after the `mock`, also when the calls come from `concurrent(...)` tasks. A test counts or records calls that way:
 
 ```rust
