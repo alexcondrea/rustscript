@@ -568,6 +568,7 @@ fn execute_extracted_bundle(bundle_root: &Path) -> ExitCode {
             }
         };
 
+        rsc_leafs::env::set_program_args(env::args().skip(1).collect());
         let mut vm = proj.new_vm(sql_state);
         return match rsc_vm::on_vm_stack(move || vm.run_main()) {
             Ok(Value::Result { is_ok: false, val }) => {

@@ -135,7 +135,7 @@ fn a_program_still_receives_help_as_its_own_argument() {
     .unwrap();
     let (printed, succeeded) = folder.rsc(&["run", "args.rsx", "--help"]);
     assert!(
-        succeeded && printed.contains("args.rsx --help") && !printed.contains("USAGE:"),
+        succeeded && printed.lines().any(|line| line == "--help") && !printed.contains("USAGE:"),
         "printed:\n{printed}"
     );
 }

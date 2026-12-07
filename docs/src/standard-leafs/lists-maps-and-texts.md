@@ -32,7 +32,7 @@ The modules hold no types and no capability, so nothing goes into the braces of 
 | `items.is_empty()` | `Bool` |
 | `texts.join(sep)` | `String`: a `List<String>` as one text; declared as `impl List<String>` |
 | `items.sort_by(fn(a, b) { ... })` | the list in the order a comparison gives: an `Int`, negative when `a` comes first |
-| `items.sort_by_key(fn(x) { ... })` | the list in the order of one value per element |
+| `items.sort_by_key(fn(x) { ... })` | the list in the order of one value per element, elements with the same key in their order; a `Float` key that is `NaN` comes after every number |
 | `numbers.sum()` | the sum of a `List<Int>`, `List<Float>` or `List<Decimal>`, with the same element type; declared as one `impl` per type |
 
 ## `std/map`
@@ -52,7 +52,7 @@ The modules hold no types and no capability, so nothing goes into the braces of 
 | `text.contains(part)` | `Bool` |
 | `text.ends_with(end)` | `Bool` |
 | `text.is_empty()` | `Bool` |
-| `text.replace(from, to)` | the text with every occurrence of `from` replaced |
+| `text.replace(from, to)` | the text with every occurrence of `from` replaced; it `requires from != ""` like `split` (to put text between the characters, write `text.chars().join(to)`) |
 | `text.split(sep)` | `List<String>`: the pieces between the separator; it `requires sep != ""`, so `text.split("")` is a compile error and an empty separator that only shows up at run time stops the call (the characters of a text are `text.chars()`) |
 | `text.starts_with(start)` | `Bool` |
 | `text.to_lower()`, `text.to_upper()` | the text in lower or upper case |

@@ -285,6 +285,32 @@ fn split_with_an_empty_variable_fails_when_the_call_runs() {
 }
 
 #[test]
+fn replace_with_an_empty_literal_is_an_error_at_the_call() {
+    let source = "use std/text\n\npub fn main() {\n    println(\"abc\".replace(\"\", \"-\"))\n}\n";
+
+    assert_eq!(
+        (messages(source), helps(source)),
+        (
+            vec!["`replace` requires `from != \"\"`".to_string()],
+            vec!["to put text between the characters, write `text.chars().join(to)`".to_string()]
+        )
+    );
+}
+
+#[test]
+fn replace_with_an_empty_variable_fails_when_the_call_runs() {
+    let source = "use std/text\n\npub fn main() {\n    var from = \"\"\n    println(\"abc\".replace(from, \"-\"))\n}\n";
+
+    assert_eq!(
+        run_source(source),
+        Err(
+            "`replace` requires `from != \"\"`: to put text between the characters, write `text.chars().join(to)`"
+                .to_string()
+        )
+    );
+}
+
+#[test]
 fn split_with_a_separator_still_runs() {
     let source = "use std/text\n\npub fn main() {\n    let sep = \" \"\n    println(\"${\"a b\".split(sep).len()}\")\n}\n";
 

@@ -564,7 +564,7 @@ RustScript ships with 12 standard modules covering core data, networking, file I
 | **`std/json`** | Zero-`#[derive]` JSON codecs (`json::encode(value)`, `json::decode<T>(raw) -> Result<T, Error>`) and dynamic `json::parse(raw) -> Result<Json, Error>`. `Json` is the type of a value of unknown shape. Control characters are written as `\u00XX`; encoding a `NaN` or infinite `Float` is a runtime error; a missing field gets its declared default. | — |
 | **`std/crypto`** | Deterministic `crypto::sha256`, `hmac_sha256`, `verify_password`. | `!Crypto`: Argon2id `Crypto.hash_password` and CSPRNG `Crypto.random_token`. |
 | **`std/fs`** | — | `!Fs`: filesystem operations (`read_text`, `read_bytes`, `write_text`, `write_bytes`, `exists`, `list_dir`, `create_dir_all`, `remove`, `temp_dir`). |
-| **`std/env`** | — | `!Env`: process configuration (`get`, `require`, `args`, `cwd`), mockable in tests without mutating global env state. |
+| **`std/env`** | — | `!Env`: process configuration (`get`, `require`, `args` (the arguments of the program after `rsc run app.rsx`, without the command), `cwd`), mockable in tests without mutating global env state. |
 | **`std/clock`** | — | `!Clock`: wall clock & timers (`now`, `unix_ms`, `sleep_ms`), allowing deterministic time travel via `mock Clock`. |
 | **`std/proc`** | — | `!Proc`: external subprocess execution (`Proc.run(program, args) -> Result<ProcOutput, Error>`). |
 | **`std/log`** | — | `!Log`: structured logging (`info`, `warn`, `error`, `debug` with `Map<String, String>` fields). |

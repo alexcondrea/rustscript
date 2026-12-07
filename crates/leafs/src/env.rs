@@ -1,10 +1,18 @@
 //! Native Environment Capability Leaf (`std/env`).
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use rsc_vm::{CapabilityCallCtx, HostCapabilityHandler, Value};
 
 use crate::{make_error_result, make_ok_result};
+
+static PROGRAM_ARGS: OnceLock<Vec<String>> = OnceLock::new();
+
+/// Sets what `Env.args()` answers: the arguments of the program, without the
+/// command that started it. Without a call it answers `[]`.
+pub fn set_program_args(args: Vec<String>) {
+    let _ = PROGRAM_ARGS.set(args);
+}
 
 /// Builds the host capability handler for `Env`.
 pub fn make_env_handler() -> HostCapabilityHandler {
@@ -34,8 +42,11 @@ fn handle_env(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Stri
             }
         }
         "args" => {
-            let values = std::env::args()
-                .map(|arg| Value::String(Arc::new(arg)))
+            let values = PROGRAM_ARGS
+                .get()
+                .into_iter()
+                .flatten()
+                .map(|arg| Value::String(Arc::new(arg.clone())))
                 .collect();
             Ok(Value::List(Arc::new(values)))
         }

@@ -195,3 +195,10 @@ fn date_time_parse_rejects_a_bad_offset() {
         "true"
     );
 }
+
+#[test]
+fn sort_by_key_puts_a_nan_key_after_every_number() {
+    let source = "use std/list\n\npub fn main() {\n    let keys = [3.0, 0.0 / 0.0, 1.0, -1.0]\n    println(\"${keys.sort_by_key(fn(x: Float) -> Float { x })}\")\n}\n";
+
+    assert_eq!(run_source(source), Ok("[-1, 1, 3, NaN]".to_string()));
+}

@@ -53,6 +53,7 @@ fn main() -> ExitCode {
         "symbols" => cmd_symbols(&args[1..]),
         "run" => {
             let target = args.get(1).map(|s| s.as_str()).unwrap_or(".");
+            rsc_leafs::env::set_program_args(args.iter().skip(2).cloned().collect());
             cmd_run(Path::new(target))
         }
         "test" => {

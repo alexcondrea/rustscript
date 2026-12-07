@@ -635,7 +635,7 @@ pub fn verify_os_leafs() -> Result<Bool, Error> !Fs, !Env, !Clock, !Proc, !Log {
     assert(Env.get("{missing_var}") == None)
     let req_err = Env.require("{missing_var}")
     assert(match req_err {{ Ok(_) => false, Err(_) => true }})
-    assert(!Env.args().is_empty())
+    assert(Env.args().is_empty())
     let cwd = Env.cwd()?
     assert(!cwd.is_empty())
 

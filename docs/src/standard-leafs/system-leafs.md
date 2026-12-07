@@ -55,6 +55,8 @@ pub capability Env {
 }
 ```
 
+`Env.args()` is the arguments of the program, without the command that started it: `rsc run app.rsx export --all` gives `["export", "--all"]`, and a binary built by `rsc build` run as `./app export --all` gives the same. A run without arguments, `rsc dev` and `rsc test` give `[]`.
+
 ## `std/clock` (`!Clock`)
 
 <!-- ignore: the contract of std/clock, which the compiler already defines, so a copy is defined twice -->
