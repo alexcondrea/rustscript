@@ -511,6 +511,7 @@ pub capability Sql {
     fn query<T>(sql: String, params: List<SqlParam> = []) -> Result<List<T>, Error>
     fn query_optional<T>(sql: String, params: List<SqlParam> = []) -> Result<T?, Error>
     fn execute(sql: String, params: List<SqlParam> = []) -> Result<Int, Error>
+    fn execute_batch(sql: String) -> Result<(), Error>
 }
 ```
 
@@ -558,7 +559,7 @@ RustScript ships with 12 standard modules covering core data, networking, file I
 
 | Module | Functions (no effect) | Capability (effect) |
 | :--- | :--- | :--- |
-| **`std/sql`** | — | `!Sql`: parameterized SQLite queries (`Sql.query<T>`, `Sql.query_optional<T>`, `Sql.execute`) with zero-boilerplate struct row decoding. |
+| **`std/sql`** | — | `!Sql`: parameterized SQLite queries (`Sql.query<T>`, `Sql.query_optional<T>`, `Sql.execute` for one statement, `Sql.execute_batch` for several without parameters) with zero-boilerplate struct row decoding; a cell decodes only into a value that holds it exactly (no fractional `REAL` into `Int`, no `REAL` into `Decimal`, `Bool` from 0/1 or `"true"`/`"false"`), and a `Decimal` is stored as TEXT. |
 | **`std/http`** | Response builders `http::json`, `html`, `text`, `bytes`, `bad_request`, `not_found`, `redirect`, `sse`, `sse_stream` (a status outside 100–599 is a runtime error); `http::parse_query` (URL-decoding, as used for `Request.query`; `Request.segments` are percent-decoded too, and header names are lowercase) and `http::parse_multipart`. An `Err` or runtime error of `routes` is a `500` with the body `{"error":"internal error"}` and the message in the server log; a method `Method` has no variant for is a `405`. | `!Http`: the client (`Http.get`, which answers with any status, and `Http.post_json`, which decodes a `2xx` body into `R` and is `Err` otherwise; both take `headers` and `timeout_ms = 30000`) and `Http.static_file(dir, req)`, which reads a file. |
 | **`std/json`** | Zero-`#[derive]` JSON codecs (`json::encode(value)`, `json::decode<T>(raw) -> Result<T, Error>`) and dynamic `json::parse(raw) -> Result<Json, Error>`. `Json` is the type of a value of unknown shape. Control characters are written as `\u00XX`; encoding a `NaN` or infinite `Float` is a runtime error; a missing field gets its declared default. | — |
 | **`std/crypto`** | Deterministic `crypto::sha256`, `hmac_sha256`, `verify_password`. | `!Crypto`: Argon2id `Crypto.hash_password` and CSPRNG `Crypto.random_token`. |

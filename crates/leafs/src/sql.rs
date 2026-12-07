@@ -8,6 +8,7 @@ use rsc_ir::{Decimal, Ty};
 use rsc_vm::{
     CapabilityCallCtx, CompiledProgram, FieldDefaults, HostCapabilityHandler, StructVal, Value,
 };
+use rusqlite::fallible_iterator::FallibleIterator;
 use rusqlite::types::{Value as SqlVal, ValueRef};
 use rusqlite::{Connection, Row};
 
@@ -92,15 +93,29 @@ fn handle_sql(
 
     match ctx.method {
         "execute" => {
-            let mut stmt = match conn.prepare(sql) {
-                Ok(s) => s,
+            let mut batch = rusqlite::Batch::new(&conn, sql);
+            let mut stmt = match batch.next() {
+                Ok(Some(s)) => s,
+                Ok(None) => {
+                    return Ok(make_sql_err("`Sql.execute` has no statement to run".into()));
+                }
                 Err(e) => return Ok(make_sql_err(e.to_string())),
             };
+            if !matches!(batch.next(), Ok(None)) {
+                return Ok(make_sql_err(
+                    "`Sql.execute` runs one statement; run several with `Sql.execute_batch(sql)`"
+                        .into(),
+                ));
+            }
             match stmt.execute(rusqlite::params_from_iter(sql_params.iter())) {
                 Ok(changed) => Ok(make_ok(Value::Int(changed as i64))),
                 Err(e) => Ok(make_sql_err(e.to_string())),
             }
         }
+        "execute_batch" => match conn.execute_batch(sql) {
+            Ok(()) => Ok(make_ok(Value::Unit)),
+            Err(e) => Ok(make_sql_err(e.to_string())),
+        },
         "query" => {
             let Some(row_ty) = ctx.type_arg else {
                 return Err("`Sql.query<T>` requires a concrete type argument `T`".into());
@@ -237,7 +252,7 @@ fn decode_row(
                             ));
                         }
                     } else {
-                        cell_to_rsc(cell, &f.ty)?
+                        cell_to_rsc(cell, &f.ty, &col_names[idx])?
                     }
                 } else if matches!(f.ty, Ty::Option(_)) {
                     Value::Option(None)
@@ -261,22 +276,55 @@ fn decode_row(
             let cell = row
                 .get_ref(0)
                 .map_err(|e| format!("failed reading column 0: {e}"))?;
-            cell_to_rsc(cell, other)
+            let column = col_names.first().map(String::as_str).unwrap_or("?");
+            cell_to_rsc(cell, other, column)
         }
     }
 }
 
-fn cell_to_rsc(cell: ValueRef<'_>, ty: &Ty) -> Result<Value, String> {
+/// A cell as an error names it: `2`, `2.5`, `"yes"`.
+fn shown_cell(cell: ValueRef<'_>) -> String {
+    match cell {
+        ValueRef::Null => "NULL".to_string(),
+        ValueRef::Integer(i) => i.to_string(),
+        ValueRef::Real(f) => f.to_string(),
+        ValueRef::Text(b) => format!("{:?}", String::from_utf8_lossy(b)),
+        ValueRef::Blob(b) => format!("a BLOB of {} bytes", b.len()),
+    }
+}
+
+fn bool_err(column: &str, cell: ValueRef<'_>) -> String {
+    format!(
+        "column `{column}` holds {}, which is not a `Bool`; store 0 or 1, or the text \"true\" or \"false\"",
+        shown_cell(cell)
+    )
+}
+
+fn cell_to_rsc(cell: ValueRef<'_>, ty: &Ty, column: &str) -> Result<Value, String> {
     if let Ty::Option(inner) = ty {
         return match cell {
             ValueRef::Null => Ok(Value::Option(None)),
-            other => Ok(Value::Option(Some(Box::new(cell_to_rsc(other, inner)?)))),
+            other => Ok(Value::Option(Some(Box::new(cell_to_rsc(
+                other, inner, column,
+            )?)))),
         };
     }
 
     match ty {
         Ty::Int => match cell {
             ValueRef::Integer(i) => Ok(Value::Int(i)),
+            ValueRef::Real(f) if f.fract() != 0.0 || f.is_nan() => Err(format!(
+                "column `{column}` holds {}, which is not a whole number for an `Int`",
+                shown_cell(cell)
+            )),
+            ValueRef::Real(f)
+                if !(-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&f) =>
+            {
+                Err(format!(
+                    "column `{column}` holds {}, which is out of range for an `Int`",
+                    shown_cell(cell)
+                ))
+            }
             ValueRef::Real(f) => Ok(Value::Int(f as i64)),
             ValueRef::Text(b) => {
                 let s = std::str::from_utf8(b).map_err(|e| e.to_string())?;
@@ -307,19 +355,27 @@ fn cell_to_rsc(cell: ValueRef<'_>, ty: &Ty) -> Result<Value, String> {
                     .ok_or_else(|| format!("cannot parse `{s}` as Decimal"))
             }
             ValueRef::Integer(i) => Ok(Value::Decimal(Decimal::from_int(i))),
-            ValueRef::Real(f) => Decimal::parse(&f.to_string())
-                .map(Value::Decimal)
-                .ok_or_else(|| format!("cannot parse `{f}` as Decimal")),
+            ValueRef::Real(_) => Err(format!(
+                "column `{column}` holds the REAL {}, which is not exact for a `Decimal`; declare the column TEXT and bind the `Decimal` as a parameter",
+                shown_cell(cell)
+            )),
             other => Err(format!("expected Decimal SQL cell, got {other:?}")),
         },
         Ty::Bool => match cell {
-            ValueRef::Integer(i) => Ok(Value::Bool(i != 0)),
-            ValueRef::Real(f) => Ok(Value::Bool(f != 0.0)),
+            ValueRef::Integer(0) => Ok(Value::Bool(false)),
+            ValueRef::Integer(1) => Ok(Value::Bool(true)),
             ValueRef::Text(b) => {
-                let s = std::str::from_utf8(b).map_err(|e| e.to_string())?;
-                Ok(Value::Bool(matches!(s.trim(), "1" | "true" | "TRUE")))
+                let text = String::from_utf8_lossy(b);
+                let text = text.trim();
+                if text == "1" || text.eq_ignore_ascii_case("true") {
+                    Ok(Value::Bool(true))
+                } else if text == "0" || text.eq_ignore_ascii_case("false") {
+                    Ok(Value::Bool(false))
+                } else {
+                    Err(bool_err(column, cell))
+                }
             }
-            other => Err(format!("expected Bool SQL cell, got {other:?}")),
+            other => Err(bool_err(column, other)),
         },
         Ty::String => match cell {
             ValueRef::Text(b) => Ok(Value::String(Arc::new(

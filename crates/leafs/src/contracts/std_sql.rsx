@@ -5,5 +5,8 @@ pub struct Error {
 pub capability Sql {
     fn query<T>(sql: String, params: List<SqlParam> = []) -> Result<List<T>, Error>
     fn query_optional<T>(sql: String, params: List<SqlParam> = []) -> Result<T?, Error>
+    // One statement; a trailing `;` or comment is fine. More than one is an `Err`.
     fn execute(sql: String, params: List<SqlParam> = []) -> Result<Int, Error>
+    // Every statement in order, without parameters; stops at the first that fails.
+    fn execute_batch(sql: String) -> Result<(), Error>
 }
