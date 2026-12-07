@@ -4,7 +4,7 @@ pub struct P { pub n: Int }
 pub fn main() {
     let text = match json::decode<P>("{\"n\": \"seven\"}") {
         Ok(p) => "decoded ${p.n}",
-        Err(message) => "error: ${message}",
+        Err(error) => "error: ${error.message}",
     }
     println(text)
 }

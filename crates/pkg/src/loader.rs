@@ -13,13 +13,13 @@ use rsc_diagnostics::{Diagnostic, MODULE_SEPARATOR, SourceMap, Span};
 use rsc_ir::{Ty, lower_module};
 use rsc_leaf_sdk::{LEAF_INTERFACE, RscBuf};
 use rsc_leafs::json::json_value_to_rsc;
-use rsc_leafs::{SqlState, parse_std_preamble, preamble_for_imports};
+use rsc_leafs::{STD_MODULES_WITH_ERROR, SqlState, parse_std_preamble, preamble_for_imports};
 use rsc_parser::ast::{
     Block, CallArg, CapabilityDecl, Expr, FnDecl, FnSig, Item, Module, TypeExpr,
 };
 use rsc_parser::parse_source;
 use rsc_typeck::{TypeEnv, check_module_scoped};
-use rsc_vm::{CompiledProgram, HostCapabilityHandler, StructVal, Value, Vm, compile_program};
+use rsc_vm::{CompiledProgram, HostCapabilityHandler, Value, Vm, compile_program};
 
 use crate::manifest::{
     LeafConfig, Manifest, PackageKind, clone_git_repo, parse_git_spec, resolve_subpath,
@@ -651,6 +651,8 @@ fn check_packages(
         .filter(|package| package.is_root)
         .flat_map(|package| package.files.iter().map(|file| file.file_id))
         .collect();
+
+    import_diags.extend(own_error_clashes(&packages, shared_error.is_some()));
 
     // 3. Give the functions and types of every module their internal names.
     let mut resolution = resolve(packages).map_err(Err)?;
@@ -1408,7 +1410,7 @@ fn native_leaf_handler(
             if i > 0 {
                 json_args.push(',');
             }
-            json_args.push_str(&arg.to_json());
+            json_args.push_str(&arg.to_json()?);
         }
         json_args.push(']');
 
@@ -1454,8 +1456,9 @@ fn native_leaf_handler(
                 Some(other) => other.clone(),
                 None => Ty::Dynamic,
             };
-            let decoded = json_value_to_rsc(ok_json, &target_ty, ctx.program)
-                .map_err(|e| format!("failed to decode return value from `{shown}`: {e}"))?;
+            let decoded =
+                json_value_to_rsc(ok_json, &target_ty, ctx.program, ctx.field_defaults)
+                    .map_err(|e| format!("failed to decode return value from `{shown}`: {e}"))?;
             if is_result_method {
                 Ok(Value::Result {
                     is_ok: true,
@@ -1474,13 +1477,7 @@ fn native_leaf_handler(
                     Some(Ty::Result(_, err_ty)) if matches!(err_ty.as_ref(), Ty::String) => {
                         Value::String(Arc::new(msg))
                     }
-                    _ if ctx.program.structs.contains_key("Error") => {
-                        Value::Struct(Arc::new(StructVal {
-                            name: "Error".to_string(),
-                            fields: vec![("message".to_string(), Value::String(Arc::new(msg)))],
-                        }))
-                    }
-                    _ => Value::String(Arc::new(msg)),
+                    _ => rsc_leafs::std_error(msg),
                 };
                 Ok(Value::Result {
                     is_ok: false,
@@ -1528,6 +1525,101 @@ fn fn_sig_returns_result(sig: &FnSig) -> bool {
         &sig.return_type,
         Some(TypeExpr::Named { name, .. }) if name == "Result"
     )
+}
+
+/// The span of a top-level `struct Error` or `enum Error` of `module`.
+fn own_error_span(module: &Module) -> Option<Span> {
+    module.items.iter().find_map(|item| match item {
+        Item::Struct(decl) if decl.name == "Error" => Some(decl.span),
+        Item::Enum(decl) if decl.name == "Error" => Some(decl.span),
+        _ => None,
+    })
+}
+
+/// The first standard module `module` imports whose functions return the
+/// standard `Error`, as its `use` line writes it.
+fn standard_error_import(module: &Module) -> Option<String> {
+    module.items.iter().find_map(|item| match item {
+        Item::Use(import) if STD_MODULES_WITH_ERROR.contains(&import.path.join("/").as_str()) => {
+            Some(import.path.join("/"))
+        }
+        _ => None,
+    })
+}
+
+fn own_error_help(module: Option<&str>) -> String {
+    let returned_by = match module {
+        Some(module) => format!("`{module}` returns"),
+        None => "the leafs return".to_string(),
+    };
+    format!(
+        "rename your type, for example to `AppError`: {returned_by} the standard `Error` (`pub struct Error {{ pub message: String }}`), and a module sees one type of a name"
+    )
+}
+
+/// The leafs and the standard modules build one `Error`: a module that
+/// declares its own `Error` and imports one of them would see two types of
+/// one name. So would the root module, whose names every module shares,
+/// next to any module that imports one.
+fn own_error_clashes(packages: &[PackageInput], uses_leaf_error: bool) -> Vec<Diagnostic> {
+    let mut found = Vec::new();
+    let mut root_error = None;
+    let mut importing: Option<(&str, String)> = None;
+    for package in packages.iter().filter(|package| !package.is_leaf) {
+        let mut modules: Vec<(&Vec<String>, Vec<&FileInput>)> = Vec::new();
+        for file in &package.files {
+            match modules
+                .iter_mut()
+                .find(|(path, _)| **path == file.module_path)
+            {
+                Some((_, files)) => files.push(file),
+                None => modules.push((&file.module_path, vec![file])),
+            }
+        }
+        for (path, files) in modules {
+            let declared = files.iter().find_map(|file| own_error_span(&file.ast));
+            let imported = files
+                .iter()
+                .find_map(|file| Some((file.folder.as_str(), standard_error_import(&file.ast)?)));
+            if importing.is_none() {
+                importing.clone_from(&imported);
+            }
+            match (declared, imported) {
+                (Some(span), Some((_, module))) => found.push(
+                    Diagnostic::error(
+                        "imports",
+                        "this module declares its own `Error`, but the standard modules it imports return the standard `Error`",
+                        span,
+                    )
+                    .with_help(own_error_help(Some(&module))),
+                ),
+                (Some(span), None) if package.is_root && path.is_empty() => {
+                    root_error = Some(span);
+                }
+                _ => {}
+            }
+        }
+    }
+    if let Some(span) = root_error {
+        let (message, module) = match importing {
+            Some((folder, module)) => (
+                format!(
+                    "the root module declares its own `Error`, but `{folder}` imports a standard module that returns the standard `Error`"
+                ),
+                Some(module),
+            ),
+            None if uses_leaf_error => (
+                "the root module declares its own `Error`, but the leafs of this project return the standard `Error`".to_string(),
+                None,
+            ),
+            None => return found,
+        };
+        found.push(
+            Diagnostic::error("imports", message, span)
+                .with_help(own_error_help(module.as_deref())),
+        );
+    }
+    found
 }
 
 fn is_error_type_item(item: &Item) -> bool {

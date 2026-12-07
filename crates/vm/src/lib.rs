@@ -4,7 +4,7 @@
 //! and executes them with `Arc::make_mut` Copy-on-Write value semantics, XSS-safe
 //! `<Html>` rendering, zero-boilerplate JSON codecs, and deterministic `mock` dispatch.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
@@ -305,67 +305,105 @@ impl Value {
         }
     }
 
-    /// Zero-boilerplate JSON encoder with flat `{ "type": "Variant", ... }` discriminated unions!
-    pub fn to_json(&self) -> String {
+    /// Zero-boilerplate JSON encoder with flat `{ "type": "Variant", ... }`
+    /// discriminated unions. A `Float` that is not a number has no JSON
+    /// form: the error says which one it met.
+    pub fn to_json(&self) -> Result<String, String> {
+        let mut out = String::new();
+        self.write_json(&mut out)?;
+        Ok(out)
+    }
+
+    fn write_json(&self, out: &mut String) -> Result<(), String> {
         match self {
-            Value::Unit | Value::Option(None) => "null".into(),
-            Value::Option(Some(v)) => v.to_json(),
-            Value::Bool(b) => b.to_string(),
-            Value::Int(n) => n.to_string(),
-            Value::Float(n) => n.to_string(),
-            Value::Decimal(d) => format!("\"{d}\""),
-            Value::String(s) => json_quote(s),
-            Value::DateTime(ts) => json_quote(&format_unix_iso(*ts)),
-            Value::Html(h) => json_quote(&h.render()),
-            Value::Bytes(b) => format!("{b:?}"),
+            Value::Unit | Value::Option(None) => out.push_str("null"),
+            Value::Option(Some(v)) => v.write_json(out)?,
+            Value::Bool(b) => out.push_str(&b.to_string()),
+            Value::Int(n) => out.push_str(&n.to_string()),
+            Value::Float(n) if !n.is_finite() => {
+                return Err(format!("cannot encode {n} as JSON"));
+            }
+            Value::Float(n) => out.push_str(&n.to_string()),
+            Value::Decimal(d) => out.push_str(&format!("\"{d}\"")),
+            Value::String(s) => json_quote_into(s, out),
+            Value::DateTime(ts) => json_quote_into(&format_unix_iso(*ts), out),
+            Value::Html(h) => json_quote_into(&h.render(), out),
+            Value::Bytes(b) => out.push_str(&format!("{b:?}")),
             Value::Tuple(vs) | Value::List(vs) => {
-                let inner: Vec<_> = vs.iter().map(|v| v.to_json()).collect();
-                format!("[{}]", inner.join(","))
+                out.push('[');
+                for (index, v) in vs.iter().enumerate() {
+                    if index > 0 {
+                        out.push(',');
+                    }
+                    v.write_json(out)?;
+                }
+                out.push(']');
             }
             Value::Map(entries) => {
-                let inner: Vec<_> = entries
-                    .iter()
-                    .map(|(k, v)| format!("{}:{}", json_quote(&k.to_string()), v.to_json()))
-                    .collect();
-                format!("{{{}}}", inner.join(","))
+                out.push('{');
+                for (index, (k, v)) in entries.iter().enumerate() {
+                    if index > 0 {
+                        out.push(',');
+                    }
+                    json_quote_into(&k.to_string(), out);
+                    out.push(':');
+                    v.write_json(out)?;
+                }
+                out.push('}');
             }
             Value::Struct(s) => {
-                let inner: Vec<_> = s
-                    .fields
-                    .iter()
-                    .map(|(k, v)| format!("{}:{}", json_quote(k), v.to_json()))
-                    .collect();
-                format!("{{{}}}", inner.join(","))
-            }
-            Value::Enum(e) => match &e.data {
-                EnumData::Unit => format!("{{\"type\":{}}}", json_quote(&e.variant)),
-                EnumData::Tuple(vs) => {
-                    let inner: Vec<_> = vs.iter().map(|v| v.to_json()).collect();
-                    format!(
-                        "{{\"type\":{},\"value\":[{}]}}",
-                        json_quote(&e.variant),
-                        inner.join(",")
-                    )
-                }
-                EnumData::Struct(fs) => {
-                    let mut pairs = vec![format!("\"type\":{}", json_quote(&e.variant))];
-                    for (k, v) in fs {
-                        pairs.push(format!("{}:{}", json_quote(k), v.to_json()));
+                out.push('{');
+                for (index, (k, v)) in s.fields.iter().enumerate() {
+                    if index > 0 {
+                        out.push(',');
                     }
-                    format!("{{{}}}", pairs.join(","))
+                    json_quote_into(k, out);
+                    out.push(':');
+                    v.write_json(out)?;
                 }
-            },
+                out.push('}');
+            }
+            Value::Enum(e) => {
+                out.push_str("{\"type\":");
+                json_quote_into(&e.variant, out);
+                match &e.data {
+                    EnumData::Unit => {}
+                    EnumData::Tuple(vs) => {
+                        out.push_str(",\"value\":[");
+                        for (index, v) in vs.iter().enumerate() {
+                            if index > 0 {
+                                out.push(',');
+                            }
+                            v.write_json(out)?;
+                        }
+                        out.push(']');
+                    }
+                    EnumData::Struct(fs) => {
+                        for (k, v) in fs {
+                            out.push(',');
+                            json_quote_into(k, out);
+                            out.push(':');
+                            v.write_json(out)?;
+                        }
+                    }
+                }
+                out.push('}');
+            }
             Value::Result { is_ok, val } => {
                 let tag = if *is_ok { "Ok" } else { "Err" };
-                format!("{{\"type\":\"{tag}\",\"value\":{}}}", val.to_json())
+                out.push_str(&format!("{{\"type\":\"{tag}\",\"value\":"));
+                val.write_json(out)?;
+                out.push('}');
             }
-            Value::Closure(_) => "\"<fn>\"".into(),
+            Value::Closure(_) => out.push_str("\"<fn>\""),
         }
+        Ok(())
     }
 }
 
-fn json_quote(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
+/// `s` as a JSON string: `"`, `\\` and the common control characters with
+/// a backslash, every other control character as `\u00XX`.
+fn json_quote_into(s: &str, out: &mut String) {
     out.push('"');
     for c in s.chars() {
         match c {
@@ -374,11 +412,13 @@ fn json_quote(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
+            control if (control as u32) < 0x20 => {
+                out.push_str(&format!("\\u{:04x}", control as u32));
+            }
             other => out.push(other),
         }
     }
     out.push('"');
-    out
 }
 
 // ============================================================================
@@ -1508,6 +1548,9 @@ pub struct CapabilityCallCtx<'a> {
     pub method: &'a str,
     pub type_arg: Option<&'a Ty>,
     pub program: &'a CompiledProgram,
+    /// The defaults of every field with a default that a value of
+    /// `type_arg` can contain.
+    pub field_defaults: &'a FieldDefaults,
 }
 
 pub type HostCapabilityHandler =
@@ -1557,8 +1600,15 @@ pub struct Vm {
     /// Where the first run-time error stood in the source: `None` until one
     /// happened, then `Some` of the place, if it is known.
     error_span: Arc<Mutex<Option<Option<rsc_diagnostics::Span>>>>,
+    /// The defaults of fields that a decoder has needed so far, computed
+    /// once per VM by the functions the IR made for them.
+    field_defaults: FieldDefaults,
     pub stdout: Vec<String>,
 }
+
+/// The default value of a field by type and field: `("Account", "status")`
+/// for a struct, `("Event", "Moved.status")` for a struct variant.
+pub type FieldDefaults = HashMap<(String, String), Value>;
 
 /// How deep RustScript calls may nest before the VM stops with a runtime
 /// error instead of overflowing the native stack.
@@ -1633,6 +1683,7 @@ impl Vm {
             builtin_ext: None,
             call_depth: 0,
             error_span: Arc::default(),
+            field_defaults: HashMap::new(),
             stdout: Vec::new(),
         }
     }
@@ -2336,17 +2387,94 @@ impl Vm {
             }
         }
         if let Some(host_fn) = self.host_caps.get(cap).cloned() {
+            if let Some(ty) = type_arg {
+                self.compute_field_defaults(ty)?;
+            }
             let ctx = CapabilityCallCtx {
                 cap,
                 method,
                 type_arg,
                 program: &self.program,
+                field_defaults: &self.field_defaults,
             };
             return host_fn(&ctx, args);
         }
         Err(format!(
             "capability `{cap}.{method}` called without an active `mock {cap}` or host provider"
         ))
+    }
+
+    /// Computes the defaults of the fields of every struct and struct
+    /// variant that a value of `ty` can contain, once per VM.
+    fn compute_field_defaults(&mut self, ty: &Ty) -> Result<(), String> {
+        let mut pending = vec![ty.clone()];
+        let mut seen: HashSet<String> = HashSet::new();
+        while let Some(ty) = pending.pop() {
+            match ty {
+                Ty::List(inner) | Ty::Option(inner) => pending.push(*inner),
+                Ty::Map(key, value) | Ty::Result(key, value) => {
+                    pending.push(*key);
+                    pending.push(*value);
+                }
+                Ty::Tuple(parts) => pending.extend(parts),
+                Ty::Struct { name, args } => {
+                    pending.extend(args);
+                    if !seen.insert(name.clone()) {
+                        continue;
+                    }
+                    let program = Arc::clone(&self.program);
+                    let Some(def) = program.structs.get(&name) else {
+                        continue;
+                    };
+                    for field in &def.fields {
+                        pending.push(field.ty.clone());
+                        if let Some(func) = field.default_fn {
+                            self.compute_field_default(&name, field.name.clone(), func)?;
+                        }
+                    }
+                }
+                Ty::Enum { name, args } => {
+                    pending.extend(args);
+                    if !seen.insert(name.clone()) {
+                        continue;
+                    }
+                    let program = Arc::clone(&self.program);
+                    let Some(def) = program.enums.get(&name) else {
+                        continue;
+                    };
+                    for info in def.variants.values() {
+                        match info {
+                            rsc_ir::VariantInfo::Unit => {}
+                            rsc_ir::VariantInfo::Tuple(parts) => {
+                                pending.extend(parts.iter().cloned());
+                            }
+                            rsc_ir::VariantInfo::Struct(fields) => {
+                                pending.extend(fields.iter().map(|field| field.ty.clone()));
+                            }
+                        }
+                    }
+                    for ((variant, field), func) in &def.default_fns {
+                        self.compute_field_default(&name, format!("{variant}.{field}"), *func)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn compute_field_default(
+        &mut self,
+        owner: &str,
+        field: String,
+        func: FuncId,
+    ) -> Result<(), String> {
+        let key = (owner.to_string(), field);
+        if !self.field_defaults.contains_key(&key) {
+            let value = self.call_func(func, &[], &[])?;
+            self.field_defaults.insert(key, value);
+        }
+        Ok(())
     }
 
     fn call_mock_handler(
@@ -2473,6 +2601,7 @@ impl Vm {
                                         builtin_ext: ext,
                                         call_depth,
                                         error_span,
+                                        field_defaults: HashMap::new(),
                                         stdout: Vec::new(),
                                     };
                                     ON_VM_STACK.set(true);
@@ -2585,14 +2714,18 @@ impl Vm {
                     parse_iso_unix(s).map(|ts| Box::new(Value::DateTime(ts))),
                 ))
             }
-            ("Json", "encode") => Ok(Value::String(Arc::new(args[0].to_json()))),
+            ("Json", "encode") => Ok(Value::String(Arc::new(args[0].to_json()?))),
             _ => {
                 if let Some(ext) = self.builtin_ext.clone() {
+                    if let Some(ty) = type_arg {
+                        self.compute_field_defaults(ty)?;
+                    }
                     let ctx = CapabilityCallCtx {
                         cap: group,
                         method,
                         type_arg,
                         program: &self.program,
+                        field_defaults: &self.field_defaults,
                     };
                     return ext(&ctx, args);
                 }

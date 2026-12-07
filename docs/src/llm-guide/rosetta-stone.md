@@ -56,10 +56,10 @@ pub fn CartView(items: List<Item>) -> Html {
 }
 
 ## 4. Standard Modules: `Cap.method(...)` = Effect (`!Cap` on Callers Unless Discharged by `mock`), `module::function(...)` = NO Effect (NEVER `Http.json`, `Json.encode`)
-- `Error`: `pub struct Error { pub message: String }` (shared across `Sql`, `Http`, `Crypto`, `Fs`, `Env`, `Proc`).
+- `Error`: `pub struct Error { pub message: String }` (shared across `Sql`, `Http`, `Json`, `Crypto`, `Fs`, `Env`, `Proc`; a module that imports one of them cannot declare its own `Error`: name it `AppError`).
 - `Sql` (`!Sql`): `query<T>(sql, params = [])`, `query_optional<T>(sql, params = [])`, `execute(sql, params = [])`.
 - `std/http`: `http::json`, `html`, `text`, `bytes`, `sse`, `sse_stream`, `parse_multipart`, `bad_request`, `not_found`, `redirect`, `parse_query`; `!Http`: `Http.get`, `Http.post_json<T, R>`, `Http.static_file`.
-- `std/json`: `json::encode(val)`, `json::decode<T>(raw)`, `json::parse(raw)`.
+- `std/json`: `json::encode(val)`, `json::decode<T>(raw) -> Result<T, Error>`, `json::parse(raw) -> Result<Json, Error>`.
 - `std/crypto`: `crypto::sha256`, `hmac_sha256`, `verify_password`; `!Crypto`: `Crypto.hash_password`, `Crypto.random_token(bytes = 32)`.
 - `std/list`, `std/map`, `std/text` add methods to `List`, `Map`, `String` (see section 1); a file says `use std/text` to call `s.trim()`; a `String` has only `.len()` without it.
 - `Fs` (`!Fs`): `read_text`, `read_bytes`, `write_text`, `write_bytes`, `exists`, `list_dir`, `create_dir_all`, `remove`, `temp_dir`.

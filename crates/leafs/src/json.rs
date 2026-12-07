@@ -3,10 +3,11 @@
 use std::sync::Arc;
 
 use rsc_diagnostics::display_name;
-use rsc_ir::{Decimal, IrExpr, IrUnaryOp, Ty};
-use rsc_parser::ast::Expr as AstExpr;
+use rsc_ir::{Decimal, Ty};
 use rsc_typeck::VariantInfo;
-use rsc_vm::{CapabilityCallCtx, CompiledProgram, EnumData, EnumVal, StructVal, Value};
+use rsc_vm::{
+    CapabilityCallCtx, CompiledProgram, EnumData, EnumVal, FieldDefaults, StructVal, Value,
+};
 
 /// Handles `json::decode<T>` and `json::parse` VM builtin extension calls.
 pub fn handle_json_builtin(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, String> {
@@ -22,7 +23,7 @@ pub fn handle_json_builtin(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Resul
             let Some(target_ty) = ctx.type_arg else {
                 return Ok(ok_val(json_to_dynamic_value(&parsed)));
             };
-            match json_value_to_rsc(&parsed, target_ty, ctx.program) {
+            match json_value_to_rsc(&parsed, target_ty, ctx.program, ctx.field_defaults) {
                 Ok(v) => Ok(ok_val(v)),
                 Err(e) => Ok(err_string(e)),
             }
@@ -48,22 +49,23 @@ fn ok_val(val: Value) -> Value {
 }
 
 fn err_string(msg: String) -> Value {
-    Value::Result {
-        is_ok: false,
-        val: Box::new(Value::String(Arc::new(msg))),
-    }
+    crate::std_error_result(msg)
 }
 
 /// Converts any `serde_json::Value` into the dynamic `Json` enum value
 /// (`Json::Null`, `Json::Bool`, `Json::Number`, `Json::Str`, `Json::Arr`, `Json::Obj`).
+/// A whole number that fits an `Int` is held as an `Int`, any other as a `Float`.
 pub fn json_to_dynamic_value(val: &serde_json::Value) -> Value {
     let (variant, data) = match val {
         serde_json::Value::Null => ("Null", EnumData::Unit),
         serde_json::Value::Bool(b) => ("Bool", EnumData::Tuple(vec![Value::Bool(*b)])),
-        serde_json::Value::Number(n) => (
-            "Number",
-            EnumData::Tuple(vec![Value::Float(n.as_f64().unwrap_or(0.0))]),
-        ),
+        serde_json::Value::Number(n) => {
+            let number = match n.as_i64() {
+                Some(whole) => Value::Int(whole),
+                None => Value::Float(n.as_f64().unwrap_or(0.0)),
+            };
+            ("Number", EnumData::Tuple(vec![number]))
+        }
         serde_json::Value::String(s) => (
             "Str",
             EnumData::Tuple(vec![Value::String(Arc::new(s.clone()))]),
@@ -93,6 +95,7 @@ pub fn json_value_to_rsc(
     val: &serde_json::Value,
     ty: &Ty,
     program: &CompiledProgram,
+    defaults: &FieldDefaults,
 ) -> Result<Value, String> {
     match ty {
         Ty::Unit => match val {
@@ -161,14 +164,14 @@ pub fn json_value_to_rsc(
         Ty::Option(inner) => match val {
             serde_json::Value::Null => Ok(Value::Option(None)),
             other => Ok(Value::Option(Some(Box::new(json_value_to_rsc(
-                other, inner, program,
+                other, inner, program, defaults,
             )?)))),
         },
         Ty::List(inner) => match val {
             serde_json::Value::Array(arr) => {
                 let mut out = Vec::with_capacity(arr.len());
                 for item in arr {
-                    out.push(json_value_to_rsc(item, inner, program)?);
+                    out.push(json_value_to_rsc(item, inner, program, defaults)?);
                 }
                 Ok(Value::List(Arc::new(out)))
             }
@@ -178,7 +181,7 @@ pub fn json_value_to_rsc(
             serde_json::Value::Array(arr) if arr.len() == elems.len() => {
                 let mut out = Vec::with_capacity(elems.len());
                 for (item, elem_ty) in arr.iter().zip(elems.iter()) {
-                    out.push(json_value_to_rsc(item, elem_ty, program)?);
+                    out.push(json_value_to_rsc(item, elem_ty, program, defaults)?);
                 }
                 Ok(Value::Tuple(Arc::new(out)))
             }
@@ -194,7 +197,7 @@ pub fn json_value_to_rsc(
                 let mut entries = Vec::with_capacity(obj.len());
                 for (k, v) in obj {
                     let key_val = parse_map_key(k, k_ty)?;
-                    let val_rsc = json_value_to_rsc(v, v_ty, program)?;
+                    let val_rsc = json_value_to_rsc(v, v_ty, program, defaults)?;
                     entries.push((key_val, val_rsc));
                 }
                 Ok(Value::Map(Arc::new(entries)))
@@ -213,19 +216,19 @@ pub fn json_value_to_rsc(
                 match tag {
                     "Ok" => Ok(Value::Result {
                         is_ok: true,
-                        val: Box::new(json_value_to_rsc(inner_val, ok_ty, program)?),
+                        val: Box::new(json_value_to_rsc(inner_val, ok_ty, program, defaults)?),
                     }),
                     "Err" => Ok(Value::Result {
                         is_ok: false,
-                        val: Box::new(json_value_to_rsc(inner_val, err_ty, program)?),
+                        val: Box::new(json_value_to_rsc(inner_val, err_ty, program, defaults)?),
                     }),
                     other => Err(format!("invalid Result tag `{other}`")),
                 }
             }
             other => Err(format!("expected JSON object for Result, got {other}")),
         },
-        Ty::Struct { name, .. } => decode_struct(val, name, program),
-        Ty::Enum { name, .. } => decode_enum(val, name, program),
+        Ty::Struct { name, .. } => decode_struct(val, name, program, defaults),
+        Ty::Enum { name, .. } => decode_enum(val, name, program, defaults),
         other => Err(format!(
             "cannot decode JSON into unsupported type `{}`",
             other.display()
@@ -255,6 +258,7 @@ fn decode_struct(
     val: &serde_json::Value,
     name: &str,
     program: &CompiledProgram,
+    defaults: &FieldDefaults,
 ) -> Result<Value, String> {
     let shown = display_name(name);
     let Some(struct_def) = program.structs.get(name) else {
@@ -269,12 +273,11 @@ fn decode_struct(
     let mut fields = Vec::with_capacity(struct_def.fields.len());
     for f in &struct_def.fields {
         let fv = if let Some(json_v) = obj.get(&f.name) {
-            json_value_to_rsc(json_v, &f.ty, program)?
+            json_value_to_rsc(json_v, &f.ty, program, defaults)?
         } else if matches!(f.ty, Ty::Option(_)) {
             Value::Option(None)
-        } else if let Some(def_expr) = &f.default {
-            eval_simple_ir_default(def_expr)
-                .ok_or_else(|| format!("missing field `{}` on struct `{shown}`", f.name))?
+        } else if let Some(default) = defaults.get(&(name.to_string(), f.name.clone())) {
+            default.clone()
         } else {
             return Err(format!(
                 "missing required field `{}` on struct `{shown}`",
@@ -294,6 +297,7 @@ fn decode_enum(
     val: &serde_json::Value,
     name: &str,
     program: &CompiledProgram,
+    defaults: &FieldDefaults,
 ) -> Result<Value, String> {
     let shown = display_name(name);
     let Some(enum_def) = program.enums.get(name) else {
@@ -330,12 +334,12 @@ fn decode_enum(
                     }
                     let mut out = Vec::with_capacity(tys.len());
                     for (item, ty) in arr.iter().zip(tys.iter()) {
-                        out.push(json_value_to_rsc(item, ty, program)?);
+                        out.push(json_value_to_rsc(item, ty, program, defaults)?);
                     }
                     out
                 }
                 single if tys.len() == 1 => {
-                    vec![json_value_to_rsc(single, &tys[0], program)?]
+                    vec![json_value_to_rsc(single, &tys[0], program, defaults)?]
                 }
                 other => {
                     return Err(format!(
@@ -349,16 +353,13 @@ fn decode_enum(
             let mut fs = Vec::with_capacity(field_infos.len());
             for fi in field_infos {
                 let fv = if let Some(json_v) = obj.get(&fi.name) {
-                    json_value_to_rsc(json_v, &fi.ty, program)?
+                    json_value_to_rsc(json_v, &fi.ty, program, defaults)?
                 } else if matches!(fi.ty, Ty::Option(_)) {
                     Value::Option(None)
-                } else if let Some(def_ast) = &fi.default_expr {
-                    eval_simple_ast_default(def_ast).ok_or_else(|| {
-                        format!(
-                            "missing field `{}` on variant `{shown}::{variant}`",
-                            fi.name
-                        )
-                    })?
+                } else if let Some(default) =
+                    defaults.get(&(name.to_string(), format!("{variant}.{}", fi.name)))
+                {
+                    default.clone()
                 } else {
                     return Err(format!(
                         "missing required field `{}` on variant `{shown}::{variant}`",
@@ -376,89 +377,6 @@ fn decode_enum(
         variant: variant.to_string(),
         data,
     })))
-}
-
-/// Evaluates simple literal defaults from lowered IR (`IrFieldDef.default`).
-pub fn eval_simple_ir_default(expr: &IrExpr) -> Option<Value> {
-    match expr {
-        IrExpr::Unit => Some(Value::Unit),
-        IrExpr::Bool(b) => Some(Value::Bool(*b)),
-        IrExpr::Int(n) => Some(Value::Int(*n)),
-        IrExpr::Float(f) => Some(Value::Float(*f)),
-        IrExpr::Decimal(d) => Some(Value::Decimal(*d)),
-        IrExpr::String(s) => Some(Value::String(Arc::new(s.clone()))),
-        IrExpr::MakeOption(None) => Some(Value::Option(None)),
-        IrExpr::MakeOption(Some(inner)) => Some(Value::Option(Some(Box::new(
-            eval_simple_ir_default(inner)?,
-        )))),
-        IrExpr::MakeList(elems) => {
-            let mut out = Vec::with_capacity(elems.len());
-            for e in elems {
-                out.push(eval_simple_ir_default(e)?);
-            }
-            Some(Value::List(Arc::new(out)))
-        }
-        IrExpr::MakeTuple(elems) => {
-            let mut out = Vec::with_capacity(elems.len());
-            for e in elems {
-                out.push(eval_simple_ir_default(e)?);
-            }
-            Some(Value::Tuple(Arc::new(out)))
-        }
-        IrExpr::MakeMap(entries) => {
-            let mut out = Vec::with_capacity(entries.len());
-            for (k, v) in entries {
-                out.push((eval_simple_ir_default(k)?, eval_simple_ir_default(v)?));
-            }
-            Some(Value::Map(Arc::new(out)))
-        }
-        IrExpr::MakeStruct { name, fields } => {
-            let mut fs = Vec::with_capacity(fields.len());
-            for (k, v) in fields {
-                fs.push((k.clone(), eval_simple_ir_default(v)?));
-            }
-            Some(Value::Struct(Arc::new(StructVal {
-                name: name.clone(),
-                fields: fs,
-            })))
-        }
-        IrExpr::Unary {
-            op: IrUnaryOp::Neg,
-            expr: inner,
-        } => match eval_simple_ir_default(inner)? {
-            Value::Int(n) => n.checked_neg().map(Value::Int),
-            Value::Float(f) => Some(Value::Float(-f)),
-            Value::Decimal(d) => d.checked_neg().map(Value::Decimal),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-fn eval_simple_ast_default(expr: &AstExpr) -> Option<Value> {
-    match expr {
-        AstExpr::Unit(_) => Some(Value::Unit),
-        AstExpr::Bool(b, _) => Some(Value::Bool(*b)),
-        AstExpr::Int(n, _) => Some(Value::Int(*n)),
-        AstExpr::Float(f, _) => Some(Value::Float(*f)),
-        AstExpr::Decimal(raw, _) => Decimal::parse(raw).map(Value::Decimal),
-        AstExpr::String(s, _) => Some(Value::String(Arc::new(s.clone()))),
-        AstExpr::List(elems, _) => {
-            let mut out = Vec::with_capacity(elems.len());
-            for e in elems {
-                out.push(eval_simple_ast_default(e)?);
-            }
-            Some(Value::List(Arc::new(out)))
-        }
-        AstExpr::Map(entries, _) => {
-            let mut out = Vec::with_capacity(entries.len());
-            for (k, v) in entries {
-                out.push((eval_simple_ast_default(k)?, eval_simple_ast_default(v)?));
-            }
-            Some(Value::Map(Arc::new(out)))
-        }
-        _ => None,
-    }
 }
 
 /// Minimal civil-calendar UTC ISO-8601 parser (`YYYY-MM-DDTHH:MM:SSZ` or `+00:00` or `YYYY-MM-DD`).

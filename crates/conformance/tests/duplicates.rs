@@ -134,8 +134,10 @@ struct Response {
     );
 }
 
+const OWN_ERROR_CLASH: &str = "this module declares its own `Error`, but the standard modules it imports return the standard `Error`";
+
 #[test]
-fn own_error_type_next_to_a_standard_module_is_fine() {
+fn own_error_struct_next_to_a_standard_module_is_an_error() {
     let source = r#"use std/sql::{Sql}
 
 struct Error {
@@ -145,6 +147,71 @@ struct Error {
 fn count() -> Result<Int, Error> !Sql {
     let found = Sql.query_optional<Int>("SELECT 1", [])?
     Ok(found ?? 0)
+}
+"#;
+
+    assert_eq!(messages(&check_source(source)), [OWN_ERROR_CLASH]);
+}
+
+#[test]
+fn own_error_enum_next_to_a_standard_module_is_an_error() {
+    let source = r#"use std/fs::{Fs}
+
+pub enum Error {
+    NotFound,
+    Io(String),
+}
+
+pub fn main() !Fs {
+    println("${Fs.exists("x")}")
+}
+"#;
+
+    assert_eq!(messages(&check_source(source)), [OWN_ERROR_CLASH]);
+}
+
+#[test]
+fn own_error_next_to_std_json_is_an_error() {
+    let source = r#"use std/json
+
+pub struct Error {
+    pub code: Int,
+}
+
+pub fn main() {
+    println(json::encode(1))
+}
+"#;
+
+    assert_eq!(messages(&check_source(source)), [OWN_ERROR_CLASH]);
+}
+
+#[test]
+fn own_error_clash_helps_with_a_rename() {
+    let source = r#"use std/fs::{Fs}
+
+pub struct Error {
+    pub code: Int,
+}
+"#;
+
+    let help = check_source(source)
+        .into_iter()
+        .find_map(|diagnostic| diagnostic.help)
+        .unwrap_or_default();
+
+    assert!(help.contains("`AppError`"), "{help}");
+}
+
+#[test]
+fn own_error_without_a_standard_module_is_fine() {
+    let source = r#"pub struct Error {
+    pub code: Int,
+}
+
+pub fn main() {
+    let e = Error { code: 1 }
+    println("${e.code}")
 }
 "#;
 
@@ -173,6 +240,49 @@ mod in_a_project {
             .collect();
 
         assert_eq!(messages, ["function `total` is defined twice"]);
+    }
+
+    #[test]
+    fn own_error_in_a_module_without_standard_imports_keeps_the_standard_error_elsewhere() {
+        let project = ProjectFixture::new(&[
+            (
+                "app/src/main.rsx",
+                "use std/fs::{Fs}\n\nfn main() !Fs {\n    match Fs.read_text(\"/nonexistent/zz\") {\n        Ok(_) => println(\"ok\"),\n        Err(e) => println(\"err ${e.message.len() > 0}\"),\n    }\n}\n",
+            ),
+            (
+                "app/src/billing/codes.rsx",
+                "pub struct Error {\n    pub code: Int,\n}\n",
+            ),
+        ]);
+
+        assert_eq!(project.run(), Ok("err true".to_string()));
+    }
+
+    #[test]
+    fn own_error_in_the_root_module_clashes_with_a_standard_module_used_elsewhere() {
+        let project = ProjectFixture::new(&[
+            (
+                "app/src/main.rsx",
+                "pub struct Error {\n    pub code: Int,\n}\n\nfn main() {\n    println(\"x\")\n}\n",
+            ),
+            (
+                "app/src/files/read.rsx",
+                "use std/fs::{Fs}\n\npub fn exists() -> Bool !Fs {\n    Fs.exists(\"x\")\n}\n",
+            ),
+        ]);
+
+        let messages: Vec<String> = project
+            .check()
+            .into_iter()
+            .map(|diagnostic| diagnostic.message)
+            .collect();
+
+        assert_eq!(
+            messages,
+            [
+                "the root module declares its own `Error`, but `src/files` imports a standard module that returns the standard `Error`"
+            ]
+        );
     }
 
     #[test]

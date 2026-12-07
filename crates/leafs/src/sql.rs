@@ -5,11 +5,13 @@ use std::sync::{Arc, Mutex};
 
 use rsc_diagnostics::display_name;
 use rsc_ir::{Decimal, Ty};
-use rsc_vm::{CapabilityCallCtx, CompiledProgram, HostCapabilityHandler, StructVal, Value};
+use rsc_vm::{
+    CapabilityCallCtx, CompiledProgram, FieldDefaults, HostCapabilityHandler, StructVal, Value,
+};
 use rusqlite::types::{Value as SqlVal, ValueRef};
 use rusqlite::{Connection, Row};
 
-use crate::json::{eval_simple_ir_default, parse_iso_unix};
+use crate::json::parse_iso_unix;
 
 /// Shared SQLite database handle backing `Sql.query`, `Sql.query_optional`, and `Sql.execute`.
 #[derive(Clone)]
@@ -80,7 +82,7 @@ fn handle_sql(
 
     let sql_params = match bind_params(raw_params) {
         Ok(ps) => ps,
-        Err(e) => return Ok(make_sql_err(ctx.program, e)),
+        Err(e) => return Ok(make_sql_err(e)),
     };
 
     let conn = state
@@ -92,11 +94,11 @@ fn handle_sql(
         "execute" => {
             let mut stmt = match conn.prepare(sql) {
                 Ok(s) => s,
-                Err(e) => return Ok(make_sql_err(ctx.program, e.to_string())),
+                Err(e) => return Ok(make_sql_err(e.to_string())),
             };
             match stmt.execute(rusqlite::params_from_iter(sql_params.iter())) {
                 Ok(changed) => Ok(make_ok(Value::Int(changed as i64))),
-                Err(e) => Ok(make_sql_err(ctx.program, e.to_string())),
+                Err(e) => Ok(make_sql_err(e.to_string())),
             }
         }
         "query" => {
@@ -105,7 +107,7 @@ fn handle_sql(
             };
             let mut stmt = match conn.prepare(sql) {
                 Ok(s) => s,
-                Err(e) => return Ok(make_sql_err(ctx.program, e.to_string())),
+                Err(e) => return Ok(make_sql_err(e.to_string())),
             };
             let col_names: Vec<String> = stmt
                 .column_names()
@@ -114,17 +116,19 @@ fn handle_sql(
                 .collect();
             let mut rows = match stmt.query(rusqlite::params_from_iter(sql_params.iter())) {
                 Ok(r) => r,
-                Err(e) => return Ok(make_sql_err(ctx.program, e.to_string())),
+                Err(e) => return Ok(make_sql_err(e.to_string())),
             };
             let mut out = Vec::new();
             loop {
                 match rows.next() {
-                    Ok(Some(row)) => match decode_row(row, &col_names, row_ty, ctx.program) {
-                        Ok(v) => out.push(v),
-                        Err(e) => return Ok(make_sql_err(ctx.program, e)),
-                    },
+                    Ok(Some(row)) => {
+                        match decode_row(row, &col_names, row_ty, ctx.program, ctx.field_defaults) {
+                            Ok(v) => out.push(v),
+                            Err(e) => return Ok(make_sql_err(e)),
+                        }
+                    }
                     Ok(None) => break,
-                    Err(e) => return Ok(make_sql_err(ctx.program, e.to_string())),
+                    Err(e) => return Ok(make_sql_err(e.to_string())),
                 }
             }
             Ok(make_ok(Value::List(Arc::new(out))))
@@ -135,7 +139,7 @@ fn handle_sql(
             };
             let mut stmt = match conn.prepare(sql) {
                 Ok(s) => s,
-                Err(e) => return Ok(make_sql_err(ctx.program, e.to_string())),
+                Err(e) => return Ok(make_sql_err(e.to_string())),
             };
             let col_names: Vec<String> = stmt
                 .column_names()
@@ -144,15 +148,17 @@ fn handle_sql(
                 .collect();
             let mut rows = match stmt.query(rusqlite::params_from_iter(sql_params.iter())) {
                 Ok(r) => r,
-                Err(e) => return Ok(make_sql_err(ctx.program, e.to_string())),
+                Err(e) => return Ok(make_sql_err(e.to_string())),
             };
             match rows.next() {
-                Ok(Some(row)) => match decode_row(row, &col_names, row_ty, ctx.program) {
-                    Ok(v) => Ok(make_ok(Value::Option(Some(Box::new(v))))),
-                    Err(e) => Ok(make_sql_err(ctx.program, e)),
-                },
+                Ok(Some(row)) => {
+                    match decode_row(row, &col_names, row_ty, ctx.program, ctx.field_defaults) {
+                        Ok(v) => Ok(make_ok(Value::Option(Some(Box::new(v))))),
+                        Err(e) => Ok(make_sql_err(e)),
+                    }
+                }
                 Ok(None) => Ok(make_ok(Value::Option(None))),
-                Err(e) => Ok(make_sql_err(ctx.program, e.to_string())),
+                Err(e) => Ok(make_sql_err(e.to_string())),
             }
         }
         other => Err(format!("unknown method `Sql.{other}`")),
@@ -166,19 +172,8 @@ fn make_ok(val: Value) -> Value {
     }
 }
 
-fn make_sql_err(program: &CompiledProgram, msg: String) -> Value {
-    let err_val = if program.structs.contains_key("Error") {
-        Value::Struct(Arc::new(StructVal {
-            name: "Error".to_string(),
-            fields: vec![("message".to_string(), Value::String(Arc::new(msg)))],
-        }))
-    } else {
-        Value::String(Arc::new(msg))
-    };
-    Value::Result {
-        is_ok: false,
-        val: Box::new(err_val),
-    }
+fn make_sql_err(msg: String) -> Value {
+    crate::std_error_result(msg)
 }
 
 fn bind_params(params: &[Value]) -> Result<Vec<SqlVal>, String> {
@@ -209,6 +204,7 @@ fn decode_row(
     col_names: &[String],
     ty: &Ty,
     program: &CompiledProgram,
+    defaults: &FieldDefaults,
 ) -> Result<Value, String> {
     match ty {
         Ty::Struct { name, .. } => {
@@ -231,10 +227,9 @@ fn decode_row(
                     if matches!(cell, ValueRef::Null) {
                         if matches!(f.ty, Ty::Option(_)) {
                             Value::Option(None)
-                        } else if let Some(def_expr) = &f.default {
-                            eval_simple_ir_default(def_expr).ok_or_else(|| {
-                                format!("NULL value for non-optional field `{}.{}`", shown, f.name)
-                            })?
+                        } else if let Some(default) = defaults.get(&(name.clone(), f.name.clone()))
+                        {
+                            default.clone()
                         } else {
                             return Err(format!(
                                 "NULL value for non-optional field `{}.{}`",
@@ -246,10 +241,8 @@ fn decode_row(
                     }
                 } else if matches!(f.ty, Ty::Option(_)) {
                     Value::Option(None)
-                } else if let Some(def_expr) = &f.default {
-                    eval_simple_ir_default(def_expr).ok_or_else(|| {
-                        format!("SQL result missing column `{}` for `{shown}`", f.name)
-                    })?
+                } else if let Some(default) = defaults.get(&(name.clone(), f.name.clone())) {
+                    default.clone()
                 } else {
                     return Err(format!(
                         "SQL result missing column `{}` for `{shown}`",

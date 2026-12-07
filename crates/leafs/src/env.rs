@@ -28,10 +28,9 @@ fn handle_env(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Stri
             };
             match std::env::var(key.as_str()) {
                 Ok(val) => Ok(make_ok_result(Value::String(Arc::new(val)))),
-                Err(_) => Ok(make_error_result(
-                    ctx,
-                    format!("missing required environment variable: {key}"),
-                )),
+                Err(_) => Ok(make_error_result(format!(
+                    "missing required environment variable: {key}"
+                ))),
             }
         }
         "args" => {
@@ -44,7 +43,7 @@ fn handle_env(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Stri
             Ok(dir) => Ok(make_ok_result(Value::String(Arc::new(
                 dir.to_string_lossy().into_owned(),
             )))),
-            Err(e) => Ok(make_error_result(ctx, e.to_string())),
+            Err(e) => Ok(make_error_result(e.to_string())),
         },
         other => Err(format!("unknown method `Env.{other}`")),
     }

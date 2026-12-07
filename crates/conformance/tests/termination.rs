@@ -17,7 +17,7 @@ const VALID_SOURCES: [&str; 3] = [
 /// Small on purpose: every kind of literal and nesting the lexer switches modes for.
 const LEXER_SAMPLE: &str = r#"
 use std/http::{Http, Response}
-use std/json
+use std/json::{Error}
 use std/text
 
 pub struct Price { pub label: String, pub amount: Decimal = 19.99d }
@@ -50,7 +50,7 @@ pub fn page(price: Price) -> Response {
     http::html(Card(price))
 }
 
-pub fn copy(price: Price) -> Result<Price, String> {
+pub fn copy(price: Price) -> Result<Price, Error> {
     json::decode<Price>(json::encode(price))
 }
 "#;

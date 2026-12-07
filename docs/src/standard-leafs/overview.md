@@ -30,13 +30,15 @@ A file imports a module once: `use std/http` makes `http::` usable, and the brac
 
 ## Shared `Error` Type
 
-`std/sql`, `std/http`, `std/crypto`, `std/fs`, `std/env`, and `std/proc` share the same unified error struct so `?` works seamlessly across Leafs without boilerplate error-wrapping:
+`std/sql`, `std/http`, `std/json`, `std/crypto`, `std/fs`, `std/env`, and `std/proc` share the same unified error struct so `?` works seamlessly across Leafs without boilerplate error-wrapping:
 
 ```rust
 pub struct Error {
     pub message: String,
 }
 ```
+
+It stays one type: a module that imports one of these modules and declares its own `Error` does not compile, and the error says to rename the own type (`AppError`). The same holds for the root module of a project next to any module that imports one, because every module sees the names of the root module.
 
 ## Inspecting Leaf Signatures from the CLI
 

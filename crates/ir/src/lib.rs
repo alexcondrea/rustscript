@@ -340,7 +340,9 @@ pub fn is_url_attribute(name: &str) -> bool {
 pub struct IrFieldDef {
     pub name: String,
     pub ty: Ty,
-    pub default: Option<IrExpr>,
+    /// The function without parameters that computes the default, in the
+    /// module that declares the struct: a decoder fills a missing field with it.
+    pub default_fn: Option<FuncId>,
 }
 
 #[derive(Debug, Clone)]
@@ -353,6 +355,9 @@ pub struct IrStructDef {
 pub struct IrEnumDef {
     pub name: String,
     pub variants: HashMap<String, rsc_typeck::VariantInfo>,
+    /// The functions that compute the defaults of the fields of struct
+    /// variants, by variant and field.
+    pub default_fns: HashMap<(String, String), FuncId>,
 }
 
 #[derive(Debug, Clone)]
@@ -718,14 +723,18 @@ impl<'a> Lowerer<'a> {
             }
         }
 
-        for (name, s_info) in &self.env.structs {
+        let env = self.env;
+        for (name, s_info) in &env.structs {
             let fields = s_info
                 .fields
                 .iter()
                 .map(|f| IrFieldDef {
                     name: f.name.clone(),
                     ty: f.ty.clone(),
-                    default: f.default_expr.as_ref().map(|e| self.lower_expr(e)),
+                    default_fn: f
+                        .default_expr
+                        .as_ref()
+                        .map(|e| self.default_function(&format!("{name}.{}", f.name), e)),
                 })
                 .collect();
             self.structs.insert(
@@ -737,12 +746,26 @@ impl<'a> Lowerer<'a> {
             );
         }
 
-        for (name, e_info) in &self.env.enums {
+        for (name, e_info) in &env.enums {
+            let mut default_fns = HashMap::new();
+            for (variant, info) in &e_info.variants {
+                let rsc_typeck::VariantInfo::Struct(fields) = info else {
+                    continue;
+                };
+                for field in fields {
+                    if let Some(expr) = &field.default_expr {
+                        let id = self
+                            .default_function(&format!("{name}::{variant}.{}", field.name), expr);
+                        default_fns.insert((variant.clone(), field.name.clone()), id);
+                    }
+                }
+            }
             self.enums.insert(
                 name.clone(),
                 IrEnumDef {
                     name: name.clone(),
                     variants: e_info.variants.clone().into_iter().collect(),
+                    default_fns,
                 },
             );
         }
@@ -1243,18 +1266,6 @@ impl<'a> Lowerer<'a> {
         IrExpr::Seq(ir_stmts, Box::new(tail_ir))
     }
 
-    /// Whether `expr` has an index on the way that a `mut self` call changes
-    /// the element of.
-    fn is_changed_element(&self, expr: &ast::Expr) -> bool {
-        match expr {
-            ast::Expr::Index { span, .. } if self.env.place_index_spans.contains(span) => true,
-            ast::Expr::Index { base, .. } | ast::Expr::Field { base, .. } => {
-                self.is_changed_element(base)
-            }
-            _ => false,
-        }
-    }
-
     fn lower_lvalue(&mut self, expr: &ast::Expr) -> Option<IrLValue> {
         match expr {
             ast::Expr::Ident(name, _) => Some(IrLValue::Var(name.clone())),
@@ -1515,13 +1526,9 @@ impl<'a> Lowerer<'a> {
             } => {
                 let call =
                     self.lower_method_call(receiver, method, *optional, type_args, args, *span);
-                if self.is_changed_element(receiver) {
-                    IrExpr::Located {
-                        span: *span,
-                        expr: Box::new(call),
-                    }
-                } else {
-                    call
+                IrExpr::Located {
+                    span: *span,
+                    expr: Box::new(call),
                 }
             }
             ast::Expr::Try(inner, _) => IrExpr::Try {
@@ -1784,6 +1791,16 @@ impl<'a> Lowerer<'a> {
                 payload: IrEnumPayload::Struct(lowered_fields),
             }
         }
+    }
+
+    /// A function without parameters that computes the default `expr` of
+    /// the field `field` (`Struct.field`, `Enum::Variant.field`).
+    fn default_function(&mut self, field: &str, expr: &ast::Expr) -> FuncId {
+        let id = self.reserve_func(format!("<default of {field}>"));
+        self.in_test = false;
+        let body = self.lower_default(expr);
+        self.functions[id].body = body;
+        id
     }
 
     /// A default is written where the function or struct is declared, so

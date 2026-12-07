@@ -20,7 +20,7 @@ fn handle_fs(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Strin
             };
             match std::fs::read_to_string(path.as_str()) {
                 Ok(text) => Ok(make_ok_result(Value::String(Arc::new(text)))),
-                Err(e) => Ok(make_error_result(ctx, e.to_string())),
+                Err(e) => Ok(make_error_result(e.to_string())),
             }
         }
         "read_bytes" => {
@@ -29,7 +29,7 @@ fn handle_fs(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Strin
             };
             match std::fs::read(path.as_str()) {
                 Ok(bytes) => Ok(make_ok_result(Value::Bytes(Arc::new(bytes)))),
-                Err(e) => Ok(make_error_result(ctx, e.to_string())),
+                Err(e) => Ok(make_error_result(e.to_string())),
             }
         }
         "write_text" => {
@@ -40,7 +40,7 @@ fn handle_fs(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Strin
             };
             match std::fs::write(path.as_str(), content.as_bytes()) {
                 Ok(()) => Ok(make_ok_result(Value::Unit)),
-                Err(e) => Ok(make_error_result(ctx, e.to_string())),
+                Err(e) => Ok(make_error_result(e.to_string())),
             }
         }
         "write_bytes" => {
@@ -50,7 +50,7 @@ fn handle_fs(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Strin
             };
             match std::fs::write(path.as_str(), data.as_slice()) {
                 Ok(()) => Ok(make_ok_result(Value::Unit)),
-                Err(e) => Ok(make_error_result(ctx, e.to_string())),
+                Err(e) => Ok(make_error_result(e.to_string())),
             }
         }
         "exists" => {
@@ -71,7 +71,7 @@ fn handle_fs(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Strin
                         .collect();
                     Ok(make_ok_result(Value::List(Arc::new(values))))
                 }
-                Err(e) => Ok(make_error_result(ctx, e.to_string())),
+                Err(e) => Ok(make_error_result(e.to_string())),
             }
         }
         "create_dir_all" => {
@@ -80,7 +80,7 @@ fn handle_fs(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Strin
             };
             match std::fs::create_dir_all(path.as_str()) {
                 Ok(()) => Ok(make_ok_result(Value::Unit)),
-                Err(e) => Ok(make_error_result(ctx, e.to_string())),
+                Err(e) => Ok(make_error_result(e.to_string())),
             }
         }
         "remove" => {
@@ -95,7 +95,7 @@ fn handle_fs(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Strin
             };
             match res {
                 Ok(()) => Ok(make_ok_result(Value::Unit)),
-                Err(e) => Ok(make_error_result(ctx, e.to_string())),
+                Err(e) => Ok(make_error_result(e.to_string())),
             }
         }
         "temp_dir" => {

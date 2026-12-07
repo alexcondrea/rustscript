@@ -6,7 +6,7 @@ use billing::{Invoice}
 fn from_json(raw: String) -> String {
     match json::decode<Invoice>(raw) {
         Ok(invoice) => "${invoice}",
-        Err(problem) => problem,
+        Err(problem) => problem.message,
     }
 }
 

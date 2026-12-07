@@ -8,7 +8,7 @@ use argon2::password_hash::{SaltString, rand_core::OsRng as ArgonOsRng};
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use hmac::{Hmac, Mac};
 use rand::RngCore;
-use rsc_vm::{CapabilityCallCtx, HostCapabilityHandler, StructVal, Value};
+use rsc_vm::{CapabilityCallCtx, HostCapabilityHandler, Value};
 use sha2::{Digest, Sha256};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -51,7 +51,7 @@ fn handle_crypto(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, S
                     is_ok: true,
                     val: Box::new(Value::String(Arc::new(hash.to_string()))),
                 }),
-                Err(e) => Ok(make_crypto_err(ctx, e.to_string())),
+                Err(e) => Ok(make_crypto_err(e.to_string())),
             }
         }
         "verify_password" => {
@@ -103,17 +103,6 @@ fn to_hex(bytes: &[u8]) -> String {
     out
 }
 
-fn make_crypto_err(ctx: &CapabilityCallCtx<'_>, msg: String) -> Value {
-    let err_val = if ctx.program.structs.contains_key("Error") {
-        Value::Struct(Arc::new(StructVal {
-            name: "Error".to_string(),
-            fields: vec![("message".to_string(), Value::String(Arc::new(msg)))],
-        }))
-    } else {
-        Value::String(Arc::new(msg))
-    };
-    Value::Result {
-        is_ok: false,
-        val: Box::new(err_val),
-    }
+fn make_crypto_err(msg: String) -> Value {
+    crate::std_error_result(msg)
 }

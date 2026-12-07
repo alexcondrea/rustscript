@@ -32,7 +32,7 @@ pub struct Task { pub id: Int, pub title: String }
 pub fn echo(req: Request) -> Response {
     match json::decode<Task>(req.body) {
         Ok(task) => http::json(task, 201),
-        Err(message) => http::bad_request(message),
+        Err(error) => http::bad_request(error.message),
     }
 }
 ```

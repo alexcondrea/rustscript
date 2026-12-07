@@ -660,6 +660,15 @@ fn builtin_methods(ty: &Ty) -> Option<&'static [&'static str]> {
 const STD_FUNCTION_MODULES: &[&str] = &["crypto", "http", "json"];
 
 /// The functions of `std/json`, which the compiler has built in.
+/// The `Error` of the standard modules, which `json::decode` and
+/// `json::parse` return.
+fn std_error_ty() -> Ty {
+    Ty::Struct {
+        name: "Error".to_string(),
+        args: Vec::new(),
+    }
+}
+
 const JSON_FUNCTION_NAMES: &[&str] = &["decode", "encode", "parse"];
 
 fn builtin_static_methods(type_name: &str) -> Option<&'static [&'static str]> {
@@ -7264,17 +7273,17 @@ impl TypeChecker {
                             "{how}; for a value of unknown shape use `json::parse({raw})`, which returns a `Json`"
                         )),
                     );
-                    return Some(Ty::Result(Box::new(Ty::Error), Box::new(Ty::String)));
+                    return Some(Ty::Result(Box::new(Ty::Error), Box::new(Ty::Error)));
                 }
                 let target_ty = type_args
                     .first()
                     .map(|te| self.lower_type_expr(te, &[]))
                     .unwrap_or_else(|| self.fresh_var());
-                Some(Ty::Result(Box::new(target_ty), Box::new(Ty::String)))
+                Some(Ty::Result(Box::new(target_ty), Box::new(std_error_ty())))
             }
             (JSON_FUNCTIONS, "parse") => {
                 self.expect_arg_types("json::parse", args, &[Ty::String], span);
-                Some(Ty::Result(Box::new(Ty::Json), Box::new(Ty::String)))
+                Some(Ty::Result(Box::new(Ty::Json), Box::new(std_error_ty())))
             }
             _ => None,
         }

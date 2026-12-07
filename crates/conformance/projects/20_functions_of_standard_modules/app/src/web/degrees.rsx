@@ -5,7 +5,7 @@ use catalog::{Degree}
 pub fn create(req: Request) -> Response {
     match json::decode<Degree>(req.body) {
         Ok(degree) => http::json(degree, 201),
-        Err(message) => http::bad_request(message),
+        Err(error) => http::bad_request(error.message),
     }
 }
 

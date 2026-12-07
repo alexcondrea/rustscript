@@ -71,13 +71,13 @@ pub fn CartView(items: List<Item>) -> Html {
 ```
 
 ## 4. Standard Modules: `Cap.method(...)` = Effect (`!Cap` on Callers Unless Discharged by `mock`), `module::function(...)` = NO Effect (NEVER `Http.json`, `Json.encode`)
-- `Error`: `pub struct Error { pub message: String }` (shared across `Sql`, `Http`, `Crypto`, `Fs`, `Env`, `Proc`).
+- `Error`: `pub struct Error { pub message: String }` (shared across `Sql`, `Http`, `Json`, `Crypto`, `Fs`, `Env`, `Proc`; a module that imports one of them cannot declare its own `Error`: name it `AppError`).
 - `Sql` (`!Sql`): `Sql.query<T>(sql, params = []) -> Result<List<T>, Error>`, `Sql.query_optional<T>(sql, params = []) -> Result<T?, Error>`, `Sql.execute(sql, params = []) -> Result<Int, Error>`. (`params` accepts mixed scalars `[1, "abc", 9.99d, None]`; rows decode into any `struct` by column name).
 - `std/http`: functions (NO `!`, ALWAYS `http::`): `http::json(val, status = 200)`, `http::html(h, status = 200)`, `http::text(s, status = 200)`, `http::bad_request(msg)`, `http::not_found(msg = "Not found")`, `http::redirect(loc, status = 302)`, `http::bytes(...)`, `http::parse_query(form_body) -> Map<String, String>`, `http::parse_multipart(...)`, `http::sse(...)`, `http::sse_stream(...)`.
   - Capability (`!Http`): `Http.get(url, headers = {}) -> Result<Response, Error>`, `Http.post_json<T, R>(url, body) -> Result<R, Error>`, `Http.static_file(dir, req) -> Response?`.
   - Types: `SseEvent`, `MultipartPart`.
   - `Request`: fields `method` (`Method::Get|Post|Put|Patch|Delete`), `path: String`, `segments: List<String>`, `query: Map<String, String>` (URL-decoded), `headers: Map<String, String>`, `body: String`; helpers `Request.get("/a?k=v")`, `Request.post("/a", body)`, `req.with_header(k, v)`, `req.accepts_html()`. `Response`: `status`, `headers`, `body`, `res.body_text()`.
-- `std/json`: `json::encode(val) -> String`, `json::decode<T>(raw) -> Result<T, String>`.
+- `std/json`: `json::encode(val) -> String`, `json::decode<T>(raw) -> Result<T, Error>`, `json::parse(raw) -> Result<Json, Error>`.
 - `std/crypto`: `crypto::sha256(s)`, `crypto::hmac_sha256(k, m)`, `crypto::verify_password(pw, hash)`; `!Crypto`: `Crypto.hash_password(pw) -> Result<String, Error>`, `Crypto.random_token(bytes = 32) -> String`.
 - `std/list`, `std/map`, `std/text` add methods to `List`, `Map`, `String` (see section 1); a file says `use std/text` to call `s.trim()`; a `String` has only `.len()` without it.
 - `Fs` (`!Fs`): `read_text(p)`, `write_text(p, s)`, `exists(p) -> Bool`, `list_dir(p)`, `create_dir_all(p)`, `remove(p)`, `temp_dir() -> String`.

@@ -545,7 +545,7 @@ pub fn mirror(req: Request) -> Result<Response, Error> !Http {
     let upstream = Http.get("https://api.internal${req.path}")?     // effect: `!Http`
     match json::decode<Degree>(upstream.body) {                     // no effect
         Ok(degree) => Ok(http::json(degree)),                       // no effect
-        Err(message) => Ok(http::bad_request(message)),
+        Err(error) => Ok(http::bad_request(error.message)),
     }
 }
 ```
@@ -560,7 +560,7 @@ RustScript ships with 12 standard modules covering core data, networking, file I
 | :--- | :--- | :--- |
 | **`std/sql`** | — | `!Sql`: parameterized SQLite queries (`Sql.query<T>`, `Sql.query_optional<T>`, `Sql.execute`) with zero-boilerplate struct row decoding. |
 | **`std/http`** | Response builders `http::json`, `html`, `text`, `bytes`, `bad_request`, `not_found`, `redirect`, `sse`, `sse_stream`; `http::parse_query` (URL-decoding, as used for `Request.query`) and `http::parse_multipart`. | `!Http`: the client (`Http.get`, `Http.post_json`) and `Http.static_file(dir, req)`, which reads a file. |
-| **`std/json`** | Zero-`#[derive]` JSON codecs (`json::encode(value)`, `json::decode<T>(raw)`) and dynamic `json::parse(raw)`. `Json` is the type of a value of unknown shape. | — |
+| **`std/json`** | Zero-`#[derive]` JSON codecs (`json::encode(value)`, `json::decode<T>(raw) -> Result<T, Error>`) and dynamic `json::parse(raw) -> Result<Json, Error>`. `Json` is the type of a value of unknown shape. Control characters are written as `\u00XX`; encoding a `NaN` or infinite `Float` is a runtime error; a missing field gets its declared default. | — |
 | **`std/crypto`** | Deterministic `crypto::sha256`, `hmac_sha256`, `verify_password`. | `!Crypto`: Argon2id `Crypto.hash_password` and CSPRNG `Crypto.random_token`. |
 | **`std/fs`** | — | `!Fs`: filesystem operations (`read_text`, `read_bytes`, `write_text`, `write_bytes`, `exists`, `list_dir`, `create_dir_all`, `remove`, `temp_dir`). |
 | **`std/env`** | — | `!Env`: process configuration (`get`, `require`, `args`, `cwd`), mockable in tests without mutating global env state. |
@@ -851,7 +851,7 @@ RustScript v0.2 introduces `rsc.toml` package management and dynamic Rust-crate 
   - **A function declared outside a capability** has no body in the contract, is pure, and is called through the module like every other function of a package. It cannot have an effect (`!Slug`) or a type parameter, and a test does not `mock` it.
   - **A capability** carries the effects. A file that uses it imports it by name, like a type: in a call, in a `!Slug` and in a `mock`.
   - **Modules:** `contract.rsx` is the root module; a file `contract/history.rsx` is the module `history` (`use slug_leaf/history::{Entry}`, `history::count(...)`). A module may declare a capability of its own, so a leaf can have several, or none.
-  - **`Error`** (`pub struct Error { pub message: String }`) is one type across leafs and standard modules.
+  - **`Error`** (`pub struct Error { pub message: String }`) is one type across leafs and standard modules. A module that imports a standard module returning it (`std/sql`, `std/http`, `std/json`, `std/crypto`, `std/fs`, `std/env`, `std/proc`) and declares its own `Error` is a compile error whose help says to rename the own type (`AppError`); so is a project whose root module declares one while another module imports such a module or a leaf returns it.
   - **The library** exports its side with `rsc_leaf_sdk::export_leaf! { functions: ..., capabilities: ... }`. `[leaf]` in `rsc.toml` is optional.
 - **CLI Commands:**
   - `rsc init` — Initialize a new `rsc.toml` project.

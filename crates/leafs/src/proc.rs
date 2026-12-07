@@ -55,7 +55,7 @@ fn handle_proc(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
                     }));
                     Ok(make_ok_result(proc_out))
                 }
-                Err(e) => Ok(make_error_result(ctx, e.to_string())),
+                Err(e) => Ok(make_error_result(e.to_string())),
             }
         }
         other => Err(format!("unknown method `Proc.{other}`")),

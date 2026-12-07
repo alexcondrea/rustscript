@@ -196,7 +196,7 @@ pub fn mirror(req: Request) -> Result<Response, Error> !Http {
     let upstream = Http.get("https://api.internal${req.path}")?    // a capability method: an effect
     match json::decode<Degree>(upstream.body) {                    // a function: no effect
         Ok(degree) => Ok(http::json(degree)),
-        Err(message) => Ok(http::bad_request(message)),
+        Err(error) => Ok(http::bad_request(error.message)),
     }
 }
 ```

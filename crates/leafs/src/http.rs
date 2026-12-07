@@ -26,7 +26,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
             Ok(make_response(
                 status,
                 vec![("content-type", "application/json; charset=utf-8")],
-                data.to_json(),
+                data.to_json()?,
             ))
         }
         "html" => {
@@ -139,7 +139,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
             };
             match parse_multipart_request(req) {
                 Ok(parts) => Ok(make_http_ok(Value::List(Arc::new(parts)))),
-                Err(msg) => Ok(make_http_err(ctx, msg)),
+                Err(msg) => Ok(make_http_err(msg)),
             }
         }
         "bad_request" => {
@@ -215,7 +215,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
                 Ok(resp) | Err(ureq::Error::Status(_, resp)) => {
                     Ok(make_http_ok(ureq_resp_to_value(resp)))
                 }
-                Err(ureq::Error::Transport(t)) => Ok(make_http_err(ctx, t.to_string())),
+                Err(ureq::Error::Transport(t)) => Ok(make_http_err(t.to_string())),
             }
         }
         "post_json" => {
@@ -225,7 +225,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
             let Some(body_val) = args.get(1) else {
                 return Err("`Http.post_json` expects `body` argument".into());
             };
-            let payload = body_val.to_json();
+            let payload = body_val.to_json()?;
             let resp = match ureq::post(url)
                 .set("content-type", "application/json")
                 .send_string(&payload)
@@ -233,24 +233,24 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
                 Ok(r) => r,
                 Err(ureq::Error::Status(code, r)) => {
                     let body_txt = r.into_string().unwrap_or_default();
-                    return Ok(make_http_err(ctx, format!("HTTP {code}: {body_txt}")));
+                    return Ok(make_http_err(format!("HTTP {code}: {body_txt}")));
                 }
                 Err(ureq::Error::Transport(t)) => {
-                    return Ok(make_http_err(ctx, t.to_string()));
+                    return Ok(make_http_err(t.to_string()));
                 }
             };
             let raw = match resp.into_string() {
                 Ok(s) => s,
-                Err(e) => return Ok(make_http_err(ctx, format!("failed reading HTTP body: {e}"))),
+                Err(e) => return Ok(make_http_err(format!("failed reading HTTP body: {e}"))),
             };
             let parsed: serde_json::Value = match serde_json::from_str(&raw) {
                 Ok(v) => v,
-                Err(e) => return Ok(make_http_err(ctx, format!("invalid JSON response: {e}"))),
+                Err(e) => return Ok(make_http_err(format!("invalid JSON response: {e}"))),
             };
             let val = match ctx.type_arg {
-                Some(ty) => match json_value_to_rsc(&parsed, ty, ctx.program) {
+                Some(ty) => match json_value_to_rsc(&parsed, ty, ctx.program, ctx.field_defaults) {
                     Ok(v) => v,
-                    Err(e) => return Ok(make_http_err(ctx, e)),
+                    Err(e) => return Ok(make_http_err(e)),
                 },
                 None => json_to_dynamic_value(&parsed),
             };
@@ -674,19 +674,8 @@ fn make_http_ok(val: Value) -> Value {
     }
 }
 
-fn make_http_err(ctx: &CapabilityCallCtx<'_>, msg: String) -> Value {
-    let err_val = if ctx.program.structs.contains_key("Error") {
-        Value::Struct(Arc::new(StructVal {
-            name: "Error".to_string(),
-            fields: vec![("message".to_string(), Value::String(Arc::new(msg)))],
-        }))
-    } else {
-        Value::String(Arc::new(msg))
-    };
-    Value::Result {
-        is_ok: false,
-        val: Box::new(err_val),
-    }
+fn make_http_err(msg: String) -> Value {
+    crate::std_error_result(msg)
 }
 
 /// Safely resolves `req_path` under `dir`, rejecting `..` traversal, and returns a

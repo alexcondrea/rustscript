@@ -26,6 +26,18 @@ fn body_of(contract: &'static str) -> &'static str {
     contract.trim_end()
 }
 
+/// The standard modules whose contracts declare `Error`: what they return
+/// when something goes wrong is that one type.
+pub const STD_MODULES_WITH_ERROR: &[&str] = &[
+    "std/sql",
+    "std/http",
+    "std/json",
+    "std/crypto",
+    "std/fs",
+    "std/env",
+    "std/proc",
+];
+
 const SQL_CONTRACT: &str = include_str!("contracts/std_sql.rsx");
 
 const HTTP_CONTRACT: &str = include_str!("contracts/std_http.rsx");
@@ -319,6 +331,7 @@ pub fn preamble_for_imports(module: &Module) -> String {
     let mut need_list = false;
     let mut need_map = false;
     let mut need_text = false;
+    let mut need_error = false;
 
     let user_declares_error = module.items.iter().any(|item| match item {
         Item::Struct(s) => s.name == "Error",
@@ -328,6 +341,7 @@ pub fn preamble_for_imports(module: &Module) -> String {
 
     for item in &module.items {
         if let Item::Use(u) = item {
+            need_error |= STD_MODULES_WITH_ERROR.contains(&u.path.join("/").as_str());
             match u.path.join("/").as_str() {
                 "std/sql" => need_sql = true,
                 "std/http" => {
@@ -354,9 +368,7 @@ pub fn preamble_for_imports(module: &Module) -> String {
 
     let mut sections: Vec<&'static str> = Vec::new();
     let mut marked: Vec<String> = Vec::new();
-    if (need_sql || need_http || need_crypto || need_fs || need_env || need_proc)
-        && !user_declares_error
-    {
+    if need_error && !user_declares_error {
         sections.push(ERROR_DECL);
     }
     if need_sql {

@@ -355,7 +355,7 @@ pub fn routes(req: Request) -> Result<Response, Error> {
             let raw = json::encode(Degree { id: 7, title: req.query["title"] ?? "none" })
             match json::decode<Degree>(raw) {
                 Ok(degree) => Ok(http::json(degree, 201)),
-                Err(message) => Ok(http::bad_request(message)),
+                Err(error) => Ok(http::bad_request(error.message)),
             }
         }
         (Method::Get, ["digest"]) => Ok(http::text("${crypto::sha256("a").len()}")),

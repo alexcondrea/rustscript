@@ -53,7 +53,7 @@ fn page(req: Request) -> Response {
     let raw = json::encode(Degree { id: 1, title: title })
     match json::decode<Degree>(raw) {
         Ok(degree) => http::json(degree, 201),
-        Err(message) => http::bad_request(message),
+        Err(error) => http::bad_request(error.message),
     }
 }
 
@@ -146,14 +146,14 @@ test "the program's own capability is replaced" {
 #[test]
 fn json_stays_the_type_of_a_value_of_unknown_shape() {
     let source = r#"
-use std/json::{Json}
+use std/json::{Json, Error}
 
-fn parsed(raw: String) -> Result<Json, String> {
+fn parsed(raw: String) -> Result<Json, Error> {
     json::parse(raw)
 }
 
 pub fn main() {
-    println("${parsed("{\"n\": 1}") != Err("x")}")
+    println("${parsed("{\"n\": 1}") != Err(Error { message: "x" })}")
 }
 "#;
 
@@ -358,13 +358,13 @@ fn every_function_that_moved_out_of_crypto_is_reported_on_the_capability() {
 #[test]
 fn function_called_on_the_json_type_keeps_its_type_argument_in_the_help() {
     let source = r#"
-use std/json::{Json}
+use std/json::{Json, Error}
 
 struct Degree {
     id: Int,
 }
 
-pub fn read(raw: String) -> Result<Degree, String> {
+pub fn read(raw: String) -> Result<Degree, Error> {
     Json.decode<Degree>(raw)
 }
 "#;
