@@ -1234,6 +1234,9 @@ struct TypeChecker {
     /// The bounds of the generics that calls name, checked when the types of
     /// the whole function are known.
     pending_bounds: Vec<PendingBound>,
+    /// The types that `Sql.query<T>` and `Sql.query_optional<T>` calls
+    /// answer, checked when the types of the whole function are known.
+    pending_sql_rows: Vec<(Ty, Span)>,
     statement_ifs: BTreeSet<Span>,
     /// Functions whose call changes nothing: no capability, no printing.
     pure_functions: HashSet<String>,
@@ -1252,7 +1255,7 @@ struct TypeChecker {
 }
 
 impl TypeChecker {
-    fn is_sql_param_compatible(ty: &Ty) -> bool {
+    fn is_sql_param_compatible(&self, ty: &Ty) -> bool {
         match ty {
             Ty::Int
             | Ty::Float
@@ -1263,8 +1266,83 @@ impl TypeChecker {
             | Ty::DateTime
             | Ty::SqlParam
             | Ty::Var(_) => true,
-            Ty::Option(inner) => Self::is_sql_param_compatible(inner),
+            Ty::Enum { name, .. } => self
+                .env
+                .enums
+                .get(name)
+                .is_some_and(|info| self.variant_with_data(info).is_none()),
+            Ty::Option(inner) => self.is_sql_param_compatible(inner),
             _ => false,
+        }
+    }
+
+    fn variant_with_data<'a>(&self, info: &'a EnumInfo) -> Option<&'a String> {
+        info.variant_order
+            .iter()
+            .find(|variant| !matches!(info.variants.get(*variant), Some(VariantInfo::Unit)))
+    }
+
+    /// The enum that `ty` is or holds as `T?`, and its first variant that carries data.
+    fn enum_with_data(&self, ty: &Ty) -> Option<(String, String)> {
+        match ty {
+            Ty::Option(inner) => self.enum_with_data(inner),
+            Ty::Enum { name, .. } => {
+                let info = self.env.enums.get(name)?;
+                let variant = self.variant_with_data(info)?;
+                Some((
+                    rsc_diagnostics::display_name(name).to_string(),
+                    variant.clone(),
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    /// `Sql.query<T>` and `Sql.query_optional<T>` read each row into `T`,
+    /// which holds no enum with a variant that carries data.
+    fn check_sql_row_type(&mut self, returned: &Ty, span: Span) {
+        let row = match self.resolve(returned) {
+            Ty::Result(ok, _) => match *ok {
+                Ty::List(row) | Ty::Option(row) => self.resolve(&row),
+                _ => return,
+            },
+            _ => return,
+        };
+        let help = "store the data in columns of its own, or map it to an enum whose variants carry no data";
+        if let Some((shown, variant)) = self.enum_with_data(&row) {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "typeck",
+                    format!(
+                        "`{shown}` cannot be read from SQL: it has the variant `{variant}`, which carries data"
+                    ),
+                    span,
+                )
+                .with_help(help),
+            );
+            return;
+        }
+        let Ty::Struct { name, .. } = row else {
+            return;
+        };
+        let Some(info) = self.env.structs.get(&name).cloned() else {
+            return;
+        };
+        let shown_struct = rsc_diagnostics::display_name(&name).to_string();
+        for field in &info.fields {
+            if let Some((shown, variant)) = self.enum_with_data(&field.ty) {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        format!(
+                            "field `{shown_struct}.{}` cannot be read from SQL: `{shown}` has the variant `{variant}`, which carries data",
+                            field.name
+                        ),
+                        span,
+                    )
+                    .with_help(help),
+                );
+            }
         }
     }
 
@@ -1315,6 +1393,7 @@ impl TypeChecker {
             place_chain: false,
             current_bounds: None,
             pending_bounds: Vec::new(),
+            pending_sql_rows: Vec::new(),
             statement_ifs: BTreeSet::new(),
             pure_functions: HashSet::new(),
             declarations_known: false,
@@ -1415,11 +1494,28 @@ impl TypeChecker {
         }
 
         // Allow scalar primitives & optional scalars to pass directly as `SqlParam` without wrapper noise
-        if exp == Ty::SqlParam && Self::is_sql_param_compatible(&act) {
+        if exp == Ty::SqlParam && self.is_sql_param_compatible(&act) {
             return true;
         }
-        if act == Ty::SqlParam && Self::is_sql_param_compatible(&exp) {
+        if act == Ty::SqlParam && self.is_sql_param_compatible(&exp) {
             return true;
+        }
+        let sql_param_of = match (&exp, &act) {
+            (Ty::SqlParam, other) | (other, Ty::SqlParam) => self.enum_with_data(other),
+            _ => None,
+        };
+        if let Some((shown, variant)) = sql_param_of {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "typeck",
+                    format!("`{shown}` is not a `SqlParam`: its variant `{variant}` carries data"),
+                    span,
+                )
+                .with_help(
+                    "store the data in columns of its own, or map it to an enum whose variants carry no data",
+                ),
+            );
+            return false;
         }
 
         match (&exp, &act) {
@@ -2117,6 +2213,9 @@ impl TypeChecker {
     }
 
     fn report_pending_bounds(&mut self) {
+        for (returned, span) in std::mem::take(&mut self.pending_sql_rows) {
+            self.check_sql_row_type(&returned, span);
+        }
         for pending in std::mem::take(&mut self.pending_bounds) {
             let ty = self.resolve(&pending.ty);
             let outer = std::mem::replace(&mut self.current_bounds, pending.scope.clone());
@@ -7033,13 +7132,20 @@ impl TypeChecker {
             }
             if let Some(cap_methods) = self.env.capabilities.get(type_or_cap).cloned() {
                 if let Some(m_info) = cap_methods.get(method) {
-                    return self.check_fn_info_call(
+                    let returned = self.check_fn_info_call(
                         m_info,
                         &self.method_callee_text(receiver, method),
                         type_args,
                         args,
                         span,
                     );
+                    if type_or_cap == "Sql"
+                        && matches!(method, "query" | "query_optional")
+                        && m_info.type_params.len() == 1
+                    {
+                        self.pending_sql_rows.push((returned.clone(), span));
+                    }
+                    return returned;
                 } else {
                     let mut available: Vec<String> = cap_methods.keys().cloned().collect();
                     available.sort();

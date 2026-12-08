@@ -1,6 +1,6 @@
 # SQL (`std/sql`)
 
-Backed by bundled SQLite (`rusqlite`). Rows automatically decode into any `struct` by column name (with default values filled for omitted columns), and `params` accepts mixed scalar values (`Int`, `Float`, `Decimal`, `Bool`, `String`, `Bytes`, `DateTime`, `None`).
+Backed by bundled SQLite (`rusqlite`). Rows automatically decode into any `struct` by column name (with default values filled for omitted columns), and `params` accepts mixed scalar values (`Int`, `Float`, `Decimal`, `Bool`, `String`, `Bytes`, `DateTime`, an enum whose variants carry no data, `None`).
 
 ## Contract
 
@@ -37,9 +37,31 @@ How a parameter is stored and what a cell may hold for a field of each type:
 | `String` | TEXT | TEXT, INTEGER, REAL, BLOB |
 | `Bytes` | BLOB | BLOB, TEXT |
 | `DateTime` | TEXT, ISO 8601 UTC (`"2026-01-31T12:00:00Z"`) | TEXT in ISO 8601, INTEGER of Unix seconds |
+| enum whose variants carry no data | TEXT, the variant name as written (`Status::Active` → `"Active"`) | TEXT equal to a variant name, in the same case |
 | `None` | NULL | NULL into a `T?` field, or the default of a field that has one |
 
 Any other cell is an `Err` that names the column and the value: `` column `flag` holds 2, which is not a `Bool`; store 0 or 1, or the text "true" or "false" ``.
+
+An enum cell that names no variant is an `Err` that lists the variants: `` column `status`: `actv` is not a `Status` (Active, Archived) ``. An enum with a variant that carries data (`Circle(Float)`) is a compile error as a parameter and as the type of a row or of a field read from a row: store the data in columns of its own, or map it to an enum whose variants carry no data.
+
+```rust
+use std/sql::{Sql, Error}
+
+pub enum Status { Active, Archived }
+
+pub struct Project {
+    pub id: Int,
+    pub status: Status,
+}
+
+pub fn add_project(id: Int, status: Status) -> Result<Int, Error> !Sql {
+    Sql.execute("INSERT INTO projects (id, status) VALUES (?, ?)", [id, status])
+}
+
+pub fn projects_with(status: Status) -> Result<List<Project>, Error> !Sql {
+    Sql.query<Project>("SELECT id, status FROM projects WHERE status = ?", [status])
+}
+```
 
 **A `Decimal` is TEXT in the database.** SQLite compares and sorts it as text, so `WHERE price > ?` and `ORDER BY price` are wrong as soon as the numbers differ in length (`"9.00" > "10.00"`). For amounts that SQL compares, sums or sorts, store whole cents as an `Int` instead (`price_cents INTEGER`) and build the `Decimal` in RustScript.
 

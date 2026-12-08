@@ -2,7 +2,7 @@
 //! with `Sql.execute_batch`, and a cell that becomes a value only when the
 //! value is exact.
 
-use rsc_conformance::{run_source, run_test_source};
+use rsc_conformance::{check_source, run_source, run_test_source};
 
 /// What `main()` prints when its body runs inside a function with `!Sql`.
 fn run(body: &str) -> Result<String, String> {
@@ -10,12 +10,14 @@ fn run(body: &str) -> Result<String, String> {
         r#"use std/sql::{{Sql, Error}}
 use std/list
 
-pub enum Status {{ Active, Archived }}
+pub enum Status {{ Draft, Active, Archived }}
 
 pub struct Item {{
     pub id: Int,
     pub status: Status = Status::Archived,
 }}
+
+pub struct Tagged {{ pub id: Int, pub status: Status? }}
 
 pub struct Price {{ pub price: Decimal }}
 pub struct Count {{ pub n: Int }}
@@ -231,4 +233,260 @@ fn null_column_for_a_field_with_a_default_is_the_default() {
 "#);
 
     assert_eq!(printed, Ok("Status::Archived".to_string()));
+}
+
+#[test]
+fn enum_param_is_stored_as_the_variant_name() {
+    let printed = run(r#"
+    Sql.execute("CREATE TABLE items (id INTEGER, status TEXT)")?
+    Sql.execute("INSERT INTO items (id, status) VALUES (?, ?)", [1, Status::Active])?
+    let names = Sql.query<String>("SELECT status FROM items")?
+    println(names.join(","))
+"#);
+
+    assert_eq!(printed, Ok("Active".to_string()));
+}
+
+#[test]
+fn enum_field_is_read_back_from_its_variant_name() {
+    let printed = run(r#"
+    Sql.execute("CREATE TABLE items (id INTEGER, status TEXT)")?
+    Sql.execute("INSERT INTO items (id, status) VALUES (?, ?)", [1, Status::Active])?
+    for row in Sql.query<Item>("SELECT id, status FROM items")? {
+        println("${row.status}")
+    }
+"#);
+
+    assert_eq!(printed, Ok("Status::Active".to_string()));
+}
+
+#[test]
+fn enum_param_filters_in_where() {
+    let printed = run(r#"
+    Sql.execute_batch("CREATE TABLE items (id INTEGER, status TEXT); INSERT INTO items VALUES (1, 'Active'); INSERT INTO items VALUES (2, 'Archived'); INSERT INTO items VALUES (3, 'Active');")?
+    let ids = Sql.query<Int>("SELECT id FROM items WHERE status = ? ORDER BY id", [Status::Active])?
+    println("${ids}")
+"#);
+
+    assert_eq!(printed, Ok("[1, 3]".to_string()));
+}
+
+#[test]
+fn enum_row_type_reads_a_variant_name() {
+    let printed = run(r#"
+    let statuses = Sql.query<Status>("SELECT 'Archived'")?
+    println("${statuses}")
+"#);
+
+    assert_eq!(printed, Ok("[Status::Archived]".to_string()));
+}
+
+#[test]
+fn enum_from_unknown_text_is_an_err() {
+    let printed = run(r#"
+    let _ = Sql.query<Item>("SELECT 1 AS id, 'actv' AS status")?
+"#);
+
+    assert_eq!(
+        printed,
+        Ok("Err: column `status`: `actv` is not a `Status` (Draft, Active, Archived)".to_string())
+    );
+}
+
+#[test]
+fn enum_from_text_in_another_case_is_an_err() {
+    let printed = run(r#"
+    let _ = Sql.query<Item>("SELECT 1 AS id, 'active' AS status")?
+"#);
+
+    assert_eq!(
+        printed,
+        Ok(
+            "Err: column `status`: `active` is not a `Status` (Draft, Active, Archived)"
+                .to_string()
+        )
+    );
+}
+
+#[test]
+fn enum_from_a_cell_that_is_not_text_is_an_err() {
+    let printed = run(r#"
+    let _ = Sql.query<Item>("SELECT 1 AS id, 2 AS status")?
+"#);
+
+    assert_eq!(
+        printed,
+        Ok("Err: column `status`: `2` is not a `Status` (Draft, Active, Archived)".to_string())
+    );
+}
+
+#[test]
+fn null_into_an_optional_enum_is_none() {
+    let printed = run(r#"
+    for row in Sql.query<Tagged>("SELECT 1 AS id, NULL AS status")? {
+        println("${row.status}")
+    }
+"#);
+
+    assert_eq!(printed, Ok("None".to_string()));
+}
+
+#[test]
+fn text_into_an_optional_enum_is_the_variant() {
+    let printed = run(r#"
+    for row in Sql.query<Tagged>("SELECT 1 AS id, 'Draft' AS status")? {
+        println("${row.status}")
+    }
+"#);
+
+    assert_eq!(printed, Ok("Some(Status::Draft)".to_string()));
+}
+
+#[test]
+fn enum_in_a_list_of_params_built_at_run_time() {
+    let printed = run(r#"
+    Sql.execute("CREATE TABLE items (id INTEGER, status TEXT)")?
+    var params: List<SqlParam> = [7]
+    params.push(Status::Archived)
+    Sql.execute("INSERT INTO items (id, status) VALUES (?, ?)", params)?
+    let names = Sql.query<String>("SELECT status FROM items WHERE id = 7")?
+    println(names.join(","))
+"#);
+
+    assert_eq!(printed, Ok("Archived".to_string()));
+}
+
+#[test]
+fn mocked_query_answers_rows_with_an_enum_field() {
+    let printed = run_test_source(
+        r#"use std/sql::{Sql, Error}
+
+pub enum Status { Active, Archived }
+pub struct Item { pub id: Int, pub status: Status }
+
+fn active() -> Result<List<Item>, Error> !Sql {
+    Sql.query<Item>("SELECT id, status FROM items WHERE status = ?", [Status::Active])
+}
+
+test "rows" {
+    mock Sql {
+        query(_sql, _params) => Ok([Item { id: 1, status: Status::Active }])
+    } in {
+        match active() {
+            Ok(rows) => println("${rows[0]?.status}"),
+            Err(error) => println(error.message),
+        }
+    }
+}
+"#,
+    );
+
+    assert_eq!(printed, Ok("Some(Status::Active)".to_string()));
+}
+
+const SHAPES: &str = r#"use std/sql::{Sql, Error}
+
+pub enum Shape { Dot, Circle(Float) }
+pub struct Drawing { pub id: Int, pub shape: Shape }
+pub struct Sketch { pub id: Int, pub shape: Shape? }
+"#;
+
+fn first_error(body: &str) -> Option<(String, Option<String>)> {
+    check_source(&format!("{SHAPES}{body}"))
+        .into_iter()
+        .next()
+        .map(|error| (error.message, error.help))
+}
+
+#[test]
+fn enum_with_data_as_a_param_is_a_compile_error() {
+    let error = first_error(
+        r#"
+fn save() -> Result<Int, Error> !Sql {
+    Sql.execute("INSERT INTO drawings (shape) VALUES (?)", [Shape::Dot])
+}
+"#,
+    );
+
+    assert_eq!(
+        error,
+        Some((
+            "`Shape` is not a `SqlParam`: its variant `Circle` carries data".to_string(),
+            Some("store the data in columns of its own, or map it to an enum whose variants carry no data".to_string())
+        ))
+    );
+}
+
+#[test]
+fn enum_with_data_as_a_decoded_field_is_a_compile_error() {
+    let error = first_error(
+        r#"
+fn load() -> Result<List<Drawing>, Error> !Sql {
+    Sql.query<Drawing>("SELECT id, shape FROM drawings")
+}
+"#,
+    );
+
+    assert_eq!(
+        error,
+        Some((
+            "field `Drawing.shape` cannot be read from SQL: `Shape` has the variant `Circle`, which carries data".to_string(),
+            Some("store the data in columns of its own, or map it to an enum whose variants carry no data".to_string())
+        ))
+    );
+}
+
+#[test]
+fn optional_enum_with_data_as_a_decoded_field_is_a_compile_error() {
+    let error = first_error(
+        r#"
+fn load() -> Result<Sketch?, Error> !Sql {
+    Sql.query_optional<Sketch>("SELECT id, shape FROM drawings")
+}
+"#,
+    )
+    .map(|(message, _)| message);
+
+    assert_eq!(
+        error,
+        Some("field `Sketch.shape` cannot be read from SQL: `Shape` has the variant `Circle`, which carries data".to_string())
+    );
+}
+
+#[test]
+fn enum_with_data_as_the_row_type_is_a_compile_error() {
+    let error = first_error(
+        r#"
+fn load() -> Result<List<Shape>, Error> !Sql {
+    Sql.query<Shape>("SELECT shape FROM drawings")
+}
+"#,
+    )
+    .map(|(message, _)| message);
+
+    assert_eq!(
+        error,
+        Some(
+            "`Shape` cannot be read from SQL: it has the variant `Circle`, which carries data"
+                .to_string()
+        )
+    );
+}
+
+#[test]
+fn enum_with_data_in_an_inferred_row_type_is_a_compile_error() {
+    let error = first_error(
+        r#"
+fn load() -> Result<List<Drawing>, Error> !Sql {
+    let rows: List<Drawing> = Sql.query("SELECT id, shape FROM drawings")?
+    Ok(rows)
+}
+"#,
+    )
+    .map(|(message, _)| message);
+
+    assert_eq!(
+        error,
+        Some("field `Drawing.shape` cannot be read from SQL: `Shape` has the variant `Circle`, which carries data".to_string())
+    );
 }

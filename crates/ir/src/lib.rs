@@ -355,6 +355,8 @@ pub struct IrStructDef {
 pub struct IrEnumDef {
     pub name: String,
     pub variants: HashMap<String, rsc_typeck::VariantInfo>,
+    /// The names of the variants in the order they are declared.
+    pub variant_order: Vec<String>,
     /// The functions that compute the defaults of the fields of struct
     /// variants, by variant and field.
     pub default_fns: HashMap<(String, String), FuncId>,
@@ -770,6 +772,7 @@ impl<'a> Lowerer<'a> {
                 IrEnumDef {
                     name: name.clone(),
                     variants: e_info.variants.clone().into_iter().collect(),
+                    variant_order: e_info.variant_order.clone(),
                     default_fns,
                 },
             );

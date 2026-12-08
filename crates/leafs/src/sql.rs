@@ -4,10 +4,11 @@ use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use rsc_diagnostics::display_name;
-use rsc_ir::{Decimal, Ty};
+use rsc_ir::{Decimal, IrEnumDef, Ty};
+use rsc_typeck::VariantInfo;
 use rsc_vm::{
-    CapabilityCallCtx, CompiledProgram, FieldDefaults, HostCapabilityHandler, StructVal,
-    TransactionId, Value,
+    CapabilityCallCtx, CompiledProgram, EnumData, EnumVal, FieldDefaults, HostCapabilityHandler,
+    StructVal, TransactionId, Value,
 };
 use rusqlite::fallible_iterator::FallibleIterator;
 use rusqlite::types::{Value as SqlVal, ValueRef};
@@ -160,7 +161,7 @@ fn handle_sql(
         }
     };
 
-    let sql_params = match bind_params(raw_params) {
+    let sql_params = match bind_params(raw_params, ctx.program) {
         Ok(ps) => ps,
         Err(e) => return Ok(make_sql_err(e)),
     };
@@ -276,15 +277,15 @@ fn make_sql_err(msg: String) -> Value {
     crate::std_error_result(msg)
 }
 
-fn bind_params(params: &[Value]) -> Result<Vec<SqlVal>, String> {
+fn bind_params(params: &[Value], program: &CompiledProgram) -> Result<Vec<SqlVal>, String> {
     let mut out = Vec::with_capacity(params.len());
     for p in params {
-        out.push(value_to_sql(p)?);
+        out.push(value_to_sql(p, program)?);
     }
     Ok(out)
 }
 
-fn value_to_sql(v: &Value) -> Result<SqlVal, String> {
+fn value_to_sql(v: &Value, program: &CompiledProgram) -> Result<SqlVal, String> {
     match v {
         Value::Int(n) => Ok(SqlVal::Integer(*n)),
         Value::Float(f) => Ok(SqlVal::Real(*f)),
@@ -294,7 +295,18 @@ fn value_to_sql(v: &Value) -> Result<SqlVal, String> {
         Value::Bytes(b) => Ok(SqlVal::Blob((**b).clone())),
         Value::DateTime(ts) => Ok(SqlVal::Text(format_unix_iso(*ts))),
         Value::Option(None) | Value::Unit => Ok(SqlVal::Null),
-        Value::Option(Some(inner)) => value_to_sql(inner),
+        Value::Option(Some(inner)) => value_to_sql(inner, program),
+        Value::Enum(e) => {
+            let def = unit_enum(&e.enum_name, program)?;
+            match e.data {
+                EnumData::Unit if def.variants.contains_key(&e.variant) => {
+                    Ok(SqlVal::Text(e.variant.clone()))
+                }
+                _ => Err(format!(
+                    "unsupported SQL parameter value `{v}`: only an enum whose variants carry no data is stored"
+                )),
+            }
+        }
         other => Err(format!("unsupported SQL parameter value `{other}`")),
     }
 }
@@ -337,7 +349,7 @@ fn decode_row(
                             ));
                         }
                     } else {
-                        cell_to_rsc(cell, &f.ty, &col_names[idx])?
+                        cell_to_rsc(cell, &f.ty, &col_names[idx], program)?
                     }
                 } else if matches!(f.ty, Ty::Option(_)) {
                     Value::Option(None)
@@ -362,7 +374,7 @@ fn decode_row(
                 .get_ref(0)
                 .map_err(|e| format!("failed reading column 0: {e}"))?;
             let column = col_names.first().map(String::as_str).unwrap_or("?");
-            cell_to_rsc(cell, other, column)
+            cell_to_rsc(cell, other, column, program)
         }
     }
 }
@@ -385,12 +397,64 @@ fn bool_err(column: &str, cell: ValueRef<'_>) -> String {
     )
 }
 
-fn cell_to_rsc(cell: ValueRef<'_>, ty: &Ty, column: &str) -> Result<Value, String> {
+/// The enum `name`, when every variant of it carries no data.
+fn unit_enum<'a>(name: &str, program: &'a CompiledProgram) -> Result<&'a IrEnumDef, String> {
+    let shown = display_name(name);
+    let def = program
+        .enums
+        .get(name)
+        .ok_or_else(|| format!("unknown enum `{shown}` in Sql query"))?;
+    match def
+        .variant_order
+        .iter()
+        .find(|variant| !matches!(def.variants.get(*variant), Some(VariantInfo::Unit)))
+    {
+        Some(variant) => Err(format!(
+            "`{shown}` cannot be stored in SQL: it has the variant `{variant}`, which carries data"
+        )),
+        None => Ok(def),
+    }
+}
+
+fn enum_from_cell(
+    cell: ValueRef<'_>,
+    name: &str,
+    column: &str,
+    program: &CompiledProgram,
+) -> Result<Value, String> {
+    let def = unit_enum(name, program)?;
+    let text = match cell {
+        ValueRef::Text(b) => String::from_utf8_lossy(b).into_owned(),
+        ValueRef::Integer(i) => i.to_string(),
+        ValueRef::Real(f) => f.to_string(),
+        ValueRef::Null => "NULL".to_string(),
+        ValueRef::Blob(b) => format!("a BLOB of {} bytes", b.len()),
+    };
+    if matches!(cell, ValueRef::Text(_)) && def.variants.contains_key(&text) {
+        return Ok(Value::Enum(Arc::new(EnumVal {
+            enum_name: name.to_string(),
+            variant: text,
+            data: EnumData::Unit,
+        })));
+    }
+    Err(format!(
+        "column `{column}`: `{text}` is not a `{}` ({})",
+        display_name(name),
+        def.variant_order.join(", ")
+    ))
+}
+
+fn cell_to_rsc(
+    cell: ValueRef<'_>,
+    ty: &Ty,
+    column: &str,
+    program: &CompiledProgram,
+) -> Result<Value, String> {
     if let Ty::Option(inner) = ty {
         return match cell {
             ValueRef::Null => Ok(Value::Option(None)),
             other => Ok(Value::Option(Some(Box::new(cell_to_rsc(
-                other, inner, column,
+                other, inner, column, program,
             )?)))),
         };
     }
@@ -487,6 +551,7 @@ fn cell_to_rsc(cell: ValueRef<'_>, ty: &Ty, column: &str) -> Result<Value, Strin
             }
             other => Err(format!("expected DateTime SQL cell, got {other:?}")),
         },
+        Ty::Enum { name, .. } => enum_from_cell(cell, name, column, program),
         other => Err(format!("cannot decode SQL cell into `{}`", other.display())),
     }
 }
