@@ -360,3 +360,30 @@ test "transaction is not an arm" {
         )
     );
 }
+
+#[test]
+fn transaction_of_another_capability_is_an_ordinary_method() {
+    let printed = run_test_source(
+        r#"pub capability Bank {
+    fn transaction(body: fn() -> Int) -> Int
+}
+
+fn transfer() -> Int !Bank {
+    Bank.transaction(fn() {
+        println("body ran")
+        1
+    })
+}
+
+test "the arm answers the call" {
+    mock Bank {
+        transaction(_) => 42,
+    } in {
+        assert_eq(transfer(), 42)
+    }
+}
+"#,
+    );
+
+    assert_eq!(printed, Ok(String::new()));
+}

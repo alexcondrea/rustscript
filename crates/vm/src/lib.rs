@@ -2498,7 +2498,8 @@ impl Vm {
         ret_ty: Option<&Ty>,
         args: &[Value],
     ) -> Result<Value, String> {
-        if method == "transaction"
+        if cap == "Sql"
+            && method == "transaction"
             && let [Value::Closure(body)] = args
         {
             return self.run_transaction(cap, body);

@@ -4965,6 +4965,7 @@ impl TypeChecker {
                         continue;
                     }
                     if let Some(m_info) = cap_methods.get(&arm.method)
+                        && capability == "Sql"
                         && arm.method == "transaction"
                         && matches!(m_info.params.as_slice(), [body] if matches!(body.ty, Ty::Fn { .. }))
                     {
