@@ -112,6 +112,59 @@ pub fn run_source(source: &str) -> Result<String, String> {
     }
 }
 
+/// What `rsc dev` does for requests that reach one database: every group of
+/// `calls` runs at the same time, each call on a VM of its own, and the next
+/// group starts when the one before has ended. A call gives what it returned,
+/// shown as `rsc run` shows the value of `main()`, or its runtime error.
+pub fn call_on_one_database(source: &str, calls: &[&[&str]]) -> Vec<Result<String, String>> {
+    let checked = checked_all(source);
+    let Some((full_module, env)) = checked.program else {
+        let error = errors_of(checked.diagnostics)[0].message.clone();
+        return vec![Err(error)];
+    };
+    let program = Arc::new(compile_program(&lower_module(&full_module, &env)));
+    let calls: Vec<Vec<String>> = calls
+        .iter()
+        .map(|group| group.iter().map(|name| name.to_string()).collect())
+        .collect();
+    let outcome = on_vm_thread(move || {
+        let sql_state = SqlState::in_memory()?;
+        let mut answers = Vec::new();
+        for group in calls {
+            let handles: Vec<_> = group
+                .into_iter()
+                .map(|name| {
+                    let program = Arc::clone(&program);
+                    let sql_state = sql_state.clone();
+                    thread::Builder::new()
+                        .stack_size(VM_STACK_SIZE)
+                        .spawn(move || {
+                            let mut vm = Vm::from_arc(program);
+                            attach_std_leafs(&mut vm, sql_state);
+                            match vm.call_named(&name, &[])? {
+                                Value::Result { is_ok: false, val } => {
+                                    Ok(format!("Err({})", val.debug_str()))
+                                }
+                                Value::Unit => Ok(String::new()),
+                                value => Ok(value.to_string()),
+                            }
+                        })
+                        .expect("failed to spawn a VM thread")
+                })
+                .collect();
+            for handle in handles {
+                answers.push(
+                    handle
+                        .join()
+                        .unwrap_or_else(|_| Err("the call panicked".to_string())),
+                );
+            }
+        }
+        Ok(answers)
+    });
+    outcome.unwrap_or_else(|error| vec![Err(error)])
+}
+
 /// What `rsc test` does for a single file: check it, then run every `test`.
 /// `Ok` holds what the tests print, `Err` the first diagnostic or the error of
 /// the first test that fails.

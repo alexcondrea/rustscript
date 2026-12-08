@@ -13,13 +13,16 @@ pub capability Sql {
     fn query_optional<T>(sql: String, params: List<SqlParam> = []) -> Result<T?, Error>
     // One statement; a trailing `;` or comment is fine. More than one is an `Err`.
     fn execute(sql: String, params: List<SqlParam> = []) -> Result<Int, Error>
-    // Every statement in order, without parameters; stops at the first that fails.
+    // Every statement in order, without parameters; stops at the first that fails,
+    // and keeps the ones before it unless it runs inside `Sql.transaction`.
     fn execute_batch(sql: String) -> Result<(), Error>
+    // Runs `body` in one transaction: `Ok` commits, `Err` or a runtime error rolls back.
+    fn transaction<T>(body: fn() -> Result<T, Error>) -> Result<T, Error>
 }
 ```
 
 - **`Sql.execute` runs one statement.** SQL with a second one is an `Err` and runs nothing: `` `Sql.execute` runs one statement; run several with `Sql.execute_batch(sql)` ``.
-- **`Sql.execute_batch` runs a schema or a seed** of several statements. It takes no parameters; statements before one that fails stay done.
+- **`Sql.execute_batch` runs a schema or a seed** of several statements. It takes no parameters; statements before one that fails stay done. It is not atomic on its own: for a migration that is all or nothing, wrap it in `Sql.transaction`.
 
 ## Parameters and Cells
 
@@ -40,7 +43,32 @@ Any other cell is an `Err` that names the column and the value: `` column `flag`
 
 **A `Decimal` is TEXT in the database.** SQLite compares and sorts it as text, so `WHERE price > ?` and `ORDER BY price` are wrong as soon as the numbers differ in length (`"9.00" > "10.00"`). For amounts that SQL compares, sums or sorts, store whole cents as an `Int` instead (`price_cents INTEGER`) and build the `Decimal` in RustScript.
 
-Transactions are not available yet. Do not issue `BEGIN`/`COMMIT` through `Sql.execute` or `Sql.execute_batch`: `rsc dev` shares one connection between all requests, so statements of other requests would land inside the transaction.
+## Transactions
+
+`Sql.transaction(body)` runs `body` in one transaction and answers what it answers:
+
+- **`Ok(value)` commits** and the transaction is `Ok(value)`. A commit that fails is an `Err` with the SQLite message, and nothing is kept.
+- **`Err(error)` rolls back** and the transaction is the same `Err(error)`. `?` in the body returns such an `Err`, so the first failing statement undoes the ones before it.
+- **A runtime error in the body rolls back** and then stops the program as it would without the transaction.
+- **Calls from elsewhere wait.** `rsc dev` shares one connection between all requests: while a body runs, the `Sql` calls of other requests wait until it has committed or rolled back. The `concurrent` tasks the body starts are part of the transaction.
+- **One at a time.** `Sql.transaction` inside a body is an `Err` (`` `Sql.transaction` is already open; call the inner work directly ``) and leaves the open one as it is.
+- Do not issue `BEGIN`/`COMMIT` through `Sql.execute` or `Sql.execute_batch`; that is what `Sql.transaction` is for.
+
+```rust
+use std/sql::{Sql, Error}
+
+pub fn add_degree_with_label(code: String, label: String) -> Result<Int, Error> !Sql {
+    Sql.transaction(fn() {
+        Sql.execute("INSERT INTO degrees (code) VALUES (?)", [code])?
+        let ids = Sql.query<Int>("SELECT last_insert_rowid()")?
+        let id = ids[0] ?? 0
+        Sql.execute("INSERT INTO degree_labels (degree_id, label) VALUES (?, ?)", [id, label])?
+        Ok(id)
+    })
+}
+```
+
+When the second insert fails, the degree is not kept either.
 
 ## Example
 

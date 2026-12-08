@@ -111,6 +111,34 @@ Inside `mock Fs { ... } in { ... }` nothing of `Fs` runs for real. A method the 
 
 A `mock` inside the block of another `mock` of the same capability answers what it lists and leaves the rest to the outer one. The functions of a module (`http::json`, `crypto::sha256`) are no capability methods and run as they are inside a `mock Http` or `mock Crypto`.
 
+### A Transaction Runs Its Body
+
+`Sql.transaction(body)` is structure, not an effect: inside `mock Sql { ... } in { ... }` it runs `body` directly, and the `Sql` calls of the body reach the arms of the `mock`. There is nothing to commit or roll back, so a `mock` has no `transaction` arm; writing one is a compile error (`` `transaction` is not an arm of `mock Sql`: the body runs against the arms of the methods it calls ``). A `Sql.transaction` inside the body is the same `Err` as in production.
+
+```rust
+use std/sql::{Sql, Error}
+use std/list
+
+fn rename(id: Int, name: String) -> Result<Int, Error> !Sql {
+    Sql.transaction(fn() {
+        Sql.execute("UPDATE item SET name = ? WHERE id = ?", [name, id])
+    })
+}
+
+test "rename runs one update" {
+    var statements: List<String> = []
+    mock Sql {
+        execute(sql, _) => {
+            statements.push(sql)
+            Ok(1)
+        }
+    } in {
+        assert_eq(rename(1, "new")?, 1)
+    }
+    assert_eq(statements.len(), 1)
+}
+```
+
 ### An Arm Answers With the Type of the Call
 
 An arm of a generic method such as `Sql.query<T>` is checked against the method as declared, where `T` can be anything. When the call runs, its answer is checked against the type the call asks for: an arm that answers `Ok([1, 2])` for `Sql.query<Degree>(...)` fails the test at the call with ``the `mock Sql` arm `query` answered `Ok([1, 2])`, but this call expects `Result<List<Degree>, Error>` `` instead of failing later where a field of a `Degree` is read.

@@ -4964,7 +4964,21 @@ impl TypeChecker {
                         );
                         continue;
                     }
-                    if let Some(m_info) = cap_methods.get(&arm.method) {
+                    if let Some(m_info) = cap_methods.get(&arm.method)
+                        && arm.method == "transaction"
+                        && matches!(m_info.params.as_slice(), [body] if matches!(body.ty, Ty::Fn { .. }))
+                    {
+                        self.diagnostics.push(
+                            Diagnostic::error(
+                                "typeck",
+                                format!(
+                                    "`transaction` is not an arm of `mock {capability}`: the body runs against the arms of the methods it calls"
+                                ),
+                                arm.span,
+                            )
+                            .with_help("remove the `transaction` arm"),
+                        );
+                    } else if let Some(m_info) = cap_methods.get(&arm.method) {
                         self.push_scope();
                         let mut mapping = HashMap::new();
                         for tp in &m_info.type_params {

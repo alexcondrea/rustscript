@@ -1,12 +1,13 @@
 //! Native SQLite Capability Leaf (`std/sql`) powered by `rusqlite`.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use rsc_diagnostics::display_name;
 use rsc_ir::{Decimal, Ty};
 use rsc_vm::{
-    CapabilityCallCtx, CompiledProgram, FieldDefaults, HostCapabilityHandler, StructVal, Value,
+    CapabilityCallCtx, CompiledProgram, FieldDefaults, HostCapabilityHandler, StructVal,
+    TransactionId, Value,
 };
 use rusqlite::fallible_iterator::FallibleIterator;
 use rusqlite::types::{Value as SqlVal, ValueRef};
@@ -18,16 +19,19 @@ use crate::json::parse_iso_unix;
 #[derive(Clone)]
 pub struct SqlState {
     conn: Arc<Mutex<Connection>>,
+    /// The `Sql.transaction` that is open, if one is. A call from outside it
+    /// waits until it ends, so nothing else is written into it.
+    open: Arc<(Mutex<Option<TransactionId>>, Condvar)>,
 }
+
+const POISONED: &str = "SQLite connection lock poisoned";
 
 impl SqlState {
     /// Opens a fresh deterministic `:memory:` SQLite database.
     pub fn in_memory() -> Result<Self, String> {
         let conn = Connection::open_in_memory()
             .map_err(|e| format!("failed to open in-memory SQLite: {e}"))?;
-        Ok(Self {
-            conn: Arc::new(Mutex::new(conn)),
-        })
+        Ok(Self::over(conn))
     }
 
     /// Opens (or creates) a file-backed SQLite database.
@@ -38,18 +42,87 @@ impl SqlState {
                 path.as_ref().display()
             )
         })?;
-        Ok(Self {
+        Ok(Self::over(conn))
+    }
+
+    fn over(conn: Connection) -> Self {
+        Self {
             conn: Arc::new(Mutex::new(conn)),
+            open: Arc::default(),
+        }
+    }
+
+    /// Runs `work` on the connection: at once inside the open transaction
+    /// `transaction`, otherwise once no transaction is open.
+    fn with_conn<R>(
+        &self,
+        transaction: Option<TransactionId>,
+        work: impl FnOnce(&Connection) -> R,
+    ) -> Result<R, String> {
+        let owner = self.lock_open()?;
+        if transaction.is_some() && *owner == transaction {
+            drop(owner);
+            return Ok(work(&*self.lock_conn()?));
+        }
+        let _closed = self.wait_until_closed(owner)?;
+        Ok(work(&*self.lock_conn()?))
+    }
+
+    fn lock_open(&self) -> Result<MutexGuard<'_, Option<TransactionId>>, String> {
+        self.open.0.lock().map_err(|_| POISONED.to_string())
+    }
+
+    fn lock_conn(&self) -> Result<MutexGuard<'_, Connection>, String> {
+        self.conn.lock().map_err(|_| POISONED.to_string())
+    }
+
+    fn wait_until_closed<'a>(
+        &'a self,
+        mut owner: MutexGuard<'a, Option<TransactionId>>,
+    ) -> Result<MutexGuard<'a, Option<TransactionId>>, String> {
+        while owner.is_some() {
+            owner = self.open.1.wait(owner).map_err(|_| POISONED.to_string())?;
+        }
+        Ok(owner)
+    }
+
+    fn begin(&self, transaction: TransactionId) -> Result<Value, String> {
+        let mut owner = self.wait_until_closed(self.lock_open()?)?;
+        if let Err(e) = self.lock_conn()?.execute_batch("BEGIN") {
+            return Ok(make_sql_err(e.to_string()));
+        }
+        *owner = Some(transaction);
+        Ok(make_ok(Value::Unit))
+    }
+
+    /// Commits the open transaction, or rolls it back when `commit` is
+    /// false or the commit fails, and lets the waiting calls in.
+    fn end(&self, transaction: TransactionId, commit: bool) -> Result<Value, String> {
+        let mut owner = self.lock_open()?;
+        if *owner != Some(transaction) {
+            return Err("`Sql.transaction` ended a transaction that is not open".to_string());
+        }
+        let conn = self.lock_conn()?;
+        let committed = if commit {
+            conn.execute_batch("COMMIT").map_err(|e| e.to_string())
+        } else {
+            Ok(())
+        };
+        if !conn.is_autocommit() {
+            let _ = conn.execute_batch("ROLLBACK");
+        }
+        drop(conn);
+        *owner = None;
+        self.open.1.notify_all();
+        Ok(match committed {
+            Ok(()) => make_ok(Value::Unit),
+            Err(message) => make_sql_err(message),
         })
     }
 
     /// Runs a batch of SQL DDL/seed statements (convenient for test setup & migrations).
     pub fn execute_batch(&self, sql: &str) -> Result<(), String> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|_| "SQLite connection lock poisoned".to_string())?;
-        conn.execute_batch(sql)
+        self.with_conn(None, |conn| conn.execute_batch(sql))?
             .map_err(|e| format!("SQLite batch error: {e}"))
     }
 }
@@ -64,6 +137,12 @@ fn handle_sql(
     ctx: &CapabilityCallCtx<'_>,
     args: &[Value],
 ) -> Result<Value, String> {
+    match (ctx.method, ctx.transaction) {
+        ("transaction.begin", Some(transaction)) => return state.begin(transaction),
+        ("transaction.commit", Some(transaction)) => return state.end(transaction, true),
+        ("transaction.rollback", Some(transaction)) => return state.end(transaction, false),
+        _ => {}
+    }
     let Some(Value::String(sql)) = args.first() else {
         return Err(format!(
             "`Sql.{}` expects `sql: String` as first argument",
@@ -86,14 +165,20 @@ fn handle_sql(
         Err(e) => return Ok(make_sql_err(e)),
     };
 
-    let conn = state
-        .conn
-        .lock()
-        .map_err(|_| "SQLite connection lock poisoned".to_string())?;
+    state.with_conn(ctx.transaction, |conn| {
+        run_statement(conn, ctx, sql, &sql_params)
+    })?
+}
 
+fn run_statement(
+    conn: &Connection,
+    ctx: &CapabilityCallCtx<'_>,
+    sql: &str,
+    sql_params: &[SqlVal],
+) -> Result<Value, String> {
     match ctx.method {
         "execute" => {
-            let mut batch = rusqlite::Batch::new(&conn, sql);
+            let mut batch = rusqlite::Batch::new(conn, sql);
             let mut stmt = match batch.next() {
                 Ok(Some(s)) => s,
                 Ok(None) => {

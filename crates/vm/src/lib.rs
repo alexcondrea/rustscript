@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rsc_diagnostics::{display_name, strip_module_prefixes};
@@ -1601,7 +1602,15 @@ pub struct CapabilityCallCtx<'a> {
     /// The defaults of every field with a default that a value of
     /// `type_arg` can contain.
     pub field_defaults: &'a FieldDefaults,
+    /// The transaction the call runs in: its body, or a `concurrent` task
+    /// started inside it.
+    pub transaction: Option<TransactionId>,
 }
+
+/// One run of a `transaction` body, the same for every task it starts.
+pub type TransactionId = u64;
+
+static NEXT_TRANSACTION: AtomicU64 = AtomicU64::new(1);
 
 pub type HostCapabilityHandler =
     Arc<dyn Fn(&CapabilityCallCtx<'_>, &[Value]) -> Result<Value, String> + Send + Sync>;
@@ -1647,6 +1656,8 @@ pub struct Vm {
     host_caps: HashMap<String, HostCapabilityHandler>,
     builtin_ext: Option<HostCapabilityHandler>,
     call_depth: usize,
+    /// The `transaction` whose body runs, if one does.
+    transaction: Option<TransactionId>,
     /// Where the first run-time error stood in the source: `None` until one
     /// happened, then `Some` of the place, if it is known.
     error_span: Arc<Mutex<Option<Option<rsc_diagnostics::Span>>>>,
@@ -1703,6 +1714,17 @@ fn float_to_int(whole: f64) -> Option<i64> {
         .then_some(whole as i64)
 }
 
+/// `Err(Error { message })`, with the `Error` every standard module declares.
+fn error_result(message: String) -> Value {
+    Value::Result {
+        is_ok: false,
+        val: Box::new(Value::Struct(Arc::new(StructVal {
+            name: "Error".to_string(),
+            fields: vec![("message".to_string(), Value::String(Arc::new(message)))],
+        }))),
+    }
+}
+
 fn call_depth_error(function: &str) -> String {
     let function = strip_module_prefixes(function.to_string());
     format!(
@@ -1734,6 +1756,7 @@ impl Vm {
             host_caps: HashMap::new(),
             builtin_ext: None,
             call_depth: 0,
+            transaction: None,
             error_span: Arc::default(),
             field_defaults: HashMap::new(),
             stdout: Vec::new(),
@@ -2433,6 +2456,11 @@ impl Vm {
         ret_ty: Option<&Ty>,
         args: &[Value],
     ) -> Result<Value, String> {
+        if method == "transaction"
+            && let [Value::Closure(body)] = args
+        {
+            return self.run_transaction(cap, body);
+        }
         let mut mocked = false;
         for (mock_cap, handlers) in self.mock_stack.iter().rev() {
             if mock_cap == cap {
@@ -2476,12 +2504,86 @@ impl Vm {
                 type_arg,
                 program: &self.program,
                 field_defaults: &self.field_defaults,
+                transaction: self.transaction,
             };
             return host_fn(&ctx, args);
         }
         Err(format!(
             "capability `{cap}.{method}` called without an active `mock {cap}` or host provider"
         ))
+    }
+
+    /// `cap.transaction(body)`: the leaf begins a transaction, the body runs
+    /// here with the mocks and variables of the caller, and the leaf commits
+    /// it when the body returns `Ok` and rolls it back otherwise. Inside a
+    /// `mock` of the capability only the body runs: a transaction is
+    /// structure, the methods the body calls are the effects.
+    fn run_transaction(&mut self, cap: &str, body: &ClosureVal) -> Result<Value, String> {
+        if self.transaction.is_some() {
+            return Ok(error_result(format!(
+                "`{cap}.transaction` is already open; call the inner work directly"
+            )));
+        }
+        let mocked = self.mock_stack.iter().any(|(mock_cap, _)| mock_cap == cap);
+        let host = if mocked {
+            None
+        } else {
+            let Some(host) = self.host_caps.get(cap).cloned() else {
+                return Err(format!(
+                    "capability `{cap}.transaction` called without an active `mock {cap}` or host provider"
+                ));
+            };
+            Some(host)
+        };
+        let id = NEXT_TRANSACTION.fetch_add(1, Ordering::Relaxed);
+        let step = |vm: &Self, host: &HostCapabilityHandler, step: &str| {
+            let ctx = CapabilityCallCtx {
+                cap,
+                method: step,
+                type_arg: None,
+                program: &vm.program,
+                field_defaults: &vm.field_defaults,
+                transaction: Some(id),
+            };
+            host(&ctx, &[])
+        };
+        if let Some(host) = &host {
+            let began = step(self, host, "transaction.begin")?;
+            if !matches!(began, Value::Result { is_ok: true, .. }) {
+                return Ok(began);
+            }
+        }
+        self.transaction = Some(id);
+        let outcome = self.call_func(body.func_id, &[], &body.captures);
+        self.transaction = None;
+        let Some(host) = host else {
+            return outcome;
+        };
+        match outcome {
+            Ok(answer @ Value::Result { is_ok: true, .. }) => {
+                let committed = step(self, &host, "transaction.commit")?;
+                if matches!(committed, Value::Result { is_ok: true, .. }) {
+                    Ok(answer)
+                } else {
+                    Ok(committed)
+                }
+            }
+            Ok(answer @ Value::Result { .. }) => {
+                step(self, &host, "transaction.rollback")?;
+                Ok(answer)
+            }
+            Ok(other) => {
+                step(self, &host, "transaction.rollback")?;
+                Err(format!(
+                    "the body of `{cap}.transaction` answered `{}`, not a `Result`",
+                    other.debug_str()
+                ))
+            }
+            Err(error) => {
+                let _ = step(self, &host, "transaction.rollback");
+                Err(error)
+            }
+        }
     }
 
     /// Computes the defaults of the fields of every struct and struct
@@ -2654,6 +2756,8 @@ impl Vm {
                 // A task continues the call chain of its parent, so recursion
                 // through `concurrent` reaches the limit like any other.
                 let call_depth = self.call_depth;
+                // A task inside a `transaction` body writes into it.
+                let transaction = self.transaction;
                 let caps = self.host_caps.clone();
                 let ext = self.builtin_ext.clone();
 
@@ -2680,6 +2784,7 @@ impl Vm {
                                         host_caps: caps,
                                         builtin_ext: ext,
                                         call_depth,
+                                        transaction,
                                         error_span,
                                         field_defaults: HashMap::new(),
                                         stdout: Vec::new(),
@@ -2806,6 +2911,7 @@ impl Vm {
                         type_arg,
                         program: &self.program,
                         field_defaults: &self.field_defaults,
+                        transaction: self.transaction,
                     };
                     return ext(&ctx, args);
                 }

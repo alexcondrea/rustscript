@@ -512,8 +512,11 @@ pub capability Sql {
     fn query_optional<T>(sql: String, params: List<SqlParam> = []) -> Result<T?, Error>
     fn execute(sql: String, params: List<SqlParam> = []) -> Result<Int, Error>
     fn execute_batch(sql: String) -> Result<(), Error>
+    fn transaction<T>(body: fn() -> Result<T, Error>) -> Result<T, Error>
 }
 ```
+
+`Sql.transaction(body)` runs `body` between `BEGIN` and `COMMIT`: `Ok(v)` commits and is `Ok(v)` (a failing commit is an `Err` with the SQLite message, after a rollback); `Err(e)`, also from `?`, rolls back and is `Err(e)` unchanged; a runtime error rolls back and then propagates. The effects of the body are required of the caller as for any closure. While a body runs, `Sql` calls from outside it (other requests of `rsc dev`) wait until it ends; the `concurrent` tasks the body starts belong to it. A `Sql.transaction` inside a body is ``Err("`Sql.transaction` is already open; call the inner work directly")`` and leaves the open one alone. `Sql.execute_batch` inside a body is part of the transaction.
 
 Any function calling `Sql.*` (or calling another `!Sql` function) must declare `!Sql` in its signature:
 
@@ -559,7 +562,7 @@ RustScript ships with 12 standard modules covering core data, networking, file I
 
 | Module | Functions (no effect) | Capability (effect) |
 | :--- | :--- | :--- |
-| **`std/sql`** | — | `!Sql`: parameterized SQLite queries (`Sql.query<T>`, `Sql.query_optional<T>`, `Sql.execute` for one statement, `Sql.execute_batch` for several without parameters) with zero-boilerplate struct row decoding; a cell decodes only into a value that holds it exactly (no fractional `REAL` into `Int`, no `REAL` into `Decimal`, `Bool` from 0/1 or `"true"`/`"false"`), and a `Decimal` is stored as TEXT. |
+| **`std/sql`** | — | `!Sql`: parameterized SQLite queries (`Sql.query<T>`, `Sql.query_optional<T>`, `Sql.execute` for one statement, `Sql.execute_batch` for several without parameters, `Sql.transaction(body)` to commit or roll back together) with zero-boilerplate struct row decoding; a cell decodes only into a value that holds it exactly (no fractional `REAL` into `Int`, no `REAL` into `Decimal`, `Bool` from 0/1 or `"true"`/`"false"`), and a `Decimal` is stored as TEXT. |
 | **`std/http`** | Response builders `http::json`, `html`, `text`, `bytes`, `bad_request`, `not_found`, `redirect`, `sse`, `sse_stream` (a status outside 100–599 is a runtime error); `http::parse_query` (URL-decoding, as used for `Request.query`; `Request.segments` are percent-decoded too, and header names are lowercase) and `http::parse_multipart`. An `Err` or runtime error of `routes` is a `500` with the body `{"error":"internal error"}` and the message in the server log; a method `Method` has no variant for is a `405`. | `!Http`: the client (`Http.get`, which answers with any status, and `Http.post_json`, which decodes a `2xx` body into `R` and is `Err` otherwise; both take `headers` and `timeout_ms = 30000`) and `Http.static_file(dir, req)`, which reads a file. |
 | **`std/json`** | Zero-`#[derive]` JSON codecs (`json::encode(value)`, `json::decode<T>(raw) -> Result<T, Error>`) and dynamic `json::parse(raw) -> Result<Json, Error>`. `Json` is the type of a value of unknown shape. Control characters are written as `\u00XX`; encoding a `NaN` or infinite `Float` is a runtime error; a missing field gets its declared default. | — |
 | **`std/crypto`** | Deterministic `crypto::sha256`, `hmac_sha256`, `verify_password`. | `!Crypto`: Argon2id `Crypto.hash_password` and CSPRNG `Crypto.random_token`. |
@@ -613,7 +616,7 @@ test "count_degrees returns mocked count" {
 }
 ```
 
-A `mock` replaces the whole capability: inside `mock Fs { ... } in { ... }`, a method of `Fs` that the `mock` does not list fails the test at the call (`` `Fs.write_text` is not mocked in this `mock Fs` ``), and nothing of `Fs` runs for real. An arm of a generic method is checked when the call runs against the type the call asks for: `Ok([1, 2])` for `Sql.query<Degree>(...)` fails the test at the call, naming `Result<List<Degree>, Error>`.
+A `mock` replaces the whole capability: inside `mock Fs { ... } in { ... }`, a method of `Fs` that the `mock` does not list fails the test at the call (`` `Fs.write_text` is not mocked in this `mock Fs` ``), and nothing of `Fs` runs for real. An arm of a generic method is checked when the call runs against the type the call asks for: `Ok([1, 2])` for `Sql.query<Degree>(...)` fails the test at the call, naming `Result<List<Degree>, Error>`. `Sql.transaction(body)` is structure, not an effect: inside `mock Sql` it runs `body` directly against the arms, and a `transaction` arm is a compile error.
 
 A handler shares the `var`s of the function the `mock` is written in: what it changes is seen by the next call, by the block after `in`, and after the `mock`, also when the calls come from `concurrent(...)` tasks. A test counts or records calls that way:
 
