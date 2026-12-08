@@ -195,3 +195,164 @@ pub fn main() {
         Ok("Ok(42) invalid JSON: expected value at line 1 column 1".into())
     );
 }
+
+/// What `main()` prints, with `Status` (unit variants only) and `Shape`
+/// (a variant with data) declared.
+fn run_with_enums(body: &str) -> Result<String, String> {
+    run_source(&format!(
+        r#"use std/json
+use std/list
+
+pub enum Status {{ Draft, Active }}
+pub enum Shape {{ Dot, Circle(Float) }}
+pub struct Item {{ pub id: Int, pub status: Status }}
+pub struct Tagged {{ pub status: Status? }}
+pub struct Board {{ pub statuses: List<Status> }}
+pub struct Drawing {{ pub shape: Shape }}
+
+pub fn main() {{
+{body}
+}}
+"#
+    ))
+}
+
+#[test]
+fn unit_enum_field_is_encoded_as_its_variant_name() {
+    let printed =
+        run_with_enums(r#"    println(json::encode(Item { id: 1, status: Status::Active }))"#);
+
+    assert_eq!(printed, Ok(r#"{"id":1,"status":"Active"}"#.into()));
+}
+
+#[test]
+fn unit_enum_is_decoded_from_its_variant_name() {
+    let printed = run_with_enums(
+        r#"    println("${json::decode<Item>("{\"id\":1,\"status\":\"Active\"}")}")"#,
+    );
+
+    assert_eq!(
+        printed,
+        Ok("Ok(Item { id: 1, status: Status::Active })".into())
+    );
+}
+
+#[test]
+fn unit_enum_from_an_unknown_string_is_an_err() {
+    let printed =
+        run_with_enums(r#"    println("${json::decode<Item>("{\"id\":1,\"status\":\"actv\"}")}")"#);
+
+    assert_eq!(
+        printed,
+        Ok(
+            "Err(Error { message: \"field `status`: `actv` is not a `Status` (Draft, Active)\" })"
+                .into()
+        )
+    );
+}
+
+#[test]
+fn unit_enum_from_a_string_in_another_case_is_an_err() {
+    let printed = run_with_enums(r#"    println("${json::decode<Status>("\"active\"")}")"#);
+
+    assert_eq!(
+        printed,
+        Ok("Err(Error { message: \"`active` is not a `Status` (Draft, Active)\" })".into())
+    );
+}
+
+#[test]
+fn unit_enum_from_a_number_is_an_err() {
+    let printed =
+        run_with_enums(r#"    println("${json::decode<Item>("{\"id\":1,\"status\":2}")}")"#);
+
+    assert_eq!(
+        printed,
+        Ok(
+            "Err(Error { message: \"field `status`: `2` is not a `Status` (Draft, Active)\" })"
+                .into()
+        )
+    );
+}
+
+#[test]
+fn unit_enum_from_the_object_form_is_an_err() {
+    let printed = run_with_enums(
+        r#"    println("${json::decode<Item>("{\"id\":1,\"status\":{\"type\":\"Active\"}}")}")"#,
+    );
+
+    assert_eq!(
+        printed,
+        Ok("Err(Error { message: \"field `status`: `{\\\"type\\\":\\\"Active\\\"}` is not a `Status` (Draft, Active)\" })".into())
+    );
+}
+
+#[test]
+fn null_into_an_optional_unit_enum_is_none() {
+    let printed = run_with_enums(r#"    println("${json::decode<Tagged>("{\"status\":null}")}")"#);
+
+    assert_eq!(printed, Ok("Ok(Tagged { status: None })".into()));
+}
+
+#[test]
+fn list_of_unit_enums_is_encoded_and_decoded_as_names() {
+    let printed = run_with_enums(
+        r#"    let encoded = json::encode(Board { statuses: [Status::Draft, Status::Active] })
+    println(encoded)
+    println("${json::decode<Board>(encoded)}")"#,
+    );
+
+    assert_eq!(
+        printed,
+        Ok("{\"statuses\":[\"Draft\",\"Active\"]}\nOk(Board { statuses: [Status::Draft, Status::Active] })".into())
+    );
+}
+
+#[test]
+fn enum_with_a_data_variant_keeps_the_object_form() {
+    let printed = run_with_enums(
+        r#"    let encoded = json::encode([Drawing { shape: Shape::Dot }, Drawing { shape: Shape::Circle(1.5) }])
+    println(encoded)
+    println("${json::decode<List<Drawing>>(encoded)}")"#,
+    );
+
+    assert_eq!(
+        printed,
+        Ok("[{\"shape\":{\"type\":\"Dot\"}},{\"shape\":{\"type\":\"Circle\",\"value\":[1.5]}}]\nOk([Drawing { shape: Shape::Dot }, Drawing { shape: Shape::Circle(1.5) }])".into())
+    );
+}
+
+#[test]
+fn unit_enum_round_trips_through_encode_and_decode() {
+    let printed = run_with_enums(
+        r#"    let item = Item { id: 3, status: Status::Draft }
+    match json::decode<Item>(json::encode(item)) {
+        Ok(back) => println("${back == item}"),
+        Err(error) => println(error.message),
+    }"#,
+    );
+
+    assert_eq!(printed, Ok("true".into()));
+}
+
+#[test]
+fn parse_keeps_a_variant_name_a_string() {
+    let printed = run_with_enums(r#"    println("${json::parse("\"Active\"")}")"#);
+
+    assert_eq!(printed, Ok("Ok(Json::Str(\"Active\"))".into()));
+}
+
+#[test]
+fn unit_enum_in_an_http_json_body_is_its_variant_name() {
+    let source = r#"
+use std/http
+
+pub enum Status { Draft, Active }
+
+pub fn main() {
+    println(http::json({ "status": Status::Draft }).body)
+}
+"#;
+
+    assert_eq!(run_source(source), Ok(r#"{"status":"Draft"}"#.into()));
+}

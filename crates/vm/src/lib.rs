@@ -309,16 +309,22 @@ impl Value {
     /// Zero-boilerplate JSON encoder with flat `{ "type": "Variant", ... }`
     /// discriminated unions. A `Float` that is not a number has no JSON
     /// form: the error says which one it met.
-    pub fn to_json(&self) -> Result<String, String> {
+    /// An enum whose variants carry no data, as `enums` declares it, is
+    /// written as the name of its variant (`"Active"`).
+    pub fn to_json(&self, enums: &HashMap<String, IrEnumDef>) -> Result<String, String> {
         let mut out = String::new();
-        self.write_json(&mut out)?;
+        self.write_json(&mut out, enums)?;
         Ok(out)
     }
 
-    fn write_json(&self, out: &mut String) -> Result<(), String> {
+    fn write_json(
+        &self,
+        out: &mut String,
+        enums: &HashMap<String, IrEnumDef>,
+    ) -> Result<(), String> {
         match self {
             Value::Unit | Value::Option(None) => out.push_str("null"),
-            Value::Option(Some(v)) => v.write_json(out)?,
+            Value::Option(Some(v)) => v.write_json(out, enums)?,
             Value::Bool(b) => out.push_str(&b.to_string()),
             Value::Int(n) => out.push_str(&n.to_string()),
             Value::Float(n) if !n.is_finite() => {
@@ -336,7 +342,7 @@ impl Value {
                     if index > 0 {
                         out.push(',');
                     }
-                    v.write_json(out)?;
+                    v.write_json(out, enums)?;
                 }
                 out.push(']');
             }
@@ -348,7 +354,7 @@ impl Value {
                     }
                     json_quote_into(&k.to_string(), out);
                     out.push(':');
-                    v.write_json(out)?;
+                    v.write_json(out, enums)?;
                 }
                 out.push('}');
             }
@@ -360,9 +366,12 @@ impl Value {
                     }
                     json_quote_into(k, out);
                     out.push(':');
-                    v.write_json(out)?;
+                    v.write_json(out, enums)?;
                 }
                 out.push('}');
+            }
+            Value::Enum(e) if enums.get(&e.enum_name).is_some_and(IrEnumDef::is_unit_only) => {
+                json_quote_into(&e.variant, out);
             }
             Value::Enum(e) => {
                 out.push_str("{\"type\":");
@@ -375,7 +384,7 @@ impl Value {
                             if index > 0 {
                                 out.push(',');
                             }
-                            v.write_json(out)?;
+                            v.write_json(out, enums)?;
                         }
                         out.push(']');
                     }
@@ -384,7 +393,7 @@ impl Value {
                             out.push(',');
                             json_quote_into(k, out);
                             out.push(':');
-                            v.write_json(out)?;
+                            v.write_json(out, enums)?;
                         }
                     }
                 }
@@ -393,7 +402,7 @@ impl Value {
             Value::Result { is_ok, val } => {
                 let tag = if *is_ok { "Ok" } else { "Err" };
                 out.push_str(&format!("{{\"type\":\"{tag}\",\"value\":"));
-                val.write_json(out)?;
+                val.write_json(out, enums)?;
                 out.push('}');
             }
             Value::Closure(_) => out.push_str("\"<fn>\""),
@@ -2945,7 +2954,9 @@ impl Vm {
                     parse_iso_unix(s).map(|ts| Box::new(Value::DateTime(ts))),
                 ))
             }
-            ("Json", "encode") => Ok(Value::String(Arc::new(args[0].to_json()?))),
+            ("Json", "encode") => Ok(Value::String(Arc::new(
+                args[0].to_json(&self.program.enums)?,
+            ))),
             _ => {
                 if let Some(ext) = self.builtin_ext.clone() {
                     if let Some(ty) = type_arg {

@@ -120,7 +120,7 @@ pub capability Http {
 
 ## `std/json`
 
-Zero-boilerplate JSON serialization for any `struct`, `enum` (flat `{ "type": "Variant", ... }`), `List`, `Map`, and `Decimal`:
+Zero-boilerplate JSON serialization for any `struct`, `enum` (flat `{ "type": "Variant", ... }`; an enum whose variants all carry no data is the text of the variant name), `List`, `Map`, and `Decimal`:
 
 JSON keys are the field names exactly as written. For a camelCase API, name the field in camelCase (`pub isActive: Bool`); it is encoded and decoded as `isActive`, `rsc types` exports it as `isActive`, and SQL rows fill it from a column alias (`SELECT is_active AS isActive ...`).
 
@@ -150,5 +150,6 @@ let back = json::decode<Degree>(raw)?
 
 - **Text** is escaped as JSON requires: `"`, `\`, `\n`, `\r`, `\t` with a backslash, every other control character as `\u00XX`. `http::json` writes its body the same way.
 - **A `Float` that is not a number** (`NaN`, `inf`, `-inf`) has no JSON form: `json::encode` and `http::json` stop the program with a runtime error (`cannot encode NaN as JSON`) at the call.
+- **An enum whose variants all carry no data is its variant name**, as written and as SQL stores it: `Status::Active` → `"Active"`, in `json::encode` and `http::json` alike. `json::decode<T>` reads the text back where `T` expects the enum, in the same case; any other text, a number or an object is an `Err`: `` field `status`: `actv` is not a `Status` (Draft, Active) ``. `json::parse` keeps the text a `String`. An enum with a variant that carries data is a flat `{ "type": "Variant", ... }` object for every variant, `Shape::Dot` → `{"type":"Dot"}`.
 - **A missing field with a default** gets its default, whatever the default is: `status: Status = Status::Active` and `raw: Bytes = Bytes.from_utf8("")` alike. A missing `T?` field is `None`.
 - **`json::parse`** keeps a whole number that fits an `Int` as an `Int` (`9007199254740993` stays exact); any other number is a `Float`.

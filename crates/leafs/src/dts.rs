@@ -60,6 +60,16 @@ pub fn emit_typescript_dts(module: &Module, _env: &TypeEnv) -> String {
                     format!("<{}>", e.type_params.join(", "))
                 };
                 out.push_str(&format!("export type {}{type_params} =\n", e.name));
+                if e.variants
+                    .iter()
+                    .all(|v| matches!(v.kind, VariantKind::Unit))
+                {
+                    for v in &e.variants {
+                        out.push_str(&format!("  | \"{}\"\n", v.name));
+                    }
+                    out.push_str(";\n\n");
+                    continue;
+                }
                 for v in &e.variants {
                     let prefix = "  | ";
                     let variant_part = match &v.kind {
@@ -181,6 +191,8 @@ mod tests {
             pub payload: T,
         }
 
+        pub enum Channel { Email, Post }
+
         pub enum OrderStatus {
             Pending,
             Paid { receipt_id: String, paid_at: DateTime },
@@ -215,6 +227,7 @@ mod tests {
         assert!(dts.contains("metadata: Record<string, unknown>;"));
         assert!(dts.contains("export type OrderStatus ="));
         assert!(dts.contains("{ type: \"Pending\" }"));
+        assert!(dts.contains("export type Channel =\n  | \"Email\"\n  | \"Post\"\n;"));
         assert!(dts.contains("{ type: \"Paid\"; receipt_id: string; paid_at: string }"));
     }
 }

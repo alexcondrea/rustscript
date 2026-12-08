@@ -1410,7 +1410,7 @@ fn native_leaf_handler(
             if i > 0 {
                 json_args.push(',');
             }
-            json_args.push_str(&arg.to_json()?);
+            json_args.push_str(&arg.to_json(&ctx.program.enums)?);
         }
         json_args.push(']');
 

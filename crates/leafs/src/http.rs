@@ -23,7 +23,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
             Ok(make_response(
                 status,
                 vec![("content-type", "application/json; charset=utf-8")],
-                data.to_json()?,
+                data.to_json(&ctx.program.enums)?,
             ))
         }
         "html" => {
@@ -214,7 +214,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
             let Some(body_val) = args.get(1) else {
                 return Err("`Http.post_json` expects `body` argument".into());
             };
-            let payload = body_val.to_json()?;
+            let payload = body_val.to_json(&ctx.program.enums)?;
             let timeout_ms = timeout_arg(args.get(3));
             let mut req = agent_with_timeout(timeout_ms)
                 .post(url)

@@ -97,6 +97,17 @@ pub fn json_value_to_rsc(
     program: &CompiledProgram,
     defaults: &FieldDefaults,
 ) -> Result<Value, String> {
+    decode_value(val, ty, program, defaults, None)
+}
+
+/// `json_value_to_rsc` for the value of the field `field`, which an error names.
+fn decode_value(
+    val: &serde_json::Value,
+    ty: &Ty,
+    program: &CompiledProgram,
+    defaults: &FieldDefaults,
+    field: Option<&str>,
+) -> Result<Value, String> {
     match ty {
         Ty::Unit => match val {
             serde_json::Value::Null => Ok(Value::Unit),
@@ -163,15 +174,15 @@ pub fn json_value_to_rsc(
         Ty::Json | Ty::Dynamic => Ok(json_to_dynamic_value(val)),
         Ty::Option(inner) => match val {
             serde_json::Value::Null => Ok(Value::Option(None)),
-            other => Ok(Value::Option(Some(Box::new(json_value_to_rsc(
-                other, inner, program, defaults,
+            other => Ok(Value::Option(Some(Box::new(decode_value(
+                other, inner, program, defaults, field,
             )?)))),
         },
         Ty::List(inner) => match val {
             serde_json::Value::Array(arr) => {
                 let mut out = Vec::with_capacity(arr.len());
                 for item in arr {
-                    out.push(json_value_to_rsc(item, inner, program, defaults)?);
+                    out.push(decode_value(item, inner, program, defaults, field)?);
                 }
                 Ok(Value::List(Arc::new(out)))
             }
@@ -181,7 +192,7 @@ pub fn json_value_to_rsc(
             serde_json::Value::Array(arr) if arr.len() == elems.len() => {
                 let mut out = Vec::with_capacity(elems.len());
                 for (item, elem_ty) in arr.iter().zip(elems.iter()) {
-                    out.push(json_value_to_rsc(item, elem_ty, program, defaults)?);
+                    out.push(decode_value(item, elem_ty, program, defaults, field)?);
                 }
                 Ok(Value::Tuple(Arc::new(out)))
             }
@@ -197,7 +208,7 @@ pub fn json_value_to_rsc(
                 let mut entries = Vec::with_capacity(obj.len());
                 for (k, v) in obj {
                     let key_val = parse_map_key(k, k_ty)?;
-                    let val_rsc = json_value_to_rsc(v, v_ty, program, defaults)?;
+                    let val_rsc = decode_value(v, v_ty, program, defaults, field)?;
                     entries.push((key_val, val_rsc));
                 }
                 Ok(Value::Map(Arc::new(entries)))
@@ -216,11 +227,11 @@ pub fn json_value_to_rsc(
                 match tag {
                     "Ok" => Ok(Value::Result {
                         is_ok: true,
-                        val: Box::new(json_value_to_rsc(inner_val, ok_ty, program, defaults)?),
+                        val: Box::new(decode_value(inner_val, ok_ty, program, defaults, field)?),
                     }),
                     "Err" => Ok(Value::Result {
                         is_ok: false,
-                        val: Box::new(json_value_to_rsc(inner_val, err_ty, program, defaults)?),
+                        val: Box::new(decode_value(inner_val, err_ty, program, defaults, field)?),
                     }),
                     other => Err(format!("invalid Result tag `{other}`")),
                 }
@@ -228,7 +239,7 @@ pub fn json_value_to_rsc(
             other => Err(format!("expected JSON object for Result, got {other}")),
         },
         Ty::Struct { name, .. } => decode_struct(val, name, program, defaults),
-        Ty::Enum { name, .. } => decode_enum(val, name, program, defaults),
+        Ty::Enum { name, .. } => decode_enum(val, name, program, defaults, field),
         other => Err(format!(
             "cannot decode JSON into unsupported type `{}`",
             other.display()
@@ -273,7 +284,7 @@ fn decode_struct(
     let mut fields = Vec::with_capacity(struct_def.fields.len());
     for f in &struct_def.fields {
         let fv = if let Some(json_v) = obj.get(&f.name) {
-            json_value_to_rsc(json_v, &f.ty, program, defaults)?
+            decode_value(json_v, &f.ty, program, defaults, Some(&f.name))?
         } else if matches!(f.ty, Ty::Option(_)) {
             Value::Option(None)
         } else if let Some(default) = defaults.get(&(name.to_string(), f.name.clone())) {
@@ -298,7 +309,16 @@ fn decode_enum(
     name: &str,
     program: &CompiledProgram,
     defaults: &FieldDefaults,
+    field: Option<&str>,
 ) -> Result<Value, String> {
+    if let Some(def) = crate::unit_enum(name, program) {
+        let shown = match val {
+            serde_json::Value::String(text) => text.clone(),
+            other => other.to_string(),
+        };
+        let place = field.map(|field| format!("field `{field}`"));
+        return crate::unit_enum_from_text(def, val.as_str(), &shown, place.as_deref());
+    }
     let shown = display_name(name);
     let Some(enum_def) = program.enums.get(name) else {
         return Err(format!("unknown enum `{shown}`"));
@@ -353,7 +373,7 @@ fn decode_enum(
             let mut fs = Vec::with_capacity(field_infos.len());
             for fi in field_infos {
                 let fv = if let Some(json_v) = obj.get(&fi.name) {
-                    json_value_to_rsc(json_v, &fi.ty, program, defaults)?
+                    decode_value(json_v, &fi.ty, program, defaults, Some(&fi.name))?
                 } else if matches!(fi.ty, Ty::Option(_)) {
                     Value::Option(None)
                 } else if let Some(default) =

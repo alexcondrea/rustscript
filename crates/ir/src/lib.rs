@@ -362,6 +362,48 @@ pub struct IrEnumDef {
     pub default_fns: HashMap<(String, String), FuncId>,
 }
 
+/// SQL and JSON hold an enum whose variants carry no data as the name of
+/// its variant, written as it is declared.
+impl IrEnumDef {
+    /// The first variant, in declaration order, that carries data.
+    pub fn variant_with_data(&self) -> Option<&str> {
+        self.variant_order
+            .iter()
+            .find(|variant| {
+                !matches!(
+                    self.variants.get(*variant),
+                    Some(rsc_typeck::VariantInfo::Unit)
+                )
+            })
+            .map(String::as_str)
+    }
+
+    pub fn is_unit_only(&self) -> bool {
+        self.variant_with_data().is_none()
+    }
+
+    /// The variant named exactly `text`, when no variant carries data.
+    pub fn unit_variant(&self, text: &str) -> Option<&str> {
+        if !self.is_unit_only() {
+            return None;
+        }
+        self.variant_order
+            .iter()
+            .find(|variant| *variant == text)
+            .map(String::as_str)
+    }
+
+    /// The error for `shown`, which names no variant: `` column `status`: `actv` is not a `Status` (Active, Archived) ``.
+    pub fn not_a_variant(&self, place: Option<&str>, shown: &str) -> String {
+        let place = place.map(|place| format!("{place}: ")).unwrap_or_default();
+        format!(
+            "{place}`{shown}` is not a `{}` ({})",
+            rsc_diagnostics::display_name(&self.name),
+            self.variant_order.join(", ")
+        )
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct IrFunction {
     pub id: FuncId,

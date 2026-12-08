@@ -182,7 +182,7 @@ impl Mailer for FakeMailer {
 
 ### Enums & Flat Discriminated Union Serialization
 
-Sum types carry named fields and serialize automatically to TypeScript-friendly flat `{ "type": "..." }` objects (never awkward nested `{"Paid": {...}}` wrappers):
+Sum types carry named fields and serialize automatically to TypeScript-friendly flat `{ "type": "..." }` objects (never awkward nested `{"Paid": {...}}` wrappers). An enum whose variants all carry no data is plain text instead, the variant name as written (`Channel::Email` → `"Email"`, `types.d.ts`: `"Email" | "Post"`), as in SQL; `json::decode<T>` reads it back where `T` expects that enum, and another text or a non-text value is an `Err` that names the field, the value and the variants (`` field `channel`: `Fax` is not a `Channel` (Email, Post) ``). An enum with one variant that carries data keeps the object form for every variant:
 
 ```rust
 pub enum OrderStatus {

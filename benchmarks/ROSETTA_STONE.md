@@ -25,7 +25,7 @@ use std/list
 ## 2. Structs, Enums, `interface`, `impl` & Copy-on-Write (`let` vs `var`)
 ```rust,continues
 pub struct Item { pub sku: String, pub price: Decimal, pub qty: Int = 1, pub note: String? = None }
-pub enum Status { Pending, Paid { receipt_id: String }, Failed(String) } // JSON: {"type":"Paid","receipt_id":"..."}
+pub enum Status { Pending, Paid { receipt_id: String }, Failed(String) } // JSON: {"type":"Paid","receipt_id":"..."}; all-unit `enum Channel { Email, Post }` → "Email"
 
 pub interface Notifier {
     fn notify(self, msg: String) -> Result<(), Error> !Http

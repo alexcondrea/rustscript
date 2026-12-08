@@ -27,7 +27,7 @@ use std/log::{Log}
 
 ## 2. Structs, Enums, `interface`, `impl` & CoW (`let` vs `var`)
 pub struct Item { pub sku: String, pub price: Decimal, pub qty: Int = 1, pub note: String? = None }
-pub enum Status { Pending, Paid { receipt_id: String }, Failed(String) } // JSON: {"type":"Paid","receipt_id":"..."}
+pub enum Status { Pending, Paid { receipt_id: String }, Failed(String) } // JSON: {"type":"Paid","receipt_id":"..."}; all-unit `enum Channel { Email, Post }` → "Email"
 pub interface Notifier { fn notify(self, msg: String) -> Result<(), Error> !Http }
 impl Item {
     pub fn subtotal(self) -> Decimal { self.price * Decimal.from_int(self.qty) }

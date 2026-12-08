@@ -5,7 +5,8 @@
 use std::sync::Arc;
 
 use rsc_diagnostics::std_functions_name;
-use rsc_vm::{StructVal, Value, Vm};
+use rsc_ir::IrEnumDef;
+use rsc_vm::{CompiledProgram, EnumData, EnumVal, StructVal, Value, Vm};
 
 pub mod clock;
 pub mod crypto;
@@ -49,6 +50,30 @@ pub fn attach_std_leafs(vm: &mut Vm, sql_state: SqlState) {
     vm.register_capability("Proc", proc::make_proc_handler());
     vm.register_capability("Log", log::make_log_handler());
     vm.set_builtin_extension(Arc::new(json::handle_json_builtin));
+}
+
+/// The enum `name` when no variant of it carries data: SQL and JSON hold
+/// such an enum as the name of its variant.
+pub(crate) fn unit_enum<'a>(name: &str, program: &'a CompiledProgram) -> Option<&'a IrEnumDef> {
+    program.enums.get(name).filter(|def| def.is_unit_only())
+}
+
+/// The variant that `text` names, or the error that shows the value as
+/// `shown`, prefixed with `place` (`column `status``, `field `status``).
+pub(crate) fn unit_enum_from_text(
+    def: &IrEnumDef,
+    text: Option<&str>,
+    shown: &str,
+    place: Option<&str>,
+) -> Result<Value, String> {
+    match text.and_then(|text| def.unit_variant(text)) {
+        Some(variant) => Ok(Value::Enum(Arc::new(EnumVal {
+            enum_name: def.name.clone(),
+            variant: variant.to_string(),
+            data: EnumData::Unit,
+        }))),
+        None => Err(def.not_a_variant(place, shown)),
+    }
 }
 
 pub(crate) fn make_ok_result(val: Value) -> Value {

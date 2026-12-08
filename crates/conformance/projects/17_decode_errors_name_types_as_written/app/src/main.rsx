@@ -1,4 +1,4 @@
-// expect: missing required field `status` on struct `Invoice` | enum `Status` has no variant `Lost` | SQL result missing column `status` for `Invoice`
+// expect: missing required field `status` on struct `Invoice` | field `status`: `Lost` is not a `Status` (Open, Paid) | SQL result missing column `status` for `Invoice`
 use std/json::{Json}
 use std/sql::{Sql, Error}
 use billing::{Invoice}
@@ -19,6 +19,6 @@ fn from_sql() -> String !Sql {
 
 pub fn main() !Sql {
     let missing = from_json("{\"id\":1}")
-    let variant = from_json("{\"id\":1,\"status\":{\"type\":\"Lost\"}}")
+    let variant = from_json("{\"id\":1,\"status\":\"Lost\"}")
     println("${missing} | ${variant} | ${from_sql()}")
 }

@@ -42,7 +42,7 @@ How a parameter is stored and what a cell may hold for a field of each type:
 
 Any other cell is an `Err` that names the column and the value: `` column `flag` holds 2, which is not a `Bool`; store 0 or 1, or the text "true" or "false" ``.
 
-An enum cell that names no variant is an `Err` that lists the variants: `` column `status`: `actv` is not a `Status` (Active, Archived) ``. An enum with a variant that carries data (`Circle(Float)`) is a compile error as a parameter and as the type of a row or of a field read from a row: store the data in columns of its own, or map it to an enum whose variants carry no data.
+SQL and JSON hold such an enum the same way, as the variant name. An enum cell that names no variant is an `Err` that lists the variants: `` column `status`: `actv` is not a `Status` (Active, Archived) ``. An enum with a variant that carries data (`Circle(Float)`) is a compile error as a parameter and as the type of a row or of a field read from a row: store the data in columns of its own, or map it to an enum whose variants carry no data.
 
 ```rust
 use std/sql::{Sql, Error}

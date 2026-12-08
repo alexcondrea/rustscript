@@ -65,6 +65,8 @@ pub enum OrderStatus {
 - `OrderStatus::Pending` → `{"type":"Pending"}`
 - `OrderStatus::Paid { receipt_id: "r_1" }` → `{"type":"Paid","receipt_id":"r_1"}`
 
+An enum whose variants all carry no data (`pub enum Channel { Email, Post }`) is plain text, the variant name: `Channel::Email` → `"Email"`. One variant with data makes every variant an object, as `OrderStatus::Pending` above.
+
 ---
 
 ## Interfaces (`interface` & `impl Interface for Type`)
