@@ -1714,6 +1714,48 @@ fn float_to_int(whole: f64) -> Option<i64> {
         .then_some(whole as i64)
 }
 
+/// A transaction the leaf has begun. Dropped before it ended, when the body
+/// panicked, it is rolled back, so the database does not stay locked for the
+/// callers that wait for it.
+struct OpenTransaction {
+    cap: String,
+    id: TransactionId,
+    host: HostCapabilityHandler,
+    program: Arc<CompiledProgram>,
+    ended: bool,
+}
+
+impl OpenTransaction {
+    fn step(&self, step: &str) -> Result<Value, String> {
+        let ctx = CapabilityCallCtx {
+            cap: &self.cap,
+            method: step,
+            type_arg: None,
+            program: &self.program,
+            field_defaults: &FieldDefaults::new(),
+            transaction: Some(self.id),
+        };
+        (self.host)(&ctx, &[])
+    }
+
+    fn end(mut self, step: &str) -> Result<Value, String> {
+        self.ended = true;
+        self.step(step)
+    }
+
+    fn end_without_a_step(mut self) {
+        self.ended = true;
+    }
+}
+
+impl Drop for OpenTransaction {
+    fn drop(&mut self) {
+        if !self.ended {
+            let _ = self.step("transaction.rollback");
+        }
+    }
+}
+
 /// `Err(Error { message })`, with the `Error` every standard module declares.
 fn error_result(message: String) -> Value {
     Value::Result {
@@ -2535,33 +2577,36 @@ impl Vm {
             };
             Some(host)
         };
-        let id = NEXT_TRANSACTION.fetch_add(1, Ordering::Relaxed);
-        let step = |vm: &Self, host: &HostCapabilityHandler, step: &str| {
-            let ctx = CapabilityCallCtx {
-                cap,
-                method: step,
-                type_arg: None,
-                program: &vm.program,
-                field_defaults: &vm.field_defaults,
-                transaction: Some(id),
-            };
-            host(&ctx, &[])
-        };
-        if let Some(host) = &host {
-            let began = step(self, host, "transaction.begin")?;
-            if !matches!(began, Value::Result { is_ok: true, .. }) {
-                return Ok(began);
+        let open = match host {
+            Some(host) => {
+                let open = OpenTransaction {
+                    cap: cap.to_string(),
+                    id: NEXT_TRANSACTION.fetch_add(1, Ordering::Relaxed),
+                    host,
+                    program: Arc::clone(&self.program),
+                    ended: false,
+                };
+                let began = open.step("transaction.begin")?;
+                if !matches!(began, Value::Result { is_ok: true, .. }) {
+                    open.end_without_a_step();
+                    return Ok(began);
+                }
+                Some(open)
             }
-        }
-        self.transaction = Some(id);
+            None => None,
+        };
+        self.transaction = Some(open.as_ref().map_or_else(
+            || NEXT_TRANSACTION.fetch_add(1, Ordering::Relaxed),
+            |open| open.id,
+        ));
         let outcome = self.call_func(body.func_id, &[], &body.captures);
         self.transaction = None;
-        let Some(host) = host else {
+        let Some(open) = open else {
             return outcome;
         };
         match outcome {
             Ok(answer @ Value::Result { is_ok: true, .. }) => {
-                let committed = step(self, &host, "transaction.commit")?;
+                let committed = open.end("transaction.commit")?;
                 if matches!(committed, Value::Result { is_ok: true, .. }) {
                     Ok(answer)
                 } else {
@@ -2569,18 +2614,18 @@ impl Vm {
                 }
             }
             Ok(answer @ Value::Result { .. }) => {
-                step(self, &host, "transaction.rollback")?;
+                open.end("transaction.rollback")?;
                 Ok(answer)
             }
             Ok(other) => {
-                step(self, &host, "transaction.rollback")?;
+                open.end("transaction.rollback")?;
                 Err(format!(
                     "the body of `{cap}.transaction` answered `{}`, not a `Result`",
                     other.debug_str()
                 ))
             }
             Err(error) => {
-                let _ = step(self, &host, "transaction.rollback");
+                let _ = open.end("transaction.rollback");
                 Err(error)
             }
         }

@@ -307,6 +307,38 @@ test "the body runs against the arms" {
 }
 
 #[test]
+fn nested_transaction_under_a_mock_is_the_same_err() {
+    let printed = run_test_source(
+        r#"use std/sql::{Sql, Error}
+
+fn nested() -> Result<Int, Error> !Sql {
+    Sql.transaction(fn() {
+        Sql.transaction(fn() {
+            Sql.execute("DELETE FROM item")
+        })
+    })
+}
+
+test "nesting is an Err" {
+    mock Sql {
+        execute(_, _) => Ok(1),
+    } in {
+        match nested() {
+            Ok(_) => assert(false),
+            Err(error) => println(error.message),
+        }
+    }
+}
+"#,
+    );
+
+    assert_eq!(
+        printed,
+        Ok("`Sql.transaction` is already open; call the inner work directly".to_string())
+    );
+}
+
+#[test]
 fn mock_arm_for_transaction_is_a_compile_error() {
     let errors = check_source(
         r#"use std/sql::{Sql, Error}
