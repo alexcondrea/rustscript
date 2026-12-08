@@ -97,17 +97,92 @@ pub fn json_value_to_rsc(
     program: &CompiledProgram,
     defaults: &FieldDefaults,
 ) -> Result<Value, String> {
-    decode_value(val, ty, program, defaults, None)
+    decode_value(val, ty, program, defaults).map_err(DecodeError::render)
 }
 
-/// `json_value_to_rsc` for the value of the field `field`, which an error names.
+/// One step from a JSON value into one of its parts.
+enum Step {
+    Field(String),
+    Index(usize),
+    Key(String),
+}
+
+enum Problem {
+    Missing,
+    Wrong(String),
+}
+
+/// A decode failure and the path to the value it is about; the path is
+/// gathered on the way out, so its innermost step comes first.
+struct DecodeError {
+    path: Vec<Step>,
+    problem: Problem,
+}
+
+impl DecodeError {
+    fn missing(field: &str) -> Self {
+        Self {
+            path: vec![Step::Field(field.to_string())],
+            problem: Problem::Missing,
+        }
+    }
+
+    fn at(mut self, step: Step) -> Self {
+        self.path.push(step);
+        self
+    }
+
+    fn render(self) -> String {
+        let mut path = String::new();
+        for step in self.path.iter().rev() {
+            match step {
+                Step::Field(name) if path.is_empty() => path.push_str(name),
+                Step::Field(name) => {
+                    path.push('.');
+                    path.push_str(name);
+                }
+                Step::Index(index) => path.push_str(&format!("[{index}]")),
+                Step::Key(key) => {
+                    path.push_str(&format!("[{}]", serde_json::Value::from(key.as_str())))
+                }
+            }
+        }
+        match self.problem {
+            Problem::Missing => format!("field `{path}` is missing"),
+            Problem::Wrong(message) if path.is_empty() => message,
+            Problem::Wrong(message) => format!("field `{path}`: {message}"),
+        }
+    }
+}
+
+impl From<String> for DecodeError {
+    fn from(message: String) -> Self {
+        Self {
+            path: Vec::new(),
+            problem: Problem::Wrong(message),
+        }
+    }
+}
+
 fn decode_value(
     val: &serde_json::Value,
     ty: &Ty,
     program: &CompiledProgram,
     defaults: &FieldDefaults,
-    field: Option<&str>,
-) -> Result<Value, String> {
+) -> Result<Value, DecodeError> {
+    match ty {
+        Ty::List(_)
+        | Ty::Tuple(_)
+        | Ty::Map(..)
+        | Ty::Result(..)
+        | Ty::Option(_)
+        | Ty::Struct { .. }
+        | Ty::Enum { .. } => decode_container(val, ty, program, defaults),
+        _ => Ok(decode_scalar(val, ty)?),
+    }
+}
+
+fn decode_scalar(val: &serde_json::Value, ty: &Ty) -> Result<Value, String> {
     match ty {
         Ty::Unit => match val {
             serde_json::Value::Null => Ok(Value::Unit),
@@ -172,27 +247,47 @@ fn decode_value(
             )),
         },
         Ty::Json | Ty::Dynamic => Ok(json_to_dynamic_value(val)),
+        other => Err(format!(
+            "cannot decode JSON into unsupported type `{}`",
+            other.display()
+        )),
+    }
+}
+
+fn decode_container(
+    val: &serde_json::Value,
+    ty: &Ty,
+    program: &CompiledProgram,
+    defaults: &FieldDefaults,
+) -> Result<Value, DecodeError> {
+    match ty {
         Ty::Option(inner) => match val {
             serde_json::Value::Null => Ok(Value::Option(None)),
             other => Ok(Value::Option(Some(Box::new(decode_value(
-                other, inner, program, defaults, field,
+                other, inner, program, defaults,
             )?)))),
         },
         Ty::List(inner) => match val {
             serde_json::Value::Array(arr) => {
                 let mut out = Vec::with_capacity(arr.len());
-                for item in arr {
-                    out.push(decode_value(item, inner, program, defaults, field)?);
+                for (index, item) in arr.iter().enumerate() {
+                    out.push(
+                        decode_value(item, inner, program, defaults)
+                            .map_err(|e| e.at(Step::Index(index)))?,
+                    );
                 }
                 Ok(Value::List(Arc::new(out)))
             }
-            other => Err(format!("expected JSON array for List, got {other}")),
+            other => Err(format!("expected JSON array for List, got {other}").into()),
         },
         Ty::Tuple(elems) => match val {
             serde_json::Value::Array(arr) if arr.len() == elems.len() => {
                 let mut out = Vec::with_capacity(elems.len());
-                for (item, elem_ty) in arr.iter().zip(elems.iter()) {
-                    out.push(decode_value(item, elem_ty, program, defaults, field)?);
+                for (index, (item, elem_ty)) in arr.iter().zip(elems.iter()).enumerate() {
+                    out.push(
+                        decode_value(item, elem_ty, program, defaults)
+                            .map_err(|e| e.at(Step::Index(index)))?,
+                    );
                 }
                 Ok(Value::Tuple(Arc::new(out)))
             }
@@ -200,20 +295,22 @@ fn decode_value(
                 "expected tuple of length {}, got array of length {}",
                 elems.len(),
                 arr.len()
-            )),
-            other => Err(format!("expected JSON array for tuple, got {other}")),
+            )
+            .into()),
+            other => Err(format!("expected JSON array for tuple, got {other}").into()),
         },
         Ty::Map(k_ty, v_ty) => match val {
             serde_json::Value::Object(obj) => {
                 let mut entries = Vec::with_capacity(obj.len());
                 for (k, v) in obj {
                     let key_val = parse_map_key(k, k_ty)?;
-                    let val_rsc = decode_value(v, v_ty, program, defaults, field)?;
+                    let val_rsc = decode_value(v, v_ty, program, defaults)
+                        .map_err(|e| e.at(Step::Key(k.clone())))?;
                     entries.push((key_val, val_rsc));
                 }
                 Ok(Value::Map(Arc::new(entries)))
             }
-            other => Err(format!("expected JSON object for Map, got {other}")),
+            other => Err(format!("expected JSON object for Map, got {other}").into()),
         },
         Ty::Result(ok_ty, err_ty) => match val {
             serde_json::Value::Object(obj) => {
@@ -227,23 +324,30 @@ fn decode_value(
                 match tag {
                     "Ok" => Ok(Value::Result {
                         is_ok: true,
-                        val: Box::new(decode_value(inner_val, ok_ty, program, defaults, field)?),
+                        val: Box::new(
+                            decode_value(inner_val, ok_ty, program, defaults)
+                                .map_err(|e| e.at(Step::Field("value".into())))?,
+                        ),
                     }),
                     "Err" => Ok(Value::Result {
                         is_ok: false,
-                        val: Box::new(decode_value(inner_val, err_ty, program, defaults, field)?),
+                        val: Box::new(
+                            decode_value(inner_val, err_ty, program, defaults)
+                                .map_err(|e| e.at(Step::Field("value".into())))?,
+                        ),
                     }),
-                    other => Err(format!("invalid Result tag `{other}`")),
+                    other => Err(format!("invalid Result tag `{other}`").into()),
                 }
             }
-            other => Err(format!("expected JSON object for Result, got {other}")),
+            other => Err(format!("expected JSON object for Result, got {other}").into()),
         },
         Ty::Struct { name, .. } => decode_struct(val, name, program, defaults),
-        Ty::Enum { name, .. } => decode_enum(val, name, program, defaults, field),
+        Ty::Enum { name, .. } => decode_enum(val, name, program, defaults),
         other => Err(format!(
             "cannot decode JSON into unsupported type `{}`",
             other.display()
-        )),
+        )
+        .into()),
     }
 }
 
@@ -270,30 +374,26 @@ fn decode_struct(
     name: &str,
     program: &CompiledProgram,
     defaults: &FieldDefaults,
-) -> Result<Value, String> {
+) -> Result<Value, DecodeError> {
     let shown = display_name(name);
     let Some(struct_def) = program.structs.get(name) else {
-        return Err(format!("unknown struct `{shown}`"));
+        return Err(format!("unknown struct `{shown}`").into());
     };
     let serde_json::Value::Object(obj) = val else {
-        return Err(format!(
-            "expected JSON object for struct `{shown}`, got {val}"
-        ));
+        return Err(format!("expected JSON object for struct `{shown}`, got {val}").into());
     };
 
     let mut fields = Vec::with_capacity(struct_def.fields.len());
     for f in &struct_def.fields {
         let fv = if let Some(json_v) = obj.get(&f.name) {
-            decode_value(json_v, &f.ty, program, defaults, Some(&f.name))?
+            decode_value(json_v, &f.ty, program, defaults)
+                .map_err(|e| e.at(Step::Field(f.name.clone())))?
         } else if matches!(f.ty, Ty::Option(_)) {
             Value::Option(None)
         } else if let Some(default) = defaults.get(&(name.to_string(), f.name.clone())) {
             default.clone()
         } else {
-            return Err(format!(
-                "missing required field `{}` on struct `{shown}`",
-                f.name
-            ));
+            return Err(DecodeError::missing(&f.name));
         };
         fields.push((f.name.clone(), fv));
     }
@@ -309,24 +409,23 @@ fn decode_enum(
     name: &str,
     program: &CompiledProgram,
     defaults: &FieldDefaults,
-    field: Option<&str>,
-) -> Result<Value, String> {
+) -> Result<Value, DecodeError> {
     if let Some(def) = crate::unit_enum(name, program) {
         let shown = match val {
             serde_json::Value::String(text) => text.clone(),
             other => other.to_string(),
         };
-        let place = field.map(|field| format!("field `{field}`"));
-        return crate::unit_enum_from_text(def, val.as_str(), &shown, place.as_deref());
+        return Ok(crate::unit_enum_from_text(def, val.as_str(), &shown, None)?);
     }
     let shown = display_name(name);
     let Some(enum_def) = program.enums.get(name) else {
-        return Err(format!("unknown enum `{shown}`"));
+        return Err(format!("unknown enum `{shown}`").into());
     };
     let serde_json::Value::Object(obj) = val else {
         return Err(format!(
             "expected JSON object with `\"type\"` tag for enum `{shown}`, got {val}"
-        ));
+        )
+        .into());
     };
     let variant = obj
         .get("type")
@@ -334,7 +433,7 @@ fn decode_enum(
         .ok_or_else(|| format!("missing `\"type\"` discriminator for enum `{shown}`"))?;
 
     let Some(v_info) = enum_def.variants.get(variant) else {
-        return Err(format!("enum `{shown}` has no variant `{variant}`"));
+        return Err(format!("enum `{shown}` has no variant `{variant}`").into());
     };
 
     let data = match v_info {
@@ -350,21 +449,28 @@ fn decode_enum(
                             "variant `{shown}::{variant}` expected {} payload items, got {}",
                             tys.len(),
                             arr.len()
-                        ));
+                        )
+                        .into());
                     }
                     let mut out = Vec::with_capacity(tys.len());
-                    for (item, ty) in arr.iter().zip(tys.iter()) {
-                        out.push(json_value_to_rsc(item, ty, program, defaults)?);
+                    for (index, (item, ty)) in arr.iter().zip(tys.iter()).enumerate() {
+                        out.push(decode_value(item, ty, program, defaults).map_err(|e| {
+                            e.at(Step::Index(index)).at(Step::Field("value".into()))
+                        })?);
                     }
                     out
                 }
                 single if tys.len() == 1 => {
-                    vec![json_value_to_rsc(single, &tys[0], program, defaults)?]
+                    vec![
+                        decode_value(single, &tys[0], program, defaults)
+                            .map_err(|e| e.at(Step::Field("value".into())))?,
+                    ]
                 }
                 other => {
                     return Err(format!(
                         "expected array payload for `{shown}::{variant}`, got {other}"
-                    ));
+                    )
+                    .into());
                 }
             };
             EnumData::Tuple(items)
@@ -373,7 +479,8 @@ fn decode_enum(
             let mut fs = Vec::with_capacity(field_infos.len());
             for fi in field_infos {
                 let fv = if let Some(json_v) = obj.get(&fi.name) {
-                    decode_value(json_v, &fi.ty, program, defaults, Some(&fi.name))?
+                    decode_value(json_v, &fi.ty, program, defaults)
+                        .map_err(|e| e.at(Step::Field(fi.name.clone())))?
                 } else if matches!(fi.ty, Ty::Option(_)) {
                     Value::Option(None)
                 } else if let Some(default) =
@@ -381,10 +488,7 @@ fn decode_enum(
                 {
                     default.clone()
                 } else {
-                    return Err(format!(
-                        "missing required field `{}` on variant `{shown}::{variant}`",
-                        fi.name
-                    ));
+                    return Err(DecodeError::missing(&fi.name));
                 };
                 fs.push((fi.name.clone(), fv));
             }

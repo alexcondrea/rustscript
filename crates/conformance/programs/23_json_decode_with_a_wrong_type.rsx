@@ -1,4 +1,4 @@
-// expect: error: expected Int, got "seven"
+// expect: error: field `n`: expected Int, got "seven"
 use std/json::{Json}
 pub struct P { pub n: Int }
 pub fn main() {

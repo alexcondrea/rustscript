@@ -163,6 +163,27 @@ pub fn main() !Http {
     assert_eq!(client(src, &addr).await, r#"HTTP 422: {"error":"invalid"}"#);
 }
 
+#[tokio::test]
+async fn post_json_error_for_an_answer_of_another_shape_names_the_field() {
+    let addr = serve(ROUTES).await;
+    let src = r#"
+use std/http::{Http, Error}
+pub struct In { pub a: String }
+pub struct Got { pub got: String, pub token: Int }
+pub fn main() !Http {
+    match Http.post_json<In, Got>("http://ADDR/echo", In { a: "b" }, { "x-token": "t1" }) {
+        Ok(_) => println("ok"),
+        Err(error) => println(error.message),
+    }
+}
+"#;
+
+    assert_eq!(
+        client(src, &addr).await,
+        r#"field `token`: expected Int, got "t1""#
+    );
+}
+
 /// A server that takes the connection and never answers.
 fn silent_server() -> (String, TcpListener) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

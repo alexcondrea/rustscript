@@ -148,6 +148,7 @@ let back = json::decode<Degree>(raw)?
 # }
 ```
 
+- **A `json::decode` error names the field it is about** by its path from the top, in `message`: `` field `items[0].owner.name`: expected String, got 5 ``. A list item is `[1]`, a map value `["eur"]`, and a required field that is absent is `` field `owner.name` is missing ``. A value that is not inside a field (`json::decode<Int>("\"b\"")`) has no `field` part: `expected Int, got "b"`. The answer of `Http.post_json` is decoded the same way.
 - **Text** is escaped as JSON requires: `"`, `\`, `\n`, `\r`, `\t` with a backslash, every other control character as `\u00XX`. `http::json` writes its body the same way.
 - **A `Float` that is not a number** (`NaN`, `inf`, `-inf`) has no JSON form: `json::encode` and `http::json` stop the program with a runtime error (`cannot encode NaN as JSON`) at the call.
 - **An enum whose variants all carry no data is its variant name**, as written and as SQL stores it: `Status::Active` → `"Active"`, in `json::encode` and `http::json` alike. `json::decode<T>` reads the text back where `T` expects the enum, in the same case; any other text, a number or an object is an `Err`: `` field `status`: `actv` is not a `Status` (Draft, Active) ``. `json::parse` keeps the text a `String`. An enum with a variant that carries data is a flat `{ "type": "Variant", ... }` object for every variant, `Shape::Dot` → `{"type":"Dot"}`.

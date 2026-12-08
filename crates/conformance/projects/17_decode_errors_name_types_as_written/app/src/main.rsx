@@ -1,4 +1,4 @@
-// expect: missing required field `status` on struct `Invoice` | field `status`: `Lost` is not a `Status` (Open, Paid) | SQL result missing column `status` for `Invoice`
+// expect: field `status` is missing | field `status`: `Lost` is not a `Status` (Open, Paid) | SQL result missing column `status` for `Invoice`
 use std/json::{Json}
 use std/sql::{Sql, Error}
 use billing::{Invoice}

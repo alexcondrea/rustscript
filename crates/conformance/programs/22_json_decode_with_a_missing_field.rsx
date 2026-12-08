@@ -1,4 +1,4 @@
-// expect: error: missing required field `name` on struct `P`
+// expect: error: field `name` is missing
 use std/json::{Json}
 pub struct P { pub n: Int, pub name: String }
 pub fn main() {

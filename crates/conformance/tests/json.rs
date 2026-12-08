@@ -356,3 +356,122 @@ pub fn main() {
 
     assert_eq!(run_source(source), Ok(r#"{"status":"Draft"}"#.into()));
 }
+
+/// The message of the error `json::decode<T>(raw)` gives, for the types below.
+fn decode_error(target: &str, raw: &str) -> Result<String, String> {
+    run_source(&format!(
+        r#"use std/json
+
+pub enum Status {{ Draft, Active }}
+pub struct Owner {{ pub name: String, pub status: Status? }}
+pub struct Item {{ pub title: String, pub owner: Owner, pub tags: List<Int> }}
+pub struct Order {{ pub items: List<Item>, pub prices: Map<String, Int>, pub note: Owner? }}
+
+pub fn main() {{
+    match json::decode<{target}>("{raw}") {{
+        Ok(value) => println("Ok: ${{value}}"),
+        Err(error) => println(error.message),
+    }}
+}}
+"#
+    ))
+}
+
+#[test]
+fn wrong_type_in_a_nested_struct_names_the_field_path() {
+    let message = decode_error(
+        "Item",
+        r#"{\"title\":\"a\",\"owner\":{\"name\":5},\"tags\":[]}"#,
+    );
+
+    assert_eq!(
+        message,
+        Ok("field `owner.name`: expected String, got 5".into())
+    );
+}
+
+#[test]
+fn wrong_type_in_a_list_names_the_index() {
+    let message = decode_error(
+        "Item",
+        r#"{\"title\":\"a\",\"owner\":{\"name\":\"x\"},\"tags\":[1,\"b\"]}"#,
+    );
+
+    assert_eq!(
+        message,
+        Ok("field `tags[1]`: expected Int, got \"b\"".into())
+    );
+}
+
+#[test]
+fn wrong_type_in_a_list_inside_a_struct_inside_a_list_names_every_step() {
+    let message = decode_error(
+        "Order",
+        r#"{\"items\":[{\"title\":\"a\",\"owner\":{\"name\":\"x\"},\"tags\":[1,2,\"c\"]}],\"prices\":{}}"#,
+    );
+
+    assert_eq!(
+        message,
+        Ok("field `items[0].tags[2]`: expected Int, got \"c\"".into())
+    );
+}
+
+#[test]
+fn wrong_type_in_a_map_value_names_the_key() {
+    let message = decode_error("Order", r#"{\"items\":[],\"prices\":{\"eur\":\"x\"}}"#);
+
+    assert_eq!(
+        message,
+        Ok("field `prices[\"eur\"]`: expected Int, got \"x\"".into())
+    );
+}
+
+#[test]
+fn wrong_type_in_an_optional_struct_names_the_field_path() {
+    let message = decode_error(
+        "Order",
+        r#"{\"items\":[],\"prices\":{},\"note\":{\"name\":5}}"#,
+    );
+
+    assert_eq!(
+        message,
+        Ok("field `note.name`: expected String, got 5".into())
+    );
+}
+
+#[test]
+fn missing_nested_field_names_the_field_path() {
+    let message = decode_error("Item", r#"{\"title\":\"a\",\"owner\":{},\"tags\":[]}"#);
+
+    assert_eq!(message, Ok("field `owner.name` is missing".into()));
+}
+
+#[test]
+fn unknown_unit_enum_variant_in_a_nested_struct_names_the_field_path() {
+    let message = decode_error(
+        "Item",
+        r#"{\"title\":\"a\",\"owner\":{\"name\":\"x\",\"status\":\"actv\"},\"tags\":[]}"#,
+    );
+
+    assert_eq!(
+        message,
+        Ok("field `owner.status`: `actv` is not a `Status` (Draft, Active)".into())
+    );
+}
+
+#[test]
+fn wrong_type_in_a_top_level_list_starts_the_path_with_the_index() {
+    let message = decode_error("List<Owner>", r#"[{\"name\":\"x\"},{\"name\":5}]"#);
+
+    assert_eq!(
+        message,
+        Ok("field `[1].name`: expected String, got 5".into())
+    );
+}
+
+#[test]
+fn wrong_type_at_the_top_level_names_no_field() {
+    let message = decode_error("Int", r#"\"b\""#);
+
+    assert_eq!(message, Ok("expected Int, got \"b\"".into()));
+}
