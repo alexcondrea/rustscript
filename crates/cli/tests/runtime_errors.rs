@@ -165,3 +165,16 @@ fn failed_assert_in_rsc_test_shows_the_call_as_written() {
         String::from_utf8_lossy(&output.stdout)
     );
 }
+
+#[test]
+fn response_with_a_bad_status_names_the_literal() {
+    let line = run(
+        "response_status",
+        "use std/http::{Response}\n\nfn main() {\n    let r = Response { status: 999, body: \"x\" }\n    println(\"${r.status}\")\n}\n",
+    );
+
+    assert_eq!(
+        line,
+        "runtime error: 999 is not an HTTP status; use one from 100 to 599, such as 200, 404 or 500 at /main.rsx:4:13"
+    );
+}

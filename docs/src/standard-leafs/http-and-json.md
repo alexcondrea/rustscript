@@ -113,7 +113,7 @@ pub fn remove(base: String, code: String) -> Result<Bool, Error> !Http {
 
 ### What `rsc dev` Sends for What `routes` Answers
 
-- **A status from 100 to 599 only.** `http::text("x", 42)` is a runtime error at the call; a `Response { status: 1000 }` that reaches the server is not sent either. Both become a `500`.
+- **A status from 100 to 599 only.** `http::text("x", 42)` is a runtime error at the call, and so is building `Response { status: 1000 }` or `Response { ...base, status: code }` with such a status, or assigning one to `.status`; the error names that place. Inside `routes` it becomes a `500`.
 - **Header names and values as HTTP allows them.** A name with a space or a value with a line break becomes a `500`.
 - **An `Err` from `routes` whose `kind` is the client's is sent with its message.** `ErrorKind::Invalid` is a `400`, `ErrorKind::NotFound` a `404` and `ErrorKind::Conflict` a `409`, each with the body `{"error":"<message>"}`; the log of the server gets the method, the path, the status and the message: ``POST /degrees: 400 Bad Request: field `code` is missing``. A `json::decode` error is `Invalid`, so a body that does not decode is a `400` when `routes` passes the error on with `?`.
 - **An `Err` of kind `Internal` and a runtime error become a `500` whose body is `{"error":"internal error"}`.** `Internal` is the kind of an `Error { message }` that names none and of every other error of a standard module. The message, which can hold SQL or file paths, goes to the log of the server with the method, the path and, for a runtime error, the place: `GET /x: runtime error: ... at app.rsx:12:9`.

@@ -1412,8 +1412,12 @@ impl<'a> Lowerer<'a> {
                 path,
                 spread,
                 fields,
+                span,
                 ..
-            } => self.lower_struct_or_enum_lit(path, spread.as_deref(), fields),
+            } => IrExpr::Located {
+                span: *span,
+                expr: Box::new(self.lower_struct_or_enum_lit(path, spread.as_deref(), fields)),
+            },
             ast::Expr::Unary {
                 op, expr: inner, ..
             } => IrExpr::Unary {

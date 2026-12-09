@@ -123,6 +123,44 @@ pub fn main() {
 }
 
 #[test]
+fn response_literal_with_a_status_outside_the_http_range_is_a_runtime_error() {
+    let source = r#"
+use std/http::{Response}
+
+pub fn main() {
+    let r = Response { status: 999, body: "x" }
+    println("${r.status}")
+}
+"#;
+
+    assert_eq!(
+        run_source(source),
+        Err("999 is not an HTTP status; use one from 100 to 599, such as 200, 404 or 500".into())
+    );
+}
+
+#[test]
+fn response_rebuilt_with_a_status_outside_the_http_range_is_a_runtime_error() {
+    let source = r#"
+use std/http::{Response}
+
+fn with_status(code: Int) -> Response {
+    let base = Response { body: "x" }
+    Response { ...base, status: code }
+}
+
+pub fn main() {
+    println("${with_status(1000).status}")
+}
+"#;
+
+    assert_eq!(
+        run_source(source),
+        Err("1000 is not an HTTP status; use one from 100 to 599, such as 200, 404 or 500".into())
+    );
+}
+
+#[test]
 fn status_outside_the_http_range_is_a_runtime_error() {
     let source = r#"
 use std/http

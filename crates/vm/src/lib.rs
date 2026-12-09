@@ -2206,10 +2206,11 @@ impl Vm {
                     regs[*dst as usize] = Value::Map(Arc::new(map_vec));
                 }
                 Instr::MakeStruct { dst, name, fields } => {
-                    let fs = fields
+                    let fs: Vec<(String, Value)> = fields
                         .iter()
                         .map(|(k, r)| (k.clone(), regs[*r as usize].clone()))
                         .collect();
+                    check_response_status(name, &fs)?;
                     regs[*dst as usize] = Value::Struct(Arc::new(StructVal {
                         name: name.clone(),
                         fields: fs,
@@ -2321,6 +2322,9 @@ impl Vm {
                         })
                         .collect();
                     mutate_cow_path(&mut regs[*obj_reg as usize], &resolved_steps, new_val)?;
+                    if let Value::Struct(changed) = &regs[*obj_reg as usize] {
+                        check_response_status(&changed.name, &changed.fields)?;
+                    }
                 }
                 Instr::Index { dst, base, index } => {
                     let idx_val = &regs[*index as usize];
@@ -3714,6 +3718,24 @@ fn format_unix_iso(secs: i64) -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = if m <= 2 { y + 1 } else { y };
     format!("{year:04}-{m:02}-{d:02}T{hour:02}:{min:02}:{sec:02}Z")
+}
+
+/// A `Response` of `std/http` is built only with a status it can be sent
+/// with, so the error names the place it is built at, not the server.
+fn check_response_status(name: &str, fields: &[(String, Value)]) -> Result<(), String> {
+    if name != "Response" {
+        return Ok(());
+    }
+    let field = |wanted: &str| fields.iter().find(|(field, _)| field == wanted);
+    if field("headers").is_none() || field("raw_body").is_none() {
+        return Ok(());
+    }
+    match field("status") {
+        Some((_, Value::Int(status))) if !(100..=599).contains(status) => Err(format!(
+            "{status} is not an HTTP status; use one from 100 to 599, such as 200, 404 or 500"
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// The seconds since the Unix epoch of an RFC 3339 time: `Z` or an offset of
