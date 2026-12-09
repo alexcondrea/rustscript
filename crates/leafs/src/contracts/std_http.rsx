@@ -117,7 +117,7 @@ pub capability Http {
         requires timeout_ms > 0 else "a timeout is a positive number of milliseconds"
     // The answer is decoded into `R`, so a status outside 200-299 is an
     // `Err` whose message has the status and the body. An empty answer,
-    // such as a 204, is the `()` of a call written `<T, ()>`.
+    // such as a 204, is the `()` of `R = ()`, written or inferred.
     fn post_json<T, R>(url: String, body: T, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<R, Error>
         requires timeout_ms > 0 else "a timeout is a positive number of milliseconds"
     // Like `post_json`, sent as a PUT.

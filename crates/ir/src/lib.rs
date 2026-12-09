@@ -2060,6 +2060,9 @@ impl<'a> Lowerer<'a> {
         span: rsc_diagnostics::Span,
     ) -> IrExpr {
         let first_type_arg = type_args.first().map(|te| self.lower_simple_type(te));
+        // Written or inferred, the type arguments typeck resolved for a call
+        // whose leaf decodes into one of them.
+        let resolved_type_args = self.env.call_type_args.get(&span).cloned();
 
         // 1. Static / Capability calls: `Int.parse`, `Decimal.from_int`, `json::encode`, `Sql.query`
         if !optional
@@ -2074,10 +2077,13 @@ impl<'a> Lowerer<'a> {
             };
             if let Some(group) = builtin_group {
                 let ir_args = args.iter().map(|a| self.lower_expr(&a.value)).collect();
+                let type_arg = resolved_type_args
+                    .and_then(|resolved| resolved.into_iter().next())
+                    .or(first_type_arg);
                 return IrExpr::CallBuiltin {
                     group: group.to_string(),
                     method: method.to_string(),
-                    type_arg: first_type_arg,
+                    type_arg,
                     args: ir_args,
                     writeback: None,
                 };
@@ -2089,10 +2095,12 @@ impl<'a> Lowerer<'a> {
                 } else {
                     args.iter().map(|a| self.lower_expr(&a.value)).collect()
                 };
-                let lowered: Vec<Ty> = type_args
-                    .iter()
-                    .map(|te| self.lower_simple_type(te))
-                    .collect();
+                let lowered: Vec<Ty> = resolved_type_args.unwrap_or_else(|| {
+                    type_args
+                        .iter()
+                        .map(|te| self.lower_simple_type(te))
+                        .collect()
+                });
                 let (type_arg, ret_ty) = match info {
                     Some(m_info) if !m_info.type_params.is_empty() && !lowered.is_empty() => {
                         let decoded = m_info

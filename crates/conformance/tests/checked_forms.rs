@@ -1,7 +1,7 @@
 //! Forms the compiler accepted without looking: a struct built by a call (now
 //! an error), a variant pattern with the wrong number of parts, a compound assignment to
 //! an element, a `mock` arm with other parameters than its method, and
-//! `json::decode` without its type. Each is checked now, and each error is
+//! `json::decode` whose type nothing fixes. Each is checked now, and each error is
 //! one message whose help shows what to write.
 
 use rsc_conformance::{check_source, run_source};
@@ -259,10 +259,10 @@ fn decode_without_its_type_shows_where_the_type_goes() {
 #[test]
 fn decode_without_its_type_takes_the_type_from_the_binding() {
     assert_eq!(
-        only_help(&decoding(
+        messages(&decoding(
             "let found: Result<Degree, String> = json::decode(raw)"
         )),
-        "name the type in the call: `json::decode<Degree>(raw)`; for a value of unknown shape use `json::parse(raw)`, which returns a `Json`"
+        vec!["type mismatch: expected `String`, found `Error`".to_string()]
     );
 }
 

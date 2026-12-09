@@ -113,6 +113,7 @@ pub fn routes(req: Request) -> Result<Response, Error> {
         (Method::Put, ["empty"]) => Ok(http::text("", 204)),
         (Method::Patch, ["empty"]) => Ok(http::text("", 204)),
         (Method::Post, ["empty"]) => Ok(http::text("", 204)),
+        (Method::Post, ["degree"]) => Ok(http::text("{\"id\":1,\"status\":\"Active\"}", 201)),
         (Method::Delete, ["items", "gone"]) => Ok(http::not_found()),
         (Method::Delete, ["items", name]) => Ok(http::text("deleted ${name}")),
         (Method::Get, ["status42"]) => Ok(http::text("x", 42)),
@@ -320,6 +321,43 @@ async fn post_json_with_an_empty_answer_decodes_into_unit() {
         client(&empty_answer("post_json", "()"), &addr).await,
         "Ok(())"
     );
+}
+
+#[tokio::test]
+async fn put_json_with_an_answer_type_inferred_as_unit_reads_an_empty_answer() {
+    let addr = serve(ROUTES).await;
+    let src = r#"
+use std/http::{Http, Error}
+pub struct In { pub a: String }
+fn save(body: In) -> Result<(), Error> !Http {
+    Http.put_json("http://ADDR/empty", body)
+}
+pub fn main() !Http {
+    println("${save(In { a: "b" })}")
+}
+"#;
+
+    assert_eq!(client(src, &addr).await, "Ok(())");
+}
+
+#[tokio::test]
+async fn post_json_with_an_answer_type_inferred_from_a_let_decodes_an_enum_field() {
+    let addr = serve(ROUTES).await;
+    let src = r#"
+use std/http::{Http, Error}
+pub struct In { pub a: String }
+pub enum Status { Draft, Active }
+pub struct Degree { pub id: Int, pub status: Status }
+fn create() -> Result<String, Error> !Http {
+    let degree: Degree = Http.post_json("http://ADDR/degree", In { a: "b" })?
+    Ok("${degree.id} ${degree.status}")
+}
+pub fn main() !Http {
+    println("${create()}")
+}
+"#;
+
+    assert_eq!(client(src, &addr).await, r#"Ok("1 Status::Active")"#);
 }
 
 #[tokio::test]

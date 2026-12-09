@@ -237,6 +237,11 @@ pub struct TypeEnv {
     /// has, by the span of the call: the method is found by name at run
     /// time, so lowering fills the defaults from these.
     pub method_defaults: BTreeMap<Span, Vec<ParamInfo>>,
+    /// The type arguments of each call of a generic capability method and
+    /// of `json::decode`, by the span of the call, in the order of the type
+    /// parameters: written or inferred, resolved once the types of the whole
+    /// function are known. The leaf decodes into them at run time.
+    pub call_type_args: BTreeMap<Span, Vec<Ty>>,
 }
 
 /// A method that a module adds to a built-in type.
@@ -979,6 +984,61 @@ fn callee_text(callee: &Expr) -> String {
     }
 }
 
+/// A call whose type arguments reach the leaf at run time.
+struct PendingTypeArgs {
+    span: Span,
+    /// How the call is written: `json::decode`, `Http.post_json`.
+    callee: String,
+    /// The type of each type parameter, in declaration order.
+    types: Vec<Ty>,
+    /// Whether the leaf decodes into the type parameter at that place: it
+    /// is named by the return type.
+    decoded: Vec<bool>,
+    /// The arguments as written, for the help.
+    args: Vec<String>,
+}
+
+/// Whether `ty` names the type parameter `param`.
+fn mentions_param(ty: &Ty, param: &str) -> bool {
+    match ty {
+        Ty::Param(name) => name == param,
+        Ty::List(inner) | Ty::Option(inner) => mentions_param(inner, param),
+        Ty::Map(key, value) | Ty::Result(key, value) => {
+            mentions_param(key, param) || mentions_param(value, param)
+        }
+        Ty::Tuple(parts)
+        | Ty::Struct { args: parts, .. }
+        | Ty::Enum { args: parts, .. }
+        | Ty::Interface { args: parts, .. } => parts.iter().any(|part| mentions_param(part, param)),
+        _ => false,
+    }
+}
+
+/// Whether `ty` or a type inside it is one that `wanted` picks.
+fn has_part(ty: &Ty, wanted: &dyn Fn(&Ty) -> bool) -> bool {
+    if wanted(ty) {
+        return true;
+    }
+    match ty {
+        Ty::List(inner) | Ty::Option(inner) => has_part(inner, wanted),
+        Ty::Map(key, value) | Ty::Result(key, value) => {
+            has_part(key, wanted) || has_part(value, wanted)
+        }
+        Ty::Tuple(parts)
+        | Ty::Struct { args: parts, .. }
+        | Ty::Enum { args: parts, .. }
+        | Ty::Interface { args: parts, .. } => parts.iter().any(|part| has_part(part, wanted)),
+        Ty::Fn { params, ret, .. } => {
+            params.iter().any(|part| has_part(part, wanted)) || has_part(ret, wanted)
+        }
+        _ => false,
+    }
+}
+
+fn arg_text(expr: &Expr) -> String {
+    expr_text(expr).unwrap_or_else(|| "...".to_string())
+}
+
 fn expr_text(expr: &Expr) -> Option<String> {
     match expr {
         Expr::Ident(name, _) => Some(name.clone()),
@@ -1239,6 +1299,9 @@ struct TypeChecker {
     /// The types that `Sql.query<T>` and `Sql.query_optional<T>` calls
     /// answer, checked when the types of the whole function are known.
     pending_sql_rows: Vec<(Ty, Span)>,
+    /// The type arguments of the calls that [`TypeEnv::call_type_args`]
+    /// records, resolved when the types of the whole function are known.
+    pending_type_args: Vec<PendingTypeArgs>,
     statement_ifs: BTreeSet<Span>,
     /// Functions whose call changes nothing: no capability, no printing.
     pure_functions: HashSet<String>,
@@ -1350,6 +1413,54 @@ impl TypeChecker {
         }
     }
 
+    /// Records the resolved type arguments of a call for the lowering; a
+    /// type the leaf decodes into that nothing fixed is an error, and so is
+    /// a type parameter of the function around the call, which has no type
+    /// at run time.
+    fn record_call_type_args(&mut self, pending: PendingTypeArgs) {
+        let types: Vec<Ty> = pending.types.iter().map(|ty| self.resolve(ty)).collect();
+        let unfixed = types.iter().zip(&pending.decoded).any(|(ty, decoded)| {
+            *decoded && has_part(ty, &|part| matches!(part, Ty::Var(_) | Ty::Param(_)))
+        });
+        let errored = types
+            .iter()
+            .any(|ty| has_part(ty, &|part| matches!(part, Ty::Error)));
+        if unfixed && !errored {
+            self.report_unfixed_type_args(&pending, &types);
+        }
+        self.env.call_type_args.insert(pending.span, types);
+    }
+
+    fn report_unfixed_type_args(&mut self, pending: &PendingTypeArgs, types: &[Ty]) {
+        let call_args = pending.args.join(", ");
+        let shown: Vec<String> = types
+            .iter()
+            .zip(&pending.decoded)
+            .map(|(ty, decoded)| match ty {
+                Ty::Var(_) | Ty::Param(_) if *decoded => "Degree".to_string(),
+                Ty::Var(_) => "...".to_string(),
+                ty => rsc_diagnostics::display_name(&ty.display()).to_string(),
+            })
+            .collect();
+        let example = format!("{}<{}>({call_args})", pending.callee, shown.join(", "));
+        let (message, help) = if pending.callee == "json::decode" {
+            let raw = pending.args.first().map_or("raw", String::as_str);
+            (
+                "`json::decode` needs the type it reads the text into".to_string(),
+                format!(
+                    "name the type in the call, as in `{example}` for a struct `Degree`; for a value of unknown shape use `json::parse({raw})`, which returns a `Json`"
+                ),
+            )
+        } else {
+            (
+                format!("`{}` needs the type it decodes into", pending.callee),
+                format!("name the type in the call, as in `{example}` for a struct `Degree`"),
+            )
+        };
+        self.diagnostics
+            .push(Diagnostic::error("typeck", message, pending.span).with_help(help));
+    }
+
     fn new() -> Self {
         Self {
             env: TypeEnv {
@@ -1369,6 +1480,7 @@ impl TypeChecker {
                 guarded_native_calls: BTreeMap::new(),
                 place_index_spans: BTreeSet::new(),
                 method_defaults: BTreeMap::new(),
+                call_type_args: BTreeMap::new(),
             },
             extension_scopes: ExtensionScopes::default(),
             struct_modules: HashMap::new(),
@@ -1399,6 +1511,7 @@ impl TypeChecker {
             current_bounds: None,
             pending_bounds: Vec::new(),
             pending_sql_rows: Vec::new(),
+            pending_type_args: Vec::new(),
             statement_ifs: BTreeSet::new(),
             pure_functions: HashSet::new(),
             declarations_known: false,
@@ -2220,6 +2333,9 @@ impl TypeChecker {
     fn report_pending_bounds(&mut self) {
         for (returned, span) in std::mem::take(&mut self.pending_sql_rows) {
             self.check_sql_row_type(&returned, span);
+        }
+        for pending in std::mem::take(&mut self.pending_type_args) {
+            self.record_call_type_args(pending);
         }
         for pending in std::mem::take(&mut self.pending_bounds) {
             let ty = self.resolve(&pending.ty);
@@ -6450,6 +6566,19 @@ impl TypeChecker {
         args: &[CallArg],
         span: Span,
     ) -> Ty {
+        self.check_fn_info_call_mapped(fn_info, callee, type_args, args, span)
+            .0
+    }
+
+    /// [`Self::check_fn_info_call`], with the type of each type parameter.
+    fn check_fn_info_call_mapped(
+        &mut self,
+        fn_info: &FnInfo,
+        callee: &str,
+        type_args: &[TypeExpr],
+        args: &[CallArg],
+        span: Span,
+    ) -> (Ty, HashMap<String, Ty>) {
         for c in &fn_info.caps {
             self.require_capability(c, span);
         }
@@ -6490,7 +6619,7 @@ impl TypeChecker {
         self.check_call_requirements(fn_info, None, args, span);
         self.require_bounds(fn_info, &mapping, &fn_info.name, BoundSite::Call, span);
 
-        self.instantiate(&fn_info.ret, &mapping)
+        (self.instantiate(&fn_info.ret, &mapping), mapping)
     }
 
     fn report_named_method_arguments(
@@ -7142,7 +7271,7 @@ impl TypeChecker {
         optional: bool,
         type_args: &[TypeExpr],
         args: &[CallArg],
-        expected: Option<&Ty>,
+        _expected: Option<&Ty>,
         span: Span,
     ) -> Ty {
         // 1. Static / Associated Type & Capability Calls: `Int.parse(s)`, `Decimal.from_int(n)`, `Sql.query<T>(...)`
@@ -7152,26 +7281,35 @@ impl TypeChecker {
         {
             let builtin_statics = builtin_static_methods(type_or_cap);
             if builtin_statics.is_some_and(|statics| statics.contains(&method))
-                && let Some(static_ty) = self.try_check_builtin_static(
-                    type_or_cap,
-                    method,
-                    type_args,
-                    args,
-                    expected,
-                    span,
-                )
+                && let Some(static_ty) =
+                    self.try_check_builtin_static(type_or_cap, method, type_args, args, span)
             {
                 return static_ty;
             }
             if let Some(cap_methods) = self.env.capabilities.get(type_or_cap).cloned() {
                 if let Some(m_info) = cap_methods.get(method) {
-                    let returned = self.check_fn_info_call(
-                        m_info,
-                        &self.method_callee_text(receiver, method),
-                        type_args,
-                        args,
-                        span,
-                    );
+                    let callee = self.method_callee_text(receiver, method);
+                    let (returned, mapping) =
+                        self.check_fn_info_call_mapped(m_info, &callee, type_args, args, span);
+                    if !m_info.type_params.is_empty() {
+                        let types = m_info
+                            .type_params
+                            .iter()
+                            .map(|param| mapping.get(param).cloned().unwrap_or(Ty::Error))
+                            .collect();
+                        let decoded = m_info
+                            .type_params
+                            .iter()
+                            .map(|param| mentions_param(&m_info.ret, param))
+                            .collect();
+                        self.pending_type_args.push(PendingTypeArgs {
+                            span,
+                            callee,
+                            types,
+                            decoded,
+                            args: args.iter().map(|arg| arg_text(&arg.value)).collect(),
+                        });
+                    }
                     if type_or_cap == "Sql"
                         && matches!(method, "query" | "query_optional")
                         && m_info.type_params.len() == 1
@@ -7322,7 +7460,6 @@ impl TypeChecker {
         method: &str,
         type_args: &[TypeExpr],
         args: &[CallArg],
-        expected: Option<&Ty>,
         span: Span,
     ) -> Option<Ty> {
         match (target, method) {
@@ -7397,42 +7534,17 @@ impl TypeChecker {
             }
             (JSON_FUNCTIONS, "decode") => {
                 self.expect_arg_types("json::decode", args, &[Ty::String], span);
-                if type_args.is_empty() {
-                    let raw = args
-                        .first()
-                        .and_then(|arg| expr_text(&arg.value))
-                        .unwrap_or_else(|| "raw".to_string());
-                    let wanted = match expected.map(|ty| self.resolve(ty)) {
-                        Some(Ty::Result(ok, _)) => match self.resolve(&ok) {
-                            Ty::Var(_) | Ty::Error | Ty::Dynamic => None,
-                            ok => Some(ok.display()),
-                        },
-                        _ => None,
-                    };
-                    let how = match wanted {
-                        Some(ty) => {
-                            format!("name the type in the call: `json::decode<{ty}>({raw})`")
-                        }
-                        None => format!(
-                            "name the type in the call, as in `json::decode<Degree>({raw})` for a struct `Degree`"
-                        ),
-                    };
-                    self.diagnostics.push(
-                        Diagnostic::error(
-                            "typeck",
-                            "`json::decode` needs the type it reads the text into",
-                            span,
-                        )
-                        .with_help(format!(
-                            "{how}; for a value of unknown shape use `json::parse({raw})`, which returns a `Json`"
-                        )),
-                    );
-                    return Some(Ty::Result(Box::new(Ty::Error), Box::new(Ty::Error)));
-                }
                 let target_ty = type_args
                     .first()
                     .map(|te| self.lower_type_expr(te, &[]))
                     .unwrap_or_else(|| self.fresh_var());
+                self.pending_type_args.push(PendingTypeArgs {
+                    span,
+                    callee: "json::decode".to_string(),
+                    types: vec![target_ty.clone()],
+                    decoded: vec![true],
+                    args: args.iter().map(|arg| arg_text(&arg.value)).collect(),
+                });
                 Some(Ty::Result(Box::new(target_ty), Box::new(std_error_ty())))
             }
             (JSON_FUNCTIONS, "parse") => {

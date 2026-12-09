@@ -722,6 +722,14 @@ fn check_packages(
         .filter(|diagnostic| diagnostic.message == "`Json` is not imported in this file")
         .map(|diagnostic| diagnostic.span.file_id)
         .collect();
+    // A declaration of a contract that is an error is called by a function
+    // the loader writes at its span: what the type checker finds there
+    // follows from that error.
+    let contract_errors: BTreeSet<Span> = import_diags
+        .iter()
+        .filter(|diagnostic| diagnostic.is_error() && diagnostic.phase == "contract")
+        .map(|diagnostic| diagnostic.span)
+        .collect();
     import_diags.extend(
         tc_diags
             .into_iter()
@@ -729,6 +737,7 @@ fn check_packages(
                 !(json_not_imported.contains(&diagnostic.span.file_id)
                     && diagnostic.message.starts_with("unknown ")
                     && diagnostic.message.contains("`Json`"))
+                    && !contract_errors.contains(&diagnostic.span)
             })
             .map(|diagnostic| resolution.explain(diagnostic)),
     );
