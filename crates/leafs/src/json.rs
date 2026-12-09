@@ -559,21 +559,11 @@ fn decode_enum(
     })))
 }
 
-/// Minimal civil-calendar UTC ISO-8601 parser (`YYYY-MM-DDTHH:MM:SSZ` or `+00:00` or `YYYY-MM-DD`).
+/// An RFC 3339 time with `Z` or an offset (`+02:00`, converted to UTC), a time without a zone (read as UTC) or a date `YYYY-MM-DD`.
 pub fn parse_iso_unix(raw: &str) -> Option<i64> {
     let trimmed = raw.trim();
-    if let Some(date_only) = trimmed
-        .strip_suffix('Z')
-        .or_else(|| trimmed.strip_suffix("+00:00"))
-    {
-        let (date_s, time_s) = date_only.split_once('T')?;
-        let (year, month, day) = parse_ymd(date_s)?;
-        let mut tp = time_s.split(':');
-        let hour: i64 = tp.next()?.parse().ok()?;
-        let min: i64 = tp.next()?.parse().ok()?;
-        let sec_str = tp.next()?.split('.').next()?;
-        let sec: i64 = sec_str.parse().ok()?;
-        return Some(days_from_civil(year, month, day) * 86_400 + hour * 3600 + min * 60 + sec);
+    if let Some(zoned) = rsc_vm::parse_iso_unix(trimmed) {
+        return Some(zoned);
     }
     if let Some((date_s, time_s)) = trimmed.split_once('T') {
         let (year, month, day) = parse_ymd(date_s)?;

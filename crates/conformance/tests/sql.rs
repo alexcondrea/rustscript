@@ -490,3 +490,23 @@ fn load() -> Result<List<Drawing>, Error> !Sql {
         Some("field `Drawing.shape` cannot be read from SQL: `Shape` has the variant `Circle`, which carries data".to_string())
     );
 }
+
+#[test]
+fn sql_reads_a_time_with_an_offset_as_utc() {
+    let source = r#"use std/sql::{Sql, Error}
+
+pub struct Booking { pub at: DateTime }
+
+pub fn main() -> Result<(), Error> !Sql {
+    let _ = Sql.execute("CREATE TABLE booking (at TEXT)")?
+    let _ = Sql.execute("INSERT INTO booking VALUES ('2026-11-28T09:30:00-05:30')")?
+    let rows: List<Booking> = Sql.query("SELECT at FROM booking")?
+    for row in rows {
+        println("${row.at}")
+    }
+    Ok(())
+}
+"#;
+
+    assert_eq!(run_source(source), Ok("2026-11-28T15:00:00Z".into()));
+}

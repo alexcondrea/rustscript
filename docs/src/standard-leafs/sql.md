@@ -37,7 +37,7 @@ How a parameter is stored and what a cell may hold for a field of each type:
 | `Bool` | INTEGER 0 or 1 | INTEGER 0 or 1; TEXT `"0"`, `"1"`, `"true"`, `"false"` in any case |
 | `String` | TEXT | TEXT, INTEGER, REAL, BLOB |
 | `Bytes` | BLOB | BLOB, TEXT |
-| `DateTime` | TEXT, ISO 8601 UTC (`"2026-01-31T12:00:00Z"`) | TEXT in ISO 8601, INTEGER of Unix seconds |
+| `DateTime` | TEXT, ISO 8601 UTC (`"2026-01-31T12:00:00Z"`) | TEXT in ISO 8601 (an offset such as `+02:00` is converted to UTC, a time without a zone is read as UTC), INTEGER of Unix seconds |
 | enum whose variants carry no data | TEXT, the variant name as written (`Status::Active` → `"Active"`) | TEXT equal to a variant name, in the same case |
 | `None` | NULL | NULL into a `T?` field, or the default of a field that has one |
 

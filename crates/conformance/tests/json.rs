@@ -475,3 +475,19 @@ fn wrong_type_at_the_top_level_names_no_field() {
 
     assert_eq!(message, Ok("expected Int, got \"b\"".into()));
 }
+
+#[test]
+fn json_decode_converts_an_offset_to_utc() {
+    let source = r#"use std/json::{Error}
+
+pub struct Booking { pub at: DateTime }
+
+pub fn main() -> Result<(), Error> {
+    let booking: Booking = json::decode("{\"at\": \"2026-11-28T14:00:00+02:00\"}")?
+    println("${booking.at}")
+    Ok(())
+}
+"#;
+
+    assert_eq!(run_source(source), Ok("2026-11-28T12:00:00Z".into()));
+}

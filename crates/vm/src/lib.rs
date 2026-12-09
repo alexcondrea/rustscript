@@ -3718,7 +3718,7 @@ fn format_unix_iso(secs: i64) -> String {
 
 /// The seconds since the Unix epoch of an RFC 3339 time: `Z` or an offset of
 /// the form `+02:00` / `-05:30`, which is subtracted to give UTC.
-fn parse_iso_unix(raw: &str) -> Option<i64> {
+pub fn parse_iso_unix(raw: &str) -> Option<i64> {
     let trimmed = raw.trim();
     let (s, offset) = match trimmed.strip_suffix('Z') {
         Some(rest) => (rest, 0),
