@@ -81,7 +81,7 @@ pub capability Http {
 
 - **`Http.get` and `Http.delete` answer with the response, whatever its status.** A `404` is `Ok(Response { status: 404, ... })`; the caller looks at `status`. `Err` means no response: the connection failed, the body could not be read to its end, or the timeout passed.
 - **`Http.post_json`, `Http.put_json` and `Http.patch_json` send `body` as JSON and answer with the body decoded into `R`.** Only a `2xx` response has an `R`, so any other status is an `Err` whose message has the status and the body: `HTTP 422: {"error":"invalid"}`. A `Patch<T>` field that is `Patch::Absent` is left out of the body, as `json::encode` leaves it out.
-- **An answer without a body**, such as `204 No Content`, is `Ok(())` when `R` is `()`; for any other `R` it is an `Err`.
+- **An answer without a body**, such as `204 No Content`, is `Ok(())` when the call names `()` as `R`: `Http.put_json<Change, ()>(url, change)`. Without type arguments, and for any other `R`, it is an `Err`.
 - **All take `headers`**, sent as given (`{ "authorization": "Bearer ${token}" }`); the `_json` methods send `content-type: application/json` unless `headers` names another.
 - **All give up after `timeout_ms`** (30 seconds unless given) for connecting, sending and reading each: `Err` with the message `timeout after 30000 ms`. A timeout of `0` or less is refused.
 - **A body that is not UTF-8** is in `raw_body` as it came; `body` has it with the bad bytes replaced.
