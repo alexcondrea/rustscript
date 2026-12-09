@@ -842,6 +842,7 @@ fn cmd_run(target: &Path) -> ExitCode {
         }
         Ok(_) => ExitCode::SUCCESS,
         Err(err) => {
+            let err = exec.source_map.runtime_message(&err, at);
             match at.and_then(|span| exec.source_map.location(span)) {
                 Some(location) => eprintln!("runtime error: {err} at {location}"),
                 None => eprintln!("runtime error: {err}"),
@@ -883,6 +884,7 @@ fn cmd_test(target: &Path) -> ExitCode {
             failed += 1;
             println!("  FAIL  {}", o.name);
             if let Some(err) = &o.error {
+                let err = exec.source_map.runtime_message(err, o.error_span);
                 for line in err.lines() {
                     println!("        {line}");
                 }

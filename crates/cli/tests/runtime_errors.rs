@@ -123,3 +123,45 @@ fn a_missing_index_in_a_mut_self_call_names_the_call() {
         "{line}"
     );
 }
+
+#[test]
+fn failed_assert_shows_the_call_as_written() {
+    let line = run(
+        "assert_call",
+        "fn main() {\n    let n = 2\n    assert(n > 3 && n < 10)\n}\n",
+    );
+
+    assert_eq!(
+        line,
+        "runtime error: assertion failed: `assert(n > 3 && n < 10)` at /main.rsx:3:5"
+    );
+}
+
+#[test]
+fn failed_assert_in_rsc_test_shows_the_call_as_written() {
+    let dir: PathBuf = std::env::temp_dir().join(format!(
+        "rsc_runtime_errors_{}_test_assert",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("main.rsx");
+    fs::write(
+        &file,
+        "fn double(x: Int) -> Int { x * 2 }\n\ntest \"doubles\" {\n    assert(double(1) == 3)\n}\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_rsc"))
+        .arg("test")
+        .arg(&file)
+        .output()
+        .unwrap();
+    let _ = fs::remove_dir_all(&dir);
+
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .contains("assertion failed: `assert(double(1) == 3)`"),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}

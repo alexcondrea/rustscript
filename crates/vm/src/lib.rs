@@ -2812,7 +2812,7 @@ impl Vm {
                 if args.first() == Some(&Value::Bool(true)) {
                     Ok(Value::Unit)
                 } else {
-                    Err("assertion failed: `assert(false)`".into())
+                    Err(rsc_diagnostics::ASSERT_FAILED.into())
                 }
             }
             ("Core", "requires_failed") => Err(args

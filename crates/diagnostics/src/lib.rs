@@ -229,6 +229,9 @@ impl Diagnostic {
     }
 }
 
+/// The message of a failed `assert`; the place of the call completes it.
+pub const ASSERT_FAILED: &str = "assertion failed";
+
 #[derive(Debug, Clone)]
 pub struct SourceFile {
     pub id: u32,
@@ -300,6 +303,22 @@ impl SourceMap {
 
     pub fn get(&self, id: u32) -> Option<&SourceFile> {
         self.files.get(id as usize)
+    }
+
+    /// The source text `span` covers.
+    pub fn text(&self, span: Span) -> Option<&str> {
+        self.get(span.file_id)?
+            .src
+            .get(span.start as usize..span.end as usize)
+    }
+
+    /// The run-time error as the user reads it: a failed `assert` shows the
+    /// call as written, which the VM does not have.
+    pub fn runtime_message(&self, err: &str, span: Option<Span>) -> String {
+        match span.and_then(|span| self.text(span)) {
+            Some(call) if err == ASSERT_FAILED => format!("{ASSERT_FAILED}: `{call}`"),
+            _ => err.to_string(),
+        }
     }
 
     /// `file:line:col` of the start of `span`.
