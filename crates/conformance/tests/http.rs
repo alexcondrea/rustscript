@@ -158,3 +158,109 @@ test "refused" {
         Err("`Http.get` requires `timeout_ms > 0`".into())
     );
 }
+
+/// What a test prints that calls `call` inside `mock Http { arms }`.
+fn under_mock(arms: &str, call: &str) -> Result<String, String> {
+    run_test_source(&format!(
+        r#"
+use std/http::{{Http, Response, Error}}
+use std/json::{{Patch}}
+
+pub struct Change {{ pub title: Patch<String> }}
+pub struct Saved {{ pub id: Int }}
+
+test "mocked" {{
+    let answer = mock Http {{ {arms} }} in {{ {call} }}
+    println("${{answer}}")
+}}
+"#
+    ))
+}
+
+#[test]
+fn put_json_timeout_that_is_not_positive_is_refused() {
+    assert_eq!(
+        under_mock(
+            "put_json(_u, _b, _h, _t) => Ok(Saved { id: 1 })",
+            r#"Http.put_json<Change, Saved>("http://x/", Change { title: Patch::Absent }, {}, 0)"#
+        ),
+        Err("`Http.put_json` requires `timeout_ms > 0`".into())
+    );
+}
+
+#[test]
+fn patch_json_timeout_that_is_not_positive_is_refused() {
+    assert_eq!(
+        under_mock(
+            "patch_json(_u, _b, _h, _t) => Ok(Saved { id: 1 })",
+            r#"Http.patch_json<Change, Saved>("http://x/", Change { title: Patch::Absent }, {}, -1)"#
+        ),
+        Err("`Http.patch_json` requires `timeout_ms > 0`".into())
+    );
+}
+
+#[test]
+fn delete_timeout_that_is_not_positive_is_refused() {
+    assert_eq!(
+        under_mock(
+            r#"delete(_u, _h, _t) => Ok(http::text("x"))"#,
+            r#"Http.delete("http://x/", {}, 0)"#
+        ),
+        Err("`Http.delete` requires `timeout_ms > 0`".into())
+    );
+}
+
+#[test]
+fn put_json_is_answered_by_its_mock_arm() {
+    assert_eq!(
+        under_mock(
+            r#"put_json(url, _b, _h, _t) => Ok(Saved { id: url.len() })"#,
+            r#"Http.put_json<Change, Saved>("http://x/", Change { title: Patch::Set("t") })"#
+        ),
+        Ok("Ok(Saved { id: 9 })".into())
+    );
+}
+
+#[test]
+fn patch_json_is_answered_by_its_mock_arm() {
+    assert_eq!(
+        under_mock(
+            "patch_json(_u, _b, _h, _t) => Ok(Saved { id: 2 })",
+            r#"Http.patch_json<Change, Saved>("http://x/", Change { title: Patch::Null })"#
+        ),
+        Ok("Ok(Saved { id: 2 })".into())
+    );
+}
+
+#[test]
+fn delete_is_answered_by_its_mock_arm() {
+    assert_eq!(
+        under_mock(
+            r#"delete(_u, _h, _t) => Ok(http::text("", 204))"#,
+            r#"match Http.delete("http://x/items/1") { Ok(res) => res.status, Err(_) => 0 }"#
+        ),
+        Ok("204".into())
+    );
+}
+
+#[test]
+fn put_json_left_out_of_a_mock_of_http_fails_the_test() {
+    assert_eq!(
+        under_mock(
+            r#"get(_u, _h, _t) => Ok(http::text("x"))"#,
+            r#"Http.put_json<Change, Saved>("http://x/", Change { title: Patch::Absent })"#
+        ),
+        Err("`Http.put_json` is not mocked in this `mock Http`; add an arm `put_json(...) => ...` to it".into())
+    );
+}
+
+#[test]
+fn delete_left_out_of_a_mock_of_http_fails_the_test() {
+    assert_eq!(
+        under_mock(
+            r#"get(_u, _h, _t) => Ok(http::text("x"))"#,
+            r#"Http.delete("http://x/")"#
+        ),
+        Err("`Http.delete` is not mocked in this `mock Http`; add an arm `delete(...) => ...` to it".into())
+    );
+}

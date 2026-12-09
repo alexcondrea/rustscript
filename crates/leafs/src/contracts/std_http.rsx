@@ -116,7 +116,17 @@ pub capability Http {
     fn get(url: String, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<Response, Error>
         requires timeout_ms > 0 else "a timeout is a positive number of milliseconds"
     // The answer is decoded into `R`, so a status outside 200-299 is an
-    // `Err` whose message has the status and the body.
+    // `Err` whose message has the status and the body. An empty answer,
+    // such as a 204, is the `()` of `R = ()`.
     fn post_json<T, R>(url: String, body: T, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<R, Error>
+        requires timeout_ms > 0 else "a timeout is a positive number of milliseconds"
+    // Like `post_json`, sent as a PUT.
+    fn put_json<T, R>(url: String, body: T, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<R, Error>
+        requires timeout_ms > 0 else "a timeout is a positive number of milliseconds"
+    // Like `post_json`, sent as a PATCH.
+    fn patch_json<T, R>(url: String, body: T, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<R, Error>
+        requires timeout_ms > 0 else "a timeout is a positive number of milliseconds"
+    // Like `get`: any status is an `Ok(Response)`.
+    fn delete(url: String, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<Response, Error>
         requires timeout_ms > 0 else "a timeout is a positive number of milliseconds"
 }

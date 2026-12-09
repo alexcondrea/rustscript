@@ -1,6 +1,6 @@
 //! The HTTP client and server against a real socket on this machine: what a
 //! request looks like inside `routes`, what goes out for what `routes`
-//! answers, and how `Http.get` and `Http.post_json` meet a server.
+//! answers, and how the client methods of `Http` meet a server.
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -106,6 +106,15 @@ pub fn routes(req: Request) -> Result<Response, Error> {
             Err(error) => Ok(http::bad_request(error.message)),
         },
         (Method::Post, ["refuse"]) => Ok(http::json({ "error": "invalid" }, 422)),
+        (Method::Put, ["seen"]) => Ok(http::json({ "method": "PUT", "body": req.body })),
+        (Method::Patch, ["seen"]) => Ok(http::json({ "method": "PATCH", "body": req.body })),
+        (Method::Put, ["refuse"]) => Ok(http::json({ "error": "invalid" }, 422)),
+        (Method::Patch, ["refuse"]) => Ok(http::json({ "error": "invalid" }, 409)),
+        (Method::Put, ["empty"]) => Ok(http::text("", 204)),
+        (Method::Patch, ["empty"]) => Ok(http::text("", 204)),
+        (Method::Post, ["empty"]) => Ok(http::text("", 204)),
+        (Method::Delete, ["items", "gone"]) => Ok(http::not_found()),
+        (Method::Delete, ["items", name]) => Ok(http::text("deleted ${name}")),
         (Method::Get, ["status42"]) => Ok(http::text("x", 42)),
         (Method::Get, ["status-literal"]) => Ok(Response { status: 1000 }),
         (Method::Get, ["bad-header"]) => Ok(http::text("x").with_header("bad header", "v")),
@@ -184,6 +193,167 @@ pub fn main() !Http {
     );
 }
 
+/// What `main` prints for a `put_json` or `patch_json` of `In { a: "b" }`
+/// to `path`, decoded into `Seen`.
+fn sent_json(method: &str, path: &str) -> String {
+    format!(
+        r#"
+use std/http::{{Http, Error}}
+pub struct In {{ pub a: String }}
+pub struct Seen {{ pub method: String, pub body: String }}
+pub fn main() !Http {{
+    match Http.{method}<In, Seen>("http://ADDR{path}", In {{ a: "b" }}) {{
+        Ok(seen) => println("${{seen.method}} ${{seen.body}}"),
+        Err(error) => println(error.message),
+    }}
+}}
+"#
+    )
+}
+
+#[tokio::test]
+async fn put_json_sends_a_put_with_the_json_body_and_decodes_the_answer() {
+    let addr = serve(ROUTES).await;
+
+    assert_eq!(
+        client(&sent_json("put_json", "/seen"), &addr).await,
+        r#"PUT {"a":"b"}"#
+    );
+}
+
+#[tokio::test]
+async fn patch_json_sends_a_patch_with_the_json_body_and_decodes_the_answer() {
+    let addr = serve(ROUTES).await;
+
+    assert_eq!(
+        client(&sent_json("patch_json", "/seen"), &addr).await,
+        r#"PATCH {"a":"b"}"#
+    );
+}
+
+#[tokio::test]
+async fn put_json_error_for_a_status_outside_2xx_has_the_status_and_the_body() {
+    let addr = serve(ROUTES).await;
+
+    assert_eq!(
+        client(&sent_json("put_json", "/refuse"), &addr).await,
+        r#"HTTP 422: {"error":"invalid"}"#
+    );
+}
+
+#[tokio::test]
+async fn patch_json_error_for_a_status_outside_2xx_has_the_status_and_the_body() {
+    let addr = serve(ROUTES).await;
+
+    assert_eq!(
+        client(&sent_json("patch_json", "/refuse"), &addr).await,
+        r#"HTTP 409: {"error":"invalid"}"#
+    );
+}
+
+#[tokio::test]
+async fn patch_json_leaves_an_absent_patch_field_out_of_the_body() {
+    let addr = serve(ROUTES).await;
+    let src = r#"
+use std/http::{Http, Error}
+use std/json::{Patch}
+pub struct Change { pub title: Patch<String>, pub note: Patch<String>, pub code: Patch<String> }
+pub struct Seen { pub method: String, pub body: String }
+pub fn main() !Http {
+    let change = Change { title: Patch::Set("x"), note: Patch::Absent, code: Patch::Null }
+    match Http.patch_json<Change, Seen>("http://ADDR/seen", change) {
+        Ok(seen) => println("${seen.method} ${seen.body}"),
+        Err(error) => println(error.message),
+    }
+}
+"#;
+
+    assert_eq!(
+        client(src, &addr).await,
+        r#"PATCH {"title":"x","code":null}"#
+    );
+}
+
+/// What `main` prints for a `method` to `/empty`, a `204` without a body,
+/// whose answer is decoded into `R`.
+fn empty_answer(method: &str, answer_type: &str) -> String {
+    format!(
+        r#"
+use std/http::{{Http, Error}}
+pub struct In {{ pub a: String }}
+pub struct Seen {{ pub method: String }}
+pub fn main() !Http {{
+    match Http.{method}<In, {answer_type}>("http://ADDR/empty", In {{ a: "b" }}) {{
+        Ok(answer) => println("Ok(${{answer}})"),
+        Err(error) => println(error.message),
+    }}
+}}
+"#
+    )
+}
+
+#[tokio::test]
+async fn put_json_with_an_empty_answer_decodes_into_unit() {
+    let addr = serve(ROUTES).await;
+
+    assert_eq!(
+        client(&empty_answer("put_json", "()"), &addr).await,
+        "Ok(())"
+    );
+}
+
+#[tokio::test]
+async fn patch_json_with_an_empty_answer_decodes_into_unit() {
+    let addr = serve(ROUTES).await;
+
+    assert_eq!(
+        client(&empty_answer("patch_json", "()"), &addr).await,
+        "Ok(())"
+    );
+}
+
+#[tokio::test]
+async fn post_json_with_an_empty_answer_decodes_into_unit() {
+    let addr = serve(ROUTES).await;
+
+    assert_eq!(
+        client(&empty_answer("post_json", "()"), &addr).await,
+        "Ok(())"
+    );
+}
+
+#[tokio::test]
+async fn put_json_with_an_empty_answer_is_an_error_for_a_struct() {
+    let addr = serve(ROUTES).await;
+
+    assert!(
+        client(&empty_answer("put_json", "Seen"), &addr)
+            .await
+            .starts_with("invalid JSON response: ")
+    );
+}
+
+#[tokio::test]
+async fn delete_answers_with_the_response_whatever_its_status() {
+    let addr = serve(ROUTES).await;
+    let src = r#"
+use std/http::{Http, Error}
+pub fn main() !Http {
+    for name in ["gone", "a"] {
+        match Http.delete("http://ADDR/items/${name}", { "x-token": "t1" }) {
+            Ok(res) => println("${res.status} ${res.body}"),
+            Err(error) => println(error.message),
+        }
+    }
+}
+"#;
+
+    assert_eq!(
+        client(src, &addr).await,
+        "404 {\"error\":\"Not found\"}\n200 deleted a"
+    );
+}
+
 /// A server that takes the connection and never answers.
 fn silent_server() -> (String, TcpListener) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -215,6 +385,40 @@ pub struct In { pub a: String }
 pub struct Got { pub got: String }
 pub fn main() !Http {
     match Http.post_json<In, Got>("http://ADDR/", In { a: "b" }, {}, 150) {
+        Ok(_) => println("ok"),
+        Err(error) => println(error.message),
+    }
+}
+"#;
+
+    assert_eq!(client(src, &addr).await, "timeout after 150 ms");
+}
+
+#[tokio::test]
+async fn delete_gives_up_after_its_timeout() {
+    let (addr, _listener) = silent_server();
+    let src = r#"
+use std/http::{Http, Error}
+pub fn main() !Http {
+    match Http.delete("http://ADDR/", {}, 150) {
+        Ok(_) => println("ok"),
+        Err(error) => println(error.message),
+    }
+}
+"#;
+
+    assert_eq!(client(src, &addr).await, "timeout after 150 ms");
+}
+
+#[tokio::test]
+async fn put_json_gives_up_after_its_timeout() {
+    let (addr, _listener) = silent_server();
+    let src = r#"
+use std/http::{Http, Error}
+pub struct In { pub a: String }
+pub struct Got { pub got: String }
+pub fn main() !Http {
+    match Http.put_json<In, Got>("http://ADDR/", In { a: "b" }, {}, 150) {
         Ok(_) => println("ok"),
         Err(error) => println(error.message),
     }

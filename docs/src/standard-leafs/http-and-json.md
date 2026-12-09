@@ -2,9 +2,9 @@
 
 ## `std/http`
 
-What builds a response or reads a request has no effect and is a **function of the module**, called as `http::name(...)`: `http::json`, `http::html`, `http::text`, `http::bytes`, `http::bad_request`, `http::not_found`, `http::redirect`, `http::sse`, `http::sse_stream`, `http::parse_query`, `http::parse_multipart`. What touches the outside world is a **method of the capability `Http`**: the client (`Http.get`, `Http.post_json`) and `Http.static_file`, which reads a file. Each of them requires `!Http`.
+What builds a response or reads a request has no effect and is a **function of the module**, called as `http::name(...)`: `http::json`, `http::html`, `http::text`, `http::bytes`, `http::bad_request`, `http::not_found`, `http::redirect`, `http::sse`, `http::sse_stream`, `http::parse_query`, `http::parse_multipart`. What touches the outside world is a **method of the capability `Http`**: the client (`Http.get`, `Http.post_json`, `Http.put_json`, `Http.patch_json`, `Http.delete`) and `Http.static_file`, which reads a file. Each of them requires `!Http`.
 
-`use std/http` makes `http::` usable. The braces list the types and the capability a file names, never a function: `use std/http::{Request, Response, Error}`, and `Http` only in a file that calls `Http.get`, `Http.post_json` or `Http.static_file`. `Http.json(body)` is one error whose help says to write `http::json(body)`.
+`use std/http` makes `http::` usable. The braces list the types and the capability a file names, never a function: `use std/http::{Request, Response, Error}`, and `Http` only in a file that calls a method of it, such as `Http.get` or `Http.static_file`. `Http.json(body)` is one error whose help says to write `http::json(body)`.
 
 ### Contract
 
@@ -71,16 +71,44 @@ pub capability Http {
     // Outbound network (!Http required)
     fn get(url: String, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<Response, Error>
     fn post_json<T, R>(url: String, body: T, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<R, Error>
+    fn put_json<T, R>(url: String, body: T, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<R, Error>
+    fn patch_json<T, R>(url: String, body: T, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<R, Error>
+    fn delete(url: String, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<Response, Error>
 }
 ```
 
-### The Client: `Http.get` and `Http.post_json`
+### The Client: `Http.get`, `Http.delete` and the `_json` Methods
 
-- **`Http.get` answers with the response, whatever its status.** A `404` is `Ok(Response { status: 404, ... })`; the caller looks at `status`. `Err` means no response: the connection failed, the body could not be read to its end, or the timeout passed.
-- **`Http.post_json` answers with the body decoded into `R`.** Only a `2xx` response has an `R`, so any other status is an `Err` whose message has the status and the body: `HTTP 422: {"error":"invalid"}`.
-- **Both take `headers`**, sent as given (`{ "authorization": "Bearer ${token}" }`); `post_json` sends `content-type: application/json` unless `headers` names another.
-- **Both give up after `timeout_ms`** (30 seconds unless given) for connecting, sending and reading each: `Err` with the message `timeout after 30000 ms`. A timeout of `0` or less is refused.
+- **`Http.get` and `Http.delete` answer with the response, whatever its status.** A `404` is `Ok(Response { status: 404, ... })`; the caller looks at `status`. `Err` means no response: the connection failed, the body could not be read to its end, or the timeout passed.
+- **`Http.post_json`, `Http.put_json` and `Http.patch_json` send `body` as JSON and answer with the body decoded into `R`.** Only a `2xx` response has an `R`, so any other status is an `Err` whose message has the status and the body: `HTTP 422: {"error":"invalid"}`. A `Patch<T>` field that is `Patch::Absent` is left out of the body, as `json::encode` leaves it out.
+- **An answer without a body**, such as `204 No Content`, is `Ok(())` when `R` is `()`; for any other `R` it is an `Err`.
+- **All take `headers`**, sent as given (`{ "authorization": "Bearer ${token}" }`); the `_json` methods send `content-type: application/json` unless `headers` names another.
+- **All give up after `timeout_ms`** (30 seconds unless given) for connecting, sending and reading each: `Err` with the message `timeout after 30000 ms`. A timeout of `0` or less is refused.
 - **A body that is not UTF-8** is in `raw_body` as it came; `body` has it with the bad bytes replaced.
+
+```rust
+use std/http::{Http, Error}
+use std/json::{Patch}
+
+pub struct DegreeChange { pub title: Patch<String>, pub note: Patch<String> }
+pub struct Degree { pub code: String, pub title: String }
+
+// Sends `{"title":"..."}`: `note` is `Absent`, so it is left out.
+pub fn rename(base: String, code: String, title: String) -> Result<Degree, Error> !Http {
+    let change = DegreeChange { title: Patch::Set(title), note: Patch::Absent }
+    Http.patch_json<DegreeChange, Degree>("${base}/degrees/${code}", change)
+}
+
+// The server answers `204 No Content`.
+pub fn archive(base: String, code: String) -> Result<(), Error> !Http {
+    Http.put_json<Map<String, Bool>, ()>("${base}/degrees/${code}/archived", { "archived": true })
+}
+
+pub fn remove(base: String, code: String) -> Result<Bool, Error> !Http {
+    let res = Http.delete("${base}/degrees/${code}")?
+    Ok(res.status == 204 || res.status == 404)
+}
+```
 
 ### What `rsc dev` Sends for What `routes` Answers
 

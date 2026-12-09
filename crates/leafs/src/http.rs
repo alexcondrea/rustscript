@@ -4,6 +4,7 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+use rsc_ir::Ty;
 use rsc_vm::{CapabilityCallCtx, HostCapabilityHandler, StructVal, Value};
 
 use crate::json::{json_to_dynamic_value, json_value_to_rsc};
@@ -184,20 +185,13 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
                 serve_static_file_response(Path::new(dir.as_str()), req_path, true).map(Box::new),
             ))
         }
-        "get" => {
+        "get" | "delete" => {
             let Some(Value::String(url)) = args.first() else {
-                return Err("`Http.get` expects `url: String`".into());
+                return Err(format!("`Http.{}` expects `url: String`", ctx.method));
             };
             let timeout_ms = timeout_arg(args.get(2));
-            let mut req = agent_with_timeout(timeout_ms).get(url);
-            if let Some(Value::Map(headers)) = args.get(1) {
-                for (k, v) in headers.iter() {
-                    if let (Value::String(ks), Value::String(vs)) = (k, v) {
-                        req = req.set(ks, vs);
-                    }
-                }
-            }
-            match req.call() {
+            let verb = ctx.method.to_ascii_uppercase();
+            match request(&verb, url, args.get(1), false, timeout_ms).call() {
                 Ok(resp) | Err(ureq::Error::Status(_, resp)) => match ureq_resp_to_value(resp) {
                     Ok(value) => Ok(make_http_ok(value)),
                     Err(e) => Ok(make_http_err(transport_message(&e, timeout_ms))),
@@ -207,56 +201,93 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
                 }
             }
         }
-        "post_json" => {
+        "post_json" | "put_json" | "patch_json" => {
             let Some(Value::String(url)) = args.first() else {
-                return Err("`Http.post_json` expects `url: String`".into());
+                return Err(format!("`Http.{}` expects `url: String`", ctx.method));
             };
             let Some(body_val) = args.get(1) else {
-                return Err("`Http.post_json` expects `body` argument".into());
+                return Err(format!("`Http.{}` expects `body` argument", ctx.method));
             };
             let payload = body_val.to_json(&ctx.program.enums)?;
             let timeout_ms = timeout_arg(args.get(3));
-            let mut req = agent_with_timeout(timeout_ms)
-                .post(url)
-                .set("content-type", "application/json");
-            if let Some(Value::Map(headers)) = args.get(2) {
-                for (k, v) in headers.iter() {
-                    if let (Value::String(ks), Value::String(vs)) = (k, v) {
-                        req = req.set(ks, vs);
-                    }
-                }
-            }
-            let resp = match req.send_string(&payload) {
-                Ok(r) => r,
-                Err(ureq::Error::Status(code, r)) => {
-                    let body_txt = match read_body(r) {
-                        Ok((text, _)) => text,
-                        Err(e) => return Ok(make_http_err(transport_message(&e, timeout_ms))),
-                    };
-                    return Ok(make_http_err(format!("HTTP {code}: {body_txt}")));
-                }
-                Err(ureq::Error::Transport(t)) => {
-                    return Ok(make_http_err(transport_message(&t, timeout_ms)));
-                }
-            };
-            let raw = match read_body(resp) {
-                Ok((text, _)) => text,
-                Err(e) => return Ok(make_http_err(transport_message(&e, timeout_ms))),
-            };
-            let parsed: serde_json::Value = match serde_json::from_str(&raw) {
-                Ok(v) => v,
-                Err(e) => return Ok(make_http_err(format!("invalid JSON response: {e}"))),
-            };
-            let val = match ctx.type_arg {
-                Some(ty) => match json_value_to_rsc(&parsed, ty, ctx.program, ctx.field_defaults) {
-                    Ok(v) => v,
-                    Err(e) => return Ok(make_http_err(e)),
-                },
-                None => json_to_dynamic_value(&parsed),
-            };
-            Ok(make_http_ok(val))
+            let verb = ctx.method.trim_end_matches("_json").to_ascii_uppercase();
+            Ok(send_json(
+                ctx,
+                &verb,
+                url,
+                &payload,
+                args.get(2),
+                timeout_ms,
+            ))
         }
         other => Err(format!("unknown method `Http.{other}`")),
+    }
+}
+
+/// A request of `verb` to `url` with `headers`; one with a JSON body sends
+/// `content-type: application/json` unless `headers` names another.
+fn request(
+    verb: &str,
+    url: &str,
+    headers: Option<&Value>,
+    json_body: bool,
+    timeout_ms: u64,
+) -> ureq::Request {
+    let mut req = agent_with_timeout(timeout_ms).request(verb, url);
+    if json_body {
+        req = req.set("content-type", "application/json");
+    }
+    if let Some(Value::Map(headers)) = headers {
+        for (k, v) in headers.iter() {
+            if let (Value::String(ks), Value::String(vs)) = (k, v) {
+                req = req.set(ks, vs);
+            }
+        }
+    }
+    req
+}
+
+/// A JSON request whose `2xx` answer is decoded into the type argument; any
+/// other status is an `Err` with the status and the body.
+fn send_json(
+    ctx: &CapabilityCallCtx<'_>,
+    verb: &str,
+    url: &str,
+    payload: &str,
+    headers: Option<&Value>,
+    timeout_ms: u64,
+) -> Value {
+    let resp = match request(verb, url, headers, true, timeout_ms).send_string(payload) {
+        Ok(r) => r,
+        Err(ureq::Error::Status(code, r)) => {
+            return match read_body(r) {
+                Ok((text, _)) => make_http_err(format!("HTTP {code}: {text}")),
+                Err(e) => make_http_err(transport_message(&e, timeout_ms)),
+            };
+        }
+        Err(ureq::Error::Transport(t)) => {
+            return make_http_err(transport_message(&t, timeout_ms));
+        }
+    };
+    let raw = match read_body(resp) {
+        Ok((text, _)) => text,
+        Err(e) => return make_http_err(transport_message(&e, timeout_ms)),
+    };
+    // An answer without a body (`204 No Content`) is the `()` of an `R`
+    // that is `()`; any other `R` needs a JSON body.
+    if matches!(ctx.type_arg, Some(Ty::Unit)) && raw.trim().is_empty() {
+        return make_http_ok(Value::Unit);
+    }
+    let parsed: serde_json::Value = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(e) => return make_http_err(format!("invalid JSON response: {e}")),
+    };
+    match ctx.type_arg {
+        Some(ty) => match json_value_to_rsc(&parsed, ty, ctx.program, ctx.field_defaults) {
+            Ok(v) => make_http_ok(v),
+            Err(e) => make_http_err(e),
+        },
+        None => make_http_ok(json_to_dynamic_value(&parsed)),
     }
 }
 
