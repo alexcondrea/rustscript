@@ -308,7 +308,7 @@ fn names_of_a_standard_module_are_checked_in_a_project() {
         errors_of_main(&main_with("use std/sql::{Sql, Query}", "println(\"ok\")")),
         error(
             "`std/sql` has no item `Query`",
-            "`std/sql` has `Error` and `Sql`: `use std/sql::{Error, Sql}`"
+            "`std/sql` has `Error`, `ErrorKind` and `Sql`: `use std/sql::{Error, ErrorKind, Sql}`"
         )
     );
 }

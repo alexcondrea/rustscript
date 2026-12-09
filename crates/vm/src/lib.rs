@@ -1792,14 +1792,36 @@ impl Drop for OpenTransaction {
     }
 }
 
+/// The variants of `ErrorKind`, the kind of the standard `Error`.
+pub const ERROR_KIND_INVALID: &str = "Invalid";
+pub const ERROR_KIND_NOT_FOUND: &str = "NotFound";
+pub const ERROR_KIND_CONFLICT: &str = "Conflict";
+pub const ERROR_KIND_INTERNAL: &str = "Internal";
+
+/// `Error { message, kind }`, the `Error` every standard module declares;
+/// `kind` is a variant of `ErrorKind`.
+pub fn std_error_value(message: String, kind: &str) -> Value {
+    Value::Struct(Arc::new(StructVal {
+        name: "Error".to_string(),
+        fields: vec![
+            ("message".to_string(), Value::String(Arc::new(message))),
+            (
+                "kind".to_string(),
+                Value::Enum(Arc::new(EnumVal {
+                    enum_name: "ErrorKind".to_string(),
+                    variant: kind.to_string(),
+                    data: EnumData::Unit,
+                })),
+            ),
+        ],
+    }))
+}
+
 /// `Err(Error { message })`, with the `Error` every standard module declares.
 fn error_result(message: String) -> Value {
     Value::Result {
         is_ok: false,
-        val: Box::new(Value::Struct(Arc::new(StructVal {
-            name: "Error".to_string(),
-            fields: vec![("message".to_string(), Value::String(Arc::new(message)))],
-        }))),
+        val: Box::new(std_error_value(message, ERROR_KIND_INTERNAL)),
     }
 }
 

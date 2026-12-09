@@ -2408,7 +2408,8 @@ fn import_of_a_name_the_standard_module_does_not_have_is_an_error() {
         (messages(&source), only_help(&source)),
         (
             vec!["`std/sql` has no item `Query`".to_string()],
-            "`std/sql` has `Error` and `Sql`: `use std/sql::{Error, Sql}`".to_string()
+            "`std/sql` has `Error`, `ErrorKind` and `Sql`: `use std/sql::{Error, ErrorKind, Sql}`"
+                .to_string()
         )
     );
 }

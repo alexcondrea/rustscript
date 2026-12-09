@@ -1,5 +1,13 @@
+pub enum ErrorKind {
+    Invalid,
+    NotFound,
+    Conflict,
+    Internal,
+}
+
 pub struct Error {
     pub message: String,
+    pub kind: ErrorKind = ErrorKind::Internal,
 }
 
 pub fn sha256(input: String) -> String

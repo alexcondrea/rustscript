@@ -155,7 +155,13 @@ async fn handle_request(State(state): State<Arc<ServerState>>, req: AxumRequest)
 
     let method = method_variant.to_ascii_uppercase();
     let outcome = match call_res {
-        Ok((Ok(val), _)) => rsc_result_to_axum_with_vm(val, Some(state.make_vm.clone())),
+        Ok((Ok(val), _)) => match client_error(&val) {
+            Some((status, message)) => {
+                eprintln!("{method} {req_path}: {status}: {message}");
+                return json_error_response(status, message);
+            }
+            None => rsc_result_to_axum_with_vm(val, Some(state.make_vm.clone())),
+        },
         Ok((Err(vm_err), at)) => Err((vm_err, at)),
         Err(join_err) => Err((format!("VM worker panicked: {join_err}"), None)),
     };
@@ -418,6 +424,41 @@ fn rsc_response_to_axum(
     builder
         .body(Body::from(body))
         .map_err(|e| (e.to_string(), None))
+}
+
+/// The status and message of an `Err` of `routes` whose kind is the
+/// client's: `Invalid` is a 400, `NotFound` a 404 and `Conflict` a 409.
+/// `None` for anything else, which stays a 500 with its message in the log.
+fn client_error(val: &Value) -> Option<(StatusCode, String)> {
+    let Value::Result { is_ok: false, val } = val else {
+        return None;
+    };
+    let Value::Struct(error) = val.as_ref() else {
+        return None;
+    };
+    let field = |name: &str| {
+        error
+            .fields
+            .iter()
+            .find(|(field, _)| field == name)
+            .map(|(_, value)| value)
+    };
+    let Some(Value::Enum(kind)) = field("kind") else {
+        return None;
+    };
+    if kind.enum_name != "ErrorKind" {
+        return None;
+    }
+    let status = match kind.variant.as_str() {
+        rsc_vm::ERROR_KIND_INVALID => StatusCode::BAD_REQUEST,
+        rsc_vm::ERROR_KIND_NOT_FOUND => StatusCode::NOT_FOUND,
+        rsc_vm::ERROR_KIND_CONFLICT => StatusCode::CONFLICT,
+        _ => return None,
+    };
+    let Some(Value::String(message)) = field("message") else {
+        return None;
+    };
+    Some((status, (**message).clone()))
 }
 
 fn extract_error_message(val: &Value) -> String {

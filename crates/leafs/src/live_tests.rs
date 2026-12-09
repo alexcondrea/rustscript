@@ -89,7 +89,7 @@ async fn get(addr: &str, path: &str) -> String {
 }
 
 const ROUTES: &str = r#"
-use std/http::{Method, Request, Response, SseEvent, Error}
+use std/http::{Method, Request, Response, SseEvent, Error, ErrorKind}
 use std/json
 
 pub struct In { pub a: String }
@@ -120,6 +120,16 @@ pub fn routes(req: Request) -> Result<Response, Error> {
         (Method::Get, ["status-literal"]) => Ok(Response { status: 1000 }),
         (Method::Get, ["bad-header"]) => Ok(http::text("x").with_header("bad header", "v")),
         (Method::Get, ["err"]) => Err(Error { message: "db password=secret failed" }),
+        (Method::Post, ["degrees"]) => {
+            let input = json::decode<In>(req.body)?
+            Ok(http::json({ "got": input.a }, 201))
+        }
+        (Method::Get, ["degrees", id]) => Err(Error { message: "degree ${id} not found", kind: ErrorKind::NotFound }),
+        (Method::Put, ["degrees", id]) => Err(Error { message: "degree ${id} exists", kind: ErrorKind::Conflict }),
+        (Method::Get, ["crash"]) => {
+            let zero = req.segments.len() - 1
+            Ok(http::text("${10 / zero}"))
+        }
         (Method::Get, ["headers"]) => Ok(http::text("${req.headers["x-a"] ?? "-"} ${req.headers["cookie"] ?? "-"}")),
         (Method::Get, ["items", name]) => Ok(http::text("[${name}]")),
         (Method::Get, ["stream"]) => Ok(http::sse_stream(tick).with_header("x-a", "1")),
@@ -604,6 +614,78 @@ async fn sse_event_name_with_a_line_break_is_a_500() {
 
     assert!(
         answer.starts_with("HTTP/1.1 500") && !answer.contains("forged"),
+        "{answer}"
+    );
+}
+
+async fn send(addr: &str, method: &str, path: &str, body: &str) -> String {
+    raw(
+        addr,
+        &format!(
+            "{method} {path} HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        ),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn invalid_body_decoded_with_a_question_mark_is_a_400_with_its_message() {
+    let addr = serve(ROUTES).await;
+
+    let answer = send(&addr, "POST", "/degrees", r#"{"a":1}"#).await;
+
+    assert!(
+        answer.starts_with("HTTP/1.1 400")
+            && answer.ends_with(r#"{"error":"field `a`: expected String, got 1"}"#),
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn body_that_is_not_json_is_a_400() {
+    let addr = serve(ROUTES).await;
+
+    let answer = send(&addr, "POST", "/degrees", "{").await;
+
+    assert!(
+        answer.starts_with("HTTP/1.1 400") && answer.contains(r#"{"error":"invalid JSON: "#),
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn not_found_err_from_routes_is_a_404_with_its_message() {
+    let addr = serve(ROUTES).await;
+
+    let answer = get(&addr, "/degrees/7").await;
+
+    assert!(
+        answer.starts_with("HTTP/1.1 404") && answer.ends_with(r#"{"error":"degree 7 not found"}"#),
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn conflict_err_from_routes_is_a_409_with_its_message() {
+    let addr = serve(ROUTES).await;
+
+    let answer = send(&addr, "PUT", "/degrees/7", "").await;
+
+    assert!(
+        answer.starts_with("HTTP/1.1 409") && answer.ends_with(r#"{"error":"degree 7 exists"}"#),
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn runtime_error_in_routes_is_a_500_without_its_message() {
+    let addr = serve(ROUTES).await;
+
+    let answer = get(&addr, "/crash").await;
+
+    assert!(
+        answer.starts_with("HTTP/1.1 500") && answer.ends_with(r#"{"error":"internal error"}"#),
         "{answer}"
     );
 }

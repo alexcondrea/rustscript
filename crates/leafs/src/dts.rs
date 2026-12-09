@@ -14,6 +14,7 @@ pub fn emit_typescript_dts(module: &Module, _env: &TypeEnv) -> String {
         "Response",
         "Method",
         "Error",
+        "ErrorKind",
         "SqlParam",
         "ProcOutput",
         JSON_PATCH,

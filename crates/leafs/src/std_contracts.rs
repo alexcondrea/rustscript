@@ -10,8 +10,18 @@ use rsc_diagnostics::Diagnostic;
 use rsc_parser::ast::{Item, Module, UseDecl};
 use rsc_parser::{NOT_AN_IMPORT_HELP, not_an_import_message, parse_source};
 
-const ERROR_DECL: &str = r#"pub struct Error {
+/// The standard `Error` and its kind, which every contract that returns it
+/// starts with and the preamble declares once for all modules.
+pub const ERROR_DECL: &str = r#"pub enum ErrorKind {
+    Invalid,
+    NotFound,
+    Conflict,
+    Internal,
+}
+
+pub struct Error {
     pub message: String,
+    pub kind: ErrorKind = ErrorKind::Internal,
 }"#;
 
 /// What the compiler injects for a module: its contract without the `use`
@@ -29,8 +39,9 @@ fn body_of(contract: &'static str) -> &'static str {
 /// The types the `std/json` contract declares after its functions, which
 /// are built into the compiler and so are not part of the preamble.
 fn types_of_json_contract() -> &'static str {
-    let start = JSON_CONTRACT.find("\npub enum ").map_or(0, |at| at + 1);
-    JSON_CONTRACT[start..].trim_end()
+    let body = body_of(JSON_CONTRACT);
+    let start = body.find("\npub enum ").map_or(0, |at| at + 1);
+    body[start..].trim_end()
 }
 
 /// The standard modules whose contracts declare `Error`: what they return
@@ -435,11 +446,14 @@ mod tests {
 
     #[test]
     fn body_of_a_contract_has_neither_the_use_line_nor_the_error_declaration() {
-        let bodies = [SQL_CONTRACT, HTTP_CONTRACT, CRYPTO_CONTRACT, FS_CONTRACT]
+        let bodies = STD_MODULES_WITH_ERROR
+            .iter()
+            .filter_map(|path| leaf_contract(path))
             .map(body_of)
-            .map(|body| body.starts_with("use ") || body.starts_with(ERROR_DECL));
+            .map(|body| body.starts_with("use ") || body.contains("pub struct Error"))
+            .collect::<Vec<_>>();
 
-        assert_eq!(bodies, [false; 4]);
+        assert_eq!(bodies, [false; 7]);
     }
 
     #[test]

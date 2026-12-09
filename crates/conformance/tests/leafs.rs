@@ -657,3 +657,19 @@ fn capability_of_an_older_leaf_library_is_mocked() {
         )])
     );
 }
+
+#[test]
+fn error_of_a_leaf_is_the_standard_error_with_its_kind() {
+    let main = r#"use text::{Error}
+use std/json::{ErrorKind}
+
+pub fn demo() -> Bool {
+    match text::number("x") {
+        Ok(_) => false,
+        Err(error) => error.kind == ErrorKind::Internal,
+    }
+}
+"#;
+
+    assert_eq!(errors_of_main(main), Vec::new());
+}

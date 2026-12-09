@@ -1,7 +1,15 @@
 use std/text
 
+pub enum ErrorKind {
+    Invalid,
+    NotFound,
+    Conflict,
+    Internal,
+}
+
 pub struct Error {
     pub message: String,
+    pub kind: ErrorKind = ErrorKind::Internal,
 }
 
 pub enum Method {

@@ -89,7 +89,7 @@ impl SqlState {
     fn begin(&self, transaction: TransactionId) -> Result<Value, String> {
         let mut owner = self.wait_until_closed(self.lock_open()?)?;
         if let Err(e) = self.lock_conn()?.execute_batch("BEGIN") {
-            return Ok(make_sql_err(e.to_string()));
+            return Ok(sql_error(&e));
         }
         *owner = Some(transaction);
         Ok(make_ok(Value::Unit))
@@ -184,7 +184,7 @@ fn run_statement(
                 Ok(None) => {
                     return Ok(make_sql_err("`Sql.execute` has no statement to run".into()));
                 }
-                Err(e) => return Ok(make_sql_err(e.to_string())),
+                Err(e) => return Ok(sql_error(&e)),
             };
             if !matches!(batch.next(), Ok(None)) {
                 return Ok(make_sql_err(
@@ -194,12 +194,12 @@ fn run_statement(
             }
             match stmt.execute(rusqlite::params_from_iter(sql_params.iter())) {
                 Ok(changed) => Ok(make_ok(Value::Int(changed as i64))),
-                Err(e) => Ok(make_sql_err(e.to_string())),
+                Err(e) => Ok(sql_error(&e)),
             }
         }
         "execute_batch" => match conn.execute_batch(sql) {
             Ok(()) => Ok(make_ok(Value::Unit)),
-            Err(e) => Ok(make_sql_err(e.to_string())),
+            Err(e) => Ok(sql_error(&e)),
         },
         "query" => {
             let Some(row_ty) = ctx.type_arg else {
@@ -207,7 +207,7 @@ fn run_statement(
             };
             let mut stmt = match conn.prepare(sql) {
                 Ok(s) => s,
-                Err(e) => return Ok(make_sql_err(e.to_string())),
+                Err(e) => return Ok(sql_error(&e)),
             };
             let col_names: Vec<String> = stmt
                 .column_names()
@@ -216,7 +216,7 @@ fn run_statement(
                 .collect();
             let mut rows = match stmt.query(rusqlite::params_from_iter(sql_params.iter())) {
                 Ok(r) => r,
-                Err(e) => return Ok(make_sql_err(e.to_string())),
+                Err(e) => return Ok(sql_error(&e)),
             };
             let mut out = Vec::new();
             loop {
@@ -228,7 +228,7 @@ fn run_statement(
                         }
                     }
                     Ok(None) => break,
-                    Err(e) => return Ok(make_sql_err(e.to_string())),
+                    Err(e) => return Ok(sql_error(&e)),
                 }
             }
             Ok(make_ok(Value::List(Arc::new(out))))
@@ -239,7 +239,7 @@ fn run_statement(
             };
             let mut stmt = match conn.prepare(sql) {
                 Ok(s) => s,
-                Err(e) => return Ok(make_sql_err(e.to_string())),
+                Err(e) => return Ok(sql_error(&e)),
             };
             let col_names: Vec<String> = stmt
                 .column_names()
@@ -248,7 +248,7 @@ fn run_statement(
                 .collect();
             let mut rows = match stmt.query(rusqlite::params_from_iter(sql_params.iter())) {
                 Ok(r) => r,
-                Err(e) => return Ok(make_sql_err(e.to_string())),
+                Err(e) => return Ok(sql_error(&e)),
             };
             match rows.next() {
                 Ok(Some(row)) => {
@@ -258,7 +258,7 @@ fn run_statement(
                     }
                 }
                 Ok(None) => Ok(make_ok(Value::Option(None))),
-                Err(e) => Ok(make_sql_err(e.to_string())),
+                Err(e) => Ok(sql_error(&e)),
             }
         }
         other => Err(format!("unknown method `Sql.{other}`")),
@@ -274,6 +274,24 @@ fn make_ok(val: Value) -> Value {
 
 fn make_sql_err(msg: String) -> Value {
     crate::std_error_result(msg)
+}
+
+/// What SQLite answered, as an `Err`: a duplicate of a unique key is a
+/// `Conflict`, everything else `Internal`.
+fn sql_error(error: &rusqlite::Error) -> Value {
+    let is_unique_violation = matches!(
+        error.sqlite_error(),
+        Some(failure) if matches!(
+            failure.extended_code,
+            rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE | rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY
+        )
+    );
+    let kind = if is_unique_violation {
+        rsc_vm::ERROR_KIND_CONFLICT
+    } else {
+        rsc_vm::ERROR_KIND_INTERNAL
+    };
+    crate::std_error_result_of_kind(error.to_string(), kind)
 }
 
 fn bind_params(params: &[Value], program: &CompiledProgram) -> Result<Vec<SqlVal>, String> {

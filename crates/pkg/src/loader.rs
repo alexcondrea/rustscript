@@ -13,7 +13,9 @@ use rsc_diagnostics::{Diagnostic, MODULE_SEPARATOR, SourceMap, Span};
 use rsc_ir::{Ty, lower_module};
 use rsc_leaf_sdk::{LEAF_INTERFACE, RscBuf};
 use rsc_leafs::json::json_value_to_rsc;
-use rsc_leafs::{STD_MODULES_WITH_ERROR, SqlState, parse_std_preamble, preamble_for_imports};
+use rsc_leafs::{
+    ERROR_DECL, STD_MODULES_WITH_ERROR, SqlState, parse_std_preamble, preamble_for_imports,
+};
 use rsc_parser::ast::{
     Block, CallArg, CapabilityDecl, Expr, FnDecl, FnSig, Item, Module, TypeExpr,
 };
@@ -671,9 +673,16 @@ fn check_packages(
         user_items.iter().any(is_error_type_item) || pure_items.iter().any(is_error_type_item);
 
     // The leafs share one `Error`, the first that a contract declares, unless
-    // the project or a package declares its own.
+    // the project or a package declares its own. A `struct Error` is the
+    // standard one, with its kind, whatever fields the contract wrote.
     if !user_declares_error && let Some(error) = shared_error {
-        leaf_items.insert(0, error);
+        if matches!(error, Item::Struct(_)) {
+            let error_fid = sm.add_file("<std>", ERROR_DECL);
+            let (error_mod, _) = parse_source(error_fid, ERROR_DECL);
+            leaf_items.splice(0..0, error_mod.items);
+        } else {
+            leaf_items.insert(0, error);
+        }
     }
 
     let user_module = Module {

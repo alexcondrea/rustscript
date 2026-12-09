@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use rsc_diagnostics::std_functions_name;
 use rsc_ir::IrEnumDef;
-use rsc_vm::{CompiledProgram, EnumData, EnumVal, StructVal, Value, Vm};
+use rsc_vm::{CompiledProgram, EnumData, EnumVal, Value, Vm};
 
 pub mod clock;
 pub mod crypto;
@@ -28,8 +28,8 @@ pub use dts::emit_typescript_dts;
 pub use server::{serve_http, serve_http_async, serve_http_on};
 pub use sql::SqlState;
 pub use std_contracts::{
-    Export, STD_MODULES_WITH_ERROR, check_imports, exports_of, leaf_contract, list_std_leafs,
-    preamble_for_imports, std_exports,
+    ERROR_DECL, Export, STD_MODULES_WITH_ERROR, check_imports, exports_of, leaf_contract,
+    list_std_leafs, preamble_for_imports, std_exports,
 };
 pub use std_modules::{
     parse_std_preamble, resolve_std_calls, std_extension_methods, std_function_qualifiers,
@@ -87,21 +87,23 @@ pub(crate) fn make_error_result(msg: String) -> Value {
     std_error_result(msg)
 }
 
-/// The standard `Error { message }`. Every module that can return one
-/// declares it, and no other type has its name there (a file that declares
-/// its own `Error` next to such an import does not compile).
+/// The standard `Error { message }` of kind `Internal`. Every module that
+/// can return one declares it, and no other type has its name there (a file
+/// that declares its own `Error` next to such an import does not compile).
 pub fn std_error(msg: String) -> Value {
-    Value::Struct(Arc::new(StructVal {
-        name: "Error".to_string(),
-        fields: vec![("message".to_string(), Value::String(Arc::new(msg)))],
-    }))
+    rsc_vm::std_error_value(msg, rsc_vm::ERROR_KIND_INTERNAL)
 }
 
-/// `Err(Error { message })`.
+/// `Err(Error { message })` of kind `Internal`.
 pub fn std_error_result(msg: String) -> Value {
+    std_error_result_of_kind(msg, rsc_vm::ERROR_KIND_INTERNAL)
+}
+
+/// `Err(Error { message, kind })`.
+pub fn std_error_result_of_kind(msg: String, kind: &str) -> Value {
     Value::Result {
         is_ok: false,
-        val: Box::new(std_error(msg)),
+        val: Box::new(rsc_vm::std_error_value(msg, kind)),
     }
 }
 

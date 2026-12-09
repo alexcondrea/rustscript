@@ -20,14 +20,14 @@ pub fn handle_json_builtin(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Resul
             };
             let parsed: serde_json::Value = match serde_json::from_str(raw) {
                 Ok(v) => v,
-                Err(e) => return Ok(err_string(format!("invalid JSON: {e}"))),
+                Err(e) => return Ok(invalid(format!("invalid JSON: {e}"))),
             };
             let Some(target_ty) = ctx.type_arg else {
                 return Ok(ok_val(json_to_dynamic_value(&parsed)));
             };
             match json_value_to_rsc(&parsed, target_ty, ctx.program, ctx.field_defaults) {
                 Ok(v) => Ok(ok_val(v)),
-                Err(e) => Ok(err_string(e)),
+                Err(e) => Ok(invalid(e)),
             }
         }
         ("Json", "parse") => {
@@ -52,6 +52,12 @@ fn ok_val(val: Value) -> Value {
 
 fn err_string(msg: String) -> Value {
     crate::std_error_result(msg)
+}
+
+/// What `json::decode` returns for a text that is not the type it asks for:
+/// the error of whoever sent the text.
+fn invalid(msg: String) -> Value {
+    crate::std_error_result_of_kind(msg, rsc_vm::ERROR_KIND_INVALID)
 }
 
 /// Converts any `serde_json::Value` into the dynamic `Json` enum value

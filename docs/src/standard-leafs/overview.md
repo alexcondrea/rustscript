@@ -33,10 +33,20 @@ A file imports a module once: `use std/http` makes `http::` usable, and the brac
 `std/sql`, `std/http`, `std/json`, `std/crypto`, `std/fs`, `std/env`, and `std/proc` share the same unified error struct so `?` works seamlessly across Leafs without boilerplate error-wrapping:
 
 ```rust
+pub enum ErrorKind {
+    Invalid,
+    NotFound,
+    Conflict,
+    Internal,
+}
+
 pub struct Error {
     pub message: String,
+    pub kind: ErrorKind = ErrorKind::Internal,
 }
 ```
+
+`kind` says whose error it is. An `Error { message }` that names no kind is `Internal`, and so is every error of a standard module except two: a `json::decode` error is `Invalid`, and a `Sql` call that would duplicate a unique key is `Conflict`. `rsc dev` answers an `Err` of `routes` by its kind: `Invalid` is a `400`, `NotFound` a `404`, `Conflict` a `409`, `Internal` a `500` (see [HTTP & JSON](http-and-json.md)). `ErrorKind` is imported by name like `Error` (`use std/json::{Error, ErrorKind}`), from any of these modules.
 
 It stays one type: a module that imports one of these modules and declares its own `Error` does not compile, and the error says to rename the own type (`AppError`). The same holds for the root module of a project next to any module that imports one, because every module sees the names of the root module.
 

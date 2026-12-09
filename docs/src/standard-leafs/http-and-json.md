@@ -115,9 +115,27 @@ pub fn remove(base: String, code: String) -> Result<Bool, Error> !Http {
 
 - **A status from 100 to 599 only.** `http::text("x", 42)` is a runtime error at the call; a `Response { status: 1000 }` that reaches the server is not sent either. Both become a `500`.
 - **Header names and values as HTTP allows them.** A name with a space or a value with a line break becomes a `500`.
-- **An `Err` from `routes` and a runtime error become a `500` whose body is `{"error":"internal error"}`.** The message, which can hold SQL or file paths, goes to the log of the server with the method, the path and, for a runtime error, the place: `GET /x: runtime error: ... at app.rsx:12:9`.
+- **An `Err` from `routes` whose `kind` is the client's is sent with its message.** `ErrorKind::Invalid` is a `400`, `ErrorKind::NotFound` a `404` and `ErrorKind::Conflict` a `409`, each with the body `{"error":"<message>"}`; the log of the server gets the method, the path, the status and the message: ``POST /degrees: 400 Bad Request: field `code` is missing``. A `json::decode` error is `Invalid`, so a body that does not decode is a `400` when `routes` passes the error on with `?`.
+- **An `Err` of kind `Internal` and a runtime error become a `500` whose body is `{"error":"internal error"}`.** `Internal` is the kind of an `Error { message }` that names none and of every other error of a standard module. The message, which can hold SQL or file paths, goes to the log of the server with the method, the path and, for a runtime error, the place: `GET /x: runtime error: ... at app.rsx:12:9`.
 - **A method that `Method` has no variant for** (`PROPFIND`, `TRACE`) is answered with `405` without calling `routes`.
 - **A header sent more than once** is one entry with the values joined by `, ` (by `; ` for `cookie`).
+
+A handler that answers with a client error names its kind:
+
+```rust
+use std/http::{Response, Error, ErrorKind}
+use std/sql::{Sql}
+
+pub struct Degree { pub id: String, pub title: String }
+
+fn get_degree(id: String) -> Result<Response, Error> !Sql {
+    let degree = Sql.query_optional<Degree>("SELECT id, title FROM degree WHERE id = ?", [id])?
+    match degree {
+        Some(d) => Ok(http::json(d)),
+        None => Err(Error { message: "degree ${id} not found", kind: ErrorKind::NotFound }),
+    }
+}
+```
 
 ### Server-Sent Events (SSE) & Multipart Uploads
 
@@ -172,7 +190,7 @@ pub enum Patch<T> {
 
 `std/json` has no capability. `Json` is the built-in type of a JSON value whose shape is not known in advance; it is a type of this module and is imported by name, `use std/json::{Json}`; without that line the compiler gives one error that names it.
 
-`json::decode` and `json::parse` fail with the `Error` that every standard module returns (`pub struct Error { pub message: String }`), so `?` passes their error on in a function that returns `Result<T, Error>`:
+`json::decode` and `json::parse` fail with the `Error` that every standard module returns (`pub struct Error { pub message: String, pub kind: ErrorKind = ErrorKind::Internal }`), so `?` passes their error on in a function that returns `Result<T, Error>`. A `json::decode` error has the kind `ErrorKind::Invalid`, whether the text is no JSON or does not fit `T`; a `json::parse` error and the decode errors of `Http.post_json` and the other client methods stay `Internal`:
 
 ```rust
 # use std/json::{Error}
