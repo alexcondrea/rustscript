@@ -4,7 +4,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 mod requires;
 
-use rsc_diagnostics::{Diagnostic, JSON_FUNCTIONS, MODULE_SEPARATOR, REPORTED_EXPR, Span};
+use rsc_diagnostics::{
+    Diagnostic, JSON_FUNCTIONS, JSON_PATCH, MODULE_SEPARATOR, REPORTED_EXPR, Span, is_json_patch,
+};
 use rsc_parser::ast::*;
 use rsc_parser::rust_names::rustscript_type_for;
 
@@ -1248,6 +1250,8 @@ struct TypeChecker {
     /// Calls whose named arguments are already reported, so that every call
     /// is reported once.
     named_arguments_reported: BTreeSet<Span>,
+    /// `Patch<T?>` types already reported: a type is lowered more than once.
+    optional_patches_reported: BTreeSet<Span>,
     diagnostics: Vec<Diagnostic>,
     /// Advice about a valid program. Kept apart from `diagnostics` because the
     /// checks that ask "did this unit have an error" must not count it.
@@ -1380,6 +1384,7 @@ impl TypeChecker {
             closure_cap_collector: None,
             mocked_caps: Vec::new(),
             named_arguments_reported: BTreeSet::new(),
+            optional_patches_reported: BTreeSet::new(),
             in_mock_arm: false,
             in_test: false,
             loop_depth: 0,
@@ -2359,6 +2364,7 @@ impl TypeChecker {
                                 args: lowered_args,
                             }
                         } else if self.env.enums.contains_key(other) {
+                            self.reject_optional_patch(other, &lowered_args, *span);
                             Ty::Enum {
                                 name: other.to_string(),
                                 args: lowered_args,
@@ -2389,6 +2395,33 @@ impl TypeChecker {
                 }
             }
         }
+    }
+
+    /// `Patch<T?>`: `null` already decodes to `Patch::Null`, so a `None`
+    /// inside `Set` could never come from JSON.
+    fn reject_optional_patch(&mut self, name: &str, args: &[Ty], span: Span) {
+        let is_patch = self
+            .env
+            .enums
+            .get(name)
+            .is_some_and(|info| is_json_patch(name, &info.variant_order));
+        let [Ty::Option(inner)] = args else {
+            return;
+        };
+        if !is_patch || !self.optional_patches_reported.insert(span) {
+            return;
+        }
+        let inner = inner.display();
+        self.diagnostics.push(
+            Diagnostic::error(
+                "typeck",
+                format!("`{JSON_PATCH}<{inner}?>` holds an optional type"),
+                span,
+            )
+            .with_help(format!(
+                "write `{JSON_PATCH}<{inner}>`: a `null` in the JSON is already `{JSON_PATCH}::Null`"
+            )),
+        );
     }
 
     // --- Pass 1: Collect All Top-Level Type, Capability, Function & Method Signatures ---

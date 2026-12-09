@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use rsc_diagnostics::display_name;
+use rsc_diagnostics::{
+    JSON_PATCH, JSON_PATCH_ABSENT, JSON_PATCH_NULL, JSON_PATCH_SET, display_name, is_json_patch,
+};
 use rsc_ir::{Decimal, Ty};
 use rsc_typeck::VariantInfo;
 use rsc_vm::{
@@ -170,6 +172,16 @@ fn decode_value(
     program: &CompiledProgram,
     defaults: &FieldDefaults,
 ) -> Result<Value, DecodeError> {
+    if let Some(inner) = patch_inner(ty, program) {
+        let patch = match val {
+            serde_json::Value::Null => patch_value(JSON_PATCH_NULL, EnumData::Unit),
+            other => patch_value(
+                JSON_PATCH_SET,
+                EnumData::Tuple(vec![decode_value(other, inner, program, defaults)?]),
+            ),
+        };
+        return Ok(patch);
+    }
     match ty {
         Ty::List(_)
         | Ty::Tuple(_)
@@ -179,6 +191,43 @@ fn decode_value(
         | Ty::Struct { .. }
         | Ty::Enum { .. } => decode_container(val, ty, program, defaults),
         _ => Ok(decode_scalar(val, ty)?),
+    }
+}
+
+/// The `T` of `ty` when `ty` is the `Patch<T>` of `std/json`.
+fn patch_inner<'a>(ty: &'a Ty, program: &CompiledProgram) -> Option<&'a Ty> {
+    let Ty::Enum { name, args } = ty else {
+        return None;
+    };
+    let def = program.enums.get(name)?;
+    match args.as_slice() {
+        [inner] if is_json_patch(name, &def.variant_order) => Some(inner),
+        _ => None,
+    }
+}
+
+fn patch_value(variant: &str, data: EnumData) -> Value {
+    Value::Enum(Arc::new(EnumVal {
+        enum_name: JSON_PATCH.to_string(),
+        variant: variant.to_string(),
+        data,
+    }))
+}
+
+/// The value of a field that the JSON object does not have: `Absent` for a
+/// `Patch<T>`, `None` for a `T?`, else the declared default under `key`.
+fn absent_field(
+    ty: &Ty,
+    key: (String, String),
+    program: &CompiledProgram,
+    defaults: &FieldDefaults,
+) -> Option<Value> {
+    if patch_inner(ty, program).is_some() {
+        Some(patch_value(JSON_PATCH_ABSENT, EnumData::Unit))
+    } else if matches!(ty, Ty::Option(_)) {
+        Some(Value::Option(None))
+    } else {
+        defaults.get(&key).cloned()
     }
 }
 
@@ -388,10 +437,10 @@ fn decode_struct(
         let fv = if let Some(json_v) = obj.get(&f.name) {
             decode_value(json_v, &f.ty, program, defaults)
                 .map_err(|e| e.at(Step::Field(f.name.clone())))?
-        } else if matches!(f.ty, Ty::Option(_)) {
-            Value::Option(None)
-        } else if let Some(default) = defaults.get(&(name.to_string(), f.name.clone())) {
-            default.clone()
+        } else if let Some(absent) =
+            absent_field(&f.ty, (name.to_string(), f.name.clone()), program, defaults)
+        {
+            absent
         } else {
             return Err(DecodeError::missing(&f.name));
         };
@@ -481,12 +530,13 @@ fn decode_enum(
                 let fv = if let Some(json_v) = obj.get(&fi.name) {
                     decode_value(json_v, &fi.ty, program, defaults)
                         .map_err(|e| e.at(Step::Field(fi.name.clone())))?
-                } else if matches!(fi.ty, Ty::Option(_)) {
-                    Value::Option(None)
-                } else if let Some(default) =
-                    defaults.get(&(name.to_string(), format!("{variant}.{}", fi.name)))
-                {
-                    default.clone()
+                } else if let Some(absent) = absent_field(
+                    &fi.ty,
+                    (name.to_string(), format!("{variant}.{}", fi.name)),
+                    program,
+                    defaults,
+                ) {
+                    absent
                 } else {
                     return Err(DecodeError::missing(&fi.name));
                 };

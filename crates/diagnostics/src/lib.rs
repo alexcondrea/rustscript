@@ -14,6 +14,22 @@ pub const MODULE_SEPARATOR: char = '\u{1F}';
 /// are built into the compiler. Written as `json::name(...)` in source.
 pub const JSON_FUNCTIONS: &str = "std/json\u{1F}json";
 
+/// `Patch<T>` of `std/json`, declared in its contract as
+/// `enum Patch<T> { Absent, Null, Set(T) }`: a field of a JSON Merge Patch
+/// body. The codec, the type checker and the TypeScript emitter know it by
+/// this name and these variants.
+pub const JSON_PATCH: &str = "Patch";
+pub const JSON_PATCH_ABSENT: &str = "Absent";
+pub const JSON_PATCH_NULL: &str = "Null";
+pub const JSON_PATCH_SET: &str = "Set";
+
+/// Whether the enum `name` with the variants `variant_order` is the
+/// `Patch<T>` of `std/json`. A type of a module has a prefixed name, and an
+/// enum of a program that only shares the name has other variants.
+pub fn is_json_patch(name: &str, variant_order: &[String]) -> bool {
+    name == JSON_PATCH && variant_order == [JSON_PATCH_ABSENT, JSON_PATCH_NULL, JSON_PATCH_SET]
+}
+
 /// The name behind the parser of what carries the functions of the standard
 /// module `std/<qualifier>`: a call `http::json(...)` reaches the standard
 /// library through it. A message shows it as `qualifier`.

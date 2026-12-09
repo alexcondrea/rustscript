@@ -9,7 +9,9 @@ use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use rsc_diagnostics::{display_name, strip_module_prefixes};
+use rsc_diagnostics::{
+    JSON_PATCH_ABSENT, JSON_PATCH_SET, display_name, is_json_patch, strip_module_prefixes,
+};
 use rsc_ir::{
     Decimal, FuncId, IrBinOp, IrEnumDef, IrEnumPatternPayload, IrEnumPayload, IrExpr, IrFunction,
     IrHtmlChild, IrLValue, IrMatchArm, IrPattern, IrProgram, IrStmt, IrStructDef, IrUnaryOp, Ty,
@@ -360,16 +362,15 @@ impl Value {
             }
             Value::Struct(s) => {
                 out.push('{');
-                for (index, (k, v)) in s.fields.iter().enumerate() {
-                    if index > 0 {
-                        out.push(',');
-                    }
-                    json_quote_into(k, out);
-                    out.push(':');
-                    v.write_json(out, enums)?;
-                }
+                write_json_fields(&s.fields, out, enums, true)?;
                 out.push('}');
             }
+            Value::Enum(e) if is_patch_value(e, enums) => match &e.data {
+                EnumData::Tuple(vs) if e.variant == JSON_PATCH_SET && vs.len() == 1 => {
+                    vs[0].write_json(out, enums)?;
+                }
+                _ => out.push_str("null"),
+            },
             Value::Enum(e) if enums.get(&e.enum_name).is_some_and(IrEnumDef::is_unit_only) => {
                 json_quote_into(&e.variant, out);
             }
@@ -388,14 +389,7 @@ impl Value {
                         }
                         out.push(']');
                     }
-                    EnumData::Struct(fs) => {
-                        for (k, v) in fs {
-                            out.push(',');
-                            json_quote_into(k, out);
-                            out.push(':');
-                            v.write_json(out, enums)?;
-                        }
-                    }
+                    EnumData::Struct(fs) => write_json_fields(fs, out, enums, false)?,
                 }
                 out.push('}');
             }
@@ -409,6 +403,39 @@ impl Value {
         }
         Ok(())
     }
+}
+
+/// Whether `e` is a value of the `Patch<T>` of `std/json`.
+fn is_patch_value(e: &EnumVal, enums: &HashMap<String, IrEnumDef>) -> bool {
+    enums
+        .get(&e.enum_name)
+        .is_some_and(|def| is_json_patch(&e.enum_name, &def.variant_order))
+}
+
+/// The fields of an object, each behind a comma unless `first` and it is
+/// the first written. A `Patch::Absent` field is left out.
+fn write_json_fields(
+    fields: &[(String, Value)],
+    out: &mut String,
+    enums: &HashMap<String, IrEnumDef>,
+    mut first: bool,
+) -> Result<(), String> {
+    for (k, v) in fields {
+        if let Value::Enum(e) = v
+            && e.variant == JSON_PATCH_ABSENT
+            && is_patch_value(e, enums)
+        {
+            continue;
+        }
+        if !first {
+            out.push(',');
+        }
+        first = false;
+        json_quote_into(k, out);
+        out.push(':');
+        v.write_json(out, enums)?;
+    }
+    Ok(())
 }
 
 /// Whether `value` is a value of `ty`, as far as a value shows it: a

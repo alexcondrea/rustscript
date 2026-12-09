@@ -26,6 +26,13 @@ fn body_of(contract: &'static str) -> &'static str {
     contract.trim_end()
 }
 
+/// The types the `std/json` contract declares after its functions, which
+/// are built into the compiler and so are not part of the preamble.
+fn types_of_json_contract() -> &'static str {
+    let start = JSON_CONTRACT.find("\npub enum ").map_or(0, |at| at + 1);
+    JSON_CONTRACT[start..].trim_end()
+}
+
 /// The standard modules whose contracts declare `Error`: what they return
 /// when something goes wrong is that one type.
 pub const STD_MODULES_WITH_ERROR: &[&str] = &[
@@ -331,6 +338,7 @@ pub fn preamble_for_imports(module: &Module) -> String {
     let mut need_list = false;
     let mut need_map = false;
     let mut need_text = false;
+    let mut need_json = false;
     let mut need_error = false;
 
     let user_declares_error = module.items.iter().any(|item| match item {
@@ -359,8 +367,8 @@ pub fn preamble_for_imports(module: &Module) -> String {
                 "std/map" => need_map = true,
                 "std/text" => need_text = true,
                 // `json::encode`, `json::decode` and `json::parse` are built directly into
-                // the typechecker, IR, and VM, so no preamble declarations are needed.
-                "std/json" => {}
+                // the typechecker, IR, and VM: only the types are declared.
+                "std/json" => need_json = true,
                 _ => {}
             }
         }
@@ -394,6 +402,9 @@ pub fn preamble_for_imports(module: &Module) -> String {
     }
     if need_log {
         sections.push(body_of(LOG_CONTRACT));
+    }
+    if need_json {
+        sections.push(types_of_json_contract());
     }
     for (needed, path, contract) in [
         (need_list, "std/list", LIST_CONTRACT),
@@ -429,6 +440,21 @@ mod tests {
             .map(|body| body.starts_with("use ") || body.starts_with(ERROR_DECL));
 
         assert_eq!(bodies, [false; 4]);
+    }
+
+    #[test]
+    fn json_preamble_declares_only_its_types() {
+        let (module, diagnostics) = parse_source(0, types_of_json_contract());
+        let names: Vec<&str> = module
+            .items
+            .iter()
+            .map(|item| match item {
+                Item::Enum(decl) => decl.name.as_str(),
+                _ => "not a type",
+            })
+            .collect();
+
+        assert_eq!((names, diagnostics.len()), (vec!["Patch"], 0));
     }
 
     #[test]

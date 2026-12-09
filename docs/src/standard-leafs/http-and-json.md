@@ -132,6 +132,13 @@ use std/json::{Json, Error}
 pub fn encode<T>(val: T) -> String
 pub fn decode<T>(raw: String) -> Result<T, Error>
 pub fn parse(raw: String) -> Result<Json, Error>
+
+// A field of a JSON Merge Patch body
+pub enum Patch<T> {
+    Absent,
+    Null,
+    Set(T),
+}
 ```
 
 `std/json` has no capability. `Json` is the built-in type of a JSON value whose shape is not known in advance; it is a type of this module and is imported by name, `use std/json::{Json}`; without that line the compiler gives one error that names it.
@@ -154,3 +161,29 @@ let back = json::decode<Degree>(raw)?
 - **An enum whose variants all carry no data is its variant name**, as written and as SQL stores it: `Status::Active` → `"Active"`, in `json::encode` and `http::json` alike. `json::decode<T>` reads the text back where `T` expects the enum, in the same case; any other text, a number or an object is an `Err`: `` field `status`: `actv` is not a `Status` (Draft, Active) ``. `json::parse` keeps the text a `String`. An enum with a variant that carries data is a flat `{ "type": "Variant", ... }` object for every variant, `Shape::Dot` → `{"type":"Dot"}`.
 - **A missing field with a default** gets its default, whatever the default is: `status: Status = Status::Active` and `raw: Bytes = Bytes.from_utf8("")` alike. A missing `T?` field is `None`.
 - **`json::parse`** keeps a whole number that fits an `Int` as an `Int` (`9007199254740993` stays exact); any other number is a `Float`.
+
+### PATCH bodies: `Patch<T>`
+
+A `T?` field reads `{}` and `{"note": null}` both as `None`. A PATCH body under JSON Merge Patch (RFC 7386) needs the difference: an absent field leaves the value alone, `null` clears it. A `Patch<T>` field keeps the three apart:
+
+```rust
+use std/json::{Patch, Error}
+
+pub struct DegreePatch { pub title: Patch<String>, pub note: Patch<String> }
+
+pub fn note_after(raw: String, note: String?) -> Result<String?, Error> {
+    let patch = json::decode<DegreePatch>(raw)?
+    let next = match patch.note {
+        Patch::Absent => note,
+        Patch::Null => None,
+        Patch::Set(value) => Some(value),
+    }
+    Ok(next)
+}
+```
+
+- **Decoded**, a missing field is `Patch::Absent`, `null` is `Patch::Null` and any other value is `Patch::Set(value)`; a value of the wrong type is an `Err` with its path, `` field `note`: expected String, got 5 ``. A `Patch<T>` field is never missing.
+- **Encoded**, an `Absent` field is left out of its object, `Null` is `null` and `Set(value)` is `value`: `DegreePatch { title: Patch::Absent, note: Patch::Null }` → `{"note":null}`.
+- **Outside a field** (the whole body, a list item, a map value) `null` is `Null` and a value is `Set`; `Absent` cannot come out of `json::decode` there and is encoded as `null`.
+- **`Patch<String?>` is a compile error**: `null` already is `Patch::Null`. `Patch` is not a `SqlParam`: `match` it and pass the value.
+- **`rsc types`** writes a `Patch<T>` field as `field?: T | null`.

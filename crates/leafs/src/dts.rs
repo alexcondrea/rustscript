@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use rsc_diagnostics::{display_name, strip_module_prefixes};
+use rsc_diagnostics::{JSON_PATCH, display_name, strip_module_prefixes};
 use rsc_parser::ast::*;
 use rsc_typeck::TypeEnv;
 
@@ -16,6 +16,7 @@ pub fn emit_typescript_dts(module: &Module, _env: &TypeEnv) -> String {
         "Error",
         "SqlParam",
         "ProcOutput",
+        JSON_PATCH,
     ];
 
     // A type of a module is declared under the name it is written with. Two
@@ -38,12 +39,7 @@ pub fn emit_typescript_dts(module: &Module, _env: &TypeEnv) -> String {
                 };
                 out.push_str(&format!("export interface {}{type_params} {{\n", s.name));
                 for f in &s.fields {
-                    let (is_opt, inner_ty) = match &f.ty {
-                        TypeExpr::Optional(inner, _) => (true, (**inner).clone()),
-                        _ => (false, f.ty.clone()),
-                    };
-                    let opt_mark = if is_opt { "?" } else { "" };
-                    let ts_ty = type_expr_to_ts(&inner_ty);
+                    let (opt_mark, ts_ty) = field_to_ts(&f.ty);
                     out.push_str(&format!("  {}{opt_mark}: {};\n", f.name, ts_ty));
                 }
                 out.push_str("}\n\n");
@@ -86,17 +82,8 @@ pub fn emit_typescript_dts(module: &Module, _env: &TypeEnv) -> String {
                         VariantKind::Struct(fields) => {
                             let mut field_strs = vec![format!("type: \"{}\"", v.name)];
                             for f in fields {
-                                let (is_opt, inner_ty) = match &f.ty {
-                                    TypeExpr::Optional(inner, _) => (true, (**inner).clone()),
-                                    _ => (false, f.ty.clone()),
-                                };
-                                let opt_mark = if is_opt { "?" } else { "" };
-                                field_strs.push(format!(
-                                    "{}{}: {}",
-                                    f.name,
-                                    opt_mark,
-                                    type_expr_to_ts(&inner_ty)
-                                ));
+                                let (opt_mark, ts_ty) = field_to_ts(&f.ty);
+                                field_strs.push(format!("{}{opt_mark}: {ts_ty}", f.name));
                             }
                             format!("{{ {} }}", field_strs.join("; "))
                         }
@@ -110,6 +97,19 @@ pub fn emit_typescript_dts(module: &Module, _env: &TypeEnv) -> String {
     }
 
     strip_module_prefixes(out)
+}
+
+/// The mark after the name of a field of type `ty` and its TypeScript type:
+/// a `T?` field may be left out, and so may a `Patch<T>` field, which may
+/// also be `null`.
+fn field_to_ts(ty: &TypeExpr) -> (&'static str, String) {
+    match ty {
+        TypeExpr::Optional(inner, _) => ("?", type_expr_to_ts(inner)),
+        TypeExpr::Named { name, args, .. } if name == JSON_PATCH && args.len() == 1 => {
+            ("?", type_expr_to_ts(ty))
+        }
+        _ => ("", type_expr_to_ts(ty)),
+    }
 }
 
 fn type_expr_to_ts(ty: &TypeExpr) -> String {
@@ -126,6 +126,7 @@ fn type_expr_to_ts(ty: &TypeExpr) -> String {
             "Bool" => "boolean".into(),
             "Bytes" => "number[]".into(),
             "Json" => "unknown".into(),
+            JSON_PATCH if args.len() == 1 => format!("{} | null", type_expr_to_ts(&args[0])),
 
             "List" => {
                 if let Some(arg) = args.first() {
