@@ -2,7 +2,7 @@
 //! `Internal`. A literal without one is `Internal`; `json::decode` gives
 //! `Invalid` and a unique violation of `Sql` gives `Conflict`.
 
-use rsc_conformance::{check_source, run_source};
+use rsc_conformance::{ProjectFixture, check_source, run_source};
 
 fn errors_of(source: &str) -> Vec<String> {
     check_source(source)
@@ -222,4 +222,45 @@ pub fn main() -> Result<(), Error> !Sql {
 "#;
 
     assert_eq!(run_source(source), Ok("true".into()));
+}
+
+const HANDLER: &str = r#"use std/sql::{Error, ErrorKind}
+use std/http::{Response, Error, ErrorKind}
+use std/json
+
+pub struct In { pub a: Int }
+
+pub fn find(id: String) -> Result<Response, Error> {
+    Err(Error { message: "degree ${id} not found", kind: ErrorKind::NotFound })
+}
+
+pub fn decoded(raw: String) -> Result<In, Error> {
+    json::decode<In>(raw)
+}
+"#;
+
+const PROJECT_MAIN: &str = r#"use degrees
+use std/json::{Error, ErrorKind}
+
+pub fn main() {
+    let not_found = match degrees::find("7") {
+        Ok(_) => false,
+        Err(error) => error.kind == ErrorKind::NotFound,
+    }
+    let invalid = match degrees::decoded("{") {
+        Ok(_) => false,
+        Err(error) => error.kind == ErrorKind::Invalid,
+    }
+    println("${not_found} ${invalid}")
+}
+"#;
+
+#[test]
+fn kind_is_one_type_across_the_modules_of_a_project() {
+    let project = ProjectFixture::new(&[
+        ("app/src/main.rsx", PROJECT_MAIN),
+        ("app/src/degrees/handler.rsx", HANDLER),
+    ]);
+
+    assert_eq!(project.run(), Ok("true true".into()));
 }
