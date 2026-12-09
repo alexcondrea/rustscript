@@ -164,6 +164,28 @@ pub fn main() -> Result<(), Error> !Sql {
 }
 
 #[test]
+fn unique_conflict_message_names_no_table_or_column() {
+    let source = r#"use std/sql::{Sql, Error}
+
+pub fn main() -> Result<(), Error> !Sql {
+    let _ = Sql.execute("CREATE TABLE degree (code TEXT UNIQUE)")?
+    let _ = Sql.execute("INSERT INTO degree (code) VALUES ('BA')")?
+    let message = match Sql.execute("INSERT INTO degree (code) VALUES ('BA')") {
+        Ok(_) => "inserted",
+        Err(error) => error.message,
+    }
+    println(message)
+    Ok(())
+}
+"#;
+
+    assert_eq!(
+        run_source(source),
+        Ok("a row with the same unique key already exists".into())
+    );
+}
+
+#[test]
 fn duplicate_primary_key_is_a_conflict() {
     let source = r#"use std/sql::{Sql, Error, ErrorKind}
 

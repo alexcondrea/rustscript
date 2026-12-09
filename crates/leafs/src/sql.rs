@@ -278,6 +278,8 @@ fn make_sql_err(msg: String) -> Value {
 
 /// What SQLite answered, as an `Err`: a duplicate of a unique key is a
 /// `Conflict`, everything else `Internal`.
+const UNIQUE_CONFLICT_MESSAGE: &str = "a row with the same unique key already exists";
+
 fn sql_error(error: &rusqlite::Error) -> Value {
     let is_unique_violation = matches!(
         error.sqlite_error(),
@@ -286,12 +288,16 @@ fn sql_error(error: &rusqlite::Error) -> Value {
             rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE | rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY
         )
     );
-    let kind = if is_unique_violation {
-        rsc_vm::ERROR_KIND_CONFLICT
-    } else {
-        rsc_vm::ERROR_KIND_INTERNAL
-    };
-    crate::std_error_result_of_kind(error.to_string(), kind)
+    if is_unique_violation {
+        // The SQLite text names the table and column; it goes to the log
+        // only, so a `routes` that passes the error on does not send it.
+        eprintln!("sql: {error}");
+        return crate::std_error_result_of_kind(
+            UNIQUE_CONFLICT_MESSAGE.to_string(),
+            rsc_vm::ERROR_KIND_CONFLICT,
+        );
+    }
+    crate::std_error_result_of_kind(error.to_string(), rsc_vm::ERROR_KIND_INTERNAL)
 }
 
 fn bind_params(params: &[Value], program: &CompiledProgram) -> Result<Vec<SqlVal>, String> {

@@ -22,7 +22,7 @@ pub capability Sql {
 ```
 
 - **`Sql.execute` runs one statement.** SQL with a second one is an `Err` and runs nothing: `` `Sql.execute` runs one statement; run several with `Sql.execute_batch(sql)` ``.
-- **A duplicate of a unique key is a `Conflict`.** A call that breaks a `UNIQUE` or `PRIMARY KEY` constraint is an `Err` of kind `ErrorKind::Conflict`, so `routes` that passes it on with `?` answers `409`. Every other error of `Sql` is `Internal`.
+- **A duplicate of a unique key is a `Conflict`.** A call that breaks a `UNIQUE` or `PRIMARY KEY` constraint is an `Err` of kind `ErrorKind::Conflict`, its message is `a row with the same unique key already exists`, without table or column names, so `routes` that passes it on with `?` answers `409` with that text; the SQLite text, which names the table and column, goes to standard error (the server log under `rsc dev`). Every other error of `Sql` is `Internal`.
 - **`Sql.execute_batch` runs a schema or a seed** of several statements. It takes no parameters; statements before one that fails stay done. It is not atomic on its own: for a migration that is all or nothing, wrap it in `Sql.transaction`.
 
 ## Parameters and Cells
