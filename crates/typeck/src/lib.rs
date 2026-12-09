@@ -1010,6 +1010,9 @@ fn mentions_param(ty: &Ty, param: &str) -> bool {
         | Ty::Struct { args: parts, .. }
         | Ty::Enum { args: parts, .. }
         | Ty::Interface { args: parts, .. } => parts.iter().any(|part| mentions_param(part, param)),
+        Ty::Fn { params, ret, .. } => {
+            params.iter().any(|part| mentions_param(part, param)) || mentions_param(ret, param)
+        }
         _ => false,
     }
 }
@@ -1438,7 +1441,7 @@ impl TypeChecker {
             .zip(&pending.decoded)
             .map(|(ty, decoded)| match ty {
                 Ty::Var(_) | Ty::Param(_) if *decoded => "Degree".to_string(),
-                Ty::Var(_) => "...".to_string(),
+                ty if has_part(ty, &|part| matches!(part, Ty::Var(_))) => "_".to_string(),
                 ty => rsc_diagnostics::display_name(&ty.display()).to_string(),
             })
             .collect();
@@ -7297,10 +7300,19 @@ impl TypeChecker {
                             .iter()
                             .map(|param| mapping.get(param).cloned().unwrap_or(Ty::Error))
                             .collect();
+                        // The leaf decodes into a type the answer names and no
+                        // argument brings: `R` of `post_json`, not `T` of
+                        // `transaction`, whose closure gives it.
                         let decoded = m_info
                             .type_params
                             .iter()
-                            .map(|param| mentions_param(&m_info.ret, param))
+                            .map(|param| {
+                                mentions_param(&m_info.ret, param)
+                                    && !m_info
+                                        .params
+                                        .iter()
+                                        .any(|arg| mentions_param(&arg.ty, param))
+                            })
                             .collect();
                         self.pending_type_args.push(PendingTypeArgs {
                             span,

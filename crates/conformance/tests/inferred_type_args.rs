@@ -261,6 +261,30 @@ fn count() -> Result<Int, Error> !Sql {
 }
 
 #[test]
+fn sql_transaction_takes_its_type_from_its_closure_even_in_a_generic_function() {
+    let source = r#"use std/sql::{Sql, Error}
+
+fn atomically<T>(work: fn() -> Result<T, Error>) -> Result<T, Error> !Sql {
+    Sql.transaction(work)
+}
+
+fn run() -> Result<Int, Error> !Sql {
+    let _ = Sql.transaction(fn() {
+        Sql.execute("CREATE TABLE t (id INTEGER)")?
+        Ok(None)
+    })?
+    atomically(fn() { Ok(3) })
+}
+
+pub fn main() !Sql {
+    println("${run()}")
+}
+"#;
+
+    assert_eq!(run_source(source), Ok("Ok(3)".into()));
+}
+
+#[test]
 fn mock_arm_answers_a_call_whose_type_is_inferred() {
     let source = r#"use std/http::{Http, Error}
 
