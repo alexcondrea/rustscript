@@ -106,3 +106,23 @@ fn test_request_keeps_every_value_of_a_repeated_query_key() {
 
     assert_eq!(output, r#"{"tag": "b"} {"tag": ["a", "b"]}"#);
 }
+
+#[test]
+fn url_with_an_empty_host_or_a_question_mark_in_its_fragment_is_built_back() {
+    let output = printed(
+        r#"    println("${url::build(url::parse("file:///etc/hosts")?)} ${url::build(url::parse("http://a/caf%E9#x?y")?)}")"#,
+    );
+
+    assert_eq!(output, "file:///etc/hosts http://a/caf%E9#x?y");
+}
+
+#[test]
+fn parameter_named_url_is_a_text_next_to_the_module() {
+    let output = printed(
+        r#"    let url = "https://example.com/a"
+    let parsed = url::parse(url)?
+    println("${parsed.host} ${url.len()}")"#,
+    );
+
+    assert_eq!(output, "example.com 21");
+}

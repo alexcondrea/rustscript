@@ -562,7 +562,7 @@ pub fn mirror(req: Request) -> Result<Response, Error> !Http {
 
 `use std/http` makes `http::` usable; the braces hold the types and the capability a file names (`use std/http::{Request, Response}`), never a function. Each other spelling is one error whose help shows the call to write: a function on the capability (`Http.json(body)` → "write `http::json(body)`"), a capability method through the module (`http::get(url)` → "write `Http.get(url)`"), a dot after the module (`http.json(body)`), a call without the `use` line, and a `mock` of a function.
 
-#### The 12 Standard Modules
+#### The 14 Standard Modules
 
 RustScript ships with 14 standard modules covering core data, networking, file I/O, OS integration, and system utilities:
 

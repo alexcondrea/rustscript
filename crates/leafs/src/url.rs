@@ -64,9 +64,11 @@ enum Component {
     Query,
     /// One segment of a path: `/` is escaped, a space is `%20`.
     PathSegment,
-    /// A whole path or fragment as written: only what would end it or
-    /// cannot stand in a URL is escaped.
-    Written,
+    /// A whole path as written: only what would end it or cannot stand in
+    /// a URL is escaped.
+    Path,
+    /// A fragment as written: like a path, but `?` stays.
+    Fragment,
 }
 
 fn keeps(byte: u8, component: Component) -> bool {
@@ -76,7 +78,8 @@ fn keeps(byte: u8, component: Component) -> bool {
     match component {
         Component::Query => false,
         Component::PathSegment => matches!(byte, b'$' | b'&' | b'+' | b':' | b'=' | b'@'),
-        Component::Written => byte.is_ascii_graphic() && !matches!(byte, b'?' | b'#'),
+        Component::Path => byte.is_ascii_graphic() && !matches!(byte, b'?' | b'#'),
+        Component::Fragment => byte.is_ascii_graphic() && byte != b'#',
     }
 }
 
@@ -98,6 +101,11 @@ fn escape(text: &str, component: Component) -> String {
 /// read; an escape that is not `%` and two hex digits, or bytes that are
 /// not UTF-8, are an error.
 fn unescape(text: &str, plus_is_space: bool) -> Result<String, String> {
+    let out = unescape_bytes(text, plus_is_space)?;
+    String::from_utf8(out).map_err(|_| format!("{text:?} escapes bytes that are not UTF-8"))
+}
+
+fn unescape_bytes(text: &str, plus_is_space: bool) -> Result<Vec<u8>, String> {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut at = 0;
@@ -127,7 +135,7 @@ fn unescape(text: &str, plus_is_space: bool) -> Result<String, String> {
             }
         }
     }
-    String::from_utf8(out).map_err(|_| format!("{text:?} escapes bytes that are not UTF-8"))
+    Ok(out)
 }
 
 /// Every value of every key of a query (`a=1&a=2&b`), keys in the order
@@ -202,7 +210,8 @@ fn parse(text: &str) -> Result<Value, String> {
         None => (String::new(), String::new(), None),
     };
     for (part, written) in [("path", path), ("fragment", fragment)] {
-        unescape(written, false).map_err(|message| format!("the {part} of {text:?}: {message}"))?;
+        unescape_bytes(written, false)
+            .map_err(|message| format!("the {part} of {text:?}: {message}"))?;
     }
     Ok(url_value(
         scheme,
@@ -317,8 +326,10 @@ fn build(url: &StructVal) -> String {
         },
         _ => None,
     };
+    let path = text("path");
     let has_authority = !host.is_empty() || !user.is_empty() || port.is_some();
-    if has_authority {
+    // `file:///etc/hosts` has an empty host, which `//` still announces.
+    if has_authority || (!scheme.is_empty() && path.starts_with('/')) {
         out.push_str("//");
         if !user.is_empty() {
             out.push_str(&user);
@@ -329,11 +340,10 @@ fn build(url: &StructVal) -> String {
             out.push_str(&format!(":{port}"));
         }
     }
-    let path = text("path");
     if has_authority && !path.is_empty() && !path.starts_with('/') {
         out.push('/');
     }
-    out.push_str(&escape(&path, Component::Written));
+    out.push_str(&escape(&path, Component::Path));
     if let Some(Value::Map(query)) = field("query")
         && !query.is_empty()
     {
@@ -343,7 +353,7 @@ fn build(url: &StructVal) -> String {
     let fragment = text("fragment");
     if !fragment.is_empty() {
         out.push('#');
-        out.push_str(&escape(&fragment, Component::Written));
+        out.push_str(&escape(&fragment, Component::Fragment));
     }
     out
 }

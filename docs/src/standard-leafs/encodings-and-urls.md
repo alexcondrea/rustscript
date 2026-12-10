@@ -83,7 +83,7 @@ pub fn escape_path(segment: String) -> String
 pub fn unescape_path(segment: String) -> Result<String, Error>
 ```
 
-- **`url::parse` keeps `user`, `path` and `fragment` as written**, escapes included, so `url::build(url::parse(text)?)` gives the text back; `url::unescape_path` reads a segment of the path. The scheme is lowercase. A reference without a scheme, such as `/items?page=2`, has an empty `scheme` and `host`.
+- **`url::parse` keeps `user`, `path` and `fragment` as written**, escapes included, and `url::build` writes them back so; `url::unescape_path` reads a segment of the path. The scheme is lowercase, and the query is written from its map: the values of a key together, a space as `+`. A path escape of bytes that are not UTF-8 (`%E9`) is kept. A reference without a scheme, such as `/items?page=2`, has an empty `scheme` and `host`.
 - **`query` holds every value of every key**, decoded: `?tag=a&tag=b` is `{"tag": ["a", "b"]}`. `url::build` and `url::build_query` write each value as its own `key=value`, keys in the order of the map.
 - **An error is of kind `Invalid`**: a control character, a scheme that does not start with a letter, a port outside 0 to 65535, or a `%` without two hex digits in the path or the fragment.
 - **`url::escape` is for a key or a value of a query**: a space is `+`, everything but letters, digits and `-_.~` is escaped. **`url::escape_path` is for one segment of a path**: a space is `%20`, `/` is escaped, and `$&+:=@` stay.
