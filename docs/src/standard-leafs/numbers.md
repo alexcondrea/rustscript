@@ -1,7 +1,8 @@
 # Numbers & Randomness (`std/math`, `std/random`)
 
 `Int`, `Float` and `Decimal` have their arithmetic, `abs`, `min`, `max` and rounding
-without an import, and an `Int` has the bit operators `&`, `|`, `^`, `<<`, `>>` and `!`. `use std/math` adds constants, the functions of analysis
+without an import, and an `Int` has the bit operators `&`, `|`, `^`, `<<`, `>>`, `!` and
+wrapping arithmetic. `use std/math` adds constants, the functions of analysis
 and trigonometry, and more on the bits of an `Int`; none of it touches the outside world.
 `std/random` draws random numbers, an effect, through the capability `Random`.
 
@@ -66,6 +67,7 @@ base language works on them with operators, written and bound as in Rust; they n
 `flags & mask != 0` is `(flags & mask) != 0`, `1 + 2 << 3` is `24`.
 
 - **A shift count is zero or more.** A negative one is a compile error when it is written in the source and stops the program otherwise.
+- **Wrapping arithmetic.** `+`, `-` and `*` stop the program when the result does not fit; a hash or a checksum that wants the result on the 64 bits writes `a.wrapping_add(b)`, `a.wrapping_sub(b)`, `a.wrapping_mul(b)`, without an import.
 
 `use std/math` adds what has no operator:
 
@@ -87,9 +89,19 @@ fn has_flag(flags: Int, flag: Int) -> Bool {
     flags & flag != 0
 }
 
+fn fnv_1a(text: String) -> Int {
+    let data = Bytes.from_utf8(text)
+    var hash = -3750763034362895579
+    for i in 0..data.len() {
+        hash ^= data.read_uint(i, 1) ?? 0
+        hash = hash.wrapping_mul(1099511628211)
+    }
+    hash
+}
+
 fn main() {
     let flags = READ | WRITE
-    println("${has_flag(flags, WRITE)} ${flags.count_ones()} ${flags.to_base(2)}")
+    println("${has_flag(flags, WRITE)} ${flags.count_ones()} ${flags.to_base(2)} ${fnv_1a("hello")}")
 }
 ```
 

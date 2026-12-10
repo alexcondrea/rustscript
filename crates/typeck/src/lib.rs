@@ -549,7 +549,16 @@ pub fn extension_owner(imp: &ImplDecl) -> String {
 /// `check_instance_method` resolves a method of a built-in type only when it
 /// is listed here, and a "no method" error shows the same list, so what the
 /// compiler says a type has cannot drift from what it accepts.
-const INT_METHODS: &[&str] = &["abs", "compare", "max", "min", "to_base"];
+const INT_METHODS: &[&str] = &[
+    "abs",
+    "compare",
+    "max",
+    "min",
+    "to_base",
+    "wrapping_add",
+    "wrapping_mul",
+    "wrapping_sub",
+];
 const FLOAT_METHODS: &[&str] = &[
     "abs",
     "ceil",
@@ -8160,6 +8169,10 @@ impl TypeChecker {
             }
             (Ty::Int, "abs") => {
                 self.expect_arg_types("abs", args, &[], span);
+                Ty::Int
+            }
+            (Ty::Int, "wrapping_add" | "wrapping_sub" | "wrapping_mul") => {
+                self.expect_arg_types(method, args, &[Ty::Int], span);
                 Ty::Int
             }
             (Ty::Int, "to_base") => {

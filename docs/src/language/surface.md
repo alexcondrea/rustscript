@@ -185,6 +185,9 @@ Everything a program can write without an import, with what each entry is for. T
 | `n.max(m)` | the greater of two numbers |
 | `n.compare(m)` | `-1`, `0` or `1` as the first number is smaller, equal or greater: what `sort_by` takes |
 | `n.to_base(16)` | the number as text in a base from 2 to 36, letters in lower case |
+| `n.wrapping_add(m)` | the sum on the 64 bits, wrapping around instead of stopping on overflow, for hashes and checksums |
+| `n.wrapping_sub(m)` | the difference on the 64 bits, wrapping around instead of stopping on overflow |
+| `n.wrapping_mul(m)` | the product on the 64 bits, wrapping around instead of stopping on overflow |
 | `Int.parse(text, base)` | read a whole number from a text, in a base from 2 to 36 (default 10), as an optional |
 | `Int.from_decimal(d)` | a decimal as a whole number, fraction cut off |
 | `Int.from_float(f)` | a float as a whole number, fraction cut off |

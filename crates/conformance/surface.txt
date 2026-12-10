@@ -159,6 +159,9 @@ method:Int.min | `n.min(m)` | the smaller of two numbers
 method:Int.max | `n.max(m)` | the greater of two numbers
 method:Int.compare | `n.compare(m)` | `-1`, `0` or `1` as the first number is smaller, equal or greater: what `sort_by` takes
 method:Int.to_base | `n.to_base(16)` | the number as text in a base from 2 to 36, letters in lower case
+method:Int.wrapping_add | `n.wrapping_add(m)` | the sum on the 64 bits, wrapping around instead of stopping on overflow, for hashes and checksums
+method:Int.wrapping_sub | `n.wrapping_sub(m)` | the difference on the 64 bits, wrapping around instead of stopping on overflow
+method:Int.wrapping_mul | `n.wrapping_mul(m)` | the product on the 64 bits, wrapping around instead of stopping on overflow
 static:Int.parse | `Int.parse(text, base)` | read a whole number from a text, in a base from 2 to 36 (default 10), as an optional
 static:Int.from_decimal | `Int.from_decimal(d)` | a decimal as a whole number, fraction cut off
 static:Int.from_float | `Int.from_float(f)` | a float as a whole number, fraction cut off

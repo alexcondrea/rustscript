@@ -1,5 +1,6 @@
 //! The operators on the bits of an `Int`: `&`, `|`, `^`, `<<`, `>>`, `!`
-//! and their compound assignments, with Rust's precedence.
+//! and their compound assignments, with Rust's precedence, and the wrapping
+//! arithmetic of `Int`.
 
 use rsc_conformance::{check_source, run_source};
 
@@ -241,6 +242,59 @@ fn a_rust_closure_without_parameters_is_still_one_error() {
     assert_eq!(
         messages(&in_main("    let later = || 1")),
         vec!["Rust-style `|x| ...` closures are not used in RustScript"]
+    );
+}
+
+#[test]
+fn wrapping_arithmetic_takes_an_int() {
+    assert_eq!(
+        messages(&in_main("    let sum = 1.wrapping_add(1.5)")),
+        vec!["type mismatch: expected `Int`, found `Float`"]
+    );
+}
+
+#[test]
+fn wrapping_arithmetic_wraps_around_on_the_64_bits() {
+    assert_eq!(
+        printed(
+            "    let max = 9223372036854775807\n    let min = -max - 1\n    println(\"${max.wrapping_add(1) == min} ${min.wrapping_sub(1) == max} ${max.wrapping_mul(2)} ${3.wrapping_mul(4)}\")"
+        ),
+        "true true -2 12"
+    );
+}
+
+#[test]
+fn plain_arithmetic_still_stops_on_overflow() {
+    assert!(
+        printed("    let max = 9223372036854775807\n    println(\"${max + 1}\")")
+            .contains("Int overflow in `+`")
+    );
+}
+
+/// FNV-1a over the UTF-8 bytes of a text, 64 bits. The offset basis
+/// 0xcbf29ce484222325 does not fit a positive `Int`, so it is written as
+/// the negative number with the same bits.
+const FNV_1A: &str = r#"
+fn fnv_1a(text: String) -> Int {
+    let data = Bytes.from_utf8(text)
+    var hash = -3750763034362895579
+    for i in 0..data.len() {
+        hash ^= data.read_uint(i, 1) ?? 0
+        hash = hash.wrapping_mul(1099511628211)
+    }
+    hash
+}
+
+fn main() {
+    println("${fnv_1a("hello")} ${fnv_1a("Grüße")} ${fnv_1a("")}")
+}
+"#;
+
+#[test]
+fn a_64_bit_fnv_1a_hash_matches_the_reference() {
+    assert_eq!(
+        run_source(FNV_1A),
+        Ok("-6615550055289275125 2370914383194009784 -3750763034362895579".to_string())
     );
 }
 

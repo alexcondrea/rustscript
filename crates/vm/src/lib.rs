@@ -3630,6 +3630,17 @@ impl Vm {
                 .checked_abs()
                 .map(|n| (false, Value::Int(n)))
                 .ok_or_else(|| "Int overflow in `abs`".to_string()),
+            (Value::Int(n), "wrapping_add" | "wrapping_sub" | "wrapping_mul") => {
+                let Some(Value::Int(other)) = args.first() else {
+                    return Err(format!("`{method}` expects an `Int`"));
+                };
+                let result = match method {
+                    "wrapping_add" => n.wrapping_add(*other),
+                    "wrapping_sub" => n.wrapping_sub(*other),
+                    _ => n.wrapping_mul(*other),
+                };
+                Ok((false, Value::Int(result)))
+            }
             (Value::Int(n), "to_base") => {
                 let Some(Value::Int(base)) = args.first() else {
                     return Err("to_base expects Int".into());
