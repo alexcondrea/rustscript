@@ -329,3 +329,31 @@ fn fractional_digits_outside_0_to_100_are_an_error() {
         "`to_fixed` needs a number of fractional digits from 0 to 100, found `101`"
     );
 }
+
+#[test]
+fn replace_a_negative_number_of_times_is_an_error() {
+    assert_eq!(
+        first_error(&in_main("    println(\"aa\".replace(\"a\", \"b\", -1))")).0,
+        "`replace` requires `limit >= 0`"
+    );
+}
+
+#[test]
+fn to_base_with_a_base_only_known_when_it_runs_is_checked_then() {
+    assert_eq!(
+        run_source(&in_main(
+            "    let base = Int.parse(\"40\") ?? 16\n    println(255.to_base(base))"
+        )),
+        Err("`to_base` needs a base from 2 to 36, found 40".to_string())
+    );
+}
+
+#[test]
+fn fractional_digits_only_known_when_it_runs_are_checked_then() {
+    assert_eq!(
+        run_source(&in_main(
+            "    let places = Int.parse(\"-1\") ?? 2\n    println(1.5.to_fixed(places))"
+        )),
+        Err("`to_fixed` needs a number of fractional digits from 0 to 100, found -1".to_string())
+    );
+}

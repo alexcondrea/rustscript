@@ -15,7 +15,7 @@ RustScript ships with **12 standard modules** compiled directly into the `rsc` b
 | `std/log` | — | `Log` (`!Log`) | Structured logging (`info`, `warn`, `error`, `debug`) |
 | `std/list` | methods of `List`: `all`, `any`, `contains`, `find`, `fold`, `group_by`, `is_empty`, `join`, `sort_by`, `sort_by_key`, `sum` | — | What a list can be asked beyond `len`, `push`, `pop` |
 | `std/map` | methods of `Map`: `contains_key`, `is_empty`, `keys`, `values` | — | What a map can be asked beyond `len`, `remove` |
-| `std/text` | methods of `String`: `chars`, `contains`, `ends_with`, `is_empty`, `replace`, `split`, `starts_with`, `to_lower`, `to_upper`, `trim` | — | What a text can be asked beyond `len` |
+| `std/text` | methods of `String` to search, cut, pad, trim, classify and quote it: `index_of`, `slice`, `split`, `split_once`, `pad_start`, `trim`, `is_digit`, `quote`, … | — | What a text can be asked beyond `len` |
 
 ## Functions and Capabilities
 

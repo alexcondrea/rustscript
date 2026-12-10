@@ -85,6 +85,18 @@ pub fn main() {
 }
 ```
 
+A value is shaped for a column or a log line by methods, inside the interpolation:
+
+```rust
+use std/text
+
+pub fn main() {
+    let code = "  A-17 "
+    let ok = code.trim().split("-").len() == 2 && code.trim().slice(2).is_digit()
+    println("${code.trim().quote()} ${ok} #${255.to_base(16).pad_start(4, "0")} ${(2.0 / 3.0).to_fixed(2)}")
+}
+```
+
 ## Rules
 
 - **The import decides:** a file has the methods of a module when it has a `use` line for it, written with or without braces. Two modules that add the same method to the same type clash at the call, and the error names both.

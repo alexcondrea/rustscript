@@ -42,11 +42,11 @@ Interpolating a tuple, list, map, struct, enum or optional prints it as a RustSc
 
 `n.abs()`, `f.abs()` and `d.abs()` give a number without its sign and keep its type; `abs` of the smallest `Int`, or of the one `Decimal` that cannot be negated, is a runtime error. A minus binds looser than a method call, so `-5.abs()` would be `-(5.abs())`: it is an error that asks for `(-5).abs()` or `-(5.abs())`.
 
-The base `String` has one method, `.len()` (characters). With `use std/text` a file also has `.is_empty()`, `.trim()`, `.to_upper()`, `.to_lower()`, `.contains(s)`, `.starts_with(s)`, `.ends_with(s)`, `.replace(from, to)`, `.split(sep)` and `.chars()`; see [Lists, Maps & Texts](../standard-leafs/lists-maps-and-texts.md).
+The base `String` has one method, `.len()` (characters). With `use std/text` a file also has methods to search (`.contains(s)`, `.index_of(s)`, `.count(s)`), cut (`.slice(start, end)`, `.split(sep)`, `.split_once(sep)`, `.words()`), trim, pad, change case, classify (`.is_digit()`, `.is_letter()`, …), quote and go through `.chars()`; see [Lists, Maps & Texts](../standard-leafs/lists-maps-and-texts.md).
 
 - `text.chars()` is a `List<String>` with one one-character `String` per character (`"héllo".chars().len() == 5`). It is the one way through the characters: `for c in text.chars() { ... }`. `for c in text` is a compile error.
 - `text.split(sep)` needs a non-empty separator; `split("")` is an error that points to `.chars()`.
-- A part of a string: `let chars = text.chars()`, then `let part = for i in start..end { chars[i] ?? "" }` and `part.join("")`.
+- A part of a string is `text.slice(start, end)`: positions count characters, and an `end` past the end of the text stops there.
 
 ## Times
 
