@@ -87,15 +87,15 @@ fn main() {
 
 Random numbers come from outside the program, so they are methods of the capability `Random`, and a
 function that draws one says `!Random`. Every number comes from the operating system's
-cryptographically secure generator: the same source serves a dice roll, a sample and a secret.
+cryptographically secure generator (ChaCha, seeded from the operating system): the same source serves a dice roll, a sample and a secret.
 
 | Method | What it gives |
 | :--- | :--- |
 | `Random.int(start, end)` | a whole number from `start` up to, but not including, `end`, as the range `start..end` counts; `end` must be greater than `start` |
 | `Random.float()` | a float from `0.0` up to, but not including, `1.0` |
+| `Random.choice(items)` | one element of a list, each as likely, as an optional: `None` for an empty list |
 | `Random.shuffle(items)` | the elements of a list in a random order, every order as likely |
 
-- **One element of a list** is `items[Random.int(0, items.len())]`, an optional like every index.
 - **Random bytes and tokens** come from `Crypto.random_token(bytes)` in `std/crypto`, as hex text; `Bytes.from_hex` turns it into `Bytes`.
 - **There is no seed.** A test fixes what `Random` gives with `mock`, as for every capability.
 
@@ -107,7 +107,7 @@ fn roll() -> Int !Random {
 }
 
 fn pick(names: List<String>) -> String? !Random {
-    names[Random.int(0, names.len())]
+    Random.choice(names)
 }
 
 test "a mocked roll" {

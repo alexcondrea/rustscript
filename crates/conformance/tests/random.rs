@@ -42,6 +42,15 @@ fn shuffle_keeps_every_element() {
 }
 
 #[test]
+fn choice_picks_an_element_or_none_from_an_empty_list() {
+    let source = format!(
+        "{HEADER}fn main() !Random {{\n    let none: List<Int> = []\n    let picked = Random.choice([7, 8, 9]) ?? 0\n    println(\"${{picked >= 7 && picked <= 9}} ${{Random.choice(none)}}\")\n}}\n"
+    );
+
+    assert_eq!(run_source(&source), Ok("true None".to_string()));
+}
+
+#[test]
 fn an_empty_range_written_in_the_source_is_a_compile_error() {
     assert_eq!(
         first_error(&format!(
@@ -79,11 +88,11 @@ fn a_caller_of_random_declares_the_capability() {
 #[test]
 fn a_mock_fixes_what_random_gives() {
     let source = format!(
-        "{HEADER}fn roll() -> Int !Random {{\n    Random.int(1, 7)\n}}\n\nfn deal(cards: List<String>) -> List<String> !Random {{\n    Random.shuffle(cards)\n}}\n\ntest \"dice and cards\" {{\n    var draws = 0\n    let rolls = mock Random {{\n        int(start, end) => {{\n            draws += 1\n            end - draws\n        }},\n    }} in {{\n        [roll(), roll()]\n    }}\n    let hand = mock Random {{\n        shuffle(items) => items,\n    }} in {{\n        deal([\"ace\", \"king\"])\n    }}\n    println(\"${{rolls}} ${{hand}}\")\n}}\n"
+        "{HEADER}fn roll() -> Int !Random {{\n    Random.int(1, 7)\n}}\n\nfn deal(cards: List<String>) -> List<String> !Random {{\n    Random.shuffle(cards)\n}}\n\ntest \"dice and cards\" {{\n    var draws = 0\n    let rolls = mock Random {{\n        int(start, end) => {{\n            draws += 1\n            end - draws\n        }},\n    }} in {{\n        [roll(), roll()]\n    }}\n    let hand = mock Random {{\n        shuffle(items) => items,\n        choice(items) => items[1],\n    }} in {{\n        (deal([\"ace\", \"king\"]), Random.choice([\"ace\", \"king\"]))\n    }}\n    println(\"${{rolls}} ${{hand}}\")\n}}\n"
     );
 
     assert_eq!(
         run_test_source(&source),
-        Ok("[6, 5] [\"ace\", \"king\"]".to_string())
+        Ok("[6, 5] ([\"ace\", \"king\"], Some(\"king\"))".to_string())
     );
 }
