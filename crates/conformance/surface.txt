@@ -144,11 +144,15 @@ fn:concurrent | `concurrent(a(), b())` | run several calls at the same time and 
 
 # ---- Int, Float, Decimal, Bool ----
 method:Int.abs | `n.abs()` | the number without its sign
+method:Int.min | `n.min(m)` | the smaller of two numbers
+method:Int.max | `n.max(m)` | the greater of two numbers
 method:Int.to_base | `n.to_base(16)` | the number as text in a base from 2 to 36, letters in lower case
 static:Int.parse | `Int.parse(text, base)` | read a whole number from a text, in a base from 2 to 36 (default 10), as an optional
 static:Int.from_decimal | `Int.from_decimal(d)` | a decimal as a whole number, fraction cut off
 static:Int.from_float | `Int.from_float(f)` | a float as a whole number, fraction cut off
 method:Float.abs | `f.abs()` | the number without its sign, as a float
+method:Float.min | `f.min(g)` | the smaller of two numbers; a `NaN` counts as greater than every number, as when sorting
+method:Float.max | `f.max(g)` | the greater of two numbers; a `NaN` counts as greater than every number, as when sorting
 method:Float.ceil | `f.ceil()` | the next whole number upwards, as an `Int`
 method:Float.floor | `f.floor()` | the next whole number downwards, as an `Int`
 method:Float.round | `f.round()` | the nearest whole number, as an `Int`
@@ -158,6 +162,8 @@ static:Float.parse | `Float.parse(text)` | read a float from a text, as an optio
 static:Float.from_int | `Float.from_int(n)` | a whole number as a float
 static:Float.from_decimal | `Float.from_decimal(d)` | a decimal as a float
 method:Decimal.abs | `d.abs()` | the number without its sign, as a decimal; the one value that cannot be negated is a run-time error
+method:Decimal.min | `d.min(e)` | the smaller of two decimals
+method:Decimal.max | `d.max(e)` | the greater of two decimals
 method:Decimal.ceil | `d.ceil()` | the next whole number upwards, as an `Int`; one that does not fit is a run-time error
 method:Decimal.floor | `d.floor()` | the next whole number downwards, as an `Int`; one that does not fit is a run-time error
 method:Decimal.round | `d.round(2)` | the decimal with exactly that many fractional digits
@@ -217,6 +223,8 @@ method:Duration.ms | `span.ms()` | the duration in whole milliseconds, cut towar
 method:Duration.micros | `span.micros()` | the duration in whole microseconds, cut toward zero
 method:Duration.nanos | `span.nanos()` | the duration in nanoseconds
 method:Duration.abs | `span.abs()` | the duration without its sign
+method:Duration.min | `span.min(other)` | the shorter of two durations
+method:Duration.max | `span.max(other)` | the longer of two durations
 method:Duration.truncate | `span.truncate(unit)` | the duration cut toward zero to a multiple of a unit
 method:Duration.round | `span.round(unit)` | the duration rounded to the nearest multiple of a unit, halves away from zero
 static:Zone.named | `Zone.named(name)` | the IANA time zone of a name such as `Europe/Berlin`, `None` when there is none

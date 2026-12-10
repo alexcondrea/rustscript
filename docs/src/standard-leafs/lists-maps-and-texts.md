@@ -25,13 +25,22 @@ The modules hold no types and no capability, so nothing goes into the braces of 
 | :--- | :--- |
 | `items.all(fn(x) { ... })` | `Bool`: the condition holds for every element |
 | `items.any(fn(x) { ... })` | `Bool`: it holds for at least one element |
+| `sorted.binary_search(x)` | `(Int, Bool)`: on a list sorted in natural order, the position of `x`, or where it would be put in, and whether it is there |
+| `items.chunk(size)` | `List<List<T>>`: the elements in lists of `size`, the last one shorter when they do not divide evenly; it `requires size >= 1` |
 | `items.contains(x)` | `Bool`: `x` is one of the elements |
+| `items.dedupe()` | the list without elements equal to the one before them; on a sorted list, every element once |
 | `items.find(fn(x) { ... })` | `T?`: the first element the condition holds for |
 | `items.fold(init, fn(acc, x) { ... })` | the value built up over all elements, starting with `init` |
 | `items.group_by(fn(x) { ... })` | `Map<K, List<T>>`: the elements by the key the function returns |
+| `queue.heap_push(x, fn(x) { key })`, `queue.heap_pop(fn(x) { key })` | the list as a priority queue: `queue[0]` is the element with the smallest key, `heap_push` adds one and `heap_pop` takes the first off; both take time in proportion to the logarithm of the length when written as `queue = queue.heap_push(...)`; every call on one queue gives the same key function |
+| `items.index_of(x)` | `Int?`: the position of the first element equal to `x` |
 | `items.is_empty()` | `Bool` |
+| `items.is_sorted()` | `Bool`: every element is less than or equal to the next |
 | `texts.join(sep)` | `String`: a `List<String>` as one text; declared as `impl List<String>` |
-| `items.sort_by(fn(a, b) { ... })` | the list in the order a comparison gives: an `Int`, negative when `a` comes first |
+| `items.min()`, `items.max()` | `T?`: the smallest or greatest element in natural order, `None` for an empty list |
+| `items.reverse()` | the list from its last element to its first |
+| `items.slice(start, end)` | the elements from `start` up to, not including, `end` (default: the end of the list); an `end` past the end stops there; it `requires start >= 0` and `end >= start` |
+| `items.sort_by(fn(a, b) { ... })` | the list in the order a comparison gives: an `Int`, negative when `a` comes first; elements the comparison calls equal keep their order |
 | `items.sort_by_key(fn(x) { ... })` | the list in the order of one value per element, elements with the same key in their order; a `Float` key that is `NaN` comes after every number |
 | `numbers.sum()` | the sum of a `List<Int>`, `List<Float>` or `List<Decimal>`, with the same element type; declared as one `impl` per type |
 
@@ -42,7 +51,31 @@ The modules hold no types and no capability, so nothing goes into the braces of 
 | `totals.contains_key(k)` | `Bool` |
 | `totals.is_empty()` | `Bool` |
 | `totals.keys()` | `List<K>`, in insertion order |
+| `totals.merge(other)` | `Map<K, V>`: the entries of `totals` with those of `other` added; a key in both gets the value of `other` |
 | `totals.values()` | `List<V>`, in insertion order |
+
+`binary_search`, `is_sorted`, `min` and `max` need `T: Ordered`, `contains`, `dedupe` and `index_of` need `T: Equatable`.
+
+Every method returns a new value. What Go's `slices.Insert` and `slices.Delete` do is cutting and joining: `items.slice(0, i) + [x] + items.slice(i)` puts `x` in at `i`, `items.slice(0, i) + items.slice(i + 1)` takes the element at `i` out, and `[x] + items` and `items.slice(1)` work at the front. The natural order is `items.sort_by_key(fn(x) { x })`. The entries of a map as a list of pairs are `for pair in totals { pair }`.
+
+```rust
+use std/list
+
+struct Job {
+    name: String,
+    priority: Int,
+}
+
+pub fn main() {
+    var queue: List<Job> = []
+    for job in [Job { name: "deploy", priority: 2 }, Job { name: "fix", priority: 1 }] {
+        queue = queue.heap_push(job, fn(j) { j.priority })
+    }
+    let Some(next) = queue[0] else { return }
+    queue = queue.heap_pop(fn(j) { j.priority })
+    println("${next.name} ${queue.len()} ${[3, 1, 2].max()} ${[1, 3, 5].binary_search(3)}")
+}
+```
 
 ## `std/text`
 

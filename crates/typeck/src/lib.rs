@@ -549,11 +549,13 @@ pub fn extension_owner(imp: &ImplDecl) -> String {
 /// `check_instance_method` resolves a method of a built-in type only when it
 /// is listed here, and a "no method" error shows the same list, so what the
 /// compiler says a type has cannot drift from what it accepts.
-const INT_METHODS: &[&str] = &["abs", "to_base"];
+const INT_METHODS: &[&str] = &["abs", "max", "min", "to_base"];
 const FLOAT_METHODS: &[&str] = &[
     "abs",
     "ceil",
     "floor",
+    "max",
+    "min",
     "round",
     "to_exponential",
     "to_fixed",
@@ -561,7 +563,7 @@ const FLOAT_METHODS: &[&str] = &[
 /// The most fractional digits `f.to_fixed(places)` and
 /// `f.to_exponential(places)` write.
 const MAX_FLOAT_DIGITS: i64 = 100;
-const DECIMAL_METHODS: &[&str] = &["abs", "ceil", "floor", "round"];
+const DECIMAL_METHODS: &[&str] = &["abs", "ceil", "floor", "max", "min", "round"];
 const BOOL_METHODS: &[&str] = &[];
 const STRING_METHODS: &[&str] = &["len"];
 const BYTES_METHODS: &[&str] = &["is_utf8", "len", "to_utf8"];
@@ -595,7 +597,8 @@ const DATE_METHODS: &[&str] = &[
     "year_day",
 ];
 const DURATION_METHODS: &[&str] = &[
-    "abs", "hours", "micros", "minutes", "ms", "nanos", "round", "seconds", "truncate",
+    "abs", "hours", "max", "micros", "min", "minutes", "ms", "nanos", "round", "seconds",
+    "truncate",
 ];
 const ZONE_METHODS: &[&str] = &["offset"];
 const HTML_METHODS: &[&str] = &["render"];
@@ -7861,6 +7864,11 @@ impl TypeChecker {
         match (&resolved, method) {
             (Ty::Error, _) => Ty::Error,
 
+            (number @ (Ty::Int | Ty::Float | Ty::Decimal | Ty::Duration), "min" | "max") => {
+                let number = number.clone();
+                self.expect_arg_types(method, args, std::slice::from_ref(&number), span);
+                number
+            }
             (Ty::Int, "abs") => {
                 self.expect_arg_types("abs", args, &[], span);
                 Ty::Int

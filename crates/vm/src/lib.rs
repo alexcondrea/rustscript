@@ -3360,6 +3360,59 @@ impl Vm {
         Ok(current)
     }
 
+    /// The key `key` gives an element of a heap.
+    fn heap_key(&mut self, key: &ClosureVal, item: &Value) -> Result<Value, String> {
+        self.call_func(key.func_id, std::slice::from_ref(item), &key.captures)
+    }
+
+    /// The last element of `heap` moved up to its place: no parent has a
+    /// greater key.
+    fn sift_up(&mut self, heap: &mut [Value], key: &ClosureVal) -> Result<(), String> {
+        let Some(mut at) = heap.len().checked_sub(1) else {
+            return Ok(());
+        };
+        let moving = self.heap_key(key, &heap[at])?;
+        while at > 0 {
+            let parent = (at - 1) / 2;
+            if compare_values_ord(&self.heap_key(key, &heap[parent])?, &moving).is_le() {
+                break;
+            }
+            heap.swap(parent, at);
+            at = parent;
+        }
+        Ok(())
+    }
+
+    /// The first element of `heap` moved down to its place: no child has a
+    /// smaller key.
+    fn sift_down(&mut self, heap: &mut [Value], key: &ClosureVal) -> Result<(), String> {
+        let Some(first) = heap.first() else {
+            return Ok(());
+        };
+        let moving = self.heap_key(key, first)?;
+        let mut at = 0;
+        loop {
+            let left = 2 * at + 1;
+            if left >= heap.len() {
+                return Ok(());
+            }
+            let mut child = left;
+            let mut child_key = self.heap_key(key, &heap[left])?;
+            if let Some(right) = heap.get(left + 1) {
+                let right_key = self.heap_key(key, right)?;
+                if compare_values_ord(&right_key, &child_key).is_lt() {
+                    child = left + 1;
+                    child_key = right_key;
+                }
+            }
+            if compare_values_ord(&moving, &child_key).is_le() {
+                return Ok(());
+            }
+            heap.swap(at, child);
+            at = child;
+        }
+    }
+
     fn exec_method_by_name(
         &mut self,
         recv: &mut Value,
@@ -3400,6 +3453,22 @@ impl Vm {
         }
         // Built-in value methods
         match (recv, method) {
+            (
+                receiver @ (Value::Int(_)
+                | Value::Float(_)
+                | Value::Decimal(_)
+                | Value::Duration(_)),
+                "min" | "max",
+            ) => {
+                let other = args.first().ok_or("min and max take one value")?;
+                let receiver_first = compare_values_ord(receiver, other).is_le();
+                let chosen = if receiver_first == (method == "min") {
+                    receiver.clone()
+                } else {
+                    other.clone()
+                };
+                Ok((false, chosen))
+            }
             (Value::Int(n), "abs") => n
                 .checked_abs()
                 .map(|n| (false, Value::Int(n)))
@@ -3660,6 +3729,93 @@ impl Vm {
                 Ok((false, acc))
             }
 
+            (Value::List(items), "index_of") => Ok((
+                false,
+                Value::Option(
+                    items
+                        .iter()
+                        .position(|x| x == &args[0])
+                        .map(|at| Box::new(Value::Int(at as i64))),
+                ),
+            )),
+            (Value::List(items), "reverse") => {
+                let mut reversed = std::mem::take(Arc::make_mut(items));
+                reversed.reverse();
+                Ok((false, Value::List(Arc::new(reversed))))
+            }
+            (Value::List(items), "slice") => {
+                let (Some(Value::Int(start)), Some(Value::Int(end))) = (args.first(), args.get(1))
+                else {
+                    return Err("List.slice expects Int positions".into());
+                };
+                let from = usize::try_from(*start).unwrap_or(0).min(items.len());
+                let to = usize::try_from(*end)
+                    .unwrap_or(usize::MAX)
+                    .min(items.len())
+                    .max(from);
+                Ok((false, Value::List(Arc::new(items[from..to].to_vec()))))
+            }
+            (Value::List(items), "dedupe") => {
+                let mut kept = std::mem::take(Arc::make_mut(items));
+                kept.dedup();
+                Ok((false, Value::List(Arc::new(kept))))
+            }
+            (Value::List(items), "chunk") => {
+                let Some(Value::Int(size)) = args.first() else {
+                    return Err("List.chunk expects an Int size".into());
+                };
+                let size = usize::try_from(*size)
+                    .ok()
+                    .filter(|size| *size >= 1)
+                    .ok_or("a chunk holds one element or more")?;
+                let chunks = items
+                    .chunks(size)
+                    .map(|chunk| Value::List(Arc::new(chunk.to_vec())))
+                    .collect();
+                Ok((false, Value::List(Arc::new(chunks))))
+            }
+            (Value::List(items), "binary_search") => {
+                let at = items.partition_point(|x| compare_values_ord(x, &args[0]).is_lt());
+                let found = items
+                    .get(at)
+                    .is_some_and(|x| compare_values_ord(x, &args[0]).is_eq());
+                Ok((
+                    false,
+                    Value::Tuple(Arc::new(vec![Value::Int(at as i64), Value::Bool(found)])),
+                ))
+            }
+            (Value::List(items), "is_sorted") => Ok((
+                false,
+                Value::Bool(items.is_sorted_by(|a, b| compare_values_ord(a, b).is_le())),
+            )),
+            (Value::List(items), "min" | "max") => {
+                let extreme = if method == "min" {
+                    items.iter().min_by(|a, b| compare_values_ord(a, b))
+                } else {
+                    items.iter().max_by(|a, b| compare_values_ord(a, b))
+                };
+                Ok((false, Value::Option(extreme.cloned().map(Box::new))))
+            }
+            (Value::List(items), "heap_push" | "heap_pop") => {
+                let Some(Value::Closure(key)) = args.last() else {
+                    return Err(format!("List.{method} expects a key function"));
+                };
+                let key = key.clone();
+                let mut heap = std::mem::take(Arc::make_mut(items));
+                if method == "heap_push" {
+                    heap.push(args[0].clone());
+                    self.sift_up(&mut heap, &key)?;
+                } else if heap.len() > 1 {
+                    let last = heap.len() - 1;
+                    heap.swap(0, last);
+                    heap.pop();
+                    self.sift_down(&mut heap, &key)?;
+                } else {
+                    heap.clear();
+                }
+                Ok((false, Value::List(Arc::new(heap))))
+            }
+
             // Map<K, V>
             (Value::Map(entries), "len") => Ok((false, Value::Int(entries.len() as i64))),
             (Value::Map(entries), "is_empty") => Ok((false, Value::Bool(entries.is_empty()))),
@@ -3669,6 +3825,14 @@ impl Vm {
             (Value::Map(entries), "keys") => {
                 let ks = entries.keys().cloned().collect();
                 Ok((false, Value::List(Arc::new(ks))))
+            }
+            (Value::Map(entries), "merge") => {
+                let Some(Value::Map(other)) = args.first() else {
+                    return Err("Map.merge expects a Map".into());
+                };
+                let mut merged = std::mem::take(Arc::make_mut(entries));
+                merged.extend(other.iter().map(|(k, v)| (k.clone(), v.clone())));
+                Ok((false, Value::Map(Arc::new(merged))))
             }
             (Value::Map(entries), "values") => {
                 let vs = entries.values().cloned().collect();

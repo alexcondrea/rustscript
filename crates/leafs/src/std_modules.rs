@@ -775,8 +775,8 @@ mod tests {
         assert_eq!(
             added,
             vec![
-                ("std/list", "List", 13),
-                ("std/map", "Map", 4),
+                ("std/list", "List", 24),
+                ("std/map", "Map", 5),
                 ("std/text", "String", 34)
             ]
         );

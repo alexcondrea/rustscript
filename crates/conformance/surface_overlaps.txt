@@ -13,6 +13,7 @@ synonym | expr:string | `"a\nb"` | a `"""` block with a line break | kept: the f
 # ---- no effect ----
 
 # ---- shorthand ----
+shorthand | method:Int.min | `a.min(b)` | `if a < b { a } else { b }` | kept: names the intent, as `abs` does
 shorthand | assign:+= | `x += y` | `x = x + y` | kept: names the intent (change a value in place)
 shorthand | assign:-= | `x -= y` | `x = x - y` | kept: names the intent (change a value in place)
 shorthand | assign:*= | `x *= y` | `x = x * y` | kept: names the intent (change a value in place)

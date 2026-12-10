@@ -1355,7 +1355,7 @@ pub fn count() -> Result<Int, Error> !Sql {
 fn short_method_name_one_letter_from_another_is_not_suggested() {
     let source = r#"
 pub fn demo() -> Int {
-    [3, 1].max()
+    [3, 1].pip()
 }
 "#;
 

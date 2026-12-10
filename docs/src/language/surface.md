@@ -170,11 +170,15 @@ Everything a program can write without an import, with what each entry is for. T
 | Written | What it is for |
 | :--- | :--- |
 | `n.abs()` | the number without its sign |
+| `n.min(m)` | the smaller of two numbers |
+| `n.max(m)` | the greater of two numbers |
 | `n.to_base(16)` | the number as text in a base from 2 to 36, letters in lower case |
 | `Int.parse(text, base)` | read a whole number from a text, in a base from 2 to 36 (default 10), as an optional |
 | `Int.from_decimal(d)` | a decimal as a whole number, fraction cut off |
 | `Int.from_float(f)` | a float as a whole number, fraction cut off |
 | `f.abs()` | the number without its sign, as a float |
+| `f.min(g)` | the smaller of two numbers; a `NaN` counts as greater than every number, as when sorting |
+| `f.max(g)` | the greater of two numbers; a `NaN` counts as greater than every number, as when sorting |
 | `f.ceil()` | the next whole number upwards, as an `Int` |
 | `f.floor()` | the next whole number downwards, as an `Int` |
 | `f.round()` | the nearest whole number, as an `Int` |
@@ -184,6 +188,8 @@ Everything a program can write without an import, with what each entry is for. T
 | `Float.from_int(n)` | a whole number as a float |
 | `Float.from_decimal(d)` | a decimal as a float |
 | `d.abs()` | the number without its sign, as a decimal; the one value that cannot be negated is a run-time error |
+| `d.min(e)` | the smaller of two decimals |
+| `d.max(e)` | the greater of two decimals |
 | `d.ceil()` | the next whole number upwards, as an `Int`; one that does not fit is a run-time error |
 | `d.floor()` | the next whole number downwards, as an `Int`; one that does not fit is a run-time error |
 | `d.round(2)` | the decimal with exactly that many fractional digits |
@@ -249,6 +255,8 @@ Everything a program can write without an import, with what each entry is for. T
 | `span.micros()` | the duration in whole microseconds, cut toward zero |
 | `span.nanos()` | the duration in nanoseconds |
 | `span.abs()` | the duration without its sign |
+| `span.min(other)` | the shorter of two durations |
+| `span.max(other)` | the longer of two durations |
 | `span.truncate(unit)` | the duration cut toward zero to a multiple of a unit |
 | `span.round(unit)` | the duration rounded to the nearest multiple of a unit, halves away from zero |
 | `Zone.named(name)` | the IANA time zone of a name such as `Europe/Berlin`, `None` when there is none |

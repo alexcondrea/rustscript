@@ -40,7 +40,7 @@ println("caf\u{e9} \u{1F600} \${not_interpolated}")
 
 Interpolating a tuple, list, map, struct, enum or optional prints it as a RustScript literal, with texts quoted and escaped: `(1, "a")`, `[1, 2]`, `{"a": 1}`, `Point { x: 1 }`, `Shape::Circle(1.5)`, `Some(1)`, `None`. An item of a loop over a map is a tuple, `("a", 1)`. A `Result` prints as `Ok(...)` or `Err(...)`.
 
-`n.abs()`, `f.abs()` and `d.abs()` give a number without its sign and keep its type; `abs` of the smallest `Int`, or of the one `Decimal` that cannot be negated, is a runtime error. A minus binds looser than a method call, so `-5.abs()` would be `-(5.abs())`: it is an error that asks for `(-5).abs()` or `-(5.abs())`.
+`a.min(b)` and `a.max(b)` give the smaller and the greater of two `Int`s, `Float`s, `Decimal`s or `Duration`s of the same type (a `NaN` counts as greater than every number, as when sorting). `n.abs()`, `f.abs()` and `d.abs()` give a number without its sign and keep its type; `abs` of the smallest `Int`, or of the one `Decimal` that cannot be negated, is a runtime error. A minus binds looser than a method call, so `-5.abs()` would be `-(5.abs())`: it is an error that asks for `(-5).abs()` or `-(5.abs())`.
 
 The base `String` has one method, `.len()` (characters). With `use std/text` a file also has methods to search (`.contains(s)`, `.index_of(s)`, `.count(s)`), cut (`.slice(start, end)`, `.split(sep)`, `.split_once(sep)`, `.words()`), trim, pad, change case, classify (`.is_digit()`, `.is_letter()`, …), quote and go through `.chars()`; see [Lists, Maps & Texts](../standard-leafs/lists-maps-and-texts.md).
 
@@ -167,7 +167,7 @@ A range `start..end` is a `List<Int>` too (end not included): `0..3` is `[0, 1, 
 
 Common methods:
 - `.len()`, `.push(x)` and `.pop()` (on `var` bindings) are the base methods
-- With `use std/list`: `.is_empty()`, `.contains(x)`, `.join(sep)` (on `List<String>`), `.sum()`
+- With `use std/list`: `.is_empty()`, `.contains(x)`, `.index_of(x)`, `.join(sep)` (on `List<String>`), `.sum()`, `.min()`, `.max()`, `.reverse()`, `.slice(start, end)`, `.chunk(size)`, `.dedupe()`, `.is_sorted()`, `.binary_search(x)`, `.heap_push(x, key)`, `.heap_pop(key)`
 - A list is changed with `for`, not with a method: `for x in items { x * 2 }` is the list of the body values and `continue` leaves an element out.
 - Higher-order, also from `std/list`: `.find(fn(x) { ... })`, `.any(fn(x) { ... })`, `.all(fn(x) { ... })`, `.fold(init, fn(acc, x) { ... })`, `.sort_by(fn(a, b) { ... })`, `.sort_by_key(fn(x) { ... })`, `.group_by(fn(x) { ... })`
 - The function given to `.sort_by` returns an `Int`: negative when `a` comes first, positive when `b` comes first, `0` to keep their order (`fn(a, b) { a.price - b.price }`). To sort by one value, `.sort_by_key(fn(x) { x.name })` is shorter.
