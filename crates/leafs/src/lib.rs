@@ -24,6 +24,7 @@ pub mod json;
 #[cfg(test)]
 mod live_tests;
 pub mod log;
+pub mod mail;
 pub mod math;
 pub mod net;
 pub mod path;
@@ -67,6 +68,11 @@ pub fn attach_std_leafs(vm: &mut Vm, sql_state: SqlState) {
     vm.register_capability(std_functions_name("url"), url::make_url_handler());
     vm.register_capability(std_functions_name("net"), net::make_net_functions_handler());
     vm.register_capability("Net", net::make_net_handler());
+    vm.register_capability(
+        std_functions_name("mail"),
+        mail::make_mail_functions_handler(),
+    );
+    vm.register_capability("Mail", mail::make_mail_handler());
     vm.register_capability(
         std_functions_name("encoding"),
         encoding::make_encoding_handler(),
@@ -200,6 +206,7 @@ mod tests {
                 "std/html",
                 "std/xml",
                 "std/net",
+                "std/mail",
             ]
         );
         for path in list_std_leafs() {

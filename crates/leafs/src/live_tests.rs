@@ -1199,3 +1199,95 @@ pub fn main() !Net {{
 
     assert_eq!(printed_by(src).await, "ErrorKind::Internal");
 }
+
+/// A plain SMTP server on a free port that takes one mail and hands over
+/// every line the client sent.
+fn smtp_server() -> (String, std::sync::mpsc::Receiver<Vec<String>>) {
+    use std::io::{BufRead, BufReader};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let (sender, received) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let Ok((stream, _)) = listener.accept() else {
+            return;
+        };
+        let mut writer = stream.try_clone().unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut seen = Vec::new();
+        let _ = writer.write_all(b"220 test ready\r\n");
+        let mut in_data = false;
+        let mut line = String::new();
+        while reader.read_line(&mut line).unwrap_or(0) > 0 {
+            let text = line.trim_end().to_string();
+            line.clear();
+            seen.push(text.clone());
+            let answer: &[u8] = if in_data {
+                if text != "." {
+                    continue;
+                }
+                in_data = false;
+                b"250 queued\r\n"
+            } else if text.starts_with("EHLO") {
+                b"250-test\r\n250 AUTH PLAIN LOGIN\r\n"
+            } else if text.starts_with("AUTH") {
+                b"235 ok\r\n"
+            } else if text == "DATA" {
+                in_data = true;
+                b"354 go on\r\n"
+            } else if text == "QUIT" {
+                let _ = writer.write_all(b"221 bye\r\n");
+                break;
+            } else {
+                b"250 ok\r\n"
+            };
+            let _ = writer.write_all(answer);
+        }
+        let _ = sender.send(seen);
+    });
+    (addr, received)
+}
+
+#[tokio::test]
+async fn mail_is_sent_over_smtp_with_login_and_every_recipient() {
+    let (addr, received) = smtp_server();
+    let port = addr.rsplit(':').next().unwrap().to_string();
+    let src = format!(
+        r#"
+use std/mail::{{Mail, Message, Address, Attachment, SmtpServer, Security, Error}}
+
+pub fn main() !Mail {{
+    let server = SmtpServer {{ host: "127.0.0.1", port: {port}, security: Security::Plain, user: "app", password: "pw", timeout_ms: 5000 }}
+    let message = Message {{
+        from: Address {{ name: "Registry", email: "registry@example.com" }},
+        to: [Address {{ email: "ada@example.com" }}],
+        bcc: [Address {{ email: "audit@example.com" }}],
+        subject: "Your grades",
+        text: "See the attachment.",
+        attachments: [Attachment {{ filename: "grades.csv", content_type: "text/csv", data: Bytes.from_utf8("a,b") }}],
+    }}
+    match Mail.send(server, message) {{
+        Ok(_) => println("sent"),
+        Err(e) => println("error ${{e.message}}"),
+    }}
+}}
+"#
+    );
+
+    let printed = printed_by(src).await;
+    let seen = received.recv_timeout(Duration::from_secs(5)).unwrap();
+    let has = |wanted: &str| seen.iter().any(|line| line.contains(wanted));
+
+    assert_eq!(
+        (
+            printed.as_str(),
+            has("AUTH"),
+            has("RCPT TO:<ada@example.com>"),
+            has("RCPT TO:<audit@example.com>"),
+            has("Subject: Your grades"),
+            has("Bcc:"),
+            has("grades.csv"),
+        ),
+        ("sent", true, true, true, true, false, true)
+    );
+}

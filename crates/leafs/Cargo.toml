@@ -26,6 +26,7 @@ ureq = { version = "2.12", features = ["json"] }
 rustls.workspace = true
 rustls-pki-types.workspace = true
 webpki-roots.workspace = true
+lettre.workspace = true
 flate2.workspace = true
 tar.workspace = true
 zip.workspace = true

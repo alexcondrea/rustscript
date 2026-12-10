@@ -30,7 +30,7 @@
 - [Numbers & Randomness (`std/math`, `std/random`)](./standard-leafs/numbers.md)
 - [Paths & Archives (`std/path`, `std/archive`)](./standard-leafs/paths-and-archives.md)
 - [Patterns & Markup (`std/regex`, `std/html`, `std/xml`)](./standard-leafs/patterns-and-markup.md)
-- [Network & Mail (`std/net`)](./standard-leafs/network-and-mail.md)
+- [Network & Mail (`std/net`, `std/mail`)](./standard-leafs/network-and-mail.md)
 
 # Ecosystem & Production
 

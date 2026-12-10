@@ -1,6 +1,6 @@
 # Standard Leafs
 
-RustScript ships with **22 standard modules** compiled directly into the `rsc` binary and backed by battle-tested Rust crates (`rusqlite`, `axum`/`tokio`, `ureq`, `argon2`, `sha2`, `serde_json`).
+RustScript ships with **23 standard modules** compiled directly into the `rsc` binary and backed by battle-tested Rust crates (`rusqlite`, `axum`/`tokio`, `ureq`, `argon2`, `sha2`, `serde_json`).
 
 | Module | Functions (no effect) | Capability (effect) | Purpose |
 | :--- | :--- | :--- | :--- |
@@ -26,6 +26,7 @@ RustScript ships with **22 standard modules** compiled directly into the `rsc` b
 | `std/html` | `html::escape`, `unescape` | — | Text escaped for HTML outside an `<Html>` literal, character references read back |
 | `std/xml` | `xml::decode`, `encode`, `parse`, `build` | — | XML read into a type or a tree and written back; DOCTYPEs refused |
 | `std/net` | `net::parse_ip`, `parse_prefix`, `contains` | `Net` (`!Net`: `lookup`, `connect`, `write`, `read`, `close`, `exchange_datagram`) | IP addresses and networks, name lookups, TCP connections, UDP exchanges |
+| `std/mail` | `mail::parse_address`, `parse_address_list`, `format_address`, `parse_message` | `Mail` (`!Mail`: `send` over SMTP with STARTTLS or TLS and login) | Email addresses and received headers read from text; mail with text, HTML and attachments sent |
 
 ## Functions and Capabilities
 
