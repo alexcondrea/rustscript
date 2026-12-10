@@ -212,3 +212,14 @@ pub fn load_dashboard(user_id: Int) -> Result<Dashboard, Error> !Sql, !Http {
     Ok(Dashboard { profile: profile?, notifications: notifications?.body_text() })
 }
 ```
+
+### A Pool over a List (`concurrent_each`)
+
+`concurrent_each(items, limit, work)` calls `work` for every element of a list, at most `limit` calls at a time, and gives their results as a list in the order of the elements. It is the one way to run a pool of workers; there are no mutexes and no channels. The effects of `work` are required of the caller, a `mock` answers the calls of every task, and the tasks share the `var`s a handler changes, as for `concurrent`. A runtime error in one call ends the whole call once the running calls finish, and no further element is started. A limit below 1 is an error, at compile time when it is written down and at run time otherwise.
+
+```rust
+# use std/http::{Http, Error, Response}
+pub fn fetch_all(urls: List<String>) -> List<Result<Response, Error>> !Http {
+    concurrent_each(urls, 4, fn(url) { Http.get(url) })
+}
+```

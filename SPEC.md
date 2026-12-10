@@ -597,6 +597,8 @@ fn load() !Sql {
 }
 ```
 
+`concurrent_each(items, limit, work)` runs `work` for every element of a list, at most `limit` calls at a time, and is the list of the results in the order of the elements: a pool of workers, which RustScript writes without mutexes or channels. Its effects, mocks, shared `var`s and transactions behave as for `concurrent`; a limit below 1 is an error ("`concurrent_each` runs at least one call at a time"), at compile time for a literal.
+
 ### Built-in `test` & Deterministic `mock`
 
 Tests live right alongside application code and swap capabilities deterministically in memory without dependency-injection boilerplate:

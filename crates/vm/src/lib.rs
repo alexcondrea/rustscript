@@ -3097,48 +3097,14 @@ impl Vm {
                     return Ok(Value::Tuple(Arc::new(out)));
                 }
 
-                let prog = self.program.clone();
-                let mocks = self.mock_stack.clone();
-                let shared_vars = self.shared_vars.clone();
-                let shared_handler_lock = self.shared_handler_lock.clone();
-                let error_span = self.error_span.clone();
-                let in_shared_handler = self.in_shared_handler;
-                // A task continues the call chain of its parent, so recursion
-                // through `concurrent` reaches the limit like any other.
-                let call_depth = self.call_depth;
-                // A task inside a `transaction` body writes into it.
-                let transaction = self.transaction;
-                let caps = self.host_caps.clone();
-                let ext = self.builtin_ext.clone();
-
                 let results: Vec<Result<Value, String>> = std::thread::scope(|s| {
                     let handles: Vec<_> = closures
                         .into_iter()
                         .map(|cl| {
-                            let prog = prog.clone();
-                            let mocks = mocks.clone();
-                            let shared_vars = shared_vars.clone();
-                            let shared_handler_lock = shared_handler_lock.clone();
-                            let error_span = error_span.clone();
-                            let caps = caps.clone();
-                            let ext = ext.clone();
+                            let mut sub_vm = self.task_vm();
                             std::thread::Builder::new()
                                 .stack_size(VM_STACK_SIZE)
                                 .spawn_scoped(s, move || {
-                                    let mut sub_vm = Vm {
-                                        program: prog,
-                                        mock_stack: mocks,
-                                        shared_vars,
-                                        shared_handler_lock,
-                                        in_shared_handler,
-                                        host_caps: caps,
-                                        builtin_ext: ext,
-                                        call_depth,
-                                        transaction,
-                                        error_span,
-                                        field_defaults: HashMap::new(),
-                                        stdout: Vec::new(),
-                                    };
                                     ON_VM_STACK.set(true);
                                     sub_vm.call_func(cl.func_id, &[], &cl.captures)
                                 })
@@ -3159,6 +3125,70 @@ impl Vm {
                     out.push(r?);
                 }
                 Ok(Value::Tuple(Arc::new(out)))
+            }
+            ("Core", "concurrent_each") => {
+                let (Some(Value::List(items)), Some(Value::Int(limit)), Some(Value::Closure(work))) =
+                    (args.first(), args.get(1), args.get(2))
+                else {
+                    return Err("concurrent_each expects a list, a limit and a function".into());
+                };
+                let limit = usize::try_from(*limit)
+                    .ok()
+                    .filter(|limit| *limit >= 1)
+                    .ok_or_else(|| {
+                        format!(
+                            "`concurrent_each` runs at least one call at a time, found a limit of {limit}; give a limit of 1 or more, such as the number of connections to use"
+                        )
+                    })?;
+                let items = items.clone();
+                let work = work.clone();
+                let next = std::sync::atomic::AtomicUsize::new(0);
+                let failed = std::sync::atomic::AtomicBool::new(false);
+                let results: Mutex<Vec<Option<Result<Value, String>>>> =
+                    Mutex::new(vec![None; items.len()]);
+                std::thread::scope(|s| {
+                    let workers: Vec<_> = (0..limit.min(items.len()))
+                        .map(|_| {
+                            let mut sub_vm = self.task_vm();
+                            let (items, work, next, failed, results) =
+                                (&items, &work, &next, &failed, &results);
+                            std::thread::Builder::new()
+                                .stack_size(VM_STACK_SIZE)
+                                .spawn_scoped(s, move || {
+                                    ON_VM_STACK.set(true);
+                                    while !failed.load(Ordering::SeqCst) {
+                                        let at = next.fetch_add(1, Ordering::SeqCst);
+                                        let Some(item) = items.get(at) else { break };
+                                        let result = sub_vm.call_func(
+                                            work.func_id,
+                                            std::slice::from_ref(item),
+                                            &work.captures,
+                                        );
+                                        if result.is_err() {
+                                            failed.store(true, Ordering::SeqCst);
+                                        }
+                                        results.lock().unwrap_or_else(|e| e.into_inner())[at] =
+                                            Some(result);
+                                    }
+                                })
+                                .expect("failed to spawn a concurrent VM thread")
+                        })
+                        .collect();
+                    for worker in workers {
+                        if worker.join().is_err() {
+                            failed.store(true, Ordering::SeqCst);
+                        }
+                    }
+                });
+                let results = results.into_inner().unwrap_or_else(|e| e.into_inner());
+                if let Some(error) = results.iter().flatten().find_map(|r| r.as_ref().err()) {
+                    return Err(error.clone());
+                }
+                let out = results
+                    .into_iter()
+                    .map(|r| r.unwrap_or_else(|| Err("concurrent task panicked".into())))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(Value::List(Arc::new(out)))
             }
             ("Tuple", "get") => {
                 if let (Some(Value::Tuple(ts)), Some(Value::Int(i))) = (args.first(), args.get(1)) {
@@ -3410,6 +3440,28 @@ impl Vm {
             }
             heap.swap(at, child);
             at = child;
+        }
+    }
+
+    /// A VM for a task of `concurrent` or `concurrent_each`: it shares the
+    /// program, the mocks and the variables they share, the open
+    /// transaction and the host capabilities, and continues the call chain
+    /// of its parent, so recursion through tasks reaches the limit like any
+    /// other.
+    fn task_vm(&self) -> Vm {
+        Vm {
+            program: self.program.clone(),
+            mock_stack: self.mock_stack.clone(),
+            shared_vars: self.shared_vars.clone(),
+            shared_handler_lock: self.shared_handler_lock.clone(),
+            in_shared_handler: self.in_shared_handler,
+            host_caps: self.host_caps.clone(),
+            builtin_ext: self.builtin_ext.clone(),
+            call_depth: self.call_depth,
+            transaction: self.transaction,
+            error_span: self.error_span.clone(),
+            field_defaults: HashMap::new(),
+            stdout: Vec::new(),
         }
     }
 

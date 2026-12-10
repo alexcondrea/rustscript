@@ -139,6 +139,7 @@ fn:println | `println(text)` | write a `String` to standard output, followed by 
 fn:assert | `assert(done)` | fail the test or the program when a condition is false
 fn:assert_eq | `assert_eq(found, expected)` | fail, showing both values, when two values differ
 fn:concurrent | `concurrent(a(), b())` | run several calls at the same time and get all their results
+fn:concurrent_each | `concurrent_each(items, 4, fn(item) { ... })` | call a function for every element, at most that many calls at a time, and get the results in the order of the elements
 
 # ---- methods of every value ----
 

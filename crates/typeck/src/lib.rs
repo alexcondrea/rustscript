@@ -635,7 +635,14 @@ const BUILTIN_STATIC_METHODS: &[(&str, &[&str])] = &[
 
 /// The functions and value constructors that are part of the language and
 /// need no import. A call is checked as one of them only when it is listed.
-const BUILTIN_FUNCTIONS: &[&str] = &["assert", "assert_eq", "concurrent", "print", "println"];
+const BUILTIN_FUNCTIONS: &[&str] = &[
+    "assert",
+    "assert_eq",
+    "concurrent",
+    "concurrent_each",
+    "print",
+    "println",
+];
 const BUILTIN_CONSTRUCTORS: &[&str] = &["Err", "Ok", "Some"];
 /// The values that are part of the language (`true` and `false` are keywords).
 const BUILTIN_VALUES: &[&str] = &["None"];
@@ -6395,6 +6402,9 @@ impl TypeChecker {
                     self.unify(&l, &r, span);
                     return Ty::Unit;
                 }
+                "concurrent_each" => {
+                    return self.check_concurrent_each(args, span);
+                }
                 "concurrent" => {
                     if args.len() < 2 {
                         let help = match args.first().map(|arg| call_text(&arg.value)) {
@@ -6706,6 +6716,95 @@ impl TypeChecker {
                     "typeck",
                     format!("cannot call non-function of type `{}`", other.display()),
                     span,
+                ));
+                Ty::Error
+            }
+        }
+    }
+
+    /// `concurrent_each(items, limit, fn(item) { ... })`: the function called
+    /// for every element, at most `limit` calls at a time, its results a
+    /// list in the order of the elements. The effects of the function are
+    /// required of the caller, as for `concurrent`.
+    fn check_concurrent_each(&mut self, args: &[CallArg], span: Span) -> Ty {
+        let [items, limit, work] = args else {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "typeck",
+                    format!(
+                        "`concurrent_each` takes the items, a limit and a function, found {}",
+                        expected_arguments(args.len(), args.len())
+                    ),
+                    span,
+                )
+                .with_help("call it as `concurrent_each(items, 4, fn(item) { ... })`"),
+            );
+            for arg in args {
+                self.check_expr(&arg.value, None);
+            }
+            return Ty::Error;
+        };
+        let items_ty = self.check_expr(&items.value, None);
+        let elem = match self.resolve(&items_ty) {
+            Ty::List(elem) => *elem,
+            Ty::Error => Ty::Error,
+            other => {
+                self.diagnostics.push(Diagnostic::error(
+                    "typeck",
+                    format!(
+                        "`concurrent_each` runs a call for each element of a `List`, found `{}`",
+                        other.display()
+                    ),
+                    items.span,
+                ));
+                Ty::Error
+            }
+        };
+        let limit_ty = self.check_expr(&limit.value, Some(&Ty::Int));
+        self.unify_value(&Ty::Int, &limit_ty, &limit.value, limit.span);
+        if let Expr::Int(value, _) = &limit.value
+            && *value < 1
+        {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "typeck",
+                    "`concurrent_each` runs at least one call at a time",
+                    limit.span,
+                )
+                .with_help("give a limit of 1 or more, such as the number of connections to use"),
+            );
+        }
+        let expected = Ty::Fn {
+            params: vec![elem.clone()],
+            ret: Box::new(self.fresh_var()),
+            caps: BTreeSet::new(),
+        };
+        let work_ty = self.check_expr(&work.value, Some(&expected));
+        match self.resolve(&work_ty) {
+            Ty::Fn { params, ret, caps } => {
+                if params.len() != 1 {
+                    self.diagnostics.push(Diagnostic::error(
+                        "typeck",
+                        "the function passed to `concurrent_each` takes one element",
+                        work.span,
+                    ));
+                } else {
+                    self.unify(&params[0], &elem, work.span);
+                }
+                for c in caps {
+                    self.require_capability(&c, work.span);
+                }
+                Ty::List(ret)
+            }
+            Ty::Error => Ty::Error,
+            other => {
+                self.diagnostics.push(Diagnostic::error(
+                    "typeck",
+                    format!(
+                        "`concurrent_each` needs a function of one element, found `{}`",
+                        other.display()
+                    ),
+                    work.span,
                 ));
                 Ty::Error
             }
