@@ -380,6 +380,7 @@ pub fn page(items: List<Int>, size: Int) -> Int
 
 - Strings interpolate `${expr}`, so `{` and `}` in JSON snippets or CSS never require escaping.
 - Interpolation is the one way from a value to text: `"${count}"`, `"${price.round(2)}"`. Numbers and `Bool` have no `.to_string()`.
+- A text is built piece by piece with the same interpolation: `out = "${out}${line}\n"` in a loop appends to `out` in place, so building a long text takes time in proportion to its length; there is no separate string builder.
 - Triple-quoted `"""` multiline strings automatically strip common leading indentation based on the closing `"""`:
 
 ```rust

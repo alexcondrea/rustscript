@@ -558,6 +558,12 @@ pub enum Instr {
         dst: Reg,
         srcs: Vec<Reg>,
     },
+    /// `text = "${text}..."`: the rest of the parts appended to the text in
+    /// `dst`, in place when no other value shares it.
+    AppendText {
+        dst: Reg,
+        srcs: Vec<Reg>,
+    },
     MakeTuple {
         dst: Reg,
         elems: Vec<Reg>,
@@ -1318,7 +1324,20 @@ impl FnCompiler {
                         }
                         IrStmt::Assign { target, value } => {
                             if let Some((root_reg, steps)) = self.compile_lvalue(target) {
-                                if steps.is_empty() {
+                                if let Some(rest) = appended_parts(target, value) {
+                                    let srcs = rest
+                                        .iter()
+                                        .map(|part| {
+                                            let r = self.alloc_reg();
+                                            self.compile_expr(part, r);
+                                            r
+                                        })
+                                        .collect();
+                                    self.emit(Instr::AppendText {
+                                        dst: root_reg,
+                                        srcs,
+                                    });
+                                } else if steps.is_empty() {
                                     self.compile_expr(value, root_reg);
                                 } else {
                                     let val_reg = self.alloc_reg();
@@ -1764,6 +1783,18 @@ pub fn on_vm_stack<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static)
 
 /// A `Float` without a fraction as an `Int`; `None` for `NaN`, an infinity
 /// and a value outside the `Int` range.
+/// The parts after the first of `text = "${text}..."`, which can be appended
+/// to the text in place instead of copying it into a new one each time.
+fn appended_parts<'a>(target: &IrLValue, value: &'a IrExpr) -> Option<&'a [IrExpr]> {
+    let (IrLValue::Var(name), IrExpr::Concat(parts)) = (target, value) else {
+        return None;
+    };
+    match parts.split_first() {
+        Some((IrExpr::Var(first), rest)) if first == name => Some(rest),
+        _ => None,
+    }
+}
+
 fn float_to_int(whole: f64) -> Option<i64> {
     // -2^63 and 2^63 are exact as `f64`; `i64::MAX as f64` is 2^63.
     (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0)
@@ -2161,6 +2192,19 @@ impl Vm {
                         out.push_str(&regs[r as usize].to_string());
                     }
                     regs[*dst as usize] = Value::String(Arc::new(out));
+                }
+                Instr::AppendText { dst, srcs } => {
+                    let mut tail = String::new();
+                    for &r in srcs {
+                        tail.push_str(&regs[r as usize].to_string());
+                    }
+                    match &mut regs[*dst as usize] {
+                        Value::String(text) => Arc::make_mut(text).push_str(&tail),
+                        other => {
+                            let joined = format!("{other}{tail}");
+                            *other = Value::String(Arc::new(joined));
+                        }
+                    }
                 }
                 Instr::MakeTuple { dst, elems } => {
                     let vs = elems.iter().map(|&r| regs[r as usize].clone()).collect();
