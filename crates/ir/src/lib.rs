@@ -2350,7 +2350,7 @@ fn collect_pattern_bindings(pat: &IrPattern) -> Vec<String> {
 
 /// The variables an expression reads or writes that it does not declare
 /// itself (an over-approximation: a name declared inside is included too).
-fn collect_free_vars(expr: &IrExpr, out: &mut BTreeSet<String>) {
+pub fn collect_free_vars(expr: &IrExpr, out: &mut BTreeSet<String>) {
     walk_vars(expr, out, &mut BTreeSet::new());
 }
 

@@ -141,3 +141,27 @@ fn sort_by_takes_time_in_proportion_to_n_log_n() {
         ("0 49999", true)
     );
 }
+
+#[test]
+fn reading_an_element_or_passing_the_list_on_leaves_no_copy_behind() {
+    let started = Instant::now();
+
+    let output = printed(
+        "    var xs: List<Int> = [0]\n    var seen = 0\n    for i in 0..150000 {\n        seen = seen + (xs[0] ?? 0) + count(xs)\n        xs.push(i)\n    }\n    println(\"${xs.len()} ${seen > 0}\")\n}\n\nfn count(items: List<Int>) -> Int {\n    items.len()",
+    );
+
+    assert_eq!(
+        (output.as_str(), started.elapsed() < Duration::from_secs(15)),
+        ("150001 true", true)
+    );
+}
+
+#[test]
+fn a_list_rebuilt_from_itself_keeps_a_copy_taken_before() {
+    assert_eq!(
+        printed(
+            "    var xs = [3, 1, 2]\n    let kept = xs\n    xs = xs.sort_by_key(fn(x) { x })\n    println(\"${kept} ${xs}\")"
+        ),
+        "[3, 1, 2] [1, 2, 3]"
+    );
+}

@@ -7,7 +7,7 @@
 mod text;
 pub mod time;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
 use std::fmt;
@@ -22,7 +22,7 @@ use rsc_diagnostics::{
 use rsc_ir::{
     Decimal, FuncId, IrBinOp, IrEnumDef, IrEnumPatternPayload, IrEnumPayload, IrExpr, IrFunction,
     IrHtmlChild, IrLValue, IrMatchArm, IrPattern, IrProgram, IrStmt, IrStructDef, IrUnaryOp, Ty,
-    collect_written_vars, is_plain_number,
+    collect_free_vars, collect_written_vars, is_plain_number,
 };
 
 pub type Reg = u16;
@@ -633,6 +633,13 @@ pub enum Instr {
     Concat {
         dst: Reg,
         srcs: Vec<Reg>,
+    },
+    /// The value of `src` moved into `dst`, with `Unit` left behind: the
+    /// receiver of `x = x.method(...)`, which nothing reads before the call
+    /// writes `x` again.
+    TakeVar {
+        dst: Reg,
+        src: Reg,
     },
     /// `text = "${text}..."`: the rest of the parts appended to the text in
     /// `dst`, in place when no other value shares it.
@@ -1281,9 +1288,8 @@ impl FnCompiler<'_> {
                 });
             }
             IrExpr::Index { base, index } => {
-                let br = self.alloc_reg();
+                let br = self.read_in_place(base, index);
                 let ir = self.alloc_reg();
-                self.compile_expr(base, br);
                 self.compile_expr(index, ir);
                 self.emit(Instr::Index {
                     dst,
@@ -1292,9 +1298,8 @@ impl FnCompiler<'_> {
                 });
             }
             IrExpr::IndexExisting { base, index } => {
-                let br = self.alloc_reg();
+                let br = self.read_in_place(base, index);
                 let ir = self.alloc_reg();
-                self.compile_expr(base, br);
                 self.compile_expr(index, ir);
                 self.emit(Instr::IndexExisting {
                     dst,
@@ -1442,6 +1447,29 @@ impl FnCompiler<'_> {
                                         dst: root_reg,
                                         srcs,
                                     });
+                                } else if steps.is_empty()
+                                    && let Some((span, method, args)) =
+                                        rebuilt_by_a_method(target, value)
+                                {
+                                    let outer = match span {
+                                        Some(span) => self.current_span.replace(span),
+                                        None => self.current_span,
+                                    };
+                                    let recv_reg = self.alloc_reg();
+                                    self.emit(Instr::TakeVar {
+                                        dst: recv_reg,
+                                        src: root_reg,
+                                    });
+                                    let arg_regs = self.compile_args(args);
+                                    self.emit(Instr::CallMethodByName {
+                                        dst: root_reg,
+                                        method: method.to_string(),
+                                        receiver: recv_reg,
+                                        args: arg_regs,
+                                        writeback_reg: None,
+                                        in_place: false,
+                                    });
+                                    self.current_span = outer;
                                 } else if steps.is_empty() {
                                     self.compile_expr(value, root_reg);
                                 } else {
@@ -1551,6 +1579,22 @@ impl FnCompiler<'_> {
                 }
             }
         }
+    }
+
+    /// The register of `base` for an instruction that only reads it: the
+    /// variable's own register when `base` is a variable that `later` does
+    /// not assign, so no copy of the value stays behind in a register of its
+    /// own (a copy would make the next change of a list copy it whole).
+    fn read_in_place(&mut self, base: &IrExpr, later: &IrExpr) -> Reg {
+        if let IrExpr::Var(name) = base
+            && let Some(reg) = self.lookup_var(name)
+            && !collect_written_vars(later).contains(name)
+        {
+            return reg;
+        }
+        let reg = self.alloc_reg();
+        self.compile_expr(base, reg);
+        reg
     }
 
     fn compile_args(&mut self, args: &[IrExpr]) -> Vec<Reg> {
@@ -2275,6 +2319,15 @@ impl Vm {
             match instr {
                 Instr::LoadConst { dst, val } => regs[*dst as usize] = val.clone(),
                 Instr::Move { dst, src } => regs[*dst as usize] = regs[*src as usize].clone(),
+                Instr::TakeVar { dst, src } => {
+                    // A variable a mock handler shares is read by the handler
+                    // during the call, so it keeps its value.
+                    regs[*dst as usize] = if shared.bound.iter().any(|(reg, _)| reg == src) {
+                        regs[*src as usize].clone()
+                    } else {
+                        std::mem::replace(&mut regs[*src as usize], Value::Unit)
+                    };
+                }
                 Instr::UnaryNeg { dst, src } => {
                     regs[*dst as usize] = match &regs[*src as usize] {
                         Value::Int(n) => Value::Int(
@@ -2592,16 +2645,14 @@ impl Vm {
                     other => return Err(format!("`?` applied to `{other}`")),
                 },
                 Instr::CallFn { dst, func_id, args } => {
-                    let call_args: Vec<Value> =
-                        args.iter().map(|&r| regs[r as usize].clone()).collect();
+                    let call_args = take_arguments(regs, args);
                     regs[*dst as usize] = self.call_func(*func_id, &call_args, &[])?;
                 }
                 Instr::CallValue { dst, callee, args } => {
                     let Value::Closure(cl) = regs[*callee as usize].clone() else {
                         return Err("attempted to call non-closure value".into());
                     };
-                    let call_args: Vec<Value> =
-                        args.iter().map(|&r| regs[r as usize].clone()).collect();
+                    let call_args = take_arguments(regs, args);
                     regs[*dst as usize] = self.call_func(cl.func_id, &call_args, &cl.captures)?;
                 }
                 Instr::CallBuiltin {
@@ -3638,6 +3689,15 @@ enum ResolvedStep {
     Index(Value),
 }
 
+/// The values of the argument registers of a call, moved out of them: they
+/// belong to the call alone, and a copy left behind would make the next
+/// change of a list passed as an argument copy it whole.
+fn take_arguments(regs: &mut [Value], args: &[Reg]) -> Vec<Value> {
+    args.iter()
+        .map(|&r| std::mem::replace(&mut regs[r as usize], Value::Unit))
+        .collect()
+}
+
 fn resolve_steps(steps: &[LValueStep], regs: &[Value]) -> Vec<ResolvedStep> {
     steps
         .iter()
@@ -3646,6 +3706,39 @@ fn resolve_steps(steps: &[LValueStep], regs: &[Value]) -> Vec<ResolvedStep> {
             LValueStep::Index(ir) => ResolvedStep::Index(regs[*ir as usize].clone()),
         })
         .collect()
+}
+
+/// `x = x.method(args)` where no argument reads `x`: the method, its
+/// arguments and the span of the call. The receiver can be moved out of
+/// `x` for the call, so a method that builds a new list from it reuses it.
+fn rebuilt_by_a_method<'a>(
+    target: &IrLValue,
+    value: &'a IrExpr,
+) -> Option<(Option<rsc_diagnostics::Span>, &'a str, &'a [IrExpr])> {
+    let IrLValue::Var(name) = target else {
+        return None;
+    };
+    let (span, call) = match value {
+        IrExpr::Located { span, expr } => (Some(*span), &**expr),
+        other => (None, other),
+    };
+    let IrExpr::CallMethodByName {
+        method,
+        receiver,
+        args,
+        ..
+    } = call
+    else {
+        return None;
+    };
+    let IrExpr::Var(receiver) = &**receiver else {
+        return None;
+    };
+    let mut read = BTreeSet::new();
+    for arg in args {
+        collect_free_vars(arg, &mut read);
+    }
+    (receiver == name && !read.contains(name)).then_some((span, method.as_str(), args.as_slice()))
 }
 
 /// The built-in methods that change the list or the map they are called on.
