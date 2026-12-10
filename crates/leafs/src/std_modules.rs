@@ -912,6 +912,7 @@ mod tests {
                 ),
                 ("std/html", vec!["escape", "unescape"]),
                 ("std/xml", vec!["build", "decode", "encode", "parse"]),
+                ("std/net", vec!["contains", "parse_ip", "parse_prefix"]),
             ]
         );
     }

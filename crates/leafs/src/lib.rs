@@ -25,6 +25,7 @@ pub mod json;
 mod live_tests;
 pub mod log;
 pub mod math;
+pub mod net;
 pub mod path;
 pub mod proc;
 pub mod random;
@@ -63,6 +64,7 @@ pub fn attach_std_leafs(vm: &mut Vm, sql_state: SqlState) {
     vm.register_capability("Log", log::make_log_handler());
     vm.register_capability("Random", random::make_random_handler());
     vm.register_capability(std_functions_name("url"), url::make_url_handler());
+    vm.register_capability(std_functions_name("net"), net::make_net_functions_handler());
     vm.register_capability(
         std_functions_name("encoding"),
         encoding::make_encoding_handler(),
@@ -195,6 +197,7 @@ mod tests {
                 "std/regex",
                 "std/html",
                 "std/xml",
+                "std/net",
             ]
         );
         for path in list_std_leafs() {

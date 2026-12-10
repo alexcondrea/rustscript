@@ -1,6 +1,6 @@
 # Standard Leafs
 
-RustScript ships with **21 standard modules** compiled directly into the `rsc` binary and backed by battle-tested Rust crates (`rusqlite`, `axum`/`tokio`, `ureq`, `argon2`, `sha2`, `serde_json`).
+RustScript ships with **22 standard modules** compiled directly into the `rsc` binary and backed by battle-tested Rust crates (`rusqlite`, `axum`/`tokio`, `ureq`, `argon2`, `sha2`, `serde_json`).
 
 | Module | Functions (no effect) | Capability (effect) | Purpose |
 | :--- | :--- | :--- | :--- |
@@ -25,6 +25,7 @@ RustScript ships with **21 standard modules** compiled directly into the `rsc` b
 | `std/regex` | `regex::parse`, `is_match`, `find`, `find_all`, `replace`, `split`, `escape` | — | Regular expressions read once and matched in linear time, positions in characters |
 | `std/html` | `html::escape`, `unescape` | — | Text escaped for HTML outside an `<Html>` literal, character references read back |
 | `std/xml` | `xml::decode`, `encode`, `parse`, `build` | — | XML read into a type or a tree and written back; DOCTYPEs refused |
+| `std/net` | `net::parse_ip`, `parse_prefix`, `contains` | — | IP addresses and networks read from text and asked what they are |
 
 ## Functions and Capabilities
 
