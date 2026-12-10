@@ -8077,14 +8077,18 @@ impl TypeChecker {
                 Some(Ty::DateTime)
             }
             (JSON_FUNCTIONS, "encode") => {
-                if args.len() != 1 {
+                if args.is_empty() || args.len() > 2 {
                     self.diagnostics.push(Diagnostic::error(
                         "typeck",
-                        "`json::encode(value)` expects 1 argument",
+                        "`json::encode(value, indent = \"\")` expects 1 or 2 arguments",
                         span,
                     ));
                 } else {
                     self.check_expr(&args[0].value, None);
+                    if let Some(indent) = args.get(1) {
+                        let act = self.check_expr(&indent.value, Some(&Ty::String));
+                        self.unify_value(&Ty::String, &act, &indent.value, indent.span);
+                    }
                 }
                 Some(Ty::String)
             }

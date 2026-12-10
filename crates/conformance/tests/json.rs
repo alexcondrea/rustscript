@@ -509,3 +509,67 @@ pub fn main() {
 
     assert_eq!(run_source(source), Ok(r#"{"a": 2} 2"#.to_string()));
 }
+
+#[test]
+fn encode_with_an_indent_puts_every_element_on_a_line_of_its_own() {
+    let source = r#"
+use std/json
+
+pub struct Order { pub id: Int, pub note: String, pub lines: List<Int>, pub tags: List<String> }
+
+pub fn main() {
+    println(json::encode(Order { id: 7, note: "a,{b}:\"c\"", lines: [1, 2], tags: [] }, "  "))
+}
+"#;
+
+    assert_eq!(
+        run_source(source),
+        Ok("{\n  \"id\": 7,\n  \"note\": \"a,{b}:\\\"c\\\"\",\n  \"lines\": [\n    1,\n    2\n  ],\n  \"tags\": []\n}".into())
+    );
+}
+
+#[test]
+fn encode_with_an_empty_indent_is_the_compact_form() {
+    let source = r#"
+use std/json
+
+pub fn main() {
+    println(json::encode({ "a": [1] }, ""))
+}
+"#;
+
+    assert_eq!(run_source(source), Ok(r#"{"a":[1]}"#.into()));
+}
+
+#[test]
+fn a_parsed_json_value_is_encoded_as_the_json_it_holds() {
+    let source = r#"
+use std/json::{Json, Error}
+
+pub fn main() -> Result<(), Error> {
+    let value = json::parse("{ \"a\" : [1, 2.5, \"x\", true, {\"b\": null}] }")?
+    println(json::encode(value))
+    Ok(())
+}
+"#;
+
+    assert_eq!(
+        run_source(source),
+        Ok(r#"{"a":[1,2.5,"x",true,{"b":null}]}"#.into())
+    );
+}
+
+#[test]
+fn encode_with_a_third_argument_is_an_error() {
+    let source = r#"
+use std/json
+
+pub fn main() {
+    println(json::encode(1, "  ", 2))
+}
+"#;
+
+    let error = run_source(source).unwrap_err();
+
+    assert!(error.contains("expects 1 or 2 arguments"), "{error}");
+}

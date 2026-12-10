@@ -13,7 +13,9 @@ pub struct Error {
 // The JSON codec, built into the compiler. `Json` is the type of a JSON
 // value whose shape is not known in advance; a file names it after
 // `use std/json::{Json}`.
-pub fn encode<T>(val: T) -> String
+// `indent` puts every element of an object or a list on a line of its
+// own, indented once more for each level: `"  "` or `"\t"`.
+pub fn encode<T>(val: T, indent: String = "") -> String
 pub fn decode<T>(raw: String) -> Result<T, Error>
 pub fn parse(raw: String) -> Result<Json, Error>
 

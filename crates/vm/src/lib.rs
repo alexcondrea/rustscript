@@ -425,6 +425,72 @@ impl Value {
         Ok(out)
     }
 
+    /// The JSON of the value with every element of an object or a list on a
+    /// line of its own, `indent` once more for each level, and a space after
+    /// each `:`; an empty object or list stays `{}` or `[]`. An empty
+    /// `indent` is the compact form of [`Value::to_json`].
+    pub fn to_json_indented(
+        &self,
+        enums: &HashMap<String, IrEnumDef>,
+        indent: &str,
+    ) -> Result<String, String> {
+        let compact = self.to_json(enums)?;
+        if indent.is_empty() {
+            return Ok(compact);
+        }
+        let mut out = String::with_capacity(compact.len() * 2);
+        let mut depth = 0usize;
+        let mut in_string = false;
+        let mut escaped = false;
+        let mut chars = compact.chars().peekable();
+        let new_line = |out: &mut String, depth: usize| {
+            out.push('\n');
+            for _ in 0..depth {
+                out.push_str(indent);
+            }
+        };
+        while let Some(c) = chars.next() {
+            if in_string {
+                out.push(c);
+                if escaped {
+                    escaped = false;
+                } else if c == '\\' {
+                    escaped = true;
+                } else if c == '"' {
+                    in_string = false;
+                }
+                continue;
+            }
+            match c {
+                '"' => {
+                    in_string = true;
+                    out.push(c);
+                }
+                '{' | '[' => {
+                    out.push(c);
+                    if matches!(chars.peek(), Some('}' | ']')) {
+                        out.push(chars.next().unwrap_or(c));
+                    } else {
+                        depth += 1;
+                        new_line(&mut out, depth);
+                    }
+                }
+                '}' | ']' => {
+                    depth = depth.saturating_sub(1);
+                    new_line(&mut out, depth);
+                    out.push(c);
+                }
+                ',' => {
+                    out.push(c);
+                    new_line(&mut out, depth);
+                }
+                ':' => out.push_str(": "),
+                _ => out.push(c),
+            }
+        }
+        Ok(out)
+    }
+
     fn write_json(
         &self,
         out: &mut String,
@@ -474,6 +540,10 @@ impl Value {
                 write_json_fields(&s.fields, out, enums, true)?;
                 out.push('}');
             }
+            Value::Enum(e) if e.enum_name == "Json" => match &e.data {
+                EnumData::Tuple(vs) if vs.len() == 1 => vs[0].write_json(out, enums)?,
+                _ => out.push_str("null"),
+            },
             Value::Enum(e) if is_patch_value(e, enums) => match &e.data {
                 EnumData::Tuple(vs) if e.variant == JSON_PATCH_SET && vs.len() == 1 => {
                     vs[0].write_json(out, enums)?;
@@ -3423,9 +3493,15 @@ impl Vm {
                 ))
             }
             ("Zone", "utc") => Ok(Value::Zone(time::utc_zone())),
-            ("Json", "encode") => Ok(Value::String(Arc::new(
-                args[0].to_json(&self.program.enums)?,
-            ))),
+            ("Json", "encode") => {
+                let indent = match args.get(1) {
+                    Some(Value::String(indent)) => indent.as_str(),
+                    _ => "",
+                };
+                Ok(Value::String(Arc::new(
+                    args[0].to_json_indented(&self.program.enums, indent)?,
+                )))
+            }
             _ => {
                 if let Some(ext) = self.builtin_ext.clone() {
                     if let Some(ty) = type_arg {

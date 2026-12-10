@@ -201,7 +201,7 @@ JSON keys are the field names exactly as written. For a camelCase API, name the 
 use std/json::{Json, Error}
 
 // Functions of the module: no effect, called as `json::encode(...)`
-pub fn encode<T>(val: T) -> String
+pub fn encode<T>(val: T, indent: String = "") -> String
 pub fn decode<T>(raw: String) -> Result<T, Error>
 pub fn parse(raw: String) -> Result<Json, Error>
 
@@ -234,6 +234,8 @@ let back = json::decode<Degree>(raw)?
 - **An enum whose variants all carry no data is its variant name**, as written and as SQL stores it: `Status::Active` → `"Active"`, in `json::encode` and `http::json` alike. `json::decode<T>` reads the text back where `T` expects the enum, in the same case; any other text, a number or an object is an `Err`: `` field `status`: `actv` is not a `Status` (Draft, Active) ``. `json::parse` keeps the text a `String`. An enum with a variant that carries data is a flat `{ "type": "Variant", ... }` object for every variant, `Shape::Dot` → `{"type":"Dot"}`.
 - **A missing field with a default** gets its default, whatever the default is: `status: Status = Status::Active` and `raw: Bytes = Bytes.from_utf8("")` alike. A missing `T?` field is `None`.
 - **A key that comes twice in one object keeps its last value**: `{"a":1,"a":2}` decodes as `{"a": 2}`, for a `Map`, a struct field and `json::parse` alike.
+- **`json::encode(value, "  ")` indents**: every element of an object or a list on a line of its own, `indent` once more for each level, a space after each `:`; an empty object or list stays `{}` or `[]`. The default `""` is the compact form, the one `http::json` sends.
+- **A `Json` is encoded as the JSON it holds**: `json::encode(json::parse(raw)?)` writes `raw` back compact, with the keys of each object in sorted order, so `json::parse` checks that a text is JSON (an `Err` when it is not) and the pair compacts it.
 - **`json::parse`** keeps a whole number that fits an `Int` as an `Int` (`9007199254740993` stays exact); any other number is a `Float`.
 
 ### PATCH bodies: `Patch<T>`
