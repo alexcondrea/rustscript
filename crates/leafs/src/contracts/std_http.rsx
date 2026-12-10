@@ -77,6 +77,9 @@ pub struct Response {
     pub headers: Map<String, String> = {},
     pub body: String = "",
     pub raw_body: Bytes? = None,
+    // The values of the `set-cookie` headers, one cookie each: a cookie's
+    // date holds a comma, so these cannot be joined into `headers`.
+    pub set_cookies: List<String> = [],
 }
 
 impl Response {
@@ -84,7 +87,14 @@ impl Response {
         self.body
     }
 
+    // A `set-cookie` header is added to `set_cookies`, so a response can
+    // set several cookies.
     pub fn with_header(self, name: String, value: String) -> Response {
+        if name.to_lower() == "set-cookie" {
+            var cookies = self.set_cookies
+            cookies.push(value)
+            return Response { ...self, set_cookies: cookies }
+        }
         var next_headers = self.headers
         next_headers[name] = value
         Response { ...self, headers: next_headers }

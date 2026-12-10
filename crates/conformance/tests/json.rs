@@ -491,3 +491,21 @@ pub fn main() -> Result<(), Error> {
 
     assert_eq!(run_source(source), Ok("2026-11-28T12:00:00Z".into()));
 }
+
+#[test]
+fn key_that_comes_twice_in_a_json_object_keeps_its_last_value() {
+    let source = r#"
+use std/json::{Json}
+
+pub struct Item { pub a: Int }
+
+pub fn main() {
+    let raw = "{\"a\":1,\"a\":2}"
+    let map = match json::decode<Map<String, Int>>(raw) { Ok(m) => "${m}", Err(e) => e.message }
+    let item = match json::decode<Item>(raw) { Ok(i) => "${i.a}", Err(e) => e.message }
+    println("${map} ${item}")
+}
+"#;
+
+    assert_eq!(run_source(source), Ok(r#"{"a": 2} 2"#.to_string()));
+}

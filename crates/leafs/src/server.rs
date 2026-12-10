@@ -347,6 +347,23 @@ fn rsc_response_to_axum(
             builder = builder.header(name, value);
         }
     }
+    if let Some((_, Value::List(cookies))) = s.fields.iter().find(|(k, _)| k == "set_cookies") {
+        for cookie in cookies.iter() {
+            let Value::String(cookie) = cookie else {
+                continue;
+            };
+            let value = HeaderValue::from_str(cookie).map_err(|_| {
+                (
+                    format!(
+                        "the response of `routes` has the cookie {:?} in `set_cookies`, which HTTP does not allow; a cookie has no line breaks",
+                        cookie.as_str()
+                    ),
+                    None,
+                )
+            })?;
+            builder = builder.header(axum::http::header::SET_COOKIE, value);
+        }
+    }
 
     if let Some((_, Value::Closure(cl))) = s.fields.iter().find(|(k, _)| k == "__sse_stream") {
         let Some(make_vm) = make_vm else {

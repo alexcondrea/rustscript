@@ -34,8 +34,11 @@ pub struct Response {
     pub headers: Map<String, String> = {},
     pub body: String = "",
     pub raw_body: Bytes? = None,
+    pub set_cookies: List<String> = [],
 }
 // Helpers: res.body_text(), res.with_header(k, v)
+// `set_cookies` holds one `set-cookie` value per cookie, sent and received as one header line each;
+// `with_header("set-cookie", v)` adds `v` to it, and a received response has no "set-cookie" in `headers`.
 
 pub struct SseEvent {
     pub event: String = "message",
@@ -118,7 +121,8 @@ pub fn remove(base: String, code: String) -> Result<Bool, Error> !Http {
 - **An `Err` from `routes` whose `kind` is the client's is sent with its message.** `ErrorKind::Invalid` is a `400`, `ErrorKind::NotFound` a `404` and `ErrorKind::Conflict` a `409`, each with the body `{"error":"<message>"}`; the log of the server gets the method, the path, the status and the message: ``POST /degrees: 400 Bad Request: field `code` is missing``. A `json::decode` error is `Invalid`, so a body that does not decode is a `400` when `routes` passes the error on with `?`.
 - **An `Err` of kind `Internal` and a runtime error become a `500` whose body is `{"error":"internal error"}`.** `Internal` is the kind of an `Error { message }` that names none and of every other error of a standard module. The message, which can hold SQL or file paths, goes to the log of the server with the method, the path and, for a runtime error, the place: `GET /x: runtime error: ... at app.rsx:12:9`.
 - **A method that `Method` has no variant for** (`PROPFIND`, `TRACE`) is answered with `405` without calling `routes`.
-- **A header sent more than once** is one entry with the values joined by `, ` (by `; ` for `cookie`).
+- **A header sent more than once** is one entry with the values joined by `, ` (by `; ` for `cookie`). The client joins a repeated header of a response the same way.
+- **Every cookie of `set_cookies` is its own `set-cookie` line**, since a cookie's date holds a comma: `http::text("in").with_header("set-cookie", "a=1").with_header("set-cookie", "b=2")` sends two lines, and `Http.get` reads both back into `res.set_cookies`.
 
 A handler that answers with a client error names its kind:
 
@@ -208,6 +212,7 @@ let back = json::decode<Degree>(raw)?
 - **A `Float` that is not a number** (`NaN`, `inf`, `-inf`) has no JSON form: `json::encode` and `http::json` stop the program with a runtime error (`cannot encode NaN as JSON`) at the call.
 - **An enum whose variants all carry no data is its variant name**, as written and as SQL stores it: `Status::Active` → `"Active"`, in `json::encode` and `http::json` alike. `json::decode<T>` reads the text back where `T` expects the enum, in the same case; any other text, a number or an object is an `Err`: `` field `status`: `actv` is not a `Status` (Draft, Active) ``. `json::parse` keeps the text a `String`. An enum with a variant that carries data is a flat `{ "type": "Variant", ... }` object for every variant, `Shape::Dot` → `{"type":"Dot"}`.
 - **A missing field with a default** gets its default, whatever the default is: `status: Status = Status::Active` and `raw: Bytes = Bytes.from_utf8("")` alike. A missing `T?` field is `None`.
+- **A key that comes twice in one object keeps its last value**: `{"a":1,"a":2}` decodes as `{"a": 2}`, for a `Map`, a struct field and `json::parse` alike.
 - **`json::parse`** keeps a whole number that fits an `Int` as an `Int` (`9007199254740993` stays exact); any other number is a `Float`.
 
 ### PATCH bodies: `Patch<T>`

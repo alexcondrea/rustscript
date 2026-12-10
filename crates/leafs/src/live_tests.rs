@@ -132,6 +132,7 @@ pub fn routes(req: Request) -> Result<Response, Error> {
         }
         (Method::Get, ["headers"]) => Ok(http::text("${req.headers["x-a"] ?? "-"} ${req.headers["cookie"] ?? "-"}")),
         (Method::Get, ["items", name]) => Ok(http::text("[${name}]")),
+        (Method::Get, ["login"]) => Ok(http::text("in").with_header("Set-Cookie", "a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT").with_header("set-cookie", "b=2").with_header("vary", "accept")),
         (Method::Get, ["stream"]) => Ok(http::sse_stream(tick).with_header("x-a", "1")),
         (Method::Get, ["stream-copy"]) => {
             let res = http::sse_stream(tick)
@@ -571,6 +572,45 @@ async fn repeated_header_is_one_entry_with_the_values_joined() {
     .await;
 
     assert!(answer.ends_with("1, 2 a=1; b=2"), "{answer}");
+}
+
+#[tokio::test]
+async fn every_cookie_of_set_cookies_is_its_own_header() {
+    let addr = serve(ROUTES).await;
+
+    let answer = get(&addr, "/login").await;
+
+    assert!(
+        answer.contains(
+            "set-cookie: a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT\r\nset-cookie: b=2\r\n"
+        ),
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn client_reads_every_cookie_into_set_cookies() {
+    let addr = serve(ROUTES).await;
+
+    let printed = client(
+        r#"
+use std/http::{Http}
+
+pub fn main() !Http {
+    match Http.get("http://ADDR/login") {
+        Ok(res) => println("${res.set_cookies} ${res.headers["set-cookie"] ?? "-"} ${res.headers["vary"] ?? "-"}"),
+        Err(e) => println(e.message),
+    }
+}
+"#,
+        &addr,
+    )
+    .await;
+
+    assert_eq!(
+        printed,
+        r#"["a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT", "b=2"] - accept"#
+    );
 }
 
 #[tokio::test]

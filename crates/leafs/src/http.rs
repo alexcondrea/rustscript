@@ -115,6 +115,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
                     ),
                     ("body".to_string(), Value::String(Arc::new(String::new()))),
                     ("raw_body".to_string(), Value::Option(None)),
+                    ("set_cookies".to_string(), no_cookies()),
                     ("__sse_stream".to_string(), Value::Closure(Arc::clone(cl))),
                 ],
             })))
@@ -403,17 +404,30 @@ fn read_body(resp: ureq::Response) -> Result<(String, Option<Vec<u8>>), std::io:
 
 fn ureq_resp_to_value(resp: ureq::Response) -> Result<Value, std::io::Error> {
     let status = resp.status() as i64;
-    let headers: Vec<(Value, Value)> = resp
-        .headers_names()
-        .into_iter()
-        .filter_map(|name| {
-            let val = resp.header(&name)?.to_string();
-            Some((
-                Value::String(Arc::new(name.to_ascii_lowercase())),
-                Value::String(Arc::new(val)),
-            ))
-        })
-        .collect();
+    let mut names: Vec<String> = Vec::new();
+    for name in resp.headers_names() {
+        let name = name.to_ascii_lowercase();
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    let mut headers: Vec<(Value, Value)> = Vec::new();
+    let mut cookies: Vec<Value> = Vec::new();
+    for name in names {
+        let values = resp.all(&name);
+        if name == "set-cookie" {
+            cookies.extend(
+                values
+                    .into_iter()
+                    .map(|value| Value::String(Arc::new(value.to_string()))),
+            );
+            continue;
+        }
+        headers.push((
+            Value::String(Arc::new(name)),
+            Value::String(Arc::new(values.join(", "))),
+        ));
+    }
     let (body, raw) = read_body(resp)?;
     Ok(Value::Struct(Arc::new(StructVal {
         name: "Response".to_string(),
@@ -428,8 +442,13 @@ fn ureq_resp_to_value(resp: ureq::Response) -> Result<Value, std::io::Error> {
                 "raw_body".to_string(),
                 Value::Option(raw.map(|bytes| Box::new(Value::Bytes(Arc::new(bytes))))),
             ),
+            ("set_cookies".to_string(), Value::List(Arc::new(cookies))),
         ],
     })))
+}
+
+fn no_cookies() -> Value {
+    Value::List(Arc::new(Vec::new()))
 }
 
 /// The status argument of a response builder: one from 100 to 599.
@@ -483,6 +502,7 @@ pub(crate) fn make_response_with_raw(
             ),
             ("body".to_string(), Value::String(Arc::new(body))),
             ("raw_body".to_string(), raw_val),
+            ("set_cookies".to_string(), no_cookies()),
         ],
     }))
 }
