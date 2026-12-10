@@ -1,0 +1,61 @@
+//! Lists and maps changed in place: building one element by element takes
+//! time in proportion to its length, and a copy taken before stays as it was.
+
+use std::time::{Duration, Instant};
+
+use rsc_conformance::run_source;
+
+fn printed(body: &str) -> String {
+    run_source(&format!(
+        "use std/list\nuse std/map\n\nstruct Bag {{\n    items: List<Int>,\n}}\n\nfn main() {{\n{body}\n}}\n"
+    ))
+    .unwrap_or_else(|error| error)
+}
+
+#[test]
+fn pushing_to_a_list_in_a_loop_takes_time_in_proportion_to_its_length() {
+    let started = Instant::now();
+
+    let output = printed(
+        "    var xs: List<Int> = []\n    for i in 0..300000 {\n        xs.push(i)\n    }\n    println(\"${xs.len()}\")",
+    );
+
+    assert_eq!(
+        (output.as_str(), started.elapsed() < Duration::from_secs(15)),
+        ("300000", true)
+    );
+}
+
+#[test]
+fn pushing_to_a_list_inside_a_struct_and_a_list_stays_in_place() {
+    let started = Instant::now();
+
+    let output = printed(
+        "    var bag = Bag { items: [] }\n    var rows: List<List<Int>> = [[], []]\n    for i in 0..150000 {\n        bag.items.push(i)\n        rows[1].push(i)\n    }\n    println(\"${bag.items.len()} ${(rows[1] ?? []).len()}\")",
+    );
+
+    assert_eq!(
+        (output.as_str(), started.elapsed() < Duration::from_secs(15)),
+        ("150000 150000", true)
+    );
+}
+
+#[test]
+fn changing_a_list_or_a_map_leaves_a_copy_taken_before_unchanged() {
+    assert_eq!(
+        printed(
+            "    var bag = Bag { items: [1] }\n    let before = bag\n    bag.items.push(2)\n    var m = {\"a\": 1, \"b\": 2}\n    let kept = m\n    let gone = m.remove(\"a\") ?? 0\n    println(\"${before.items.len()} ${bag.items.len()} ${gone} ${kept.len()} ${m.len()}\")"
+        ),
+        "1 2 1 2 1"
+    );
+}
+
+#[test]
+fn an_argument_that_assigns_the_list_runs_before_the_push() {
+    assert_eq!(
+        printed(
+            "    var xs = [1]\n    xs.push({\n        xs = [7, 8]\n        9\n    })\n    println(\"${xs.len()}\")"
+        ),
+        "2"
+    );
+}

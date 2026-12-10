@@ -692,6 +692,9 @@ pub enum Instr {
         receiver: Reg,
         args: Vec<Reg>,
         writeback_reg: Option<(Reg, Vec<LValueStep>)>,
+        /// The receiver is not in `receiver` but taken out of the place
+        /// `writeback_reg` names for the call and put back after it.
+        in_place: bool,
     },
     CallCapability {
         dst: Reg,
@@ -1287,8 +1290,14 @@ impl FnCompiler {
                 ..
             } => {
                 let wb = writeback.as_ref().and_then(|lv| self.compile_lvalue(lv));
+                let in_place = wb.is_some()
+                    && writeback
+                        .as_ref()
+                        .is_some_and(|place| changes_place_in_place(place, method, args));
                 let recv_reg = self.alloc_reg();
-                self.compile_expr(receiver, recv_reg);
+                if !in_place {
+                    self.compile_expr(receiver, recv_reg);
+                }
                 let arg_regs = self.compile_args(args);
                 self.emit(Instr::CallMethodByName {
                     dst,
@@ -1296,6 +1305,7 @@ impl FnCompiler {
                     receiver: recv_reg,
                     args: arg_regs,
                     writeback_reg: wb,
+                    in_place,
                 });
             }
             IrExpr::CallCapability {
@@ -2528,14 +2538,27 @@ impl Vm {
                     receiver,
                     args,
                     writeback_reg,
+                    in_place,
                 } => {
+                    let call_args: Vec<Value> =
+                        args.iter().map(|&r| regs[r as usize].clone()).collect();
+                    // A method that changes a list or a map works on the value
+                    // taken out of its place: with the place still holding it,
+                    // every change would copy the whole value.
+                    if *in_place && let Some((root_reg, steps)) = writeback_reg {
+                        let resolved_steps = resolve_steps(steps, regs);
+                        let mut place_val =
+                            take_at_path(&mut regs[*root_reg as usize], &resolved_steps)?;
+                        let outcome = self.exec_method_by_name(&mut place_val, method, &call_args);
+                        mutate_cow_path(&mut regs[*root_reg as usize], &resolved_steps, place_val)?;
+                        regs[*dst as usize] = outcome?.1;
+                        continue;
+                    }
                     // The receiver register belongs to this call alone, so the
                     // value is taken out of it: a copy left behind would make
                     // the next change of the same text or list copy it whole.
                     let mut recv_val =
                         std::mem::replace(&mut regs[*receiver as usize], Value::Unit);
-                    let call_args: Vec<Value> =
-                        args.iter().map(|&r| regs[r as usize].clone()).collect();
                     let (mutated_recv, ret) =
                         self.exec_method_by_name(&mut recv_val, method, &call_args)?;
                     regs[*dst as usize] = ret;
@@ -3522,6 +3545,71 @@ impl Vm {
 enum ResolvedStep {
     Field(String),
     Index(Value),
+}
+
+fn resolve_steps(steps: &[LValueStep], regs: &[Value]) -> Vec<ResolvedStep> {
+    steps
+        .iter()
+        .map(|s| match s {
+            LValueStep::Field(f) => ResolvedStep::Field(f.clone()),
+            LValueStep::Index(ir) => ResolvedStep::Index(regs[*ir as usize].clone()),
+        })
+        .collect()
+}
+
+/// Whether `place.method(args)` can take the receiver out of its place for
+/// the call: the method is one that changes a list or a map, and no
+/// argument assigns to the place's variable, which would otherwise see the
+/// receiver as it was before the arguments ran.
+fn changes_place_in_place(place: &IrLValue, method: &str, args: &[IrExpr]) -> bool {
+    let mut root = place;
+    while let IrLValue::Field { base, .. } | IrLValue::Index { base, .. } = root {
+        root = base;
+    }
+    let IrLValue::Var(name) = root else {
+        return false;
+    };
+    matches!(method, "push" | "pop" | "remove")
+        && args
+            .iter()
+            .all(|arg| !collect_written_vars(arg).contains(name))
+}
+
+/// The value at a place, taken out of it (`Unit` is left behind), copying
+/// only the containers on the way that another value still shares.
+fn take_at_path(target: &mut Value, steps: &[ResolvedStep]) -> Result<Value, String> {
+    let Some((first, rest)) = steps.split_first() else {
+        return Ok(std::mem::replace(target, Value::Unit));
+    };
+    match (target, first) {
+        (Value::Struct(arc_s), ResolvedStep::Field(fname)) => {
+            let (_, slot) = Arc::make_mut(arc_s)
+                .fields
+                .iter_mut()
+                .find(|(k, _)| k == fname)
+                .ok_or_else(|| format!("missing field `{fname}`"))?;
+            take_at_path(slot, rest)
+        }
+        (Value::Map(arc_m), ResolvedStep::Index(key)) => {
+            let (_, slot) = Arc::make_mut(arc_m)
+                .iter_mut()
+                .find(|(k, _)| k == key)
+                .ok_or_else(|| format!("key {} is not in the map", key.debug_str()))?;
+            take_at_path(slot, rest)
+        }
+        (Value::List(arc_l), ResolvedStep::Index(Value::Int(idx))) => {
+            let l_mut = Arc::make_mut(arc_l);
+            let len = l_mut.len();
+            let slot = usize::try_from(*idx)
+                .ok()
+                .and_then(|i| l_mut.get_mut(i))
+                .ok_or_else(|| {
+                    format!("index {idx} is out of bounds for a list of length {len}")
+                })?;
+            take_at_path(slot, rest)
+        }
+        _ => Err("invalid mutation target".into()),
+    }
 }
 
 fn compare_values_ord(a: &Value, b: &Value) -> std::cmp::Ordering {
