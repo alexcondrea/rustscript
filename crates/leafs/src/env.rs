@@ -1,5 +1,6 @@
 //! Native Environment Capability Leaf (`std/env`).
 
+use std::io::{BufRead, Read};
 use std::sync::{Arc, OnceLock};
 
 use rsc_vm::{CapabilityCallCtx, HostCapabilityHandler, Value};
@@ -56,6 +57,36 @@ fn handle_env(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Stri
             )))),
             Err(e) => Ok(make_error_result(e.to_string())),
         },
+        "read_line" => {
+            let mut line = String::new();
+            match std::io::stdin().lock().read_line(&mut line) {
+                Ok(0) | Err(_) => Ok(Value::Option(None)),
+                Ok(_) => {
+                    if line.ends_with('\n') {
+                        line.pop();
+                        if line.ends_with('\r') {
+                            line.pop();
+                        }
+                    }
+                    Ok(Value::Option(Some(Box::new(Value::String(Arc::new(line))))))
+                }
+            }
+        }
+        "read_input" => {
+            let mut data = Vec::new();
+            if let Err(e) = std::io::stdin().lock().read_to_end(&mut data) {
+                return Ok(make_error_result(format!(
+                    "reading the standard input failed: {e}"
+                )));
+            }
+            Ok(match String::from_utf8(data) {
+                Ok(text) => make_ok_result(Value::String(Arc::new(text))),
+                Err(_) => crate::std_error_result_of_kind(
+                    "the standard input is not UTF-8 text".into(),
+                    rsc_vm::ERROR_KIND_INVALID,
+                ),
+            })
+        }
         other => Err(format!("unknown method `Env.{other}`")),
     }
 }

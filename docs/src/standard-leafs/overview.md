@@ -9,7 +9,7 @@ RustScript ships with **16 standard modules** compiled directly into the `rsc` b
 | `std/json` | `json::encode`, `decode<T>`, `parse` | — | Zero-boilerplate struct/enum JSON codecs + dynamic `Json` |
 | `std/crypto` | `crypto::sha256`, `hmac_sha256`, `verify_password` | `Crypto` (`!Crypto` CSPRNG/Argon2) | SHA-256, HMAC-SHA256, Argon2 password hashing, CSPRNG tokens |
 | `std/fs` | — | `Fs` (`!Fs`) | Files and folders: read, write or append text and bytes, metadata, list and walk folders, rename, copy, remove, temporary paths |
-| `std/env` | — | `Env` (`!Env`) | Environment variables, CLI args, current working directory |
+| `std/env` | — | `Env` (`!Env`) | Environment variables, CLI args, current working directory, standard input |
 | `std/clock` | — | `Clock` (`!Clock`) | Wall clock (`DateTime`), Unix ms timestamps, sleeping, a monotonic reading for elapsed time, the machine's time zone |
 | `std/proc` | — | `Proc` (`!Proc`) | External subprocess execution |
 | `std/log` | — | `Log` (`!Log`) | Structured logging (`info`, `warn`, `error`, `debug`) |

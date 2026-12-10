@@ -103,10 +103,35 @@ pub capability Env {
     fn require(key: String) -> Result<String, Error>
     fn args() -> List<String>
     fn cwd() -> Result<String, Error>
+    // The next line of the standard input, without its `\n` or `\r\n`, for
+    // a program that asks and waits for an answer; `None` once the input
+    // has ended.
+    fn read_line() -> String?
+    // The rest of the standard input, whole, for a program that reads its
+    // input piped in: `Env.read_input()?.lines()`.
+    fn read_input() -> Result<String, Error>
 }
 ```
 
 `Env.args()` is the arguments of the program, without the command that started it: `rsc run app.rsx export --all` gives `["export", "--all"]`, and a binary built by `rsc build` run as `./app export --all` gives the same. A run without arguments, `rsc dev` and `rsc test` give `[]`.
+
+A program that reads what is piped into it takes the input whole and goes through its lines; a program that asks reads one answer at a time with `Env.read_line()`:
+
+```rust
+use std/env::{Env, Error}
+use std/text
+
+fn main() -> Result<(), Error> !Env {
+    var words = 0
+    for line in Env.read_input()?.lines() {
+        words = words + line.words().len()
+    }
+    println("${words}")
+    Ok(())
+}
+```
+
+Variables of the running program are read, never set: setting one would change it for every request a server handles at the same time. A program started with `Proc.run` gets variables of its own through its `env` parameter.
 
 ## `std/clock` (`!Clock`)
 
