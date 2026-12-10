@@ -159,3 +159,25 @@ test "size" {
 
     assert_eq!(output, "42");
 }
+
+#[cfg(unix)]
+#[test]
+fn temporary_paths_are_for_the_running_user_only() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let output = printed(
+        r#"    let file = Fs.create_temp_file()?
+    let folder = Fs.create_temp_dir()?
+    println("${file}\n${folder}")"#,
+    );
+    let mut paths = output.lines();
+    let (file, folder) = (paths.next().unwrap(), paths.next().unwrap());
+    let modes = (
+        std::fs::metadata(file).unwrap().permissions().mode() & 0o777,
+        std::fs::metadata(folder).unwrap().permissions().mode() & 0o777,
+    );
+    let _ = std::fs::remove_file(file);
+    let _ = std::fs::remove_dir(folder);
+
+    assert_eq!(modes, (0o600, 0o700));
+}

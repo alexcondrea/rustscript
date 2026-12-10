@@ -36,7 +36,7 @@ A file imports a module once: `use std/http` makes `http::` usable, and the brac
 
 ## Shared `Error` Type
 
-`std/sql`, `std/http`, `std/json`, `std/crypto`, `std/fs`, `std/env`, and `std/proc` share the same unified error struct so `?` works seamlessly across Leafs without boilerplate error-wrapping:
+`std/sql`, `std/http`, `std/json`, `std/crypto`, `std/fs`, `std/env`, `std/proc`, `std/url`, `std/encoding`, `std/path` and `std/archive` share the same unified error struct so `?` works seamlessly across Leafs without boilerplate error-wrapping:
 
 ```rust
 pub enum ErrorKind {

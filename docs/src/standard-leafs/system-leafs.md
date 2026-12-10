@@ -59,9 +59,11 @@ pub capability Fs {
     fn copy(from: String, to: String) -> Result<(), Error>
     // The folder of the system for temporary files.
     fn temp_dir() -> String
-    // A new, empty folder inside `temp_dir()` with a name no other has.
+    // A new, empty folder inside `temp_dir()` with a name no other has,
+    // which only the user running the program may open.
     fn create_temp_dir() -> Result<String, Error>
-    // A new, empty file inside `temp_dir()` with a name no other has.
+    // A new, empty file inside `temp_dir()` with a name no other has,
+    // which only the user running the program may read.
     fn create_temp_file() -> Result<String, Error>
 }
 ```

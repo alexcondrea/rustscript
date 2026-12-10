@@ -107,3 +107,16 @@ fn a_level_outside_zero_to_nine_is_a_compile_error() {
         "{errors:?}"
     );
 }
+
+#[test]
+fn a_cut_off_tar_archive_is_invalid() {
+    let output = printed(
+        r#"    let tarred = archive::write_tar(entries)?
+    match archive::read_tar(tarred.slice(0, 600)) {
+        Ok(_) => println("read"),
+        Err(e) => println("${e.kind == ErrorKind::Invalid}"),
+    }"#,
+    );
+
+    assert_eq!(output, "true");
+}

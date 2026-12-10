@@ -113,13 +113,18 @@ fn handle_fs(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Strin
             Ok(answer(from, std::fs::copy(from, to), |_| Value::Unit))
         }
         "temp_dir" => Ok(text(std::env::temp_dir().to_string_lossy().into_owned())),
-        "create_temp_dir" => Ok(create_temp(|path| std::fs::create_dir(path))),
+        "create_temp_dir" => Ok(create_temp(|path| {
+            let mut builder = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+            builder.create(path)
+        })),
         "create_temp_file" => Ok(create_temp(|path| {
-            std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(path)
-                .map(|_| ())
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            options.open(path).map(|_| ())
         })),
         other => Err(format!("unknown method `Fs.{other}`")),
     }
