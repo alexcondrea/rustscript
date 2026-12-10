@@ -547,7 +547,7 @@ fn a_parsed_json_value_is_encoded_as_the_json_it_holds() {
 use std/json::{Json, Error}
 
 pub fn main() -> Result<(), Error> {
-    let value = json::parse("{ \"a\" : [1, 2.5, \"x\", true, {\"b\": null}] }")?
+    let value = json::parse("{ \"z\": 0, \"a\" : [1, 2.5, \"x\", true, {\"b\": null}] }")?
     println(json::encode(value))
     Ok(())
 }
@@ -555,7 +555,7 @@ pub fn main() -> Result<(), Error> {
 
     assert_eq!(
         run_source(source),
-        Ok(r#"{"a":[1,2.5,"x",true,{"b":null}]}"#.into())
+        Ok(r#"{"a":[1,2.5,"x",true,{"b":null}],"z":0}"#.into())
     );
 }
 
@@ -572,4 +572,35 @@ pub fn main() {
     let error = run_source(source).unwrap_err();
 
     assert!(error.contains("expects 1 or 2 arguments"), "{error}");
+}
+
+#[test]
+fn an_own_enum_named_json_is_encoded_as_an_enum() {
+    let source = r#"
+use std/json
+
+enum Json { A(Int), B }
+
+pub fn main() {
+    println(json::encode([Json::A(1), Json::B]))
+}
+"#;
+
+    assert_eq!(
+        run_source(source),
+        Ok(r#"[{"type":"A","value":[1]},{"type":"B"}]"#.into())
+    );
+}
+
+#[test]
+fn encode_with_an_indent_keeps_bytes_on_lines_without_extra_spaces() {
+    let source = r#"
+use std/json
+
+pub fn main() {
+    println(json::encode(Bytes.from_utf8("ab"), "  "))
+}
+"#;
+
+    assert_eq!(run_source(source), Ok("[\n  97,\n  98\n]".into()));
 }

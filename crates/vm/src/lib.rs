@@ -485,6 +485,7 @@ impl Value {
                     new_line(&mut out, depth);
                 }
                 ':' => out.push_str(": "),
+                c if c.is_whitespace() => {}
                 _ => out.push(c),
             }
         }
@@ -540,7 +541,8 @@ impl Value {
                 write_json_fields(&s.fields, out, enums, true)?;
                 out.push('}');
             }
-            Value::Enum(e) if e.enum_name == "Json" => match &e.data {
+            Value::Enum(e) if e.enum_name == "Json" && !enums.contains_key("Json") => match &e.data
+            {
                 EnumData::Tuple(vs) if vs.len() == 1 => vs[0].write_json(out, enums)?,
                 _ => out.push_str("null"),
             },
