@@ -566,7 +566,16 @@ const MAX_FLOAT_DIGITS: i64 = 100;
 const DECIMAL_METHODS: &[&str] = &["abs", "ceil", "floor", "max", "min", "round"];
 const BOOL_METHODS: &[&str] = &[];
 const STRING_METHODS: &[&str] = &["len"];
-const BYTES_METHODS: &[&str] = &["is_utf8", "len", "to_utf8"];
+const BYTES_METHODS: &[&str] = &[
+    "is_utf8",
+    "len",
+    "to_base32",
+    "to_base32_hex",
+    "to_base64",
+    "to_base64_url",
+    "to_hex",
+    "to_utf8",
+];
 const DATE_TIME_METHODS: &[&str] = &[
     "add_days",
     "add_months",
@@ -613,7 +622,17 @@ const RESULT_METHODS: &[&str] = &[];
 /// name. `try_check_builtin_static` resolves only what is listed here.
 const BUILTIN_STATIC_METHODS: &[(&str, &[&str])] = &[
     ("Bool", &["parse"]),
-    ("Bytes", &["from_utf8"]),
+    (
+        "Bytes",
+        &[
+            "from_base32",
+            "from_base32_hex",
+            "from_base64",
+            "from_base64_url",
+            "from_hex",
+            "from_utf8",
+        ],
+    ),
     ("Date", &["from_parts", "parse"]),
     ("DateTime", &["from_unix", "parse"]),
     ("Decimal", &["from_int", "parse"]),
@@ -7835,6 +7854,13 @@ impl TypeChecker {
                 self.expect_arg_types("Bytes.from_utf8", args, &[Ty::String], span);
                 Some(Ty::Bytes)
             }
+            (
+                "Bytes",
+                "from_base32" | "from_base32_hex" | "from_base64" | "from_base64_url" | "from_hex",
+            ) => {
+                self.expect_arg_types(&format!("Bytes.{method}"), args, &[Ty::String], span);
+                Some(Ty::Option(Box::new(Ty::Bytes)))
+            }
             ("String", "from_code_points") => {
                 self.expect_arg_types(
                     "String.from_code_points",
@@ -8061,6 +8087,14 @@ impl TypeChecker {
             (Ty::Bytes, "is_utf8") => {
                 self.expect_arg_types("is_utf8", args, &[], span);
                 Ty::Bool
+            }
+            (Ty::Bytes, "to_base32" | "to_base32_hex" | "to_base64" | "to_base64_url") => {
+                self.expect_optional_arg_types(method, args, &[], &[Ty::Bool], span);
+                Ty::String
+            }
+            (Ty::Bytes, "to_hex") => {
+                self.expect_arg_types(method, args, &[], span);
+                Ty::String
             }
             (Ty::DateTime, "to_iso") => {
                 self.expect_arg_types("to_iso", args, &[], span);

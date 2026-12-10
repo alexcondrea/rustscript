@@ -4,6 +4,7 @@
 //! and executes them with `Arc::make_mut` Copy-on-Write value semantics, XSS-safe
 //! `<Html>` rendering, zero-boilerplate JSON codecs, and deterministic `mock` dispatch.
 
+mod encoding;
 mod text;
 pub mod time;
 
@@ -3314,6 +3315,18 @@ impl Vm {
                 };
                 Ok(Value::Bytes(Arc::new(s.as_bytes().to_vec())))
             }
+            (
+                "Bytes",
+                "from_base32" | "from_base32_hex" | "from_base64" | "from_base64_url" | "from_hex",
+            ) => {
+                let Value::String(s) = &args[0] else {
+                    return Err(format!("Bytes.{method} expects String"));
+                };
+                Ok(Value::Option(
+                    encoding::decode(method, s)
+                        .map(|bytes| Box::new(Value::Bytes(Arc::new(bytes)))),
+                ))
+            }
             ("DateTime", "from_unix") => {
                 let Value::Int(ts) = args[0] else {
                     return Err("DateTime.from_unix expects Int".into());
@@ -3636,6 +3649,13 @@ impl Vm {
                 Ok((false, Value::Bool(std::str::from_utf8(b).is_ok())))
             }
             (Value::Bytes(b), "len") => Ok((false, Value::Int(b.len() as i64))),
+            (Value::Bytes(b), _) if encoding::ENCODE_METHODS.contains(&method) => {
+                let padded = !matches!(args.first(), Some(Value::Bool(false)));
+                Ok((
+                    false,
+                    Value::String(Arc::new(encoding::encode(method, b, padded))),
+                ))
+            }
             (Value::Bytes(b), "to_utf8") => Ok((
                 false,
                 Value::String(Arc::new(String::from_utf8_lossy(b).into_owned())),

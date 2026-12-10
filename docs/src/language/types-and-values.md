@@ -11,7 +11,7 @@ RustScript is **statically typed** with local type inference, **no implicit coer
 | `Decimal` | `19.99d`, `0d`, `Decimal.from_int(n)`, `Decimal.parse(s) -> Decimal?` | Exact base-10 arithmetic (never drifts on money/billing); division truncates to 6 fractional digits (`10d / 3d == 3.333333d`); `d.round(2)` rounds half away from zero **and keeps 2 fractional digits** (`19.9d.round(2)` is `19.90`); `d.floor()` is the next `Int` down and `d.ceil()` the next `Int` up (a value that does not fit an `Int` is a runtime error) |
 | `Bool` | `true`, `false` | Logical `&&`, `||`, `!` |
 | `String` | `"hello ${name}"`, `"""..."""` | UTF-8 strings; `"""` strips common leading indentation automatically |
-| `Bytes` | `Bytes.from_utf8(s)`, `bytes.to_utf8()` | Raw binary buffers (files, multipart uploads, crypto) |
+| `Bytes` | `Bytes.from_utf8(s)`, `bytes.to_utf8()`, `bytes.to_base64()`, `Bytes.from_hex(s)` | Raw binary buffers (files, multipart uploads, crypto); written as base64, base32 or hex text and read back with `Bytes.from_*` |
 | `DateTime` | `DateTime.parse("2026-11-28T12:00:00Z") -> DateTime?`, `DateTime.from_unix(sec)` | A UTC instant to the nanosecond; `parse` reads RFC 3339, `Z` or an offset like `+02:00` (converted to UTC, so `2026-01-02T03:04:05+02:00` is `2026-01-02T01:04:05Z`), or any shape with a layout (see [Times](#times)) |
 | `Date` | `Date.parse("2026-11-28") -> Date?`, `Date.from_parts(2026, 11, 28) -> Date?` | A day of the calendar, without a time of day or a zone |
 | `Duration` | `Duration.hours(1)`, `Duration.minutes(n)`, `Duration.seconds(n)`, `Duration.ms(n)`, `Duration.micros(n)`, `Duration.nanos(n)`, `Duration.parse("1h30m") -> Duration?` | A signed span of time to the nanosecond (up to about 292 years); prints as `1h30m0s` |

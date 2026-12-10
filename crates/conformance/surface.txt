@@ -179,7 +179,17 @@ static:String.from_code_points | `String.from_code_points(points)` | the text of
 # ---- Bytes, DateTime, Html ----
 method:Bytes.is_utf8 | `data.is_utf8()` | whether the bytes are valid UTF-8, which `to_utf8` reads without replacing anything
 method:Bytes.len | `data.len()` | the number of bytes
+method:Bytes.to_base32 | `data.to_base32()`, `data.to_base32(false)` | the bytes in base32 (RFC 4648), padded with `=` unless `padded` is `false`
+method:Bytes.to_base32_hex | `data.to_base32_hex()` | the bytes in base32 with the extended hex alphabet (`0-9A-V`), padded unless `padded` is `false`
+method:Bytes.to_base64 | `data.to_base64()`, `data.to_base64(false)` | the bytes in base64 (RFC 4648), padded with `=` unless `padded` is `false`
+method:Bytes.to_base64_url | `data.to_base64_url(false)` | the bytes in base64 with the URL and file name alphabet (`-` and `_`), padded unless `padded` is `false`
+method:Bytes.to_hex | `data.to_hex()` | the bytes as lowercase hexadecimal, two digits each
 method:Bytes.to_utf8 | `data.to_utf8()` | the bytes as a text
+static:Bytes.from_base32 | `Bytes.from_base32(text) ?? fallback` | the bytes a base32 text holds, padded or not; `None` for a text base32 cannot write
+static:Bytes.from_base32_hex | `Bytes.from_base32_hex(text)` | the bytes a base32 text with the extended hex alphabet holds; `None` if it is not one
+static:Bytes.from_base64 | `Bytes.from_base64(text) ?? fallback` | the bytes a base64 text holds, padded or not; `None` for a text base64 cannot write
+static:Bytes.from_base64_url | `Bytes.from_base64_url(token)` | the bytes a base64 text with the URL alphabet holds, padded or not; `None` if it is not one
+static:Bytes.from_hex | `Bytes.from_hex(text)` | the bytes hexadecimal digits hold, two per byte, either case; `None` for anything else
 static:Bytes.from_utf8 | `Bytes.from_utf8(text)` | a text as bytes
 method:DateTime.to_iso | `at.to_iso()` | the time as ISO 8601 text
 method:DateTime.unix | `at.unix()` | the time as seconds since 1970
