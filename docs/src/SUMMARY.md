@@ -26,6 +26,7 @@
 - [System Leafs (`crypto`, `fs`, `env`, `clock`, `proc`, `log`)](./standard-leafs/system-leafs.md)
 - [Lists, Maps & Texts (`std/list`, `std/map`, `std/text`)](./standard-leafs/lists-maps-and-texts.md)
 - [Encodings & URLs (`Bytes`, `std/url`, `std/encoding`)](./standard-leafs/encodings-and-urls.md)
+- [Numbers (`std/math`)](./standard-leafs/numbers.md)
 
 # Ecosystem & Production
 

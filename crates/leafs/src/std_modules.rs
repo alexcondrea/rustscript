@@ -15,7 +15,7 @@
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
-use rsc_diagnostics::{Diagnostic, REPORTED_EXPR, Span, std_functions_name};
+use rsc_diagnostics::{Diagnostic, MODULE_SEPARATOR, REPORTED_EXPR, Span, std_functions_name};
 use rsc_parser::ast::{
     Block, CallArg, CapabilityDecl, ClosureParam, Expr, FnSig, Item, Module, TypeExpr,
 };
@@ -36,6 +36,8 @@ pub struct StdModule {
     pub capabilities: Vec<(String, Vec<String>)>,
     /// The methods it adds to built-in types, each with the type.
     pub extensions: Vec<(String, String)>,
+    /// Its constants, read as `math::PI`.
+    pub consts: Vec<String>,
 }
 
 impl StdModule {
@@ -94,8 +96,10 @@ pub fn std_modules() -> &'static [StdModule] {
                 let mut functions = Vec::new();
                 let mut capabilities = Vec::new();
                 let mut extensions = Vec::new();
+                let mut consts = Vec::new();
                 for item in module.items {
                     match item {
+                        Item::Const(decl) => consts.push(decl.name),
                         Item::Impl(decl) => extensions.extend(
                             decl.native
                                 .iter()
@@ -121,6 +125,7 @@ pub fn std_modules() -> &'static [StdModule] {
                     functions,
                     capabilities,
                     extensions,
+                    consts,
                 }
             })
             .collect()
@@ -161,6 +166,18 @@ pub fn parse_std_preamble(file_id: u32, src: &str) -> (Module, Vec<Diagnostic>) 
     let sections = section_owners(src);
 
     for item in std::mem::take(&mut module.items) {
+        if let Item::Const(mut decl) = item {
+            if let Some((_, owner)) = sections
+                .iter()
+                .rev()
+                .find(|(start, _)| *start <= decl.span.start as usize)
+                && owner.consts.contains(&decl.name)
+            {
+                decl.name = std_const_name(owner.qualifier, &decl.name);
+            }
+            items.push(Item::Const(decl));
+            continue;
+        }
         if let Item::Impl(mut decl) = item {
             if let Some((_, owner)) = sections
                 .iter()
@@ -338,6 +355,20 @@ impl Pass<'_> {
         );
     }
 
+    fn report_unimported_const(&mut self, module: &'static StdModule, written: &str, span: Span) {
+        if self.is_imported(module) || !self.reported_unimported.insert(module.qualifier) {
+            return;
+        }
+        self.report(
+            format!("module `{}` is not imported in this file", module.path),
+            span,
+            format!(
+                "add `use {}` at the top of the file; `{written}` then names the constant",
+                module.path
+            ),
+        );
+    }
+
     fn visit(&mut self, expr: &mut Expr) {
         match expr {
             Expr::Call {
@@ -366,6 +397,16 @@ impl Pass<'_> {
                 let Some(module) = self.module_called(qualifier) else {
                     return;
                 };
+                if module.consts.contains(name) {
+                    let span = *span;
+                    *expr = if self.is_imported(module) {
+                        Expr::Ident(std_const_name(module.qualifier, name), span)
+                    } else {
+                        self.report_unimported_const(module, &format!("{qualifier}::{name}"), span);
+                        Expr::Ident(REPORTED_EXPR.to_string(), span)
+                    };
+                    return;
+                }
                 let Some(sig) = module.function(name) else {
                     return;
                 };
@@ -558,6 +599,12 @@ impl Pass<'_> {
 
 /// What stands where a call was reported: its arguments are still checked,
 /// and nothing else is said about the call.
+/// The internal name of a constant of a standard module, which source
+/// cannot write: `math::PI` is read as it.
+fn std_const_name(qualifier: &str, name: &str) -> String {
+    format!("std/{qualifier}{MODULE_SEPARATOR}{name}")
+}
+
 fn reported(args: Vec<CallArg>, span: Span) -> Expr {
     Expr::Call {
         callee: Box::new(Expr::Ident(REPORTED_EXPR.to_string(), span)),
@@ -775,6 +822,7 @@ mod tests {
                     "std/encoding",
                     vec!["build_csv", "build_pem", "parse_csv", "parse_pem"]
                 ),
+                ("std/math", vec!["float_from_bits"]),
             ]
         );
     }

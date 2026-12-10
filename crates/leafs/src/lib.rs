@@ -19,6 +19,7 @@ pub mod json;
 #[cfg(test)]
 mod live_tests;
 pub mod log;
+pub mod math;
 pub mod proc;
 pub mod server;
 pub mod sql;
@@ -56,6 +57,7 @@ pub fn attach_std_leafs(vm: &mut Vm, sql_state: SqlState) {
         std_functions_name("encoding"),
         encoding::make_encoding_handler(),
     );
+    vm.register_capability(std_functions_name("math"), math::make_math_handler());
     vm.set_builtin_extension(Arc::new(json::handle_json_builtin));
 }
 
@@ -168,6 +170,7 @@ mod tests {
                 "std/text",
                 "std/url",
                 "std/encoding",
+                "std/math",
             ]
         );
         for path in list_std_leafs() {

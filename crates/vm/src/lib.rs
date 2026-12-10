@@ -6,6 +6,7 @@
 
 mod binary;
 mod encoding;
+mod math;
 mod text;
 pub mod time;
 
@@ -3637,6 +3638,9 @@ impl Vm {
                 Ok((false, Value::String(Arc::new(written))))
             }
             (Value::Float(v), "abs") => Ok((false, Value::Float(v.abs()))),
+            (Value::Float(v), _) if math::is_float_method(method) => {
+                math::float_method(*v, method, args).map(|value| (false, value))
+            }
             (Value::Decimal(d), "abs") => {
                 let magnitude = if d.mantissa < 0 {
                     d.checked_neg().ok_or("Decimal overflow in `abs`")?

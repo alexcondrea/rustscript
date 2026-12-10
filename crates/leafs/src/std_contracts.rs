@@ -80,6 +80,9 @@ const URL_CONTRACT: &str = include_str!("contracts/std_url.rsx");
 
 const ENCODING_CONTRACT: &str = include_str!("contracts/std_encoding.rsx");
 
+/// The constants, `Float` methods and functions `std/math` adds.
+const MATH_CONTRACT: &str = include_str!("contracts/std_math.rsx");
+
 /// The methods `std/list` adds; the VM tests read the same file.
 const LIST_CONTRACT: &str = include_str!("contracts/std_list.rsx");
 
@@ -109,6 +112,7 @@ const STD_LEAFS: &[&str] = &[
     "std/text",
     "std/url",
     "std/encoding",
+    "std/math",
 ];
 
 /// Returns the list of standard Capability Leaf module paths.
@@ -133,6 +137,7 @@ pub fn leaf_contract(module_path: &str) -> Option<&'static str> {
         "std/text" => Some(TEXT_CONTRACT),
         "std/url" => Some(URL_CONTRACT),
         "std/encoding" => Some(ENCODING_CONTRACT),
+        "std/math" => Some(MATH_CONTRACT),
         _ => None,
     }
 }
@@ -190,7 +195,7 @@ pub fn check_imports(module: &Module, packages: &[String]) -> Vec<Diagnostic> {
             } else if import.path.first().is_some_and(|first| first == "std") {
                 (
                     format!("`{path}` is not a standard module"),
-                    "the standard modules are `std/sql`, `std/http`, `std/json`, `std/crypto`, `std/fs`, `std/env`, `std/clock`, `std/proc`, `std/log`, `std/list`, `std/map`, `std/text`, `std/url` and `std/encoding`; built-in types and functions need no import".to_string(),
+                    "the standard modules are `std/sql`, `std/http`, `std/json`, `std/crypto`, `std/fs`, `std/env`, `std/clock`, `std/proc`, `std/log`, `std/list`, `std/map`, `std/text`, `std/url`, `std/encoding` and `std/math`; built-in types and functions need no import".to_string(),
                 )
             } else {
                 (
@@ -362,6 +367,7 @@ pub fn preamble_for_imports(module: &Module) -> String {
     let mut need_json = false;
     let mut need_url = false;
     let mut need_encoding = false;
+    let mut need_math = false;
     let mut need_error = false;
 
     let user_declares_error = module.items.iter().any(|item| match item {
@@ -391,6 +397,7 @@ pub fn preamble_for_imports(module: &Module) -> String {
                 "std/text" => need_text = true,
                 "std/url" => need_url = true,
                 "std/encoding" => need_encoding = true,
+                "std/math" => need_math = true,
                 // `json::encode`, `json::decode` and `json::parse` are built directly into
                 // the typechecker, IR, and VM: only the types are declared.
                 "std/json" => need_json = true,
@@ -440,6 +447,7 @@ pub fn preamble_for_imports(module: &Module) -> String {
         (need_text, "std/text", TEXT_CONTRACT),
         (need_url, "std/url", body_of(URL_CONTRACT)),
         (need_encoding, "std/encoding", body_of(ENCODING_CONTRACT)),
+        (need_math, "std/math", MATH_CONTRACT),
     ] {
         if needed {
             marked.push(format!("{SECTION_MARKER}{}\n{contract}", &path[4..]));

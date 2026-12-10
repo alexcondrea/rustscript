@@ -770,7 +770,7 @@ fn builtin_methods(ty: &Ty) -> Option<&'static [&'static str]> {
 
 /// The standard modules that have functions: `http::json(...)`,
 /// `crypto::sha256(...)`, `json::encode(...)`.
-const STD_FUNCTION_MODULES: &[&str] = &["crypto", "encoding", "http", "json", "url"];
+const STD_FUNCTION_MODULES: &[&str] = &["crypto", "encoding", "http", "json", "math", "url"];
 
 /// The functions of `std/json`, which the compiler has built in.
 /// The `Error` of the standard modules, which `json::decode` and
