@@ -549,10 +549,11 @@ pub fn extension_owner(imp: &ImplDecl) -> String {
 /// `check_instance_method` resolves a method of a built-in type only when it
 /// is listed here, and a "no method" error shows the same list, so what the
 /// compiler says a type has cannot drift from what it accepts.
-const INT_METHODS: &[&str] = &["abs", "max", "min", "to_base"];
+const INT_METHODS: &[&str] = &["abs", "compare", "max", "min", "to_base"];
 const FLOAT_METHODS: &[&str] = &[
     "abs",
     "ceil",
+    "compare",
     "floor",
     "max",
     "min",
@@ -563,9 +564,9 @@ const FLOAT_METHODS: &[&str] = &[
 /// The most fractional digits `f.to_fixed(places)` and
 /// `f.to_exponential(places)` write.
 const MAX_FLOAT_DIGITS: i64 = 100;
-const DECIMAL_METHODS: &[&str] = &["abs", "ceil", "floor", "max", "min", "round"];
+const DECIMAL_METHODS: &[&str] = &["abs", "ceil", "compare", "floor", "max", "min", "round"];
 const BOOL_METHODS: &[&str] = &[];
-const STRING_METHODS: &[&str] = &["len"];
+const STRING_METHODS: &[&str] = &["compare", "len", "max", "min"];
 const BYTES_METHODS: &[&str] = &[
     "is_utf8",
     "len",
@@ -585,9 +586,12 @@ const DATE_TIME_METHODS: &[&str] = &[
     "add_days",
     "add_months",
     "add_years",
+    "compare",
     "date",
     "format",
     "hour",
+    "max",
+    "min",
     "minute",
     "nanosecond",
     "round",
@@ -601,18 +605,21 @@ const DATE_METHODS: &[&str] = &[
     "add_months",
     "add_years",
     "at",
+    "compare",
     "day",
     "days_until",
     "format",
     "iso_week",
+    "max",
+    "min",
     "month",
     "weekday",
     "year",
     "year_day",
 ];
 const DURATION_METHODS: &[&str] = &[
-    "abs", "hours", "max", "micros", "min", "minutes", "ms", "nanos", "round", "seconds",
-    "truncate",
+    "abs", "compare", "hours", "max", "micros", "min", "minutes", "ms", "nanos", "round",
+    "seconds", "truncate",
 ];
 const ZONE_METHODS: &[&str] = &["offset"];
 const HTML_METHODS: &[&str] = &["render"];
@@ -8018,10 +8025,23 @@ impl TypeChecker {
         match (&resolved, method) {
             (Ty::Error, _) => Ty::Error,
 
-            (number @ (Ty::Int | Ty::Float | Ty::Decimal | Ty::Duration), "min" | "max") => {
-                let number = number.clone();
-                self.expect_arg_types(method, args, std::slice::from_ref(&number), span);
-                number
+            (
+                ordered @ (Ty::Int
+                | Ty::Float
+                | Ty::Decimal
+                | Ty::Duration
+                | Ty::String
+                | Ty::Date
+                | Ty::DateTime),
+                "min" | "max" | "compare",
+            ) => {
+                let ordered = ordered.clone();
+                self.expect_arg_types(method, args, std::slice::from_ref(&ordered), span);
+                if method == "compare" {
+                    Ty::Int
+                } else {
+                    ordered
+                }
             }
             (Ty::Int, "abs") => {
                 self.expect_arg_types("abs", args, &[], span);

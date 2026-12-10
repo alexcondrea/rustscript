@@ -14,6 +14,7 @@ synonym | expr:string | `"a\nb"` | a `"""` block with a line break | kept: the f
 
 # ---- shorthand ----
 shorthand | method:Int.min | `a.min(b)` | `if a < b { a } else { b }` | kept: names the intent, as `abs` does
+shorthand | method:Int.compare | `a.compare(b)` | `if a < b { -1 } else if a > b { 1 } else { 0 }` | kept: the comparator `sort_by` takes, in one call
 shorthand | assign:+= | `x += y` | `x = x + y` | kept: names the intent (change a value in place)
 shorthand | assign:-= | `x -= y` | `x = x - y` | kept: names the intent (change a value in place)
 shorthand | assign:*= | `x *= y` | `x = x * y` | kept: names the intent (change a value in place)

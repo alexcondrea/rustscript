@@ -173,6 +173,7 @@ Everything a program can write without an import, with what each entry is for. T
 | `n.abs()` | the number without its sign |
 | `n.min(m)` | the smaller of two numbers |
 | `n.max(m)` | the greater of two numbers |
+| `n.compare(m)` | `-1`, `0` or `1` as the first number is smaller, equal or greater: what `sort_by` takes |
 | `n.to_base(16)` | the number as text in a base from 2 to 36, letters in lower case |
 | `Int.parse(text, base)` | read a whole number from a text, in a base from 2 to 36 (default 10), as an optional |
 | `Int.from_decimal(d)` | a decimal as a whole number, fraction cut off |
@@ -180,6 +181,7 @@ Everything a program can write without an import, with what each entry is for. T
 | `f.abs()` | the number without its sign, as a float |
 | `f.min(g)` | the smaller of two numbers; a `NaN` counts as greater than every number, as when sorting |
 | `f.max(g)` | the greater of two numbers; a `NaN` counts as greater than every number, as when sorting |
+| `f.compare(g)` | `-1`, `0` or `1` as the first number is smaller, equal or greater; a `NaN` counts as greater than every number, as when sorting |
 | `f.ceil()` | the next whole number upwards, as an `Int` |
 | `f.floor()` | the next whole number downwards, as an `Int` |
 | `f.round()` | the nearest whole number, as an `Int` |
@@ -191,6 +193,7 @@ Everything a program can write without an import, with what each entry is for. T
 | `d.abs()` | the number without its sign, as a decimal; the one value that cannot be negated is a run-time error |
 | `d.min(e)` | the smaller of two decimals |
 | `d.max(e)` | the greater of two decimals |
+| `d.compare(e)` | `-1`, `0` or `1` as the first decimal is smaller, equal or greater |
 | `d.ceil()` | the next whole number upwards, as an `Int`; one that does not fit is a run-time error |
 | `d.floor()` | the next whole number downwards, as an `Int`; one that does not fit is a run-time error |
 | `d.round(2)` | the decimal with exactly that many fractional digits |
@@ -203,6 +206,9 @@ Everything a program can write without an import, with what each entry is for. T
 | Written | What it is for |
 | :--- | :--- |
 | `text.len()` | the number of characters |
+| `text.min(other)` | the text that sorts first, by code points |
+| `text.max(other)` | the text that sorts last, by code points |
+| `text.compare(other)` | `-1`, `0` or `1` as the text sorts before, with or after the other, by code points |
 | `String.from_code_points(points)` | the text of a list of Unicode code points, `None` when one is not a Unicode scalar value |
 
 ## Bytes, DateTime, Html
@@ -246,6 +252,9 @@ Everything a program can write without an import, with what each entry is for. T
 | `at.add_days(count, zone)` | the same wall clock time days later in the zone, across summer time changes |
 | `at.truncate(unit)` | the time rounded down to a multiple of a `Duration` |
 | `at.round(unit)` | the time rounded to the nearest multiple of a `Duration` |
+| `at.min(other)` | the earlier of two times |
+| `at.max(other)` | the later of two times |
+| `at.compare(other)` | `-1`, `0` or `1` as the time is earlier, the same or later |
 | `at.format(layout, zone)` | the time as text in a `%Y-%m-%d` layout, on the wall clock of the zone (default UTC) |
 | `Date.parse(text, layout)` | read a date from `YYYY-MM-DD` or a layout, as an optional |
 | `Date.from_parts(year, month, day)` | the date of a year, month and day, `None` when it does not exist |
@@ -259,6 +268,9 @@ Everything a program can write without an import, with what each entry is for. T
 | `day.add_months(count)` | the date months later; a day the month lacks carries over (Jan 31 + 1 month is Mar 2 or 3) |
 | `day.add_days(count)` | the date days later |
 | `day.days_until(other)` | the number of days from one date to another |
+| `day.min(other)` | the earlier of two dates |
+| `day.max(other)` | the later of two dates |
+| `day.compare(other)` | `-1`, `0` or `1` as the date is earlier, the same or later |
 | `day.at(hour, minute, second, zone)` | the time at which the wall clock of the zone (default UTC) shows that time on the day |
 | `day.format(layout)` | the date as text in a `%d.%m.%Y` layout |
 | `Duration.hours(count)` | a duration of whole hours |
@@ -277,6 +289,7 @@ Everything a program can write without an import, with what each entry is for. T
 | `span.abs()` | the duration without its sign |
 | `span.min(other)` | the shorter of two durations |
 | `span.max(other)` | the longer of two durations |
+| `span.compare(other)` | `-1`, `0` or `1` as the duration is shorter, the same or longer |
 | `span.truncate(unit)` | the duration cut toward zero to a multiple of a unit |
 | `span.round(unit)` | the duration rounded to the nearest multiple of a unit, halves away from zero |
 | `Zone.named(name)` | the IANA time zone of a name such as `Europe/Berlin`, `None` when there is none |

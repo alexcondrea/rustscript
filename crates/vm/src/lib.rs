@@ -3595,7 +3595,24 @@ impl Vm {
                 receiver @ (Value::Int(_)
                 | Value::Float(_)
                 | Value::Decimal(_)
-                | Value::Duration(_)),
+                | Value::Duration(_)
+                | Value::String(_)
+                | Value::Date(_)
+                | Value::DateTime(_)),
+                "compare",
+            ) => {
+                let other = args.first().ok_or("compare takes one value")?;
+                let order = compare_values_ord(receiver, other) as i64;
+                Ok((false, Value::Int(order)))
+            }
+            (
+                receiver @ (Value::Int(_)
+                | Value::Float(_)
+                | Value::Decimal(_)
+                | Value::Duration(_)
+                | Value::String(_)
+                | Value::Date(_)
+                | Value::DateTime(_)),
                 "min" | "max",
             ) => {
                 let other = args.first().ok_or("min and max take one value")?;

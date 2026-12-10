@@ -147,6 +147,7 @@ fn:concurrent_each | `concurrent_each(items, 4, fn(item) { ... })` | call a func
 method:Int.abs | `n.abs()` | the number without its sign
 method:Int.min | `n.min(m)` | the smaller of two numbers
 method:Int.max | `n.max(m)` | the greater of two numbers
+method:Int.compare | `n.compare(m)` | `-1`, `0` or `1` as the first number is smaller, equal or greater: what `sort_by` takes
 method:Int.to_base | `n.to_base(16)` | the number as text in a base from 2 to 36, letters in lower case
 static:Int.parse | `Int.parse(text, base)` | read a whole number from a text, in a base from 2 to 36 (default 10), as an optional
 static:Int.from_decimal | `Int.from_decimal(d)` | a decimal as a whole number, fraction cut off
@@ -154,6 +155,7 @@ static:Int.from_float | `Int.from_float(f)` | a float as a whole number, fractio
 method:Float.abs | `f.abs()` | the number without its sign, as a float
 method:Float.min | `f.min(g)` | the smaller of two numbers; a `NaN` counts as greater than every number, as when sorting
 method:Float.max | `f.max(g)` | the greater of two numbers; a `NaN` counts as greater than every number, as when sorting
+method:Float.compare | `f.compare(g)` | `-1`, `0` or `1` as the first number is smaller, equal or greater; a `NaN` counts as greater than every number, as when sorting
 method:Float.ceil | `f.ceil()` | the next whole number upwards, as an `Int`
 method:Float.floor | `f.floor()` | the next whole number downwards, as an `Int`
 method:Float.round | `f.round()` | the nearest whole number, as an `Int`
@@ -165,6 +167,7 @@ static:Float.from_decimal | `Float.from_decimal(d)` | a decimal as a float
 method:Decimal.abs | `d.abs()` | the number without its sign, as a decimal; the one value that cannot be negated is a run-time error
 method:Decimal.min | `d.min(e)` | the smaller of two decimals
 method:Decimal.max | `d.max(e)` | the greater of two decimals
+method:Decimal.compare | `d.compare(e)` | `-1`, `0` or `1` as the first decimal is smaller, equal or greater
 method:Decimal.ceil | `d.ceil()` | the next whole number upwards, as an `Int`; one that does not fit is a run-time error
 method:Decimal.floor | `d.floor()` | the next whole number downwards, as an `Int`; one that does not fit is a run-time error
 method:Decimal.round | `d.round(2)` | the decimal with exactly that many fractional digits
@@ -174,6 +177,9 @@ static:Bool.parse | `Bool.parse(text)` | read `true` or `false` from a text, as 
 
 # ---- String ----
 method:String.len | `text.len()` | the number of characters
+method:String.min | `text.min(other)` | the text that sorts first, by code points
+method:String.max | `text.max(other)` | the text that sorts last, by code points
+method:String.compare | `text.compare(other)` | `-1`, `0` or `1` as the text sorts before, with or after the other, by code points
 static:String.from_code_points | `String.from_code_points(points)` | the text of a list of Unicode code points, `None` when one is not a Unicode scalar value
 
 # ---- Bytes, DateTime, Html ----
@@ -214,6 +220,9 @@ method:DateTime.add_months | `at.add_months(count, zone)` | the same wall clock 
 method:DateTime.add_days | `at.add_days(count, zone)` | the same wall clock time days later in the zone, across summer time changes
 method:DateTime.truncate | `at.truncate(unit)` | the time rounded down to a multiple of a `Duration`
 method:DateTime.round | `at.round(unit)` | the time rounded to the nearest multiple of a `Duration`
+method:DateTime.min | `at.min(other)` | the earlier of two times
+method:DateTime.max | `at.max(other)` | the later of two times
+method:DateTime.compare | `at.compare(other)` | `-1`, `0` or `1` as the time is earlier, the same or later
 method:DateTime.format | `at.format(layout, zone)` | the time as text in a `%Y-%m-%d` layout, on the wall clock of the zone (default UTC)
 static:Date.parse | `Date.parse(text, layout)` | read a date from `YYYY-MM-DD` or a layout, as an optional
 static:Date.from_parts | `Date.from_parts(year, month, day)` | the date of a year, month and day, `None` when it does not exist
@@ -227,6 +236,9 @@ method:Date.add_years | `day.add_years(count)` | the date years later; a day the
 method:Date.add_months | `day.add_months(count)` | the date months later; a day the month lacks carries over (Jan 31 + 1 month is Mar 2 or 3)
 method:Date.add_days | `day.add_days(count)` | the date days later
 method:Date.days_until | `day.days_until(other)` | the number of days from one date to another
+method:Date.min | `day.min(other)` | the earlier of two dates
+method:Date.max | `day.max(other)` | the later of two dates
+method:Date.compare | `day.compare(other)` | `-1`, `0` or `1` as the date is earlier, the same or later
 method:Date.at | `day.at(hour, minute, second, zone)` | the time at which the wall clock of the zone (default UTC) shows that time on the day
 method:Date.format | `day.format(layout)` | the date as text in a `%d.%m.%Y` layout
 static:Duration.hours | `Duration.hours(count)` | a duration of whole hours
@@ -245,6 +257,7 @@ method:Duration.nanos | `span.nanos()` | the duration in nanoseconds
 method:Duration.abs | `span.abs()` | the duration without its sign
 method:Duration.min | `span.min(other)` | the shorter of two durations
 method:Duration.max | `span.max(other)` | the longer of two durations
+method:Duration.compare | `span.compare(other)` | `-1`, `0` or `1` as the duration is shorter, the same or longer
 method:Duration.truncate | `span.truncate(unit)` | the duration cut toward zero to a multiple of a unit
 method:Duration.round | `span.round(unit)` | the duration rounded to the nearest multiple of a unit, halves away from zero
 static:Zone.named | `Zone.named(name)` | the IANA time zone of a name such as `Europe/Berlin`, `None` when there is none

@@ -53,6 +53,8 @@ RustScript makes application primitives first-class citizens from day one:
 
 `n.abs()`, `f.abs()` and `d.abs()` give the number without its sign, in its own type; `abs` of the smallest `Int` or of the one `Decimal` that cannot be negated is a runtime error. A minus binds looser than a method call or a field access, so `-5.abs()` is `-(5.abs())` and a minus directly in front of one on a number or path is the error "a minus in front of a method call applies to the result of the call" (help: `(-5).abs()` or `-(5.abs())`). Interpolating a tuple, list, map, struct, enum or optional prints RustScript literal syntax (`(1, "a")`, `[1, 2]`, `{"a": 1}`, `Point { x: 1 }`, `Shape::Circle(1.5)`, `Some(1)`), texts inside quoted and escaped. A string has the escapes `\n`, `\r`, `\t`, `\"`, `\\`, `\u{e9}` (1 to 6 hex digits of a Unicode scalar value; `\u{D800}` or `\u{110000}` is an error) and `\${` for a literal `${`.
 
+Every type `<` orders (`Int`, `Float`, `Decimal`, `Duration`, `String`, `Date`, `DateTime`) has `a.min(b)`, `a.max(b)` and `a.compare(b)`, the argument of the same type. `compare` is `-1`, `0` or `1` as `a` is smaller, equal or greater, the comparator `sort_by` takes (`people.sort_by(fn(x, y) { x.name.compare(y.name) })`); a `NaN` counts as greater than every number, as when sorting, and texts order by code points.
+
 ### Converting Between Number Types, and Rounding
 
 Numbers never convert silently, and there is one way per direction: a function of the target type, `Target.from_source(value)`. Text is read with `Target.parse(text)`.

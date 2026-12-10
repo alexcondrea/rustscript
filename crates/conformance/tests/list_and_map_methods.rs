@@ -129,6 +129,36 @@ fn min_and_max_of_two_numbers_or_durations() {
 }
 
 #[test]
+fn min_and_max_of_two_texts_dates_or_times() {
+    assert_eq!(
+        printed(
+            "    let early = DateTime.from_unix(0)\n    let late = DateTime.from_unix(86400)\n    println(\"${\"pear\".min(\"apple\")} ${\"pear\".max(\"apple\")} ${late.min(early)} ${early.date().max(late.date())}\")"
+        ),
+        "apple pear 1970-01-01T00:00:00Z 1970-01-02"
+    );
+}
+
+#[test]
+fn compare_gives_the_order_of_two_values_as_sort_by_takes_it() {
+    assert_eq!(
+        printed(
+            "    let jobs = [Job { name: \"b\", priority: 1 }, Job { name: \"a\", priority: 1 }, Job { name: \"c\", priority: 2 }]\n    let ordered = jobs.sort_by(fn(x, y) {\n        if x.priority != y.priority {\n            y.priority.compare(x.priority)\n        } else {\n            x.name.compare(y.name)\n        }\n    })\n    println(\"${ordered[0]?.name} ${ordered[1]?.name} ${ordered[2]?.name}\")"
+        ),
+        "Some(\"c\") Some(\"a\") Some(\"b\")"
+    );
+}
+
+#[test]
+fn compare_is_minus_one_zero_or_one_and_puts_nan_last() {
+    assert_eq!(
+        printed(
+            "    let nan = 0.0 / 0.0\n    println(\"${1.compare(2)} ${2.compare(2)} ${3.compare(2)} ${nan.compare(1.0)} ${1.5d.compare(1.50d)} ${Duration.hours(1).compare(Duration.minutes(30))} ${DateTime.from_unix(0).date().compare(DateTime.from_unix(0).date())}\")"
+        ),
+        "-1 0 1 1 0 1 0"
+    );
+}
+
+#[test]
 fn min_of_an_int_and_a_float_is_a_type_error() {
     assert!(
         printed("    let a = 3\n    println(\"${a.min(2.5)}\")")

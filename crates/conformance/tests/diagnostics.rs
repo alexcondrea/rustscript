@@ -629,7 +629,7 @@ pub fn demo() -> Int {
 }
 "#;
 
-    assert_eq!(only_help(source), "`String` has this method: `len`");
+    assert_eq!(only_help(source), "`String` has these methods: `compare`, `len`, `max`, `min`");
 }
 
 #[test]
