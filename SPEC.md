@@ -385,6 +385,7 @@ pub fn page(items: List<Int>, size: Int) -> Int
 - Strings interpolate `${expr}`, so `{` and `}` in JSON snippets or CSS never require escaping.
 - Interpolation is the one way from a value to text: `"${count}"`, `"${price.round(2)}"`. Numbers and `Bool` have no `.to_string()`.
 - A text is built piece by piece with the same interpolation: `out = "${out}${line}\n"` in a loop appends to `out` in place, so building a long text takes time in proportion to its length; there is no separate string builder.
+- A value is shaped in the interpolation by a method of the value, never by a format string: a width with `"${name}".pad_end(12)` and `"${n}".pad_start(6, "0")` (`use std/text`; it pads in front of a minus sign, so a number that can be negative is padded as `"${n.abs()}"` after its sign), digits with `f.to_fixed(2)` or `d.round(2)`, a base with `n.to_base(16)`, a time with `at.format(layout, zone)`, and a text in quotes with its escapes, as a list shows it, with `text.quote()`.
 - Triple-quoted `"""` multiline strings automatically strip common leading indentation based on the closing `"""`:
 
 ```rust
