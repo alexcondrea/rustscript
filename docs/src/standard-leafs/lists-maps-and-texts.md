@@ -62,6 +62,7 @@ Positions, lengths and widths count characters (Unicode scalar values), as `text
 | `text.is_letter()`, `text.is_digit()`, `text.is_whitespace()`, `text.is_upper()`, `text.is_lower()`, `text.is_punctuation()` | `Bool`: the text has characters and each is a letter, a decimal digit of any script, white space, an upper case or a lower case letter, or punctuation, as Unicode classifies it; ask one character with `c.is_digit()` inside `for c in text.chars()` |
 | `text.last_index_of(part)` | `Int?`: the position of the last occurrence |
 | `text.pad_start(width, fill)`, `text.pad_end(width, fill)` | the text filled up to `width` characters at the start or the end with `fill` (default `" "`, one character); a text already that wide is returned as it is |
+| `text.quote()` | the text as a string literal, in quotes and with escapes, as interpolation shows a text inside a list |
 | `text.repeat(count)` | the text `count` times; it `requires count >= 0` |
 | `text.replace(from, to, limit)` | the text with the first `limit` occurrences of `from` replaced (default: all); it `requires from != ""` like `split` (to put text between the characters, write `text.chars().join(to)`) |
 | `text.slice(start, end)` | the characters from `start` up to, not including, `end` (default: the end of the text); an `end` past the end stops there; it `requires start >= 0` and `end >= start` |
@@ -71,6 +72,7 @@ Positions, lengths and widths count characters (Unicode scalar values), as `text
 | `text.to_lower()`, `text.to_upper()` | the text in lower or upper case |
 | `text.trim(chars)`, `text.trim_start(chars)`, `text.trim_end(chars)` | the text without the listed characters at both ends, the start or the end; `chars` defaults to white space |
 | `text.trim_prefix(prefix)`, `text.trim_suffix(suffix)` | the text without that start or end once, or as it is when it has none |
+| `literal.unquote()` | `String?`: the text a string literal stands for, `None` when it is not one; `text.quote().unquote()` is `Some(text)` |
 | `text.words()` | `List<String>`: the pieces between runs of white space, none of them empty |
 
 ```rust

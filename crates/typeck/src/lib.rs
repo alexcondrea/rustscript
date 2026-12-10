@@ -549,7 +549,7 @@ pub fn extension_owner(imp: &ImplDecl) -> String {
 /// `check_instance_method` resolves a method of a built-in type only when it
 /// is listed here, and a "no method" error shows the same list, so what the
 /// compiler says a type has cannot drift from what it accepts.
-const INT_METHODS: &[&str] = &["abs"];
+const INT_METHODS: &[&str] = &["abs", "to_base"];
 const FLOAT_METHODS: &[&str] = &["abs", "ceil", "floor", "round"];
 const DECIMAL_METHODS: &[&str] = &["abs", "ceil", "floor", "round"];
 const BOOL_METHODS: &[&str] = &[];
@@ -599,7 +599,7 @@ const RESULT_METHODS: &[&str] = &[];
 /// The static methods of the built-in types (`Int.parse(text)`), sorted by
 /// name. `try_check_builtin_static` resolves only what is listed here.
 const BUILTIN_STATIC_METHODS: &[(&str, &[&str])] = &[
-    ("Bool", &[]),
+    ("Bool", &["parse"]),
     ("Bytes", &["from_utf8"]),
     ("Date", &["from_parts", "parse"]),
     ("DateTime", &["from_unix", "parse"]),
@@ -7670,8 +7670,13 @@ impl TypeChecker {
     ) -> Option<Ty> {
         match (target, method) {
             ("Int", "parse") => {
-                self.expect_arg_types("Int.parse", args, &[Ty::String], span);
+                self.expect_optional_arg_types("Int.parse", args, &[Ty::String], &[Ty::Int], span);
+                self.check_base_literal("Int.parse", args.get(1));
                 Some(Ty::Option(Box::new(Ty::Int)))
+            }
+            ("Bool", "parse") => {
+                self.expect_arg_types("Bool.parse", args, &[Ty::String], span);
+                Some(Ty::Option(Box::new(Ty::Bool)))
             }
             ("Float", "parse") => {
                 self.expect_arg_types("Float.parse", args, &[Ty::String], span);
@@ -7849,6 +7854,11 @@ impl TypeChecker {
             (Ty::Int, "abs") => {
                 self.expect_arg_types("abs", args, &[], span);
                 Ty::Int
+            }
+            (Ty::Int, "to_base") => {
+                self.expect_arg_types("to_base", args, &[Ty::Int], span);
+                self.check_base_literal("to_base", args.first());
+                Ty::String
             }
             (Ty::Float, "abs") => {
                 self.expect_arg_types("abs", args, &[], span);
@@ -8556,6 +8566,24 @@ impl TypeChecker {
             .with_help(help),
         );
         Ty::Error
+    }
+
+    /// A base written as a literal must be one `to_base` and `Int.parse`
+    /// know, from 2 to 36; any other is checked when the call runs.
+    fn check_base_literal(&mut self, name: &str, base: Option<&CallArg>) {
+        if let Some(base) = base
+            && let Some(written) = int_literal(&base.value)
+            && !(2..=36).contains(&written)
+        {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "typeck",
+                    format!("`{name}` needs a base from 2 to 36, found `{written}`"),
+                    base.span,
+                )
+                .with_help("16 is hexadecimal, 8 octal and 2 binary"),
+            );
+        }
     }
 
     /// The arguments of a built-in method whose last parameters may be left

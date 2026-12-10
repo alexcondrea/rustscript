@@ -216,3 +216,74 @@ fn bytes_tell_whether_they_are_utf8() {
     std::fs::remove_file(&path).expect("the file is removed");
     assert_eq!(output, Ok("false true".to_string()));
 }
+
+#[test]
+fn whole_numbers_go_to_a_base_and_back() {
+    assert_eq!(
+        printed(
+            "    let smallest = 0 - 9223372036854775807 - 1\n    for n in [255, -255, 0, smallest] {\n        for base in [2, 8, 16, 36] {\n            assert_eq(Int.parse(n.to_base(base), base), Some(n))\n        }\n    }\n    println(\"${255.to_base(16)} ${(-5).to_base(2)} ${smallest.to_base(16)} ${Int.parse(\"FF\", 16)}\")"
+        ),
+        "ff -101 -8000000000000000 Some(255)"
+    );
+}
+
+#[test]
+fn int_parse_in_a_base_reads_one_form() {
+    assert_eq!(
+        printed(
+            "    println(\"${Int.parse(\"+1\", 16)} ${Int.parse(\"g\", 16)} ${Int.parse(\"\", 2)} ${Int.parse(\"-\", 2)} ${Int.parse(\"12\", 2)} ${Int.parse(\"8000000000000000\", 16)} ${Int.parse(\"7\")}\")"
+        ),
+        "None None None None None None Some(7)"
+    );
+}
+
+#[test]
+fn a_base_outside_2_to_36_is_an_error() {
+    assert_eq!(
+        first_error(&in_main("    println(255.to_base(37))")),
+        (
+            "`to_base` needs a base from 2 to 36, found `37`".to_string(),
+            "16 is hexadecimal, 8 octal and 2 binary".to_string()
+        )
+    );
+}
+
+#[test]
+fn a_base_only_known_when_it_runs_is_checked_then() {
+    assert_eq!(
+        run_source(&in_main(
+            "    let base = Int.parse(\"1\") ?? 10\n    println(\"${Int.parse(\"1\", base)}\")"
+        )),
+        Err("`Int.parse` needs a base from 2 to 36, found 1".to_string())
+    );
+}
+
+#[test]
+fn bool_parse_reads_true_and_false_only() {
+    assert_eq!(
+        printed(
+            "    println(\"${Bool.parse(\"true\")} ${Bool.parse(\"false\")} ${Bool.parse(\"True\")} ${Bool.parse(\"1\")}\")"
+        ),
+        "Some(true) Some(false) None None"
+    );
+}
+
+#[test]
+fn a_quoted_text_is_unquoted_to_the_same_text() {
+    assert_eq!(
+        printed(
+            "    let s = \"a\\\"b\\\\c\\n\\t\\u{1}\\${x} é\"\n    let q = s.quote()\n    println(q)\n    println(\"${q.unquote() == Some(s)} ${\"\\\"\\\\u{e9}\\\"\".unquote() ?? \"\"}\")"
+        ),
+        "\"a\\\"b\\\\c\\n\\t\\u{1}\\${x} é\"\ntrue é"
+    );
+}
+
+#[test]
+fn unquote_of_what_is_no_string_literal_is_none() {
+    assert_eq!(
+        printed(
+            "    let read = for text in [\"a\", \"\\\"a\", \"\\\"a\\\"b\\\"\", \"\\\"\\\\q\\\"\", \"\\\"\\\\u{d800}\\\"\", \"\\\"\\\\u{}\\\"\", \"\\\"\\${x}\\\"\", \"\\\"$x\\\"\"] {\n        text.unquote()\n    }\n    println(\"${read}\")"
+        ),
+        "[None, None, None, None, None, None, None, Some(\"$x\")]"
+    );
+}

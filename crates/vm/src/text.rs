@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use unicode_properties::{GeneralCategory, GeneralCategoryGroup, UnicodeGeneralCategory};
 
-use crate::Value;
+use crate::{Value, quoted};
 
 /// The `std/text` methods the VM provides; `len` belongs to the base.
 const TEXT_METHODS: &[&str] = &[
@@ -27,6 +27,7 @@ const TEXT_METHODS: &[&str] = &[
     "last_index_of",
     "pad_end",
     "pad_start",
+    "quote",
     "repeat",
     "replace",
     "slice",
@@ -40,6 +41,7 @@ const TEXT_METHODS: &[&str] = &[
     "trim_prefix",
     "trim_start",
     "trim_suffix",
+    "unquote",
     "words",
 ];
 
@@ -134,6 +136,82 @@ pub(crate) fn from_code_points(points: &[Value]) -> Option<String> {
         .collect()
 }
 
+/// A base `to_base` and `Int.parse` know, from 2 to 36.
+pub(crate) fn checked_base(base: i64, name: &str) -> Result<u32, String> {
+    u32::try_from(base)
+        .ok()
+        .filter(|base| (2..=36).contains(base))
+        .ok_or_else(|| format!("`{name}` needs a base from 2 to 36, found {base}"))
+}
+
+/// An optional `-` and the digits of the base, letters in either case.
+pub(crate) fn parse_int(text: &str, base: u32) -> Option<i64> {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    if digits.is_empty() || !digits.chars().all(|c| c.is_digit(base)) {
+        return None;
+    }
+    i64::from_str_radix(text, base).ok()
+}
+
+/// The digits of `n` in the base, letters in lower case, `-` in front of a
+/// negative number.
+pub(crate) fn int_to_base(n: i64, base: u32) -> String {
+    let mut magnitude = n.unsigned_abs();
+    let mut digits = Vec::new();
+    loop {
+        let digit = u32::try_from(magnitude % u64::from(base)).unwrap_or(0);
+        digits.push(char::from_digit(digit, base).unwrap_or('0'));
+        magnitude /= u64::from(base);
+        if magnitude == 0 {
+            break;
+        }
+    }
+    if n < 0 {
+        digits.push('-');
+    }
+    digits.iter().rev().collect()
+}
+
+/// The text a string literal stands for, `None` when `literal` is not one:
+/// quotes around it, the escapes of the language, and no `"` or `${` left
+/// unescaped inside.
+fn unquoted(literal: &str) -> Option<String> {
+    let inner = literal.strip_prefix('"')?.strip_suffix('"')?;
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return None,
+            '$' if chars.peek() == Some(&'{') => return None,
+            '\\' => match chars.next()? {
+                'n' => out.push('\n'),
+                'r' => out.push('\r'),
+                't' => out.push('\t'),
+                '"' => out.push('"'),
+                '\\' => out.push('\\'),
+                '$' if chars.peek() == Some(&'{') => out.push('$'),
+                'u' => {
+                    if chars.next()? != '{' {
+                        return None;
+                    }
+                    let mut hex = String::new();
+                    loop {
+                        match chars.next()? {
+                            '}' => break,
+                            digit if digit.is_ascii_hexdigit() && hex.len() < 6 => hex.push(digit),
+                            _ => return None,
+                        }
+                    }
+                    out.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
+                }
+                _ => return None,
+            },
+            other => out.push(other),
+        }
+    }
+    Some(out)
+}
+
 pub(crate) fn text_method(s: &str, method: &str, args: &[Value]) -> Result<Value, String> {
     Ok(match method {
         "capitalize" => {
@@ -221,6 +299,8 @@ pub(crate) fn text_method(s: &str, method: &str, args: &[Value]) -> Result<Value
             let suffix = str_arg(args, 0, method)?;
             text(s.strip_suffix(suffix).unwrap_or(s).to_string())
         }
+        "quote" => text(quoted(s)),
+        "unquote" => Value::Option(unquoted(s).map(|value| Box::new(text(value)))),
         "words" => texts(s.split_whitespace()),
         _ => return Err(format!("unknown `String` method `{method}`")),
     })

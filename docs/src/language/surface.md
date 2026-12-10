@@ -165,12 +165,13 @@ Everything a program can write without an import, with what each entry is for. T
 | Written | What it is for |
 | :--- | :--- |
 
-## Int, Float, Decimal
+## Int, Float, Decimal, Bool
 
 | Written | What it is for |
 | :--- | :--- |
 | `n.abs()` | the number without its sign |
-| `Int.parse(text)` | read a whole number from a text, as an optional |
+| `n.to_base(16)` | the number as text in a base from 2 to 36, letters in lower case |
+| `Int.parse(text, base)` | read a whole number from a text, in a base from 2 to 36 (default 10), as an optional |
 | `Int.from_decimal(d)` | a decimal as a whole number, fraction cut off |
 | `Int.from_float(f)` | a float as a whole number, fraction cut off |
 | `f.abs()` | the number without its sign, as a float |
@@ -186,6 +187,7 @@ Everything a program can write without an import, with what each entry is for. T
 | `d.round(2)` | the decimal with exactly that many fractional digits |
 | `Decimal.parse(text)` | read a decimal from a text, as an optional |
 | `Decimal.from_int(n)` | a whole number as a decimal |
+| `Bool.parse(text)` | read `true` or `false` from a text, as an optional |
 
 ## String
 

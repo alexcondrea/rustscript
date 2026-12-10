@@ -3012,10 +3012,24 @@ impl Vm {
                 let Value::String(s) = &args[0] else {
                     return Ok(Value::Option(None));
                 };
-                let number = (is_plain_number(s) && !s.contains('.'))
-                    .then(|| s.parse::<i64>().ok())
-                    .flatten();
-                Ok(Value::Option(number.map(|n| Box::new(Value::Int(n)))))
+                let base = match args.get(1) {
+                    Some(Value::Int(base)) => text::checked_base(*base, "Int.parse")?,
+                    _ => 10,
+                };
+                Ok(Value::Option(
+                    text::parse_int(s, base).map(|n| Box::new(Value::Int(n))),
+                ))
+            }
+            ("Bool", "parse") => {
+                let Value::String(s) = &args[0] else {
+                    return Ok(Value::Option(None));
+                };
+                let value = match s.as_str() {
+                    "true" => Some(true),
+                    "false" => Some(false),
+                    _ => None,
+                };
+                Ok(Value::Option(value.map(|b| Box::new(Value::Bool(b)))))
             }
             ("Float", "parse") => {
                 let Value::String(s) = &args[0] else {
@@ -3191,6 +3205,13 @@ impl Vm {
                 .checked_abs()
                 .map(|n| (false, Value::Int(n)))
                 .ok_or_else(|| "Int overflow in `abs`".to_string()),
+            (Value::Int(n), "to_base") => {
+                let Some(Value::Int(base)) = args.first() else {
+                    return Err("to_base expects Int".into());
+                };
+                let base = text::checked_base(*base, "to_base")?;
+                Ok((false, Value::String(Arc::new(text::int_to_base(*n, base)))))
+            }
             (Value::Float(v), "abs") => Ok((false, Value::Float(v.abs()))),
             (Value::Decimal(d), "abs") => {
                 let magnitude = if d.mantissa < 0 {
@@ -3795,8 +3816,9 @@ fn eval_binary(op: IrBinOp, lhs: &Value, rhs: &Value) -> Result<Value, String> {
 }
 
 /// Minimal civil-calendar UTC ISO-8601 formatter (`YYYY-MM-DDTHH:MM:SSZ`) with zero external crates.
-/// A text as a string literal: quotes, backslashes, line breaks and `${` escaped.
-fn quoted(text: &str) -> String {
+/// A text as a string literal: quotes, backslashes, line breaks, other
+/// control characters and `${` escaped.
+pub(crate) fn quoted(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
     let mut chars = text.chars().peekable();
@@ -3808,6 +3830,9 @@ fn quoted(text: &str) -> String {
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
             '$' if chars.peek() == Some(&'{') => out.push_str("\\$"),
+            control if control.is_control() => {
+                out.push_str(&format!("\\u{{{:x}}}", u32::from(control)));
+            }
             other => out.push(other),
         }
     }

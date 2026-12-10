@@ -20,7 +20,7 @@ RustScript is **statically typed** with local type inference, **no implicit coer
 | `Json` | `json::parse(raw)` | Dynamic JSON escape hatch |
 | `()` | `()` | "No value": `-> Result<(), Error>`. A function that returns nothing needs no `->`. There is no `Unit` or `void` name |
 
-`Int.parse`, `Float.parse` and `Decimal.parse` read plain numbers only: an optional `-`, digits and (not for `Int`) an optional `.digits`. Spaces, `+`, `_`, a `d` suffix, `"1."`, `".5"`, exponents, `"inf"` and `"NaN"` give `None`; call `.trim()` first when the text may carry spaces.
+`Int.parse`, `Float.parse` and `Decimal.parse` read plain numbers only: an optional `-`, digits and (not for `Int`) an optional `.digits`. Spaces, `+`, `_`, a `d` suffix, `"1."`, `".5"`, exponents, `"inf"` and `"NaN"` give `None`; call `.trim()` first when the text may carry spaces. `Int.parse(text, base)` reads the same form in a base from 2 to 36 (`Int.parse("ff", 16)`), and `n.to_base(16)` writes it; `Bool.parse(text)` reads `"true"` or `"false"`.
 
 Numbers never convert silently and there is no `as` cast: every conversion is `Target.from_source(value)` as listed above. A `Float` becomes a `Decimal` through its text, `Decimal.parse("${f}")`, which returns a `Decimal?`. `amount.round(2)` is the one way to a money amount with two decimals; `places` goes from 0 to 18.
 

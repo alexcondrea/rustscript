@@ -20,6 +20,7 @@ impl String {
         requires fill.len() == 1 else "the text is padded with one character, such as `\" \"` or `\"0\"`"
     pub fn pad_start(self, width: Int, fill: String = " ") -> String
         requires fill.len() == 1 else "the text is padded with one character, such as `\" \"` or `\"0\"`"
+    pub fn quote(self) -> String
     pub fn repeat(self, count: Int) -> String
         requires count >= 0 else "a text is repeated zero or more times"
     pub fn replace(self, from: String, to: String, limit: Int = 9223372036854775807) -> String
@@ -41,5 +42,6 @@ impl String {
     pub fn trim_prefix(self, prefix: String) -> String
     pub fn trim_start(self, chars: String = "\t\n\u{b}\u{c}\r \u{85}\u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}") -> String
     pub fn trim_suffix(self, suffix: String) -> String
+    pub fn unquote(self) -> String?
     pub fn words(self) -> List<String>
 }

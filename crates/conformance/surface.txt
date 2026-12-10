@@ -142,9 +142,10 @@ fn:concurrent | `concurrent(a(), b())` | run several calls at the same time and 
 
 # ---- methods of every value ----
 
-# ---- Int, Float, Decimal ----
+# ---- Int, Float, Decimal, Bool ----
 method:Int.abs | `n.abs()` | the number without its sign
-static:Int.parse | `Int.parse(text)` | read a whole number from a text, as an optional
+method:Int.to_base | `n.to_base(16)` | the number as text in a base from 2 to 36, letters in lower case
+static:Int.parse | `Int.parse(text, base)` | read a whole number from a text, in a base from 2 to 36 (default 10), as an optional
 static:Int.from_decimal | `Int.from_decimal(d)` | a decimal as a whole number, fraction cut off
 static:Int.from_float | `Int.from_float(f)` | a float as a whole number, fraction cut off
 method:Float.abs | `f.abs()` | the number without its sign, as a float
@@ -160,6 +161,7 @@ method:Decimal.floor | `d.floor()` | the next whole number downwards, as an `Int
 method:Decimal.round | `d.round(2)` | the decimal with exactly that many fractional digits
 static:Decimal.parse | `Decimal.parse(text)` | read a decimal from a text, as an optional
 static:Decimal.from_int | `Decimal.from_int(n)` | a whole number as a decimal
+static:Bool.parse | `Bool.parse(text)` | read `true` or `false` from a text, as an optional
 
 # ---- String ----
 method:String.len | `text.len()` | the number of characters
