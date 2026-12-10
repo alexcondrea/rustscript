@@ -245,7 +245,10 @@ pub(crate) fn build_rsc_request(
             ("path".to_string(), Value::String(Arc::new(path))),
             ("segments".to_string(), Value::List(Arc::new(segments))),
             ("query".to_string(), query),
-            ("headers".to_string(), Value::Map(Arc::new(hdr_entries))),
+            (
+                "headers".to_string(),
+                Value::Map(Arc::new(rsc_vm::map_keeping_first(hdr_entries))),
+            ),
             ("body".to_string(), Value::String(Arc::new(body))),
             ("raw_body".to_string(), Value::Bytes(Arc::new(raw_body))),
         ],

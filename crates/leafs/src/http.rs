@@ -109,7 +109,10 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
                 name: "Response".to_string(),
                 fields: vec![
                     ("status".to_string(), Value::Int(200)),
-                    ("headers".to_string(), Value::Map(Arc::new(hdr_entries))),
+                    (
+                        "headers".to_string(),
+                        Value::Map(Arc::new(rsc_vm::map_keeping_first(hdr_entries))),
+                    ),
                     ("body".to_string(), Value::String(Arc::new(String::new()))),
                     ("raw_body".to_string(), Value::Option(None)),
                     ("__sse_stream".to_string(), Value::Closure(Arc::clone(cl))),
@@ -310,7 +313,7 @@ pub(crate) fn query_map(raw: &str) -> Value {
             None => entries.push((key, value)),
         }
     }
-    Value::Map(Arc::new(entries))
+    Value::Map(Arc::new(rsc_vm::map_keeping_first(entries)))
 }
 
 /// A segment of a request path (`a%20b` → `a b`): percent escapes are
@@ -416,7 +419,10 @@ fn ureq_resp_to_value(resp: ureq::Response) -> Result<Value, std::io::Error> {
         name: "Response".to_string(),
         fields: vec![
             ("status".to_string(), Value::Int(status)),
-            ("headers".to_string(), Value::Map(Arc::new(headers))),
+            (
+                "headers".to_string(),
+                Value::Map(Arc::new(rsc_vm::map_keeping_first(headers))),
+            ),
             ("body".to_string(), Value::String(Arc::new(body))),
             (
                 "raw_body".to_string(),
@@ -471,7 +477,10 @@ pub(crate) fn make_response_with_raw(
         name: "Response".to_string(),
         fields: vec![
             ("status".to_string(), Value::Int(status)),
-            ("headers".to_string(), Value::Map(Arc::new(hdr_entries))),
+            (
+                "headers".to_string(),
+                Value::Map(Arc::new(rsc_vm::map_keeping_first(hdr_entries))),
+            ),
             ("body".to_string(), Value::String(Arc::new(body))),
             ("raw_body".to_string(), raw_val),
         ],

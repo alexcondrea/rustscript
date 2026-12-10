@@ -390,7 +390,7 @@ fn decode_container(
                         .map_err(|e| e.at(Step::Key(k.clone())))?;
                     entries.push((key_val, val_rsc));
                 }
-                Ok(Value::Map(Arc::new(entries)))
+                Ok(Value::Map(Arc::new(rsc_vm::map_keeping_first(entries))))
             }
             other => Err(format!("expected JSON object for Map, got {other}").into()),
         },

@@ -73,3 +73,47 @@ fn a_mut_self_method_that_pushes_to_a_field_stays_in_place() {
         ("0 150000", true)
     );
 }
+
+#[test]
+fn writing_new_keys_to_a_map_in_a_loop_takes_time_in_proportion_to_its_size() {
+    let started = Instant::now();
+
+    let output = printed(
+        "    var m: Map<Int, Int> = {}\n    for i in 0..300000 {\n        m[i] = i\n    }\n    println(\"${m.len()} ${m[299999] ?? 0}\")",
+    );
+
+    assert_eq!(
+        (output.as_str(), started.elapsed() < Duration::from_secs(15)),
+        ("300000 299999", true)
+    );
+}
+
+#[test]
+fn a_map_keeps_its_insertion_order_when_a_key_is_removed_and_written_again() {
+    assert_eq!(
+        printed(
+            "    var m = {\"a\": 1, \"b\": 2, \"c\": 3}\n    let _ = m.remove(\"a\")\n    m[\"b\"] = 5\n    m[\"a\"] = 9\n    println(\"${m.keys().join(\",\")} ${m[\"b\"] ?? 0}\")"
+        ),
+        "b,c,a 5"
+    );
+}
+
+#[test]
+fn equal_keys_written_differently_find_the_same_entry() {
+    assert_eq!(
+        printed(
+            "    var m: Map<Decimal, String> = {}\n    m[1.0d] = \"one\"\n    var f: Map<Float, Int> = {}\n    f[0.0] = 1\n    f[-0.0] = 2\n    println(\"${m[1.00d] ?? \"none\"} ${f.len()} ${f[0.0] ?? 0}\")"
+        ),
+        "one 1 2"
+    );
+}
+
+#[test]
+fn a_map_key_that_is_a_map_is_found_whatever_the_order_of_its_entries() {
+    assert_eq!(
+        printed(
+            "    var m: Map<Map<String, Int>, Int> = {}\n    m[{\"a\": 1, \"b\": 2}] = 7\n    println(\"${m[{\"b\": 2, \"a\": 1}] ?? 0}\")"
+        ),
+        "7"
+    );
+}

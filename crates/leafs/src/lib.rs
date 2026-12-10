@@ -600,10 +600,10 @@ pub fn static_files_are_served_safely() -> Bool !Http {{
                     ("status".into(), Value::Int(201)),
                     (
                         "headers".into(),
-                        Value::Map(Arc::new(vec![(
+                        Value::Map(Arc::new(rsc_vm::map_keeping_first([(
                             Value::String(Arc::new("content-type".into())),
                             Value::String(Arc::new("application/json".into())),
-                        )])),
+                        )]))),
                     ),
                     ("body".into(), Value::String(Arc::new("{\"id\":1}".into()))),
                 ],
@@ -708,10 +708,10 @@ pub fn verify_os_leafs() -> Result<Bool, Error> !Fs, !Env, !Clock, !Proc, !Log {
         let formatted = log::format_log_line(
             "INFO",
             "started",
-            &[(
+            &rsc_vm::map_keeping_first([(
                 Value::String(Arc::new("port".into())),
                 Value::String(Arc::new("8080".into())),
-            )],
+            )]),
         );
         assert_eq!(formatted, "[INFO] started port=8080");
     }

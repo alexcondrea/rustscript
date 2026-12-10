@@ -23,9 +23,10 @@ fn handle_log(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Stri
         return Err(format!("`Log.{}` expects `message: String`", ctx.method));
     };
 
+    let empty = rsc_vm::MapEntries::new();
     let fields = match args.get(1) {
-        Some(Value::Map(entries)) => entries.as_slice(),
-        None => &[],
+        Some(Value::Map(entries)) => &**entries,
+        None => &empty,
         Some(other) => {
             return Err(format!(
                 "`Log.{}` expects `fields: Map<String, String>`, got {other}",
@@ -38,7 +39,7 @@ fn handle_log(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Stri
     Ok(Value::Unit)
 }
 
-pub(crate) fn format_log_line(level: &str, message: &str, fields: &[(Value, Value)]) -> String {
+pub(crate) fn format_log_line(level: &str, message: &str, fields: &rsc_vm::MapEntries) -> String {
     let mut line = format!("[{level}] {message}");
     for (k, v) in fields {
         let key = match k {

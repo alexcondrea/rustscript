@@ -8,6 +8,7 @@ mod text;
 pub mod time;
 
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -25,6 +26,20 @@ use rsc_ir::{
 };
 
 pub type Reg = u16;
+
+/// The entries of a `Map`, in insertion order and found by a hash of the key.
+pub type MapEntries = indexmap::IndexMap<Value, Value>;
+
+/// A `Map` of pairs read from outside (headers, a query, a JSON object):
+/// a key that comes again keeps its first value, which is the one a lookup
+/// found when the pairs were kept as they came.
+pub fn map_keeping_first(pairs: impl IntoIterator<Item = (Value, Value)>) -> MapEntries {
+    let mut entries = MapEntries::new();
+    for (key, value) in pairs {
+        entries.entry(key).or_insert(value);
+    }
+    entries
+}
 
 // ============================================================================
 // 1. Copy-on-Write Runtime Values (`Arc::make_mut` Value Semantics)
@@ -197,7 +212,7 @@ pub enum Value {
     Tuple(Arc<Vec<Value>>),
     List(Arc<Vec<Value>>),
     /// Insertion-ordered deterministic Map
-    Map(Arc<Vec<(Value, Value)>>),
+    Map(Arc<MapEntries>),
     Option(Option<Box<Value>>),
     Result {
         is_ok: bool,
@@ -228,11 +243,7 @@ impl PartialEq for Value {
             (Value::Map(a), Value::Map(b)) => {
                 Arc::ptr_eq(a, b)
                     || (a.len() == b.len()
-                        && a.iter().all(|(key, value)| {
-                            b.iter()
-                                .find(|(other_key, _)| other_key == key)
-                                .is_some_and(|(_, other_value)| other_value == value)
-                        }))
+                        && a.iter().all(|(key, value)| b.get(key) == Some(value)))
             }
             (Value::Option(a), Value::Option(b)) => a == b,
             (
@@ -252,6 +263,69 @@ impl PartialEq for Value {
         }
     }
 }
+
+/// Equal values have the same hash, as a `Map` key needs: `0.0` and `-0.0`
+/// alike, a `Decimal` by its value whatever its scale, a `Map` whatever the
+/// order of its entries. Values that are never keys hash by their kind.
+impl Hash for Value {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        std::mem::discriminant(self).hash(state);
+        match self {
+            Value::Bool(b) => b.hash(state),
+            Value::Int(n) => n.hash(state),
+            Value::Float(v) => {
+                let v = if *v == 0.0 { 0.0 } else { *v };
+                v.to_bits().hash(state);
+            }
+            Value::Decimal(d) => d.normalized_parts().hash(state),
+            Value::String(s) => s.hash(state),
+            Value::Bytes(b) => b.hash(state),
+            Value::DateTime(ts) => ts.hash(state),
+            Value::Duration(d) | Value::Date(d) => d.hash(state),
+            Value::Tuple(items) | Value::List(items) => items.hash(state),
+            Value::Map(entries) => {
+                entries.len().hash(state);
+                let mut sum = 0u64;
+                for entry in entries.iter() {
+                    let mut entry_state = std::hash::DefaultHasher::new();
+                    entry.hash(&mut entry_state);
+                    sum = sum.wrapping_add(entry_state.finish());
+                }
+                sum.hash(state);
+            }
+            Value::Option(inner) => inner.hash(state),
+            Value::Result { is_ok, val } => {
+                is_ok.hash(state);
+                val.hash(state);
+            }
+            Value::Struct(s) => {
+                s.name.hash(state);
+                for (name, value) in &s.fields {
+                    name.hash(state);
+                    value.hash(state);
+                }
+            }
+            Value::Enum(e) => {
+                e.enum_name.hash(state);
+                e.variant.hash(state);
+                match &e.data {
+                    EnumData::Unit => {}
+                    EnumData::Tuple(values) => values.hash(state),
+                    EnumData::Struct(fields) => {
+                        for (name, value) in fields {
+                            name.hash(state);
+                            value.hash(state);
+                        }
+                    }
+                }
+            }
+            Value::Unit | Value::Zone(_) | Value::Html(_) | Value::Closure(_) => {}
+        }
+    }
+}
+
+/// A NaN `Float` key is never found again, as it is not equal to itself.
+impl Eq for Value {}
 
 impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -2296,22 +2370,18 @@ impl Vm {
                     regs[*dst as usize] = match &regs[*list_reg as usize] {
                         Value::List(vs) => vs[i as usize].clone(),
                         Value::Map(kvs) => {
-                            let (k, v) = &kvs[i as usize];
+                            let (k, v) = kvs
+                                .get_index(i as usize)
+                                .ok_or("map loop index out of range")?;
                             Value::Tuple(Arc::new(vec![k.clone(), v.clone()]))
                         }
                         _ => Value::Unit,
                     };
                 }
                 Instr::MakeMap { dst, entries } => {
-                    let mut map_vec: Vec<(Value, Value)> = Vec::with_capacity(entries.len());
+                    let mut map_vec = MapEntries::with_capacity(entries.len());
                     for &(kr, vr) in entries {
-                        let k = regs[kr as usize].clone();
-                        let v = regs[vr as usize].clone();
-                        if let Some(existing) = map_vec.iter_mut().find(|(ek, _)| ek == &k) {
-                            existing.1 = v;
-                        } else {
-                            map_vec.push((k, v));
-                        }
+                        map_vec.insert(regs[kr as usize].clone(), regs[vr as usize].clone());
                     }
                     regs[*dst as usize] = Value::Map(Arc::new(map_vec));
                 }
@@ -2450,11 +2520,9 @@ impl Vm {
                                 Value::Option(None)
                             }
                         }
-                        Value::Map(entries) => entries
-                            .iter()
-                            .find(|(k, _)| k == idx_val)
-                            .map(|(_, v)| Value::Option(Some(Box::new(v.clone()))))
-                            .unwrap_or(Value::Option(None)),
+                        Value::Map(entries) => {
+                            Value::Option(entries.get(idx_val).map(|v| Box::new(v.clone())))
+                        }
                         other => return Err(format!("cannot index into `{other}`")),
                     };
                 }
@@ -2472,13 +2540,9 @@ impl Vm {
                                 ));
                             }
                         },
-                        Value::Map(entries) => entries
-                            .iter()
-                            .find(|(k, _)| k == idx_val)
-                            .map(|(_, v)| v.clone())
-                            .ok_or_else(|| {
-                                format!("key {} is not in the map", idx_val.debug_str())
-                            })?,
+                        Value::Map(entries) => entries.get(idx_val).cloned().ok_or_else(|| {
+                            format!("key {} is not in the map", idx_val.debug_str())
+                        })?,
                         other => return Err(format!("cannot index into `{other}`")),
                     };
                 }
@@ -3427,15 +3491,11 @@ impl Vm {
                     return Err("List.group_by expects a closure".into());
                 };
                 let snapshot = items.clone();
-                let mut groups: Vec<(Value, Vec<Value>)> = Vec::new();
+                let mut groups: indexmap::IndexMap<Value, Vec<Value>> = indexmap::IndexMap::new();
                 for item in snapshot.iter() {
                     let key =
                         self.call_func(cl.func_id, std::slice::from_ref(item), &cl.captures)?;
-                    if let Some((_, bucket)) = groups.iter_mut().find(|(k, _)| k == &key) {
-                        bucket.push(item.clone());
-                    } else {
-                        groups.push((key, vec![item.clone()]));
-                    }
+                    groups.entry(key).or_default().push(item.clone());
                 }
                 let entries = groups
                     .into_iter()
@@ -3540,26 +3600,20 @@ impl Vm {
             // Map<K, V>
             (Value::Map(entries), "len") => Ok((false, Value::Int(entries.len() as i64))),
             (Value::Map(entries), "is_empty") => Ok((false, Value::Bool(entries.is_empty()))),
-            (Value::Map(entries), "contains_key") => Ok((
-                false,
-                Value::Bool(entries.iter().any(|(k, _)| k == &args[0])),
-            )),
+            (Value::Map(entries), "contains_key") => {
+                Ok((false, Value::Bool(entries.contains_key(&args[0]))))
+            }
             (Value::Map(entries), "keys") => {
-                let ks = entries.iter().map(|(k, _)| k.clone()).collect();
+                let ks = entries.keys().cloned().collect();
                 Ok((false, Value::List(Arc::new(ks))))
             }
             (Value::Map(entries), "values") => {
-                let vs = entries.iter().map(|(_, v)| v.clone()).collect();
+                let vs = entries.values().cloned().collect();
                 Ok((false, Value::List(Arc::new(vs))))
             }
             (Value::Map(entries), "remove") => {
-                let vec_mut = Arc::make_mut(entries);
-                if let Some(pos) = vec_mut.iter().position(|(k, _)| k == &args[0]) {
-                    let (_, v) = vec_mut.remove(pos);
-                    Ok((true, Value::Option(Some(Box::new(v)))))
-                } else {
-                    Ok((true, Value::Option(None)))
-                }
+                let removed = Arc::make_mut(entries).shift_remove(&args[0]);
+                Ok((true, Value::Option(removed.map(Box::new))))
             }
 
             (other, _) => Err(format!("no method `{method}` on value `{other}`")),
@@ -3616,9 +3670,8 @@ fn take_at_path(target: &mut Value, steps: &[ResolvedStep]) -> Result<Value, Str
             take_at_path(slot, rest)
         }
         (Value::Map(arc_m), ResolvedStep::Index(key)) => {
-            let (_, slot) = Arc::make_mut(arc_m)
-                .iter_mut()
-                .find(|(k, _)| k == key)
+            let slot = Arc::make_mut(arc_m)
+                .get_mut(key)
                 .ok_or_else(|| format!("key {} is not in the map", key.debug_str()))?;
             take_at_path(slot, rest)
         }
@@ -3678,16 +3731,11 @@ fn mutate_cow_path(
         (Value::Map(arc_m), ResolvedStep::Index(key)) => {
             let m_mut = Arc::make_mut(arc_m);
             if rest.is_empty() {
-                if let Some(existing) = m_mut.iter_mut().find(|(k, _)| k == key) {
-                    existing.1 = new_val;
-                } else {
-                    m_mut.push((key.clone(), new_val));
-                }
+                m_mut.insert(key.clone(), new_val);
                 Ok(())
             } else {
-                let (_, slot) = m_mut
-                    .iter_mut()
-                    .find(|(k, _)| k == key)
+                let slot = m_mut
+                    .get_mut(key)
                     .ok_or_else(|| format!("key {} is not in the map", key.debug_str()))?;
                 mutate_cow_path(slot, rest, new_val)
             }
