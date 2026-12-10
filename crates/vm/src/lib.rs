@@ -19,7 +19,7 @@ use rsc_diagnostics::{
 use rsc_ir::{
     Decimal, FuncId, IrBinOp, IrEnumDef, IrEnumPatternPayload, IrEnumPayload, IrExpr, IrFunction,
     IrHtmlChild, IrLValue, IrMatchArm, IrPattern, IrProgram, IrStmt, IrStructDef, IrUnaryOp, Ty,
-    is_plain_number,
+    collect_written_vars, is_plain_number,
 };
 
 pub type Reg = u16;
@@ -1784,13 +1784,21 @@ pub fn on_vm_stack<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static)
 /// A `Float` without a fraction as an `Int`; `None` for `NaN`, an infinity
 /// and a value outside the `Int` range.
 /// The parts after the first of `text = "${text}..."`, which can be appended
-/// to the text in place instead of copying it into a new one each time.
+/// to the text in place instead of copying it into a new one each time;
+/// `None` when one of them changes `text`, which must not reach the result.
 fn appended_parts<'a>(target: &IrLValue, value: &'a IrExpr) -> Option<&'a [IrExpr]> {
     let (IrLValue::Var(name), IrExpr::Concat(parts)) = (target, value) else {
         return None;
     };
     match parts.split_first() {
-        Some((IrExpr::Var(first), rest)) if first == name => Some(rest),
+        Some((IrExpr::Var(first), rest))
+            if first == name
+                && rest
+                    .iter()
+                    .all(|part| !collect_written_vars(part).contains(name)) =>
+        {
+            Some(rest)
+        }
         _ => None,
     }
 }

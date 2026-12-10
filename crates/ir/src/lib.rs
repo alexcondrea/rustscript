@@ -2356,7 +2356,7 @@ fn collect_free_vars(expr: &IrExpr, out: &mut BTreeSet<String>) {
 
 /// The variables an expression assigns to, changes through an index or a
 /// field, or calls a changing method on.
-fn collect_written_vars(expr: &IrExpr) -> BTreeSet<String> {
+pub fn collect_written_vars(expr: &IrExpr) -> BTreeSet<String> {
     let mut written = BTreeSet::new();
     walk_vars(expr, &mut BTreeSet::new(), &mut written);
     written
