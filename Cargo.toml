@@ -60,6 +60,7 @@ pkcs8 = { version = "0.10", features = ["std"] }
 spki = "0.7"
 der = "0.7"
 rsa = { version = "0.9", features = ["sha2"] }
+x509-cert = "0.2"
 
 [profile.release]
 lto = "thin"

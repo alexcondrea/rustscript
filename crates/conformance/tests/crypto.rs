@@ -578,3 +578,73 @@ fn only_rsa_encrypts() {
         "only an RSA key encrypts, found a key of kind P256; seal with a shared secret instead"
     );
 }
+
+/// OpenSSL made a P-256 CA.
+const ROOT_PEM: &str = "-----BEGIN CERTIFICATE-----\nMIIBrzCCAVWgAwIBAgIUDXP/a8u9HuElVT+ef6bSOy1VUEEwCgYIKoZIzj0EAwIw\nLDEYMBYGA1UEAwwPRXhhbXBsZSBSb290IENBMRAwDgYDVQQKDAdFeGFtcGxlMCAX\nDTI2MTIxMDE2NDkxOVoYDzIxMjYxMTE2MTY0OTE5WjAsMRgwFgYDVQQDDA9FeGFt\ncGxlIFJvb3QgQ0ExEDAOBgNVBAoMB0V4YW1wbGUwWTATBgcqhkjOPQIBBggqhkjO\nPQMBBwNCAASggWjM+veY4EQHHbODSV/fBd+bnuLuNGsQeq1KMokUlXlIiZjcjw6A\nMy9VfgfjgVrzxgswkz0vLaOe9V/SqcBUo1MwUTAdBgNVHQ4EFgQU9wsQC3uycaHG\njsxcAMjSJ2y35fUwHwYDVR0jBBgwFoAU9wsQC3uycaHGjsxcAMjSJ2y35fUwDwYD\nVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNIADBFAiEAqAyqwaKMfc829OGAdjVN\nAfo/MYrhXwC8rTuQMo41+3wCIHTrcypM+qesyo8VjTZdOhGQmFCm8hWBnENAWPjk\nADmp\n-----END CERTIFICATE-----";
+/// OpenSSL made an RSA leaf the P-256 CA issued with ECDSA and SHA-256.
+const LEAF_PEM: &str = "-----BEGIN CERTIFICATE-----\nMIICqzCCAlGgAwIBAgIDChssMAoGCCqGSM49BAMCMCwxGDAWBgNVBAMMD0V4YW1w\nbGUgUm9vdCBDQTEQMA4GA1UECgwHRXhhbXBsZTAgFw0yNjEyMTAxNjQ5MTlaGA8y\nMTI2MTExNjE2NDkxOVowGjEYMBYGA1UEAwwPd3d3LmV4YW1wbGUuY29tMIIBIjAN\nBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApT1lMNcYj7i1/qbddNi7WICtdPY/\nJTgsiwtHV0OFO/EK7sPk1kLDioEnKBnOohHIIdm8m7CQqXXFKr2LSBXr9UDWykvy\nr8neNIOOc/hkGG6y3/MKE/K9F7Q0czkH/rBpVK1/WOjEzLpgcETXO3cWeaTp2Bvt\nkwSyZa620KhBXQkXe7kAYitZN7UKAoI2WcRKWGTFl0cFxemV6mG9HGdXhow78YpF\n41SFj8S8nWykZnHdDwzA64sgsYddjeIhzJMNF1fl42gNnyIlLg9MyIaeiDUmk3Zv\nc7Z4K6Bkqu8mhWejSxH7B+XlmcXWF2OYqXje9B0SnDzWD5l0r9aMmQf9HQIDAQAB\no4GmMIGjMFYGA1UdEQRPME2CD3d3dy5leGFtcGxlLmNvbYILZXhhbXBsZS5jb22H\nBMAAAgeBEWFkbWluQGV4YW1wbGUuY29thhRodHRwczovL2V4YW1wbGUuY29tLzAJ\nBgNVHRMEAjAAMB0GA1UdDgQWBBSlRtcMkm0lSR8YdGY9DZa66IwiqjAfBgNVHSME\nGDAWgBT3CxALe7JxocaOzFwAyNInbLfl9TAKBggqhkjOPQQDAgNIADBFAiEA7kjf\n/HEWxDdYiJIyidynJsBVjzgrmn30wHQKbQwplWECIEwvv82znqePx+CmHp4ibaba\ndWFUgmwQxX4AoiYQpMci\n-----END CERTIFICATE-----";
+/// OpenSSL made a self-signed Ed25519 CA.
+const ED25519_ROOT_PEM: &str = "-----BEGIN CERTIFICATE-----\nMIIBOjCB7aADAgECAhR+1U56pEzt7tbkzO16CS4A3HIWODAFBgMrZXAwEjEQMA4G\nA1UEAwwHRWQgUm9vdDAgFw0yNjEyMTAxNjQ5MjdaGA8yMTI2MTExNjE2NDkyN1ow\nEjEQMA4GA1UEAwwHRWQgUm9vdDAqMAUGAytlcAMhAM7KDf6/N32chrPLpt623D5Z\n/F2AHfG54QdMCM8KdunOo1MwUTAdBgNVHQ4EFgQUKwY9OSmMMAa0sOExDUXEqTry\nQCAwHwYDVR0jBBgwFoAUKwY9OSmMMAa0sOExDUXEqTryQCAwDwYDVR0TAQH/BAUw\nAwEB/zAFBgMrZXADQQDu1Tu6H+8FghpDVSBy+C0KInHM/tdVl2IWUEYwItKO4nd5\nvbrewFkLI9Fj1CPVNKl0Rd5Gsof596hGaodkshYM\n-----END CERTIFICATE-----";
+/// OpenSSL made a self-signed RSA CA (PKCS #1 v1.5, SHA-256).
+const RSA_ROOT_PEM: &str = "-----BEGIN CERTIFICATE-----\nMIIDCTCCAfGgAwIBAgIUZS1458xJuTHeWNi1N8j/KsA/d18wDQYJKoZIhvcNAQEL\nBQAwEzERMA8GA1UEAwwIUlNBIFJvb3QwIBcNMjYxMjEwMTY0OTI3WhgPMjEyNjEx\nMTYxNjQ5MjdaMBMxETAPBgNVBAMMCFJTQSBSb290MIIBIjANBgkqhkiG9w0BAQEF\nAAOCAQ8AMIIBCgKCAQEA6B8SjAAPKFz2J95QFOdnaP4bPJxzw6XwVE5BDLLP1q3o\n0PPEDIpJqc3+76N7G/s9ZmCl49vVh+SbaoQju8b90jW9DLtKI2UG2gzw0zCXlnf0\n7tA2NWmn79qwNKCpTkjk6rdahRY7srUqv2ROFvE1vzA4HM37PmjN0waPnkiZ+Dx1\noM4sz+IK0dQXx+M4knQqWQ/F3dSbWIo92YWSrsFzsTLmWyo4LKnMmfJzwltFQjEo\nwoe0YJrMtRK4qWVUB1P3cRfQxoYrYMRaxiAukURq3CpzzhvyeZ9wwlhVDFdx3DIS\nfqpXuIxa/wVznZ3Y6ol4REj8gJ/LBJluQMPtglCxwQIDAQABo1MwUTAdBgNVHQ4E\nFgQUxcswEM311Hv+2k8gO1UqUyE/yaAwHwYDVR0jBBgwFoAUxcswEM311Hv+2k8g\nO1UqUyE/yaAwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAfgMw\n/HzwGAZhiCeclEaeNlytNaeWhd+hfwdqig0MR6c8uLuhhQCg4omW/y3alvY3gVHQ\nMww/Vdojq2XuodddZiJ8VRCxESr662aerkc0eEyl/qnGvLaja9EyGB99eNXyHAFA\nSihFiKiNG20Aj4tFGBW3O+7EvqoJd/ZbmdNFCu5Kk6UIAtNZrp/8r8x9KHnGpOJ4\nlCeFRslsF0kKgmRT1/17myCFBIie5lO4p+CcOCaORmcHpebjIM8u3yS+Zymo1x7l\nfDY2mO12JLHW535LFjx6JS/479Y5bJrrBPsHNkn6/rIUuDYSJU3HBQJVL3zuqDmf\n4kk84HIvyDvCwlc3/g==\n-----END CERTIFICATE-----";
+
+fn certificates(body: &str) -> String {
+    let pem = |text: &str| text.replace('\n', "\\n");
+    let source = format!(
+        "use std/crypto::{{Certificate, KeyKind, Error, ErrorKind}}\nuse std/encoding\nuse std/text\n\nfn read(pem: String) -> Result<Certificate, Error> {{\n    match encoding::parse_pem(pem)?[0] {{\n        Some(block) => crypto::parse_certificate(block.data),\n        None => Err(Error {{ message: \"no PEM block\" }}),\n    }}\n}}\n\nfn main() -> Result<(), Error> {{\n    let root = read(\"{}\")?\n    let leaf = read(\"{}\")?\n    let ed_root = read(\"{}\")?\n    let rsa_root = read(\"{}\")?\n{body}\n    Ok(())\n}}\n",
+        pem(ROOT_PEM),
+        pem(LEAF_PEM),
+        pem(ED25519_ROOT_PEM),
+        pem(RSA_ROOT_PEM),
+    );
+    run_source(&source).unwrap_or_else(|error| error)
+}
+
+#[test]
+fn a_certificate_reads_with_its_names_dates_and_key() {
+    assert_eq!(
+        certificates(
+            r#"    println("${leaf.subject} | ${leaf.issuer} | ${leaf.serial} | ${leaf.not_before < leaf.not_after} | ${leaf.dns_names} ${leaf.ip_addresses} ${leaf.email_addresses} ${leaf.uris} | ${leaf.is_ca} ${root.is_ca} | ${(leaf.public_key?.kind) == Some(KeyKind::Rsa)} ${(root.public_key?.kind) == Some(KeyKind::P256)}")"#
+        ),
+        r#"CN=www.example.com | O=Example,CN=Example Root CA | 0a1b2c | true | ["www.example.com", "example.com"] ["192.0.2.7"] ["admin@example.com"] ["https://example.com/"] | false true | true true"#
+    );
+}
+
+#[test]
+fn issued_by_checks_the_signature_of_each_kind_of_ca() {
+    assert_eq!(
+        certificates(
+            r#"    println("${crypto::issued_by(leaf, root)} ${crypto::issued_by(root, root)} ${crypto::issued_by(ed_root, ed_root)} ${crypto::issued_by(rsa_root, rsa_root)} ${crypto::issued_by(leaf, rsa_root)} ${crypto::issued_by(root, leaf)}")"#
+        ),
+        "true true true true false false"
+    );
+}
+
+#[test]
+fn a_changed_certificate_is_not_issued_by_its_ca() {
+    assert_eq!(
+        certificates(
+            r#"    let bytes = leaf.der.to_hex()
+    let flipped = if bytes.slice(400, 401) == "0" { "1" } else { "0" }
+    let changed = Bytes.from_hex("${bytes.slice(0, 400)}${flipped}${bytes.slice(401)}") ?? leaf.der
+    match crypto::parse_certificate(changed) {
+        Ok(forged) => println("${crypto::issued_by(forged, root)}"),
+        Err(_) => println("unreadable"),
+    }"#
+        ),
+        "false"
+    );
+}
+
+#[test]
+fn bytes_that_hold_no_certificate_are_invalid() {
+    assert_eq!(
+        certificates(
+            r#"    match crypto::parse_certificate(Bytes.from_utf8("not a certificate")) {
+        Ok(_) => println("parsed"),
+        Err(e) => println("${e.kind == ErrorKind::Invalid}"),
+    }"#
+        ),
+        "true"
+    );
+}

@@ -400,6 +400,70 @@ impl Public {
         }
     }
 
+    /// Whether `signature` over `signed` is valid for this key under the
+    /// certificate signature algorithm `algorithm`: RSA PKCS #1 v1.5 and
+    /// ECDSA (in ASN.1) with SHA-1 or SHA-2, and Ed25519. RSA-PSS, whose
+    /// parameters a certificate carries, is not checked and gives `false`.
+    pub(crate) fn verify_certificate_signature(
+        &self,
+        algorithm: ObjectIdentifier,
+        signed: &[u8],
+        signature: &[u8],
+    ) -> bool {
+        use p256::ecdsa::signature::hazmat::PrehashVerifier;
+
+        let hash = match algorithm.to_string().as_str() {
+            "1.2.840.113549.1.1.5" | "1.2.840.10045.4.1" => "Sha1",
+            "1.2.840.113549.1.1.14" | "1.2.840.10045.4.3.1" => "Sha224",
+            "1.2.840.113549.1.1.11" | "1.2.840.10045.4.3.2" => "Sha256",
+            "1.2.840.113549.1.1.12" | "1.2.840.10045.4.3.3" => "Sha384",
+            "1.2.840.113549.1.1.13" | "1.2.840.10045.4.3.4" => "Sha512",
+            "1.3.101.112" => {
+                return matches!(self, Public::Ed25519(_))
+                    && self.verify(
+                        signed,
+                        signature,
+                        RsaOptions {
+                            hash: "Sha256",
+                            pss: false,
+                        },
+                    );
+            }
+            _ => return false,
+        };
+        let is_rsa = algorithm.to_string().starts_with("1.2.840.113549.");
+        match self {
+            Public::Rsa(_) if is_rsa => {
+                self.verify(signed, signature, RsaOptions { hash, pss: false })
+            }
+            Public::P256(key) if !is_rsa => {
+                let Ok(digest) =
+                    with_rsa_digest!(hash, D => <D as sha2::Digest>::digest(signed).to_vec())
+                else {
+                    return false;
+                };
+                p256::ecdsa::Signature::from_der(signature).is_ok_and(|signature| {
+                    p256::ecdsa::VerifyingKey::from(key)
+                        .verify_prehash(&digest, &signature)
+                        .is_ok()
+                })
+            }
+            Public::P384(key) if !is_rsa => {
+                let Ok(digest) =
+                    with_rsa_digest!(hash, D => <D as sha2::Digest>::digest(signed).to_vec())
+                else {
+                    return false;
+                };
+                p384::ecdsa::Signature::from_der(signature).is_ok_and(|signature| {
+                    p384::ecdsa::VerifyingKey::from(key)
+                        .verify_prehash(&digest, &signature)
+                        .is_ok()
+                })
+            }
+            _ => false,
+        }
+    }
+
     /// `message` encrypted with RSA-OAEP (RFC 8017) and `hash`, with fresh
     /// randomness.
     pub(crate) fn encrypt(&self, message: &[u8], hash: &str) -> Result<Vec<u8>, String> {

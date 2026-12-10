@@ -46,3 +46,4 @@ pkcs8.workspace = true
 spki.workspace = true
 der.workspace = true
 rsa.workspace = true
+x509-cert.workspace = true

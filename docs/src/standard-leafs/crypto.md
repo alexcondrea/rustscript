@@ -224,6 +224,56 @@ pub fn signed(pem: String, body: Bytes) -> Result<String, Error> !Crypto {
 }
 ```
 
+## Certificates
+
+<!-- ignore: part of the contract of std/crypto, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
+// What an X.509 certificate (RFC 5280) says. `subject` and `issuer` are
+// distinguished names as text (RFC 4514, `CN=example.com,O=Example`);
+// `serial` is the serial number in hex; the names are those of the
+// subject alternative name extension; `public_key` is `None` for a key of
+// a kind `KeyKind` does not have; `der` is the whole certificate.
+pub struct Certificate {
+    pub subject: String,
+    pub issuer: String,
+    pub serial: String,
+    pub not_before: DateTime,
+    pub not_after: DateTime,
+    pub dns_names: List<String>,
+    pub email_addresses: List<String>,
+    pub ip_addresses: List<String>,
+    pub uris: List<String>,
+    pub is_ca: Bool,
+    pub public_key: PublicKey?,
+    pub der: Bytes,
+}
+
+// The certificate in DER bytes (a `CERTIFICATE` block of PEM).
+pub fn parse_certificate(der: Bytes) -> Result<Certificate, Error>
+// Whether `issuer` issued `certificate`: `certificate` names it as its
+// issuer, `issuer` is a CA, and its key made the signature (RSA PKCS #1
+// v1.5, ECDSA or Ed25519; `false` for RSA-PSS).
+pub fn issued_by(certificate: Certificate, issuer: Certificate) -> Bool
+```
+
+`issued_by` checks one link. A chain is checked link by link up to a certificate the program trusts, each within its dates; there is no store of system roots, no revocation and no host name matching here, which belong to TLS:
+
+```rust
+use std/crypto::{Certificate}
+use std/list
+
+// `chain` runs from the server's certificate up to the one `root` issued.
+pub fn chain_holds(chain: List<Certificate>, root: Certificate, now: DateTime) -> Bool {
+    var issuer = root
+    var holds = true
+    for certificate in chain.reverse() {
+        holds = holds && crypto::issued_by(certificate, issuer) && certificate.not_before <= now && now <= certificate.not_after
+        issuer = certificate
+    }
+    holds
+}
+```
+
 ## Passwords and tokens
 
 <!-- ignore: part of the contract of std/crypto, which the compiler already defines, so a copy is defined twice -->

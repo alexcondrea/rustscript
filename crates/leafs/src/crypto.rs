@@ -8,7 +8,7 @@
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use crate::crypto_keys;
+use crate::{crypto_certificate, crypto_keys};
 use aes_gcm::aead::{Aead, AeadCore, KeyInit, Payload};
 use aes_gcm::{Aes128Gcm, Aes256Gcm};
 use argon2::password_hash::{SaltString, rand_core::OsRng as ArgonOsRng};
@@ -210,6 +210,20 @@ fn handle_crypto(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, S
             Ok(answer(key.and_then(|key| {
                 peer.and_then(|peer| key.shared_secret(&peer))
             })))
+        }
+        "parse_certificate" => {
+            let der = arg.bytes(0)?;
+            Ok(invalid_or(
+                crypto_certificate::parse(der).map(|certificate| certificate.to_value()),
+            ))
+        }
+        "issued_by" => {
+            let certificate = crypto_certificate::of_value(arg.value(0)?)?;
+            let issuer = crypto_certificate::of_value(arg.value(1)?)?;
+            Ok(Value::Bool(match (certificate, issuer) {
+                (Ok(certificate), Ok(issuer)) => certificate.issued_by(&issuer),
+                _ => false,
+            }))
         }
         "hash_password" => {
             let password = arg.string(0)?;

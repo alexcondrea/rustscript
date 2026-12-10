@@ -11,6 +11,7 @@ use rsc_vm::{CompiledProgram, EnumData, EnumVal, Value, Vm};
 pub mod archive;
 pub mod clock;
 pub mod crypto;
+mod crypto_certificate;
 mod crypto_keys;
 pub mod dts;
 pub mod encoding;

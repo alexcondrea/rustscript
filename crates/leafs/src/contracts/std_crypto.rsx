@@ -139,6 +139,35 @@ pub fn decrypt(key: PrivateKey, ciphertext: Bytes, hash: Hash = Hash::Sha256) ->
 // from it with `hkdf`, before using it as a key. `Invalid` for keys of two
 // kinds, an Ed25519 key, and a peer key of small order.
 pub fn shared_secret(key: PrivateKey, peer: PublicKey) -> Result<Bytes, Error>
+// What an X.509 certificate (RFC 5280) says. `subject` and `issuer` are
+// distinguished names as text (RFC 4514, `CN=example.com,O=Example`);
+// `serial` is the serial number in hex; the names are those of the
+// subject alternative name extension; `public_key` is `None` for a key of
+// a kind `KeyKind` does not have; `der` is the whole certificate.
+pub struct Certificate {
+    pub subject: String,
+    pub issuer: String,
+    pub serial: String,
+    pub not_before: DateTime,
+    pub not_after: DateTime,
+    pub dns_names: List<String>,
+    pub email_addresses: List<String>,
+    pub ip_addresses: List<String>,
+    pub uris: List<String>,
+    pub is_ca: Bool,
+    pub public_key: PublicKey?,
+    pub der: Bytes,
+}
+
+// The certificate in DER bytes (a `CERTIFICATE` block of PEM). `Invalid`
+// for bytes that hold no certificate.
+pub fn parse_certificate(der: Bytes) -> Result<Certificate, Error>
+// Whether `issuer` issued `certificate`: `certificate` names it as its
+// issuer, `issuer` is a CA, and its key made the signature (RSA PKCS #1
+// v1.5, ECDSA or Ed25519; `false` for RSA-PSS). It checks no dates, host
+// names or revocation; a chain is checked link by link, with the dates of
+// each, up to a certificate the program trusts.
+pub fn issued_by(certificate: Certificate, issuer: Certificate) -> Bool
 // Whether `password` is the one an Argon2id `hash` was made from.
 pub fn verify_password(password: String, hash: String) -> Bool
 
