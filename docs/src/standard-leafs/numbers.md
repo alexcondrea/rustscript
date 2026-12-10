@@ -53,7 +53,7 @@ fn main() {
 ## Bits of `Int`
 
 The bits of an `Int` are its 64-bit two's complement pattern (`-1` has all 64 bits set). The
-base language works on them with operators, written and bound as in Rust; they never overflow:
+base language works on them with operators, spelled and bound as in Rust; they never overflow:
 
 | Operator | What it gives |
 | :--- | :--- |
@@ -63,7 +63,7 @@ base language works on them with operators, written and bound as in Rust; they n
 | `a >> n` | the bits moved `n` places to the right, the sign bit coming in; `n` of 64 or more gives `0` or `-1` |
 | `x &= b`, `x \|= b`, `x ^= b`, `x <<= n`, `x >>= n` | the same, assigned back to a `var` |
 
-`* / %` bind tighter than `+ -`, then come `<< >>`, `&`, `^`, `|`, and the comparisons last:
+`* / %` bind tighter than `+ -`, then come `<< >>`, `&`, `^`, `|`, and the comparisons after them:
 `flags & mask != 0` is `(flags & mask) != 0`, `1 + 2 << 3` is `24`.
 
 - **A shift count is zero or more.** A negative one is a compile error when it is written in the source and stops the program otherwise.

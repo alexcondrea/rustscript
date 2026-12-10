@@ -57,7 +57,7 @@ Every type `<` orders (`Int`, `Float`, `Decimal`, `Duration`, `String`, `Date`, 
 
 ### Operators and Precedence
 
-From the tightest to the loosest, as in Rust:
+From the tightest to the loosest; the arithmetic and bit operators bind as in Rust:
 
 | Level | Operators | On |
 | :--- | :--- | :--- |
@@ -69,14 +69,15 @@ From the tightest to the loosest, as in Rust:
 | exclusive or | `^` | `Int` |
 | bit or | `\|` | `Int` |
 | range | `start..end` | `Int` |
-| comparison | `==` `!=` `<` `<=` `>` `>=` | equality on every comparable type, order on the ordered ones |
+| order | `<` `<=` `>` `>=` | the ordered types |
+| equality | `==` `!=` | every comparable type |
 | logical and | `&&` | `Bool`, short-circuit |
 | logical or | `\|\|` | `Bool`, short-circuit |
 | fallback | `??` | `T?` on the left, right-associative |
 
 So `flags & mask != 0` is `(flags & mask) != 0`, `1 + 2 << 3` is `24`, and `0..1 << k` is `0..(1 << k)`. Every operator with two operands besides `??` groups from the left. `+=`, `-=`, `*=`, `/=`, `&=`, `|=`, `^=`, `<<=` and `>>=` assign the result back.
 
-**The bit operators** `&` (and), `|` (or), `^` (exclusive or), `<<`, `>>` and prefix `!` work on the 64-bit two's complement pattern of an `Int` (`-1` has all 64 bits set) and on nothing else: `true & false` is the error "`&` works on the bits of an `Int`, found `Bool`" (help: `a && b`), and `2.0 ^ 3.0` says that `^` is not a power (help: `x.pow(y)` after `use std/math`). They never overflow. `n << k` lets zeros in from the right and `n >> k` is arithmetic, the sign bit comes in from the left, as for Rust's `i64`; a count of 64 or more leaves only those (`1 << 64` is `0`, `-1 >> 64` is `-1`). A negative count is a compile error when it is a literal ("`<<` moves the bits by zero places or more, found -1", help: shift the other way), an error at a `const` whose value needs one, and stops the program otherwise. The shift that lets zeros in from the left is `n.shift_right_unsigned(k)` of `std/math`, which also has `rotate_left`, `count_ones` and the other bit methods that have no operator. They exist because hashes, checksums, flags and binary formats are a chain of bit operations, and the method spelling they replace (`h.bit_xor(b).shift_left(5)`) was the one place where RustScript read unlike every language it is compared with. A prefix `&x` stays the borrow error and `|x| ...` the closure error; `>>` is two `>` written together, so `List<List<Int>>` still closes two lists.
+**The bit operators** `&` (and), `|` (or), `^` (exclusive or), `<<`, `>>` and prefix `!` work on the 64-bit two's complement pattern of an `Int` (`-1` has all 64 bits set) and on nothing else: `true & false` is the error "`&` works on the bits of an `Int`, found `Bool`" (help: `a && b`), and `2.0 ^ 3.0` says that `^` is not a power (help: `x.pow(y)` after `use std/math`). They never overflow. `n << k` lets zeros in from the right and `n >> k` is arithmetic, the sign bit comes in from the left, as for Rust's `i64`; a count of 64 or more leaves only those (`1 << 64` is `0`, `-1 >> 64` is `-1`). A negative count is a compile error when it is a literal ("`<<` moves the bits by zero places or more, found -1", help: shift the other way), an error at a `const` whose value needs one, and stops the program otherwise. The shift that lets zeros in from the left is `n.shift_right_unsigned(k)` of `std/math`, which also has `rotate_left`, `count_ones` and the other bit methods that have no operator. They exist because hashes, checksums, flags and binary formats are a chain of bit operations, and the method spelling they replace (`h.bit_xor(b).shift_left(5)`) hid the arithmetic of such code and differed from the Rust or C it is often ported from. A prefix `&x` stays the borrow error and `|x| ...` the closure error; `>>` is two `>` written together, so `List<List<Int>>` still closes two lists.
 
 **Wrapping arithmetic.** `+`, `-` and `*` on an `Int` stop the program when the result does not fit, with the runtime error ``Int overflow in `+` ``. A hash or a checksum that wants the result on the 64 bits says so with `a.wrapping_add(b)`, `a.wrapping_sub(b)` and `a.wrapping_mul(b)`, base methods without an import: `9223372036854775807.wrapping_add(1)` is the smallest `Int`.
 
@@ -396,7 +397,7 @@ pub fn page(items: List<Int>, size: Int) -> Int
 }
 ```
 
-- **Condition:** a `Bool` made only of the parameters (`self` included), `const`s, literals, `==` `!=` `<` `<=` `>` `>=` `&&` `||` `!` `+` `-` `*` `/` `%`, parentheses, fields of parameters and the method `len()`. No other call, no effect, no closure; the message is a plain string literal. Each line has its own condition and message. Anything else is an error at the declaration (a name that is neither: "a `requires` condition can read only the parameters of `f` and `const`s: `limit` is neither").
+- **Condition:** a `Bool` made only of the parameters (`self` included), `const`s, literals, `==` `!=` `<` `<=` `>` `>=` `&&` `||` `!` `+` `-` `*` `/` `%` `&` `|` `^` `<<` `>>`, parentheses, fields of parameters and the method `len()`. No other call, no effect, no closure; the message is a plain string literal. Each line has its own condition and message. Anything else is an error at the declaration (a name that is neither: "a `requires` condition can read only the parameters of `f` and `const`s: `limit` is neither").
 - **Compile time:** at a call where every parameter a condition reads is a constant expression (a literal, a negative number literal, an operator on constants, a list, map or struct literal of constants, or a name bound by a `let` whose value is such a constant expression; a `var`, a parameter and a `let` of anything else are not constant), the condition is evaluated, with the value of each `const` it reads. If it is false the call is an error `` `page` requires `size > 0` ``, written as in the declaration, and its help is the message. `Decimal` constants are folded too (`-1d`, `0.10d + 0.20d`, `+ - *` exact and checked, comparisons by value; `/` and `%` are not folded). If a read parameter is not constant, nothing is decided at compile time. A condition that divides by a constant `0` (in the declaration, or with the constants of a call) is the error "division by zero in `requires`". A default that breaks its own condition (`size: Int = 0` with `requires size > 0`) is one error at the default in the declaration, and a call that leaves the argument out is not reported again.
 - **Run time:** every call checks the lines in order before the body, or before the native code, and stops with `` `page` requires `size > 0`: a page holds at least one item ``. The check belongs to the callee, so calls through closure values are covered.
 - The compiler knows nothing about particular library functions: the standard modules declare their rules with `requires`, like any package.

@@ -50,7 +50,7 @@ The base `String` has one method, `.len()` (characters). With `use std/text` a f
 
 ## Operators
 
-From the tightest to the loosest, as in Rust: prefix `-` and `!`; `*` `/` `%`; `+` `-`; `<<` `>>`; `&`; `^`; `|`; the range `start..end`; the comparisons `==` `!=` `<` `<=` `>` `>=`; `&&`; `||`; `??`. So `flags & mask != 0` is `(flags & mask) != 0` and `1 + 2 << 3` is `24`.
+From the tightest to the loosest: prefix `-` and `!`; `*` `/` `%`; `+` `-`; `<<` `>>`; `&`; `^`; `|` (so far as in Rust); the range `start..end`; `<` `<=` `>` `>=`; `==` `!=`; `&&`; `||`; `??`. So `flags & mask != 0` is `(flags & mask) != 0` and `1 + 2 << 3` is `24`.
 
 The bit operators work on the 64-bit two's complement pattern of an `Int` and on nothing else: `a & b`, `a | b`, `a ^ b` (exclusive or; a power is `x.pow(y)` of `std/math`), `n << k` (zeros come in), `n >> k` (the sign bit comes in), and `!n` flips every bit (on a `Bool`, `!` stays the logical not). A count of 64 or more leaves only the incoming bits; a negative count is a compile error when it is a literal and stops the program otherwise. `x &= m`, `x |= m`, `x ^= m`, `x <<= k` and `x >>= k` assign the result back. `std/math` adds what has no operator, such as `n.shift_right_unsigned(k)` and `n.count_ones()`.
 
