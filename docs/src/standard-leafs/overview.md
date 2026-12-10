@@ -1,6 +1,6 @@
 # Standard Leafs
 
-RustScript ships with **15 standard modules** compiled directly into the `rsc` binary and backed by battle-tested Rust crates (`rusqlite`, `axum`/`tokio`, `ureq`, `argon2`, `sha2`, `serde_json`).
+RustScript ships with **16 standard modules** compiled directly into the `rsc` binary and backed by battle-tested Rust crates (`rusqlite`, `axum`/`tokio`, `ureq`, `argon2`, `sha2`, `serde_json`).
 
 | Module | Functions (no effect) | Capability (effect) | Purpose |
 | :--- | :--- | :--- | :--- |
@@ -19,6 +19,7 @@ RustScript ships with **15 standard modules** compiled directly into the `rsc` b
 | `std/url` | `url::parse`, `build`, `parse_query`, `build_query`, `escape`, `unescape`, `escape_path`, `unescape_path` | — | URLs taken apart and built, query strings with every value of a key, escapes |
 | `std/encoding` | `encoding::parse_csv`, `build_csv`, `parse_pem`, `build_pem` | — | CSV tables (RFC 4180) and PEM blocks |
 | `std/math` | constants `math::PI`, `MAX_INT`, `INFINITY`, …; methods of `Float`: `sqrt`, `pow`, `log`, `sin`, `atan2`, `hypot`, `is_nan`, …; `math::float_from_bits`; methods of `Int` on its bits: `bit_and`, `shift_left`, `count_ones`, … | — | Analysis and trigonometry on floats, number limits, bit operations |
+| `std/random` | — | `!Random`: `int(start, end)`, `float`, `shuffle` | Random numbers and orders from the system's secure generator, fixed in tests with `mock` |
 
 ## Functions and Capabilities
 

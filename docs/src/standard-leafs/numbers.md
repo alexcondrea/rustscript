@@ -1,8 +1,9 @@
-# Numbers (`std/math`)
+# Numbers & Randomness (`std/math`, `std/random`)
 
 `Int`, `Float` and `Decimal` have their arithmetic, `abs`, `min`, `max` and rounding
 without an import. `use std/math` adds constants, the functions of analysis
-and trigonometry, and the bits of an `Int`. None of it touches the outside world, so nothing here needs a `mock`.
+and trigonometry, and the bits of an `Int`; none of it touches the outside world.
+`std/random` draws random numbers, an effect, through the capability `Random`.
 
 ## Constants
 
@@ -79,5 +80,42 @@ fn main() {
     let write = 1.shift_left(1)
     let flags = read.bit_or(write)
     println("${has_flag(flags, write)} ${flags.count_ones()} ${flags.to_base(2)}")
+}
+```
+
+## Randomness: `Random`
+
+Random numbers come from outside the program, so they are methods of the capability `Random`, and a
+function that draws one says `!Random`. Every number comes from the operating system's
+cryptographically secure generator: the same source serves a dice roll, a sample and a secret.
+
+| Method | What it gives |
+| :--- | :--- |
+| `Random.int(start, end)` | a whole number from `start` up to, but not including, `end`, as the range `start..end` counts; `end` must be greater than `start` |
+| `Random.float()` | a float from `0.0` up to, but not including, `1.0` |
+| `Random.shuffle(items)` | the elements of a list in a random order, every order as likely |
+
+- **One element of a list** is `items[Random.int(0, items.len())]`, an optional like every index.
+- **Random bytes and tokens** come from `Crypto.random_token(bytes)` in `std/crypto`, as hex text; `Bytes.from_hex` turns it into `Bytes`.
+- **There is no seed.** A test fixes what `Random` gives with `mock`, as for every capability.
+
+```rust
+use std/random::{Random}
+
+fn roll() -> Int !Random {
+    Random.int(1, 7)
+}
+
+fn pick(names: List<String>) -> String? !Random {
+    names[Random.int(0, names.len())]
+}
+
+test "a mocked roll" {
+    let rolled = mock Random {
+        int(start, _end) => start,
+    } in {
+        roll()
+    }
+    assert_eq(rolled, 1)
 }
 ```
