@@ -580,7 +580,6 @@ const DATE_METHODS: &[&str] = &[
     "format",
     "iso_week",
     "month",
-    "to_iso",
     "weekday",
     "year",
     "year_day",
@@ -588,7 +587,7 @@ const DATE_METHODS: &[&str] = &[
 const DURATION_METHODS: &[&str] = &[
     "abs", "hours", "micros", "minutes", "ms", "nanos", "round", "seconds", "truncate",
 ];
-const ZONE_METHODS: &[&str] = &["name", "offset"];
+const ZONE_METHODS: &[&str] = &["offset"];
 const HTML_METHODS: &[&str] = &["render"];
 const LIST_METHODS: &[&str] = &["len", "pop", "push"];
 const MAP_METHODS: &[&str] = &["len", "remove"];
@@ -912,7 +911,7 @@ fn is_to_text_method(method: &str) -> bool {
 /// as a `String`.
 fn to_text_help(recv_ty: &Ty, receiver: Option<&str>) -> Option<String> {
     match recv_ty {
-        Ty::Int | Ty::Float | Ty::Decimal | Ty::Bool => {
+        Ty::Int | Ty::Float | Ty::Decimal | Ty::Bool | Ty::Date | Ty::Duration | Ty::Zone => {
             let value = receiver.unwrap_or("value");
             Some(format!(
                 "a value becomes text by interpolation: `\"${{{value}}}\"`"
@@ -4363,6 +4362,19 @@ impl TypeChecker {
                     }
                 } else {
                     let target_ty = self.check_place(target);
+                    let time_operand = match (self.resolve(&target_ty), op) {
+                        (
+                            Ty::DateTime | Ty::Duration,
+                            AssignOp::AddAssign | AssignOp::SubAssign,
+                        ) => Some(Ty::Duration),
+                        (Ty::Duration, AssignOp::MulAssign | AssignOp::DivAssign) => Some(Ty::Int),
+                        _ => None,
+                    };
+                    if let Some(operand) = time_operand {
+                        let rhs_ty = self.check_expr(value, Some(&operand));
+                        self.unify_value(&operand, &rhs_ty, value, *span);
+                        return Ty::Unit;
+                    }
                     let rhs_ty = self.check_expr(value, Some(&target_ty));
                     if *op != AssignOp::Assign {
                         let resolved = self.resolve(&target_ty);
@@ -7952,10 +7964,6 @@ impl TypeChecker {
                 self.check_layout_argument(args.first(), false);
                 Ty::String
             }
-            (Ty::Date, "to_iso") => {
-                self.expect_arg_types(method, args, &[], span);
-                Ty::String
-            }
             (Ty::Duration, "hours" | "minutes" | "seconds" | "ms" | "micros" | "nanos") => {
                 self.expect_arg_types(method, args, &[], span);
                 Ty::Int
@@ -7967,10 +7975,6 @@ impl TypeChecker {
             (Ty::Duration, "truncate" | "round") => {
                 self.expect_arg_types(method, args, &[Ty::Duration], span);
                 Ty::Duration
-            }
-            (Ty::Zone, "name") => {
-                self.expect_arg_types(method, args, &[], span);
-                Ty::String
             }
             (Ty::Zone, "offset") => {
                 self.expect_arg_types(method, args, &[Ty::DateTime], span);

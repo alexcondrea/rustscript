@@ -197,7 +197,6 @@ method:Date.add_days | `day.add_days(count)` | the date days later
 method:Date.days_until | `day.days_until(other)` | the number of days from one date to another
 method:Date.at | `day.at(hour, minute, second, zone)` | the time at which the wall clock of the zone (default UTC) shows that time on the day
 method:Date.format | `day.format(layout)` | the date as text in a `%d.%m.%Y` layout
-method:Date.to_iso | `day.to_iso()` | the date as `YYYY-MM-DD`
 static:Duration.hours | `Duration.hours(count)` | a duration of whole hours
 static:Duration.minutes | `Duration.minutes(count)` | a duration of whole minutes
 static:Duration.seconds | `Duration.seconds(count)` | a duration of whole seconds
@@ -216,7 +215,6 @@ method:Duration.truncate | `span.truncate(unit)` | the duration cut toward zero 
 method:Duration.round | `span.round(unit)` | the duration rounded to the nearest multiple of a unit, halves away from zero
 static:Zone.named | `Zone.named(name)` | the IANA time zone of a name such as `Europe/Berlin`, `None` when there is none
 static:Zone.utc | `Zone.utc()` | the zone UTC, which every zone parameter defaults to
-method:Zone.name | `zone.name()` | the IANA name of the zone
 method:Zone.offset | `zone.offset(at)` | how far the wall clock of the zone is ahead of UTC at a time
 method:Html.render | `view.render()` | the HTML as a text
 

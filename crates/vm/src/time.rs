@@ -412,6 +412,19 @@ pub fn format_iso(instant: i128) -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}{fraction}Z")
 }
 
+/// `format_iso` for an SQL cell: a fraction of a second always has nine
+/// digits, so that two times within one second sort as text.
+pub fn format_iso_for_sql(instant: i128) -> String {
+    let text = format_iso(instant);
+    match text.split_once('.') {
+        Some((whole, fraction)) => {
+            let digits = fraction.trim_end_matches('Z');
+            format!("{whole}.{digits:0<9}Z")
+        }
+        None => text,
+    }
+}
+
 pub fn format_date(days: i64) -> String {
     let (year, month, day) = civil_from_days(days);
     format!("{year:04}-{month:02}-{day:02}")
@@ -671,13 +684,16 @@ fn parse_specs(mut text: &str, specs: &[Spec]) -> Option<Parsed> {
     let mut parsed = Parsed::default();
     let mut pm: Option<bool> = None;
     let mut hour12 = None;
-    for spec in specs {
+    for (index, spec) in specs.iter().enumerate() {
         let rest = &mut text;
         match spec {
             Spec::Text(c) => {
                 *rest = rest.strip_prefix(*c)?;
             }
-            Spec::Year => year = take_number(rest, 4, 10)?,
+            Spec::Year => {
+                let digits = if rest.starts_with(['-', '+']) { 10 } else { 4 };
+                year = take_number(rest, 4, digits)?;
+            }
             Spec::ShortYear => {
                 let short = take_number(rest, 2, 2)?;
                 year = if short < 69 {
@@ -693,7 +709,8 @@ fn parse_specs(mut text: &str, specs: &[Spec]) -> Option<Parsed> {
             Spec::Minute => parsed.minute = take_number(rest, 1, 2)?,
             Spec::Second => {
                 parsed.second = take_number(rest, 1, 2)?;
-                if let Some(after) = rest.strip_prefix('.') {
+                let fraction_follows = specs.get(index + 1) == Some(&Spec::Text('.'));
+                if let Some(after) = rest.strip_prefix('.').filter(|_| !fraction_follows) {
                     let len = after.bytes().take_while(u8::is_ascii_digit).count();
                     parsed.nanosecond = parse_fraction(&after[..len])?;
                     *rest = &after[len..];
@@ -808,7 +825,6 @@ const DATE_METHODS: &[&str] = &[
     "format",
     "iso_week",
     "month",
-    "to_iso",
     "weekday",
     "year",
     "year_day",
@@ -816,7 +832,7 @@ const DATE_METHODS: &[&str] = &[
 const DURATION_METHODS: &[&str] = &[
     "abs", "hours", "micros", "minutes", "ms", "nanos", "round", "seconds", "truncate",
 ];
-const ZONE_METHODS: &[&str] = &["name", "offset"];
+const ZONE_METHODS: &[&str] = &["offset"];
 
 pub(crate) fn is_time_method(recv: &Value, method: &str) -> bool {
     let methods = match recv {
@@ -971,7 +987,6 @@ pub(crate) fn time_method(recv: &Value, method: &str, args: &[Value]) -> Result<
         (Value::Date(days), "format") => {
             format_layout(&local_date(*days), string_arg(args, 0, method)?).map(text)
         }
-        (Value::Date(days), "to_iso") => Ok(text(format_date(*days))),
 
         (Value::Duration(d), "abs") => d
             .checked_abs()
@@ -986,7 +1001,6 @@ pub(crate) fn time_method(recv: &Value, method: &str, args: &[Value]) -> Result<
         }
         (Value::Duration(d), unit) => Ok(Value::Int(d / duration_unit(unit))),
 
-        (Value::Zone(zone), "name") => Ok(text(zone.name.clone())),
         (Value::Zone(zone), "offset") => match args.first() {
             Some(Value::DateTime(ts)) => {
                 let (offset, _) = offset_at(*ts, Some(zone))?;
@@ -1068,7 +1082,7 @@ mod tests {
     }
 
     #[test]
-    fn duration_text_reads_like_go() {
+    fn duration_text_shows_hours_minutes_and_seconds() {
         assert_eq!(format_duration(5_400_000_000_000), "1h30m0s");
         assert_eq!(format_duration(61_500_000_000), "1m1.5s");
         assert_eq!(parse_duration("1.5h"), Some(5_400_000_000_000));

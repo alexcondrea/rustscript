@@ -1,6 +1,6 @@
 # SQL (`std/sql`)
 
-Backed by bundled SQLite (`rusqlite`). Rows automatically decode into any `struct` by column name (with default values filled for omitted columns), and `params` accepts mixed scalar values (`Int`, `Float`, `Decimal`, `Bool`, `String`, `Bytes`, `DateTime`, an enum whose variants carry no data, `None`).
+Backed by bundled SQLite (`rusqlite`). Rows automatically decode into any `struct` by column name (with default values filled for omitted columns), and `params` accepts mixed scalar values (`Int`, `Float`, `Decimal`, `Bool`, `String`, `Bytes`, `DateTime`, `Date`, `Duration`, `Zone`, an enum whose variants carry no data, `None`).
 
 ## Contract
 
@@ -37,11 +37,16 @@ How a parameter is stored and what a cell may hold for a field of each type:
 | `Bool` | INTEGER 0 or 1 | INTEGER 0 or 1; TEXT `"0"`, `"1"`, `"true"`, `"false"` in any case |
 | `String` | TEXT | TEXT, INTEGER, REAL, BLOB |
 | `Bytes` | BLOB | BLOB, TEXT |
-| `DateTime` | TEXT, ISO 8601 UTC (`"2026-01-31T12:00:00Z"`) | TEXT in ISO 8601 (an offset such as `+02:00` is converted to UTC, a time without a zone is read as UTC), INTEGER of Unix seconds |
+| `DateTime` | TEXT, ISO 8601 UTC (`"2026-01-31T12:00:00Z"`; a fraction of a second, when there is one, always with nine digits: `"2026-01-31T12:00:00.250000000Z"`) | TEXT in ISO 8601 (an offset such as `+02:00` is converted to UTC, a time without a zone is read as UTC), INTEGER of Unix seconds |
+| `Date` | TEXT `"2026-01-31"` | TEXT `YYYY-MM-DD` of a day that exists |
+| `Duration` | INTEGER of nanoseconds, so `SUM` and `ORDER BY` work | INTEGER |
+| `Zone` | TEXT, the IANA name (`"Europe/Berlin"`) | TEXT naming a zone, in any case |
 | enum whose variants carry no data | TEXT, the variant name as written (`Status::Active` → `"Active"`) | TEXT equal to a variant name, in the same case |
 | `None` | NULL | NULL into a `T?` field, or the default of a field that has one |
 
 Any other cell is an `Err` that names the column and the value: `` column `flag` holds 2, which is not a `Bool`; store 0 or 1, or the text "true" or "false" ``.
+
+`DateTime` cells sort as text in the order of time, with one exception inside a single second: a time without a fraction (`...:05Z`) sorts after one with a fraction (`...:05.250000000Z`). Store the times of a column with the same precision, or compare them after reading, when that second matters.
 
 SQL and JSON hold such an enum the same way, as the variant name. An enum cell that names no variant is an `Err` that lists the variants: `` column `status`: `actv` is not a `Status` (Active, Archived) ``. An enum with a variant that carries data (`Circle(Float)`) is a compile error as a parameter and as the type of a row or of a field read from a row: store the data in columns of its own, or map it to an enum whose variants carry no data.
 

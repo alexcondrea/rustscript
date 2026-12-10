@@ -316,7 +316,7 @@ fn value_to_sql(v: &Value, program: &CompiledProgram) -> Result<SqlVal, String> 
         Value::Bool(b) => Ok(SqlVal::Integer(if *b { 1 } else { 0 })),
         Value::String(s) => Ok(SqlVal::Text((**s).clone())),
         Value::Bytes(b) => Ok(SqlVal::Blob((**b).clone())),
-        Value::DateTime(ts) => Ok(SqlVal::Text(rsc_vm::time::format_iso(*ts))),
+        Value::DateTime(ts) => Ok(SqlVal::Text(rsc_vm::time::format_iso_for_sql(*ts))),
         Value::Duration(d) => Ok(SqlVal::Integer(*d)),
         Value::Date(days) => Ok(SqlVal::Text(rsc_vm::time::format_date(*days))),
         Value::Zone(zone) => Ok(SqlVal::Text(zone.name.clone())),

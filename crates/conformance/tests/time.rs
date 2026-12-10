@@ -144,7 +144,7 @@ fn date_from_parts_of_a_day_the_month_lacks_is_none() {
 }
 
 #[test]
-fn adding_a_month_to_the_31st_carries_over_like_go() {
+fn adding_a_month_to_the_31st_carries_over_into_the_next_month() {
     assert_eq!(
         printed(&format!(
             "    println(\"${{{}.add_months(1)}} ${{{}.add_months(1)}} ${{{}.add_years(1)}} ${{{}.add_days(-1)}}\")",
@@ -176,7 +176,7 @@ fn wall_clock_parts_follow_the_zone() {
     let t = at("2024-07-01T22:30:00Z");
     assert_eq!(
         printed(&format!(
-            "    println(\"${{{t}.hour()}} ${{{t}.hour(berlin)}} ${{{t}.date(berlin)}} ${{berlin.offset({t})}} ${{berlin.name()}}\")"
+            "    println(\"${{{t}.hour()}} ${{{t}.hour(berlin)}} ${{{t}.date(berlin)}} ${{berlin.offset({t})}} ${{berlin}}\")"
         )),
         "22 0 2024-07-02 2h0m0s Europe/Berlin"
     );
@@ -454,4 +454,90 @@ pub fn main() !Clock {
 }
 "#;
     assert_eq!(run_source(source), Ok("true".into()));
+}
+
+#[test]
+fn a_layout_reads_back_what_it_writes() {
+    assert_eq!(
+        printed(
+            "    let t = DateTime.parse(\"2024-01-31T10:00:05.25Z\") ?? DateTime.from_unix(0)\n    let layout = \"%Y%m%d %H:%M:%S.%3f\"\n    println(\"${DateTime.parse(t.format(layout), layout) == Some(t)} ${Date.parse(\"20240705\", \"%Y%m%d\")}\")"
+        ),
+        "true Some(2024-07-05)"
+    );
+}
+
+#[test]
+fn compound_assignment_moves_a_time_and_scales_a_duration() {
+    assert_eq!(
+        printed(
+            "    var t = DateTime.from_unix(0)\n    t += Duration.hours(1)\n    t -= Duration.minutes(15)\n    var d = Duration.minutes(1)\n    d *= 3\n    d /= 2\n    println(\"${t} ${d}\")"
+        ),
+        "1970-01-01T00:45:00Z 1m30s"
+    );
+}
+
+#[test]
+fn adding_a_month_to_a_date_time_keeps_the_wall_clock_of_the_zone() {
+    let t = at("2024-01-31T08:30:00Z");
+    assert_eq!(
+        printed(&format!(
+            "    println(\"${{{t}.add_months(1, berlin)}} ${{{t}.add_years(1, berlin)}} ${{{t}.add_months(2)}}\")"
+        )),
+        "2024-03-02T08:30:00Z 2025-01-31T08:30:00Z 2024-03-31T08:30:00Z"
+    );
+}
+
+fn decode_message(type_name: &str, json: &str) -> String {
+    let source = format!(
+        r#"use std/json::{{Error}}
+
+pub struct Holder {{ pub value: {type_name} }}
+
+pub fn main() {{
+    let holder: Result<Holder, Error> = json::decode("{{\"value\": {json}}}")
+    match holder {{
+        Ok(_) => println("ok"),
+        Err(error) => println(error.message),
+    }}
+}}
+"#
+    );
+    run_source(&source).unwrap_or_else(|error| error)
+}
+
+#[test]
+fn json_with_a_duration_without_unit_or_a_date_that_does_not_exist_is_an_err() {
+    assert!(decode_message("Duration", r#"\"90\""#).contains("invalid Duration `90`"));
+    assert!(decode_message("Date", r#"\"2023-02-29\""#).contains("invalid Date `2023-02-29`"));
+}
+
+#[test]
+fn sql_stores_a_fraction_with_nine_digits_and_a_duration_cell_must_be_an_integer() {
+    let source = r#"use std/sql::{Sql, Error}
+
+pub struct Stored { pub at: String }
+pub struct Spent { pub length: Duration }
+
+pub fn main() !Sql {
+    let _ = Sql.execute("CREATE TABLE t (at TEXT, length TEXT)")
+    let at = DateTime.parse("2024-01-31T10:00:05.25Z") ?? DateTime.from_unix(0)
+    let _ = Sql.execute("INSERT INTO t VALUES (?, '1h')", [at])
+    let stored: Result<List<Stored>, Error> = Sql.query("SELECT at FROM t")
+    match stored {
+        Ok(rows) => println(rows[0]?.at ?? ""),
+        Err(error) => println(error.message),
+    }
+    let spent: Result<List<Spent>, Error> = Sql.query("SELECT length FROM t")
+    match spent {
+        Ok(_) => println("ok"),
+        Err(error) => println(error.message),
+    }
+}
+"#;
+    let printed = run_source(source).unwrap_or_else(|error| error);
+    assert!(
+        printed.starts_with("2024-01-31T10:00:05.250000000Z\n")
+            && printed.contains("expected Duration SQL cell (an INTEGER of nanoseconds)"),
+        "{printed}"
+    );
 }

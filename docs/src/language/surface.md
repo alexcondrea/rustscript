@@ -229,7 +229,6 @@ Everything a program can write without an import, with what each entry is for. T
 | `day.days_until(other)` | the number of days from one date to another |
 | `day.at(hour, minute, second, zone)` | the time at which the wall clock of the zone (default UTC) shows that time on the day |
 | `day.format(layout)` | the date as text in a `%d.%m.%Y` layout |
-| `day.to_iso()` | the date as `YYYY-MM-DD` |
 | `Duration.hours(count)` | a duration of whole hours |
 | `Duration.minutes(count)` | a duration of whole minutes |
 | `Duration.seconds(count)` | a duration of whole seconds |
@@ -248,7 +247,6 @@ Everything a program can write without an import, with what each entry is for. T
 | `span.round(unit)` | the duration rounded to the nearest multiple of a unit, halves away from zero |
 | `Zone.named(name)` | the IANA time zone of a name such as `Europe/Berlin`, `None` when there is none |
 | `Zone.utc()` | the zone UTC, which every zone parameter defaults to |
-| `zone.name()` | the IANA name of the zone |
 | `zone.offset(at)` | how far the wall clock of the zone is ahead of UTC at a time |
 | `view.render()` | the HTML as a text |
 

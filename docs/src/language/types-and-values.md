@@ -66,9 +66,9 @@ prints `3h30m0s 210 7h0m0s`, then `Some(1h30m0s) 1.5s -3h30m0s`. A duration in w
 
 **Calendar parts** belong to a `Date`: `year()`, `month()` (1 to 12), `day()`, `weekday()` (Monday 1 to Sunday 7, as ISO 8601 counts), `year_day()` (1 to 366) and `iso_week()`, the ISO week-numbering year with the week, `(2025, 1)` for 2024-12-30. A `DateTime` gives its day with `moment.date(zone)` and its time of day with `hour(zone)`, `minute(zone)`, `second(zone)` and `nanosecond()`. Every `zone` parameter may be left out and is then UTC.
 
-**Calendar arithmetic**: `add_years(n)`, `add_months(n)` and `add_days(n)` on a `Date`, and the same on a `DateTime` with a zone as the second argument, which keeps the wall clock time of that zone across a change to or from summer time (`moment + Duration.hours(24)` does not). A day the target month lacks carries over into the next month, as in Go: January 31 plus one month is March 3 (March 2 in a leap year), February 29 plus one year is March 1. `a.days_until(b)` counts the days from one date to another. `moment.truncate(unit)` and `moment.round(unit)` (halves up) count whole units from 0001-01-01, a Monday, so a week of `Duration.hours(24) * 7` starts on a Monday; the start of a day in a zone is `moment.date(zone).at(0, 0, 0, zone)`.
+**Calendar arithmetic**: `add_years(n)`, `add_months(n)` and `add_days(n)` on a `Date`, and the same on a `DateTime` with a zone as the second argument, which keeps the wall clock time of that zone across a change to or from summer time (`moment + Duration.hours(24)` does not). A day the target month lacks carries over into the next month: January 31 plus one month is March 3 (March 2 in a leap year), February 29 plus one year is March 1. `a.days_until(b)` counts the days from one date to another. `moment.truncate(unit)` and `moment.round(unit)` (halves up) count whole units from 0001-01-01, a Monday, so a week of `Duration.hours(24) * 7` starts on a Monday; the start of a day in a zone is `moment.date(zone).at(0, 0, 0, zone)`.
 
-**Zones**: `day.at(hour, minute, second, zone)` is the instant at which the wall clock of the zone shows that time. A time the clock skips when summer time starts (02:30 on 2026-03-29 in `Europe/Berlin`) is read with the offset before the change, so it moves forward by the gap (03:30 CEST); a time the clock shows twice when summer time ends is the earlier of the two. `zone.offset(moment)` is how far the zone is ahead of UTC at that instant, `zone.name()` its IANA name. The zone a machine is set to is an effect and comes from `Clock.local_zone()`.
+**Zones**: `day.at(hour, minute, second, zone)` is the instant at which the wall clock of the zone shows that time. A time the clock skips when summer time starts (02:30 on 2026-03-29 in `Europe/Berlin`) is read with the offset before the change, so it moves forward by the gap (03:30 CEST); a time the clock shows twice when summer time ends is the earlier of the two. `zone.offset(moment)` is how far the zone is ahead of UTC at that instant, and `"${zone}"` is its IANA name. The zone a machine is set to is an effect and comes from `Clock.local_zone()`.
 
 **Layouts** say how a time is written. `moment.format(layout, zone)` writes one, `DateTime.parse(text, layout, zone)` and `Date.parse(text, layout)` read one and give `None` when the text does not fit or names a day that does not exist. A text without an offset is wall clock time of the zone (UTC when left out).
 
@@ -90,7 +90,7 @@ prints `3h30m0s 210 7h0m0s`, then `Some(1h30m0s) 1.5s -3h30m0s`. A duration in w
 | :--- | :--- | :--- |
 | RFC 3339 / ISO 8601 | `moment.to_iso()` (`2026-11-28T12:00:00Z`, a fraction of a second only when there is one) | `DateTime.parse(text)` |
 | RFC 1123, the HTTP date | `moment.format("%a, %d %b %Y %H:%M:%S GMT")` | `DateTime.parse(text, "%a, %d %b %Y %H:%M:%S GMT")` |
-| Date only | `day.to_iso()` (`2026-11-28`) | `Date.parse(text)` |
+| Date only | `"${day}"` (`2026-11-28`) | `Date.parse(text)` |
 | Time only | `moment.format("%H:%M:%S", zone)` | `DateTime.parse(text, "%H:%M:%S")` (on 1970-01-01) |
 
 ```rust
@@ -106,7 +106,7 @@ println("${due} ${due.weekday()} ${due.iso_week()}")
 
 prints `Saturday 04 April 2026, 09:30 CEST` (summer time started in between, the wall clock time stays) and `2026-03-03 2 (2026, 10)`.
 
-A `Date`, `Duration` and `Zone` are text in JSON: `"2026-11-28"`, `"1h30m0s"`, `"Europe/Berlin"`. In SQL a `Date` is `TEXT` (`YYYY-MM-DD`, which sorts by day), a `Zone` is `TEXT`, and a `Duration` is an `INTEGER` of nanoseconds, so `SUM` and `ORDER BY` work on it. A `DateTime` is ISO text in both, with a fraction of a second only when it has one; a JSON number or an SQL `INTEGER` read as a `DateTime` is seconds since 1970. `rsc types` writes all four as `string`.
+A `Date`, `Duration` and `Zone` become text by interpolation, `"${day}"`, `"${span}"`, `"${zone}"`; they are text in JSON: `"2026-11-28"`, `"1h30m0s"`, `"Europe/Berlin"`. In SQL a `Date` is `TEXT` (`YYYY-MM-DD`, which sorts by day), a `Zone` is `TEXT`, and a `Duration` is an `INTEGER` of nanoseconds, so `SUM` and `ORDER BY` work on it. A `DateTime` is ISO text in both, with a fraction of a second only when it has one (in SQL always nine digits of it, so that times sort); a JSON number or an SQL `INTEGER` read as a `DateTime` is seconds since 1970. `rsc types` writes all four as `string`.
 
 ---
 
