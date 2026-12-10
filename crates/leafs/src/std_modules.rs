@@ -1,5 +1,5 @@
 //! The functions of the standard modules: `http::json(...)`,
-//! `crypto::sha256(...)`, `json::decode<T>(...)`.
+//! `crypto::hash(...)`, `json::decode<T>(...)`.
 //!
 //! A standard module declares two kinds of things. What touches the outside
 //! world is a method of its capability (`Http.get`, `Sql.query`) and its
@@ -561,6 +561,18 @@ impl Pass<'_> {
             return reported(args, span);
         }
 
+        if let Some((replacement, help)) = replaced_function(module.path, name) {
+            self.report(
+                format!(
+                    "`{}::{name}` was replaced by `{}::{replacement}`",
+                    module.qualifier, module.qualifier
+                ),
+                span,
+                help.to_string(),
+            );
+            return reported(args, span);
+        }
+
         let functions = module.function_names();
         let help = if functions.is_empty() {
             let methods: Vec<String> = module
@@ -597,6 +609,22 @@ impl Pass<'_> {
     }
 }
 
+/// A function a standard module no longer has, the one that took its
+/// place, and how a call is written with it.
+fn replaced_function(module: &str, name: &str) -> Option<(&'static str, &'static str)> {
+    match (module, name) {
+        ("std/crypto", "sha256") => Some((
+            "hash",
+            "write `crypto::hash(Bytes.from_utf8(text)).to_hex()`: hashes take and give `Bytes`, and `Hash::Sha256` is the default algorithm",
+        )),
+        ("std/crypto", "hmac_sha256") => Some((
+            "hmac",
+            "write `crypto::hmac(Bytes.from_utf8(key), Bytes.from_utf8(message)).to_hex()`: HMAC takes and gives `Bytes`, and `Hash::Sha256` is the default algorithm",
+        )),
+        _ => None,
+    }
+}
+
 /// What stands where a call was reported: its arguments are still checked,
 /// and nothing else is said about the call.
 /// The internal name of a constant of a standard module, which source
@@ -614,7 +642,7 @@ fn reported(args: Vec<CallArg>, span: Span) -> Expr {
     }
 }
 
-/// `crypto::sha256` where a value is expected, as in `.sort_by_key(crypto::sha256)`:
+/// `crypto::hash` where a value is expected, as in `.map(crypto::hash)`:
 /// the function that passes its arguments on.
 fn function_value(module: &StdModule, sig: &FnSig, span: Span) -> Expr {
     let required: Vec<_> = sig
@@ -803,7 +831,7 @@ mod tests {
                 ("std/json", vec!["decode", "encode", "parse"]),
                 (
                     "std/crypto",
-                    vec!["hmac_sha256", "sha256", "verify_password"]
+                    vec!["hash", "hmac", "shake", "verify_password"]
                 ),
                 (
                     "std/url",

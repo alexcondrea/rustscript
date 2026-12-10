@@ -201,7 +201,7 @@ pub fn mirror(req: Request) -> Result<Response, Error> !Http {
 }
 ```
 
-- **What has no effect is a function of the module:** the response builders and parsers of `std/http` (`http::json`, `http::html`, `http::not_found`, `http::parse_query`, ...), the hashes of `std/crypto` (`crypto::sha256`, ...) and all of `std/json` (`json::encode`, `json::decode<T>`, `json::parse`).
+- **What has no effect is a function of the module:** the response builders and parsers of `std/http` (`http::json`, `http::html`, `http::not_found`, `http::parse_query`, ...), the hashes of `std/crypto` (`crypto::hash`, ...) and all of `std/json` (`json::encode`, `json::decode<T>`, `json::parse`).
 - **What touches the outside world is a method of the capability:** `Http.get`, `Sql.query`, `Crypto.random_token`, `Fs.read_text`, and so on. The capability goes into the braces of the files that call it.
 - **So a call says whether it has an effect:** `Capability.method(...)` always does, `module::function(...)` never does.
 - **`std/list`, `std/map` and `std/text` add methods:** after `use std/text` a file can write `name.trim()`. They have no functions, no types and no capability.
@@ -236,7 +236,7 @@ Each of these mistakes is one error, and its help shows what to write:
 | `use payments` for a folder that does not exist | the modules the project has |
 | `Slug.unique(...)` or `!Slug` without importing the capability of a leaf | import it by name: `use slug_leaf::{Slug}` |
 | `mock slug_leaf { ... }` or `mock slugify { ... }` | only the methods of a capability are replaced in a test |
-| `Http.json(body)`, `Crypto.sha256(text)`, `Json.encode(value)` | a function without an effect is called through its module: `http::json(body)` |
+| `Http.json(body)`, `Crypto.hash(data)`, `Json.encode(value)` | a function without an effect is called through its module: `http::json(body)` |
 | `http::get(url)` | what touches the outside world is called on its capability: `Http.get(url)` |
 | `http::json(body)` without a `use` line | add `use std/http` at the top of the file |
 | `use std/http::{json}` | a function is not imported by name: `use std/http` and `http::json(...)` |

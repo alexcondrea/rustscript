@@ -109,7 +109,7 @@ Inside `mock Fs { ... } in { ... }` nothing of `Fs` runs for real. A method the 
         at app.rsx:5:9
 ```
 
-A `mock` inside the block of another `mock` of the same capability answers what it lists and leaves the rest to the outer one. The functions of a module (`http::json`, `crypto::sha256`) are no capability methods and run as they are inside a `mock Http` or `mock Crypto`.
+A `mock` inside the block of another `mock` of the same capability answers what it lists and leaves the rest to the outer one. The functions of a module (`http::json`, `crypto::hash`) are no capability methods and run as they are inside a `mock Http` or `mock Crypto`.
 
 ### A Transaction Runs Its Body
 

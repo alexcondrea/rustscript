@@ -4,23 +4,7 @@ Every capability of a system Leaf can be discharged deterministically in `test` 
 
 ## `std/crypto`
 
-Deterministic hashing has no effect and is a **function of the module**, called as `crypto::sha256(text)`. Argon2 password hashing and CSPRNG tokens draw on the system's randomness: they are methods of the capability `Crypto` and require `!Crypto`.
-
-<!-- ignore: the contract of std/crypto, which the compiler already defines, so a copy is defined twice -->
-```rust,ignore
-use std/crypto::{Crypto, Error}
-
-// Functions of the module: no effect, called as `crypto::sha256(...)`
-pub fn sha256(input: String) -> String
-pub fn hmac_sha256(key: String, message: String) -> String
-pub fn verify_password(password: String, hash: String) -> Bool
-
-// Methods of the capability: called as `Crypto.random_token()`
-pub capability Crypto {
-    fn hash_password(password: String) -> Result<String, Error>
-    fn random_token(bytes: Int = 32) -> String
-}
-```
+Hashes and what else only computes are **functions of the module**, called as `crypto::hash(data)`. Argon2 password hashing and CSPRNG tokens draw on the system's randomness: they are methods of the capability `Crypto` and require `!Crypto`. The whole module is on its own page: [Cryptography](crypto.md).
 
 ## `std/fs` (`!Fs`)
 

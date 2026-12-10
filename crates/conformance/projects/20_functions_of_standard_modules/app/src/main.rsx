@@ -7,7 +7,7 @@ use web
 pub fn main() {
     let created = web::create(Request.post("/degrees", "{\"id\":7,\"title\":\"Law\"}"))
     let rejected = web::create(Request.post("/degrees", "not json"))
-    println("${created.status} ${created.body} | ${rejected.status} | ${crypto::sha256(created.body).len()}")
+    println("${created.status} ${created.body} | ${rejected.status} | ${crypto::hash(Bytes.from_utf8(created.body)).to_hex().len()}")
 }
 
 test "a module answers with a function of std/http" {

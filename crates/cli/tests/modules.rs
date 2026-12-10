@@ -360,7 +360,7 @@ pub fn routes(req: Request) -> Result<Response, Error> {
                 Err(error) => Ok(http::bad_request(error.message)),
             }
         }
-        (Method::Get, ["digest"]) => Ok(http::text("${crypto::sha256("a").len()}")),
+        (Method::Get, ["digest"]) => Ok(http::text("${crypto::hash(Bytes.from_utf8("a")).to_hex().len()}")),
         _ => Ok(http::not_found()),
     }
 }

@@ -1,67 +1,123 @@
-//! Native Cryptography Capability Leaf (`std/crypto`): SHA-256, HMAC-SHA256,
-//! Argon2id password hashing/verification, and CSPRNG token generation.
+//! `std/crypto`: hashes, HMAC and SHAKE as functions of the module;
+//! Argon2id password hashing and CSPRNG tokens on the capability `Crypto`.
+//!
+//! Everything that only computes takes and gives `Bytes` and is a function
+//! of the module; everything that draws on the system's randomness is a
+//! method of `Crypto`, so a test can fix it with `mock`.
 
 use std::fmt::Write as _;
 use std::sync::Arc;
 
 use argon2::password_hash::{SaltString, rand_core::OsRng as ArgonOsRng};
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
-use hmac::{Hmac, Mac};
+use hmac::{Mac, SimpleHmac};
 use rand::RngCore;
 use rsc_vm::{CapabilityCallCtx, HostCapabilityHandler, Value};
-use sha2::{Digest, Sha256};
+use sha3::digest::{ExtendableOutput, Update, XofReader};
 
-type HmacSha256 = Hmac<Sha256>;
-
-/// Builds the host capability handler for `Crypto`.
+/// Builds the host capability handler for `Crypto` and the functions of
+/// `std/crypto`.
 pub fn make_crypto_handler() -> HostCapabilityHandler {
     Arc::new(handle_crypto)
 }
 
-fn handle_crypto(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, String> {
-    match ctx.method {
-        "sha256" => {
-            let Some(Value::String(input)) = args.first() else {
-                return Err("`crypto::sha256` expects `input: String`".into());
-            };
-            let digest = Sha256::digest(input.as_bytes());
-            Ok(Value::String(Arc::new(to_hex(&digest))))
+/// The hash functions of `Hash`.
+#[derive(Clone, Copy)]
+pub(crate) enum Algorithm {
+    Md5,
+    Sha1,
+    Sha224,
+    Sha256,
+    Sha384,
+    Sha512,
+    Sha3_224,
+    Sha3_256,
+    Sha3_384,
+    Sha3_512,
+}
+
+/// Calls `$body` with `$d` bound to the `digest` type of `$algorithm`.
+macro_rules! with_digest {
+    ($algorithm:expr, $d:ident => $body:expr) => {
+        match $algorithm {
+            Algorithm::Md5 => {
+                type $d = md5::Md5;
+                $body
+            }
+            Algorithm::Sha1 => {
+                type $d = sha1::Sha1;
+                $body
+            }
+            Algorithm::Sha224 => {
+                type $d = sha2::Sha224;
+                $body
+            }
+            Algorithm::Sha256 => {
+                type $d = sha2::Sha256;
+                $body
+            }
+            Algorithm::Sha384 => {
+                type $d = sha2::Sha384;
+                $body
+            }
+            Algorithm::Sha512 => {
+                type $d = sha2::Sha512;
+                $body
+            }
+            Algorithm::Sha3_224 => {
+                type $d = sha3::Sha3_224;
+                $body
+            }
+            Algorithm::Sha3_256 => {
+                type $d = sha3::Sha3_256;
+                $body
+            }
+            Algorithm::Sha3_384 => {
+                type $d = sha3::Sha3_384;
+                $body
+            }
+            Algorithm::Sha3_512 => {
+                type $d = sha3::Sha3_512;
+                $body
+            }
         }
-        "hmac_sha256" => {
-            let (Some(Value::String(key)), Some(Value::String(message))) =
-                (args.first(), args.get(1))
-            else {
-                return Err(
-                    "`crypto::hmac_sha256` expects `(key: String, message: String)`".into(),
-                );
-            };
-            let mut mac = HmacSha256::new_from_slice(key.as_bytes())
-                .map_err(|e| format!("invalid HMAC key: {e}"))?;
-            mac.update(message.as_bytes());
-            let bytes = mac.finalize().into_bytes();
-            Ok(Value::String(Arc::new(to_hex(&bytes))))
+    };
+}
+
+fn handle_crypto(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, String> {
+    let method = ctx.method;
+    let arg = Args { method, args };
+    match method {
+        "hash" => {
+            let data = arg.bytes(0)?;
+            let algorithm = arg.algorithm(1)?;
+            Ok(bytes(digest(algorithm, data)))
+        }
+        "hmac" => {
+            let key = arg.bytes(0)?;
+            let message = arg.bytes(1)?;
+            let algorithm = arg.algorithm(2)?;
+            Ok(bytes(hmac(algorithm, key, message)))
+        }
+        "shake" => {
+            let data = arg.bytes(0)?;
+            let length = arg.count(1, "length")?;
+            let strength = arg.int_or(2, 256)?;
+            Ok(bytes(shake(data, length, strength)?))
         }
         "hash_password" => {
-            let Some(Value::String(password)) = args.first() else {
-                return Err("`Crypto.hash_password` expects `password: String`".into());
-            };
+            let password = arg.string(0)?;
             let salt = SaltString::generate(&mut ArgonOsRng);
             match Argon2::default().hash_password(password.as_bytes(), &salt) {
-                Ok(hash) => Ok(Value::Result {
-                    is_ok: true,
-                    val: Box::new(Value::String(Arc::new(hash.to_string()))),
-                }),
-                Err(e) => Ok(make_crypto_err(e.to_string())),
+                Ok(hash) => Ok(crate::make_ok_result(Value::String(Arc::new(
+                    hash.to_string(),
+                )))),
+                Err(e) => Ok(crate::std_error_result(e.to_string())),
             }
         }
         "verify_password" => {
-            let (Some(Value::String(password)), Some(Value::String(hash))) =
-                (args.first(), args.get(1))
-            else {
-                return Err(
-                    "`crypto::verify_password` expects `(password: String, hash: String)`".into(),
-                );
-            };
+            let password = arg.string(0)?;
+            let hash = arg.string(1)?;
             let ok = PasswordHash::new(hash)
                 .map(|parsed| {
                     Argon2::default()
@@ -73,13 +129,7 @@ fn handle_crypto(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, S
         }
         "random_token" => {
             let byte_len = match args.first() {
-                Some(Value::Int(n)) => {
-                    if *n <= 0 {
-                        0usize
-                    } else {
-                        (*n).min(4096) as usize
-                    }
-                }
+                Some(Value::Int(n)) => (*n).clamp(0, 4096) as usize,
                 None => 32usize,
                 Some(other) => {
                     return Err(format!(
@@ -91,8 +141,128 @@ fn handle_crypto(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, S
             rand::rngs::OsRng.fill_bytes(&mut buf);
             Ok(Value::String(Arc::new(to_hex(&buf))))
         }
-        other => Err(format!("unknown method `Crypto.{other}`")),
+        other => Err(format!("unknown function `crypto::{other}`")),
     }
+}
+
+/// The arguments of one call, read by position with the call's name in
+/// every complaint.
+pub(crate) struct Args<'a> {
+    pub(crate) method: &'a str,
+    pub(crate) args: &'a [Value],
+}
+
+impl<'a> Args<'a> {
+    pub(crate) fn bytes(&self, at: usize) -> Result<&'a [u8], String> {
+        match self.args.get(at) {
+            Some(Value::Bytes(data)) => Ok(data.as_slice()),
+            other => Err(self.expected("Bytes", at, other)),
+        }
+    }
+
+    pub(crate) fn string(&self, at: usize) -> Result<&'a str, String> {
+        match self.args.get(at) {
+            Some(Value::String(text)) => Ok(text.as_str()),
+            other => Err(self.expected("String", at, other)),
+        }
+    }
+
+    pub(crate) fn int_or(&self, at: usize, default: i64) -> Result<i64, String> {
+        match self.args.get(at) {
+            None => Ok(default),
+            Some(Value::Int(n)) => Ok(*n),
+            other => Err(self.expected("Int", at, other)),
+        }
+    }
+
+    /// An `Int` that counts something, 0 or more.
+    pub(crate) fn count(&self, at: usize, name: &str) -> Result<usize, String> {
+        match self.args.get(at) {
+            Some(Value::Int(n)) => {
+                usize::try_from(*n).map_err(|_| format!("`{name}` is 0 or more, found {n}"))
+            }
+            other => Err(self.expected("Int", at, other)),
+        }
+    }
+
+    /// The variant of an enum argument, `default` when it is left out.
+    pub(crate) fn variant(&self, at: usize, default: &'a str) -> Result<&'a str, String> {
+        match self.args.get(at) {
+            None => Ok(default),
+            Some(Value::Enum(e)) => Ok(e.variant.as_str()),
+            other => Err(self.expected("an enum", at, other)),
+        }
+    }
+
+    pub(crate) fn algorithm(&self, at: usize) -> Result<Algorithm, String> {
+        algorithm_of(self.variant(at, "Sha256")?)
+    }
+
+    fn expected(&self, ty: &str, at: usize, found: Option<&Value>) -> String {
+        match found {
+            Some(value) => format!(
+                "`crypto::{}` expects `{ty}` as argument {}, got {value}",
+                self.method,
+                at + 1
+            ),
+            None => format!(
+                "`crypto::{}` expects `{ty}` as argument {}",
+                self.method,
+                at + 1
+            ),
+        }
+    }
+}
+
+fn algorithm_of(variant: &str) -> Result<Algorithm, String> {
+    Ok(match variant {
+        "Md5" => Algorithm::Md5,
+        "Sha1" => Algorithm::Sha1,
+        "Sha224" => Algorithm::Sha224,
+        "Sha256" => Algorithm::Sha256,
+        "Sha384" => Algorithm::Sha384,
+        "Sha512" => Algorithm::Sha512,
+        "Sha3_224" => Algorithm::Sha3_224,
+        "Sha3_256" => Algorithm::Sha3_256,
+        "Sha3_384" => Algorithm::Sha3_384,
+        "Sha3_512" => Algorithm::Sha3_512,
+        other => return Err(format!("`Hash` has no variant `{other}`")),
+    })
+}
+
+fn digest(algorithm: Algorithm, data: &[u8]) -> Vec<u8> {
+    with_digest!(algorithm, D => <D as sha2::Digest>::digest(data).to_vec())
+}
+
+fn hmac(algorithm: Algorithm, key: &[u8], message: &[u8]) -> Vec<u8> {
+    with_digest!(algorithm, D => {
+        let mut mac = <SimpleHmac<D> as Mac>::new_from_slice(key)
+            .expect("HMAC takes a key of any length");
+        Mac::update(&mut mac, message);
+        mac.finalize().into_bytes().to_vec()
+    })
+}
+
+fn shake(data: &[u8], length: usize, strength: i64) -> Result<Vec<u8>, String> {
+    let mut out = vec![0u8; length];
+    match strength {
+        128 => {
+            let mut hasher = sha3::Shake128::default();
+            hasher.update(data);
+            hasher.finalize_xof().read(&mut out);
+        }
+        256 => {
+            let mut hasher = sha3::Shake256::default();
+            hasher.update(data);
+            hasher.finalize_xof().read(&mut out);
+        }
+        other => return Err(format!("the strength is 128 or 256, found {other}")),
+    }
+    Ok(out)
+}
+
+pub(crate) fn bytes(data: Vec<u8>) -> Value {
+    Value::Bytes(Arc::new(data))
 }
 
 fn to_hex(bytes: &[u8]) -> String {
@@ -101,8 +271,4 @@ fn to_hex(bytes: &[u8]) -> String {
         let _ = write!(out, "{b:02x}");
     }
     out
-}
-
-fn make_crypto_err(msg: String) -> Value {
-    crate::std_error_result(msg)
 }

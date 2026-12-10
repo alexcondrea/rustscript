@@ -1,6 +1,6 @@
 //! What a standard module does without touching the outside world is a
 //! function of the module, called through it with `::`: `http::json(...)`,
-//! `crypto::sha256(...)`, `json::decode<T>(...)`. A call on a capability
+//! `crypto::hash(...)`, `json::decode<T>(...)`. A call on a capability
 //! (`Http.get(...)`) always has an effect. The former spellings on the
 //! capability are one error each whose help shows the call to write.
 
@@ -59,14 +59,14 @@ fn page(req: Request) -> Response {
 
 pub fn main() {
     let res = page(Request.get("/degrees?title=Law"))
-    let digest = crypto::sha256("a")
+    let digest = crypto::hash(Bytes.from_utf8("a"))
     println("${res.status} ${res.body} ${digest.len()} ${http::not_found().status}")
 }
 "#;
 
     assert_eq!(
         run_source(source),
-        Ok("201 {\"id\":1,\"title\":\"Law\"} 64 404".to_string())
+        Ok("201 {\"id\":1,\"title\":\"Law\"} 32 404".to_string())
     );
 }
 
@@ -77,11 +77,11 @@ use std/crypto
 use std/list
 
 pub fn main() {
-    println("${["a", "b", "c"].sort_by_key(crypto::sha256).len()}")
+    println("${[Bytes.from_utf8("a"), Bytes.from_utf8("b")].group_by(crypto::hash).len()}")
 }
 "#;
 
-    assert_eq!(run_source(source), Ok("3".to_string()));
+    assert_eq!(run_source(source), Ok("2".to_string()));
 }
 
 #[test]
@@ -318,8 +318,8 @@ fn every_function_that_moved_out_of_http_is_reported_on_the_capability() {
 #[test]
 fn function_called_on_the_crypto_capability_shows_the_import_too() {
     let source = r#"
-pub fn digest(raw: String) -> String {
-    Crypto.sha256(raw)
+pub fn digest(raw: Bytes) -> Bytes {
+    Crypto.hash(raw)
 }
 "#;
 
@@ -327,17 +327,17 @@ pub fn digest(raw: String) -> String {
         message_and_help(source),
         (
             vec![
-                "`sha256` is a function of the module `std/crypto`, not a method of `Crypto`"
+                "`hash` is a function of the module `std/crypto`, not a method of `Crypto`"
                     .to_string()
             ],
-            "write `crypto::sha256(raw)` after `use std/crypto`: a function without an effect is called through its module".to_string()
+            "write `crypto::hash(raw)` after `use std/crypto`: a function without an effect is called through its module".to_string()
         )
     );
 }
 
 #[test]
 fn every_function_that_moved_out_of_crypto_is_reported_on_the_capability() {
-    let functions = ["sha256", "hmac_sha256", "verify_password"];
+    let functions = ["hash", "hmac", "verify_password"];
 
     let reported: Vec<&str> = functions
         .into_iter()
@@ -421,8 +421,8 @@ pub fn page(ids: List<Int>) -> Response {
 #[test]
 fn call_into_a_standard_module_that_is_not_imported_names_the_use_line() {
     let source = r#"
-pub fn digest(raw: String) -> String {
-    crypto::sha256(raw)
+pub fn digest(raw: Bytes) -> Bytes {
+    crypto::hash(raw)
 }
 "#;
 
@@ -430,7 +430,7 @@ pub fn digest(raw: String) -> String {
         message_and_help(source),
         (
             vec!["module `std/crypto` is not imported in this file".to_string()],
-            "add `use std/crypto` at the top of the file; `crypto::sha256(...)` then calls the function".to_string()
+            "add `use std/crypto` at the top of the file; `crypto::hash(...)` then calls the function".to_string()
         )
     );
 }
@@ -438,10 +438,10 @@ pub fn digest(raw: String) -> String {
 #[test]
 fn missing_import_is_reported_once_per_module() {
     let source = r#"
-pub fn digests(raw: String) -> String {
-    let first = crypto::sha256(raw)
-    let second = crypto::hmac_sha256("key", raw)
-    "${first}${second}"
+pub fn digests(raw: Bytes) -> Int {
+    let first = crypto::hash(raw)
+    let second = crypto::hmac(raw, raw)
+    first.len() + second.len()
 }
 "#;
 
@@ -476,16 +476,16 @@ fn unknown_function_of_a_standard_module_lists_what_it_has() {
     let source = r#"
 use std/crypto
 
-pub fn digest(raw: String) -> String {
-    crypto::sha265(raw)
+pub fn digest(raw: Bytes) -> Bytes {
+    crypto::hasj(raw)
 }
 "#;
 
     assert_eq!(
         message_and_help(source),
         (
-            vec!["module `std/crypto` has no function `sha265`".to_string()],
-            "did you mean `crypto::sha256`? `std/crypto` has the functions `hmac_sha256`, `sha256` and `verify_password`".to_string()
+            vec!["module `std/crypto` has no function `hasj`".to_string()],
+            "did you mean `crypto::hash`? `std/crypto` has the functions `hash`, `hmac`, `shake` and `verify_password`".to_string()
         )
     );
 }
@@ -731,7 +731,7 @@ fn pure_package_calls_the_functions_of_standard_modules() {
         ),
         (
             "codec/src/sign.rsx",
-            "use std/json\nuse std/crypto\nuse std/http\n\npub fn signed(values: List<Int>) -> String {\n    let raw = json::encode(values)\n    let digest = crypto::sha256(raw)\n    \"${raw} ${digest.len()} ${http::text(raw).status}\"\n}\n",
+            "use std/json\nuse std/crypto\nuse std/http\n\npub fn signed(values: List<Int>) -> String {\n    let raw = json::encode(values)\n    let digest = crypto::hash(Bytes.from_utf8(raw)).to_hex()\n    \"${raw} ${digest.len()} ${http::text(raw).status}\"\n}\n",
         ),
     ]);
 

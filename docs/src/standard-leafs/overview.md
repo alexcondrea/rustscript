@@ -7,7 +7,7 @@ RustScript ships with **18 standard modules** compiled directly into the `rsc` b
 | `std/sql` | — | `Sql` (`!Sql`) | SQLite queries, parameterized statements, struct row decoding |
 | `std/http` | `http::json`, `html`, `text`, `bytes`, `sse`, `sse_stream`, `bad_request`, `not_found`, `redirect`, `parse_query`, `parse_multipart`, `build_multipart`, `content_type_of`, `extension_of` | `Http` (`!Http`: client, `static_file`) | HTTP server routing, SSE streaming, multipart uploads, static files, HTTP client |
 | `std/json` | `json::encode`, `decode<T>`, `parse` | — | Zero-boilerplate struct/enum JSON codecs + dynamic `Json` |
-| `std/crypto` | `crypto::sha256`, `hmac_sha256`, `verify_password` | `Crypto` (`!Crypto` CSPRNG/Argon2) | SHA-256, HMAC-SHA256, Argon2 password hashing, CSPRNG tokens |
+| `std/crypto` | `crypto::hash`, `hmac`, `shake`, `verify_password` | `Crypto` (`!Crypto` CSPRNG/Argon2) | SHA-2, SHA-3, SHA-1 and MD5 hashes, HMAC, Argon2 password hashing, CSPRNG tokens |
 | `std/fs` | — | `Fs` (`!Fs`) | Files and folders: read, write or append text and bytes, metadata, list and walk folders, rename, copy, remove, temporary paths |
 | `std/env` | — | `Env` (`!Env`) | Environment variables, CLI args, current working directory, standard input |
 | `std/clock` | — | `Clock` (`!Clock`) | Wall clock (`DateTime`), Unix ms timestamps, sleeping, a monotonic reading for elapsed time, the machine's time zone |
@@ -28,7 +28,7 @@ RustScript ships with **18 standard modules** compiled directly into the `rsc` b
 A call says whether it has an effect:
 
 - **`Capability.method(...)` touches the outside world.** `Sql.query(...)`, `Http.get(...)`, `Crypto.random_token()`: the function that calls it says `!Sql`, and a test replaces it with `mock`.
-- **`module::function(...)` only computes.** `http::json(...)`, `crypto::sha256(...)`, `json::decode<T>(...)`: no `!`, nothing to mock.
+- **`module::function(...)` only computes.** `http::json(...)`, `crypto::hash(...)`, `json::decode<T>(...)`: no `!`, nothing to mock.
 
 `std/list`, `std/map` and `std/text` add methods to built-in types instead: a file that says `use std/text` can write `name.trim()`. See [Lists, Maps & Texts](lists-maps-and-texts.md).
 

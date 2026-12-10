@@ -500,15 +500,15 @@ test "json::decode<OrderStatus> and json::decode<Order>" {
     }
 
     #[test]
-    fn crypto_sha256_hmac_argon2_and_random_token() {
+    fn crypto_hash_hmac_argon2_and_random_token() {
         let src = r#"
 use std/crypto::{Crypto}
 
 pub fn verify_crypto() -> Result<Bool, Error> !Crypto {
-    let digest = crypto::sha256("abc")
+    let digest = crypto::hash(Bytes.from_utf8("abc")).to_hex()
     assert_eq(digest, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
 
-    let mac = crypto::hmac_sha256("key", "The quick brown fox jumps over the lazy dog")
+    let mac = crypto::hmac(Bytes.from_utf8("key"), Bytes.from_utf8("The quick brown fox jumps over the lazy dog")).to_hex()
     assert_eq(mac, "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8")
 
     let pw_hash = Crypto.hash_password("hunter2")?
