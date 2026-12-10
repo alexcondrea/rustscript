@@ -575,18 +575,27 @@ fn overlaps() -> Vec<Overlap> {
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .map(|line| {
-            let parts: Vec<&str> = line.splitn(5, " | ").collect();
-            assert_eq!(
-                parts.len(),
-                5,
-                "not `class | entry | one way | other way | note`: {line}"
-            );
+            // The note is split off from the right, so that the other way
+            // may hold ` | ` itself (`x = x | y`).
+            let parts = line.rsplit_once(" | ").and_then(|(ways, note)| {
+                let mut columns = ways.splitn(4, " | ");
+                Some((
+                    columns.next()?,
+                    columns.next()?,
+                    columns.next()?,
+                    columns.next()?,
+                    note,
+                ))
+            });
+            let Some((class, entry, one_way, other_way, note)) = parts else {
+                panic!("not `class | entry | one way | other way | note`: {line}");
+            };
             Overlap {
-                class: parts[0],
-                entry: parts[1],
-                one_way: parts[2],
-                other_way: parts[3],
-                note: parts[4],
+                class,
+                entry,
+                one_way,
+                other_way,
+                note,
             }
         })
         .collect()

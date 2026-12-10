@@ -19,6 +19,11 @@ shorthand | assign:+= | `x += y` | `x = x + y` | kept: names the intent (change 
 shorthand | assign:-= | `x -= y` | `x = x - y` | kept: names the intent (change a value in place)
 shorthand | assign:*= | `x *= y` | `x = x * y` | kept: names the intent (change a value in place)
 shorthand | assign:/= | `x /= y` | `x = x / y` | kept: names the intent (change a value in place)
+shorthand | assign:&= | `x &= y` | `x = x & y` | kept: names the intent (change a value in place)
+shorthand | assign:|= | `x |= y` | `x = x | y` | kept: names the intent (change a value in place)
+shorthand | assign:^= | `x ^= y` | `x = x ^ y` | kept: names the intent (change a value in place)
+shorthand | assign:<<= | `x <<= y` | `x = x << y` | kept: names the intent (change a value in place)
+shorthand | assign:>>= | `x >>= y` | `x = x >> y` | kept: names the intent (change a value in place)
 shorthand | fn:println | `println(text)` | `print("${text}\n")` | kept: names the intent
 shorthand | fn:assert_eq | `assert_eq(found, expected)` | `assert(found == expected)` | kept: shows both values when it fails
 shorthand | item:fn | a default value for a parameter, `area(2)` | every argument written out, `area(2, 3)` | kept: a default is part of the signature
