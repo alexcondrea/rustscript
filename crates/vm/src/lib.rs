@@ -3277,6 +3277,38 @@ impl Vm {
         }
     }
 
+    /// `items` in the order of the comparator `cl` (negative, zero or
+    /// positive, as `a - b`): a stable merge sort, so equal elements keep
+    /// their order, with `n log n` calls of the comparator.
+    fn merge_sort_by(&mut self, cl: &ClosureVal, items: Vec<Value>) -> Result<Vec<Value>, String> {
+        let mut current = items;
+        let mut width = 1;
+        while width < current.len() {
+            let mut merged = Vec::with_capacity(current.len());
+            let mut rest = current.into_iter().peekable();
+            while rest.peek().is_some() {
+                let left: Vec<Value> = rest.by_ref().take(width).collect();
+                let right: Vec<Value> = rest.by_ref().take(width).collect();
+                let mut left = left.into_iter().peekable();
+                let mut right = right.into_iter().peekable();
+                while let (Some(a), Some(b)) = (left.peek(), right.peek()) {
+                    let order =
+                        self.call_func(cl.func_id, &[a.clone(), b.clone()], &cl.captures)?;
+                    let Value::Int(order) = order else {
+                        return Err("List.sort_by comparator must return Int".into());
+                    };
+                    let next = if order > 0 { right.next() } else { left.next() };
+                    merged.extend(next);
+                }
+                merged.extend(left);
+                merged.extend(right);
+            }
+            current = merged;
+            width *= 2;
+        }
+        Ok(current)
+    }
+
     fn exec_method_by_name(
         &mut self,
         recv: &mut Value,
@@ -3507,27 +3539,7 @@ impl Vm {
                 let Value::Closure(cl) = &args[0] else {
                     return Err("List.sort_by expects a closure".into());
                 };
-                let mut sorted: Vec<Value> = (**items).clone();
-                // Insertion/merge sort propagating VM errors cleanly
-                for i in 1..sorted.len() {
-                    let mut j = i;
-                    while j > 0 {
-                        let cmp_val = self.call_func(
-                            cl.func_id,
-                            &[sorted[j - 1].clone(), sorted[j].clone()],
-                            &cl.captures,
-                        )?;
-                        let Value::Int(ord) = cmp_val else {
-                            return Err("List.sort_by comparator must return Int".into());
-                        };
-                        if ord > 0 {
-                            sorted.swap(j - 1, j);
-                            j -= 1;
-                        } else {
-                            break;
-                        }
-                    }
-                }
+                let sorted = self.merge_sort_by(cl, (**items).clone())?;
                 Ok((false, Value::List(Arc::new(sorted))))
             }
             (Value::List(items), "sort_by_key") => {

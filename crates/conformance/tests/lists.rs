@@ -117,3 +117,27 @@ fn a_map_key_that_is_a_map_is_found_whatever_the_order_of_its_entries() {
         "7"
     );
 }
+
+#[test]
+fn sort_by_keeps_equal_elements_in_their_order() {
+    assert_eq!(
+        printed(
+            "    let pairs = [(2, \"a\"), (1, \"b\"), (2, \"c\"), (1, \"d\")]\n    let sorted = pairs.sort_by(fn(x, y) {\n        let (a, _) = x\n        let (b, _) = y\n        a - b\n    })\n    let names = for pair in sorted {\n        let (_, name) = pair\n        name\n    }\n    println(names.join(\",\"))"
+        ),
+        "b,d,a,c"
+    );
+}
+
+#[test]
+fn sort_by_takes_time_in_proportion_to_n_log_n() {
+    let started = Instant::now();
+
+    let output = printed(
+        "    var xs: List<Int> = []\n    for i in 0..50000 {\n        xs.push((i * 7919) % 50000)\n    }\n    let sorted = xs.sort_by(fn(a, b) { a - b })\n    println(\"${sorted[0] ?? -1} ${sorted[49999] ?? -1}\")",
+    );
+
+    assert_eq!(
+        (output.as_str(), started.elapsed() < Duration::from_secs(15)),
+        ("0 49999", true)
+    );
+}
