@@ -17,6 +17,7 @@ pub mod dts;
 pub mod encoding;
 pub mod env;
 pub mod fs;
+pub mod html;
 pub mod http;
 pub mod json;
 #[cfg(test)]
@@ -67,6 +68,7 @@ pub fn attach_std_leafs(vm: &mut Vm, sql_state: SqlState) {
     vm.register_capability(std_functions_name("math"), math::make_math_handler());
     vm.register_capability(std_functions_name("path"), path::make_path_handler());
     vm.register_capability(std_functions_name("regex"), regexp::make_regex_handler());
+    vm.register_capability(std_functions_name("html"), html::make_html_handler());
     vm.register_capability(
         std_functions_name("archive"),
         archive::make_archive_handler(),
@@ -188,6 +190,7 @@ mod tests {
                 "std/path",
                 "std/archive",
                 "std/regex",
+                "std/html",
             ]
         );
         for path in list_std_leafs() {

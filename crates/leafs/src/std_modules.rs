@@ -892,6 +892,7 @@ mod tests {
                         "escape", "find", "find_all", "is_match", "parse", "replace", "split"
                     ]
                 ),
+                ("std/html", vec!["escape", "unescape"]),
             ]
         );
     }

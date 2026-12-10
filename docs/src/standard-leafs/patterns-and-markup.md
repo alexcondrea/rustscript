@@ -80,3 +80,38 @@ fn main() -> Result<(), Error> {
     Ok(())
 }
 ```
+
+## `std/html`
+
+<!-- ignore: the contract of std/html, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
+use std/html
+
+// Text written for HTML and read back from it. An `<Html>` literal
+// escapes the text it interpolates on its own; these are for HTML built or
+// read outside one.
+
+// The text with `&`, `<`, `>`, `"` and `'` written as `&amp;`, `&lt;`,
+// `&gt;`, `&quot;` and `&#39;`, as an `<Html>` literal writes interpolated
+// text: safe between tags and inside a quoted attribute value.
+pub fn escape(text: String) -> String
+// The text with every character reference replaced by its character:
+// the named ones of HTML (`&eacute;`, `&hellip;`) and the numbered ones
+// (`&#233;`, `&#x1F600;`), each ended by its `;`. Anything else, such as
+// a `&` that starts no reference or `&#0;`, stays as it is.
+pub fn unescape(text: String) -> String
+```
+
+- **A page is built with `<Html>`**, which escapes on its own; `html::escape` is for HTML that is built as text somewhere else, such as a mail body or a file another tool reads, and gives the same text an `<Html>` literal gives.
+- **`html::unescape` reads what a page holds as text**: a title scraped from a page, a field of a feed. Every named reference of HTML is known; one without its `;` is left as it is.
+- **A variable named `html` stays a variable**: `html.render()` is the method of a value, `html::escape(text)` the function of the module.
+
+```rust
+use std/html
+
+fn main() {
+    let note = "Tom & Jerry <3"
+    println(html::escape(note))
+    println(html::unescape("caf&eacute; &hellip; &#x1F600;"))
+}
+```
