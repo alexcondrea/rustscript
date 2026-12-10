@@ -1,7 +1,7 @@
 //! `std/math`: constants, the functions of analysis and trigonometry on a
 //! `Float`, and the bits of a number.
 
-use rsc_conformance::{check_source, run_source};
+use rsc_conformance::{ProjectFixture, check_source, run_source};
 
 fn printed(body: &str) -> String {
     run_source(&in_main(body)).unwrap_or_else(|error| error)
@@ -68,6 +68,32 @@ fn a_file_keeps_its_own_constant_of_the_same_name() {
         ),
         Ok("3 3.141592653589793".to_string())
     );
+}
+
+#[test]
+fn a_constant_of_the_module_counts_as_a_constant_in_a_const_a_default_and_requires() {
+    assert_eq!(
+        run_source(
+            "use std/math\n\nconst TAU: Float = math::PI * 2.0\n\nfn scale(x: Float = math::PI) -> Float {\n    x * 2.0\n}\n\nfn next(n: Int) -> Int\n    requires n < math::MAX_INT else \"the next number would not fit\"\n{\n    n + 1\n}\n\nfn main() {\n    println(\"${TAU == scale()} ${next(1)}\")\n}\n"
+        ),
+        Ok("true 2".to_string())
+    );
+}
+
+#[test]
+fn modules_of_a_project_read_the_constants_each_after_its_own_import() {
+    let project = ProjectFixture::new(&[
+        (
+            "app/src/main.rsx",
+            "use std/math\nuse circle\n\nfn main() {\n    println(\"${circle::area(1.0) == math::PI}\")\n}\n",
+        ),
+        (
+            "app/src/circle/circle.rsx",
+            "use std/math\n\npub fn area(r: Float) -> Float {\n    math::PI * r * r\n}\n",
+        ),
+    ]);
+
+    assert_eq!(project.run(), Ok("true".to_string()));
 }
 
 #[test]
