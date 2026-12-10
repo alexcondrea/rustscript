@@ -12,7 +12,10 @@ RustScript is **statically typed** with local type inference, **no implicit coer
 | `Bool` | `true`, `false` | Logical `&&`, `||`, `!` |
 | `String` | `"hello ${name}"`, `"""..."""` | UTF-8 strings; `"""` strips common leading indentation automatically |
 | `Bytes` | `Bytes.from_utf8(s)`, `bytes.to_utf8()` | Raw binary buffers (files, multipart uploads, crypto) |
-| `DateTime` | `DateTime.parse("2026-11-28T12:00:00Z") -> DateTime?`, `DateTime.from_unix(sec)` | UTC timestamps; `parse` reads RFC 3339, `Z` or an offset like `+02:00` (converted to UTC, so `2026-01-02T03:04:05+02:00` is `2026-01-02T01:04:05Z`) |
+| `DateTime` | `DateTime.parse("2026-11-28T12:00:00Z") -> DateTime?`, `DateTime.from_unix(sec)` | A UTC instant to the nanosecond; `parse` reads RFC 3339, `Z` or an offset like `+02:00` (converted to UTC, so `2026-01-02T03:04:05+02:00` is `2026-01-02T01:04:05Z`), or any shape with a layout (see [Times](#times)) |
+| `Date` | `Date.parse("2026-11-28") -> Date?`, `Date.from_parts(2026, 11, 28) -> Date?` | A day of the calendar, without a time of day or a zone |
+| `Duration` | `Duration.hours(1)`, `Duration.minutes(n)`, `Duration.seconds(n)`, `Duration.ms(n)`, `Duration.micros(n)`, `Duration.nanos(n)`, `Duration.parse("1h30m") -> Duration?` | A signed span of time to the nanosecond (up to about 292 years); prints as `1h30m0s` |
+| `Zone` | `Zone.named("Europe/Berlin") -> Zone?`, `Zone.utc()` | An IANA time zone from the database built into `rsc`, the same on every machine |
 | `Html` | `<div>"Hello"</div>` | XSS-safe HTML value (auto-escapes interpolated strings) |
 | `Json` | `json::parse(raw)` | Dynamic JSON escape hatch |
 | `()` | `()` | "No value": `-> Result<(), Error>`. A function that returns nothing needs no `->`. There is no `Unit` or `void` name |
@@ -44,6 +47,66 @@ The base `String` has one method, `.len()` (characters). With `use std/text` a f
 - `text.chars()` is a `List<String>` with one one-character `String` per character (`"héllo".chars().len() == 5`). It is the one way through the characters: `for c in text.chars() { ... }`. `for c in text` is a compile error.
 - `text.split(sep)` needs a non-empty separator; `split("")` is an error that points to `.chars()`.
 - A part of a string: `let chars = text.chars()`, then `let part = for i in start..end { chars[i] ?? "" }` and `part.join("")`.
+
+## Times
+
+A `DateTime` is an instant, the same everywhere; a `Date` is a day of the calendar; a `Duration` is the time between two instants. The operators work where they mean one thing: `moment + duration` and `moment - duration` are a `DateTime`, `later - earlier` is a `Duration`, durations add and subtract and take `* n` and `/ n` with an `Int`, and `<` orders each of the three types. Anything else, such as `date - date` or `duration + moment`, is a compile error whose help names the way.
+
+```rust
+# fn main() {
+let start = DateTime.parse("2026-03-28T09:00:00Z") ?? DateTime.from_unix(0)
+let lunch = start + Duration.hours(3) + Duration.minutes(30)
+let worked = lunch - start
+println("${worked} ${worked.minutes()} ${worked * 2}")
+println("${Duration.parse("1.5h")} ${Duration.ms(1500)} ${-worked}")
+# }
+```
+
+prints `3h30m0s 210 7h0m0s`, then `Some(1h30m0s) 1.5s -3h30m0s`. A duration in whole units (`hours()`, `minutes()`, `seconds()`, `ms()`, `micros()`, `nanos()`) is cut toward zero; `d.truncate(unit)` and `d.round(unit)` (halves away from zero) keep a `Duration`, and `d.abs()` drops its sign. `Duration.parse` reads what a `Duration` prints: numbers with a unit (`h`, `m`, `s`, `ms`, `us` or `µs`, `ns`), fractions allowed, one sign in front, and a bare `0`.
+
+**Calendar parts** belong to a `Date`: `year()`, `month()` (1 to 12), `day()`, `weekday()` (Monday 1 to Sunday 7, as ISO 8601 counts), `year_day()` (1 to 366) and `iso_week()`, the ISO week-numbering year with the week, `(2025, 1)` for 2024-12-30. A `DateTime` gives its day with `moment.date(zone)` and its time of day with `hour(zone)`, `minute(zone)`, `second(zone)` and `nanosecond()`. Every `zone` parameter may be left out and is then UTC.
+
+**Calendar arithmetic**: `add_years(n)`, `add_months(n)` and `add_days(n)` on a `Date`, and the same on a `DateTime` with a zone as the second argument, which keeps the wall clock time of that zone across a change to or from summer time (`moment + Duration.hours(24)` does not). A day the target month lacks carries over into the next month, as in Go: January 31 plus one month is March 3 (March 2 in a leap year), February 29 plus one year is March 1. `a.days_until(b)` counts the days from one date to another. `moment.truncate(unit)` and `moment.round(unit)` (halves up) count whole units from 0001-01-01, a Monday, so a week of `Duration.hours(24) * 7` starts on a Monday; the start of a day in a zone is `moment.date(zone).at(0, 0, 0, zone)`.
+
+**Zones**: `day.at(hour, minute, second, zone)` is the instant at which the wall clock of the zone shows that time. A time the clock skips when summer time starts (02:30 on 2026-03-29 in `Europe/Berlin`) is read with the offset before the change, so it moves forward by the gap (03:30 CEST); a time the clock shows twice when summer time ends is the earlier of the two. `zone.offset(moment)` is how far the zone is ahead of UTC at that instant, `zone.name()` its IANA name. The zone a machine is set to is an effect and comes from `Clock.local_zone()`.
+
+**Layouts** say how a time is written. `moment.format(layout, zone)` writes one, `DateTime.parse(text, layout, zone)` and `Date.parse(text, layout)` read one and give `None` when the text does not fit or names a day that does not exist. A text without an offset is wall clock time of the zone (UTC when left out).
+
+| Specifier | Meaning | Specifier | Meaning |
+| :--- | :--- | :--- | :--- |
+| `%Y` | year, `2026` | `%y` | year in two digits, `26` (read: 69-99 are 19xx) |
+| `%m` | month, `01`-`12` | `%d` | day, `01`-`31` |
+| `%H` | hour, `00`-`23` | `%I` `%p` | hour `01`-`12` with `AM`/`PM` |
+| `%M` | minute | `%S` | second; reading also takes a fraction such as `05.25` |
+| `%3f` `%6f` `%9f` | milliseconds, microseconds, nanoseconds of the second | `%j` | day of the year, `001`-`366` |
+| `%a` `%A` | `Mon`, `Monday` | `%b` `%B` | `Jan`, `January` |
+| `%u` | weekday, 1 (Monday) to 7 | `%V` `%G` | ISO week and its year |
+| `%z` `%:z` | offset `+0100`, `+01:00` (reading also takes `Z`) | `%Z` | abbreviation, `CET` |
+| `%%` | a `%` | | |
+
+`%j`, `%u`, `%V`, `%G` and `%Z` are written only: they repeat what the date says or name more than one zone (`CST`), so a layout with them cannot be read. An unknown specifier in a layout written as a literal is a compile error; in a layout built while the program runs it is a runtime error. The common layouts:
+
+| Shape | Writing | Reading |
+| :--- | :--- | :--- |
+| RFC 3339 / ISO 8601 | `moment.to_iso()` (`2026-11-28T12:00:00Z`, a fraction of a second only when there is one) | `DateTime.parse(text)` |
+| RFC 1123, the HTTP date | `moment.format("%a, %d %b %Y %H:%M:%S GMT")` | `DateTime.parse(text, "%a, %d %b %Y %H:%M:%S GMT")` |
+| Date only | `day.to_iso()` (`2026-11-28`) | `Date.parse(text)` |
+| Time only | `moment.format("%H:%M:%S", zone)` | `DateTime.parse(text, "%H:%M:%S")` (on 1970-01-01) |
+
+```rust
+# fn main() {
+let berlin = Zone.named("Europe/Berlin") ?? Zone.utc()
+let meeting = DateTime.parse("28.03.2026 09:30", "%d.%m.%Y %H:%M", berlin) ?? DateTime.from_unix(0)
+let next_week = meeting.add_days(7, berlin)
+println(next_week.format("%A %d %B %Y, %H:%M %Z", berlin))
+let due = (Date.parse("2026-01-31") ?? meeting.date()).add_months(1)
+println("${due} ${due.weekday()} ${due.iso_week()}")
+# }
+```
+
+prints `Saturday 04 April 2026, 09:30 CEST` (summer time started in between, the wall clock time stays) and `2026-03-03 2 (2026, 10)`.
+
+A `Date`, `Duration` and `Zone` are text in JSON: `"2026-11-28"`, `"1h30m0s"`, `"Europe/Berlin"`. In SQL a `Date` is `TEXT` (`YYYY-MM-DD`, which sorts by day), a `Zone` is `TEXT`, and a `Duration` is an `INTEGER` of nanoseconds, so `SUM` and `ORDER BY` work on it. A `DateTime` is ISO text in both, with a fraction of a second only when it has one; a JSON number or an SQL `INTEGER` read as a `DateTime` is seconds since 1970. `rsc types` writes all four as `string`.
 
 ---
 

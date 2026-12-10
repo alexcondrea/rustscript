@@ -220,7 +220,7 @@ fn sort_by_key_with_a_function_as_the_key_is_an_error() {
         errors(source),
         vec![pair(
             "`sort_by_key` needs `K: Ordered`, and `fn() -> Int` cannot be ordered",
-            "use a key that can be ordered: an `Int`, `Float`, `Decimal`, `String` or `DateTime`, such as a field"
+            "use a key that can be ordered: an `Int`, `Float`, `Decimal`, `String`, `DateTime`, `Date` or `Duration`, such as a field"
         )]
     );
 }
@@ -268,7 +268,7 @@ fn an_ordered_function_passed_as_a_value_keeps_its_bound() {
         errors(&source),
         vec![pair(
             "`lt` needs `T: Ordered`, and `Bool` cannot be ordered",
-            "use `lt` where `T` is an `Int`, `Float`, `Decimal`, `String` or `DateTime`"
+            "use `lt` where `T` is an `Int`, `Float`, `Decimal`, `String`, `DateTime`, `Date` or `Duration`"
         )]
     );
 }

@@ -67,8 +67,15 @@ pub capability Clock {
     fn now() -> DateTime
     fn unix_ms() -> Int
     fn sleep_ms(ms: Int)
+    // Never goes back, unlike `now()`: the difference of two readings is
+    // the time that passed between them.
+    fn monotonic() -> Duration
+    // The zone the machine is set to; UTC when it has none.
+    fn local_zone() -> Zone
 }
 ```
+
+`Clock.now()` is the wall clock to the nanosecond, which a machine may set back. To measure how long something takes, read `Clock.monotonic()` before and after: `let start = Clock.monotonic()`, then `Clock.monotonic() - start` is a `Duration`. A deadline is a `DateTime` compared with `Clock.now()`, `Clock.now() < deadline`. `Clock.local_zone()` is the zone for showing a time to the person at the machine, `Clock.now().format("%H:%M", Clock.local_zone())`. The values a `DateTime`, `Duration`, `Date` and `Zone` have, and the calendar, zone and layout methods, are in [Times](../language/types-and-values.md#times).
 
 ## `std/proc` (`!Proc`)
 

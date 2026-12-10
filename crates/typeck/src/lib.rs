@@ -2440,10 +2440,10 @@ impl TypeChecker {
                             ty.display()
                         ),
                         match pending.site {
-                            BoundSite::MethodCall => "use a key that can be ordered: an `Int`, `Float`, `Decimal`, `String` or `DateTime`, such as a field".to_string(),
+                            BoundSite::MethodCall => "use a key that can be ordered: an `Int`, `Float`, `Decimal`, `String`, `DateTime`, `Date` or `Duration`, such as a field".to_string(),
                             BoundSite::Call => format!("compare a field instead, e.g. `{callee}(a.x, b.x)`"),
                             BoundSite::Value => format!(
-                                "use `{callee}` where `{}` is an `Int`, `Float`, `Decimal`, `String` or `DateTime`",
+                                "use `{callee}` where `{}` is an `Int`, `Float`, `Decimal`, `String`, `DateTime`, `Date` or `Duration`",
                                 pending.param
                             ),
                         },

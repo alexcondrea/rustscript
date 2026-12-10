@@ -10,7 +10,7 @@ RustScript ships with **12 standard modules** compiled directly into the `rsc` b
 | `std/crypto` | `crypto::sha256`, `hmac_sha256`, `verify_password` | `Crypto` (`!Crypto` CSPRNG/Argon2) | SHA-256, HMAC-SHA256, Argon2 password hashing, CSPRNG tokens |
 | `std/fs` | — | `Fs` (`!Fs`) | Text & binary file I/O, directory listing, temp paths |
 | `std/env` | — | `Env` (`!Env`) | Environment variables, CLI args, current working directory |
-| `std/clock` | — | `Clock` (`!Clock`) | Wall clock (`DateTime`), Unix ms timestamps, timers |
+| `std/clock` | — | `Clock` (`!Clock`) | Wall clock (`DateTime`), Unix ms timestamps, sleeping, a monotonic reading for elapsed time, the machine's time zone |
 | `std/proc` | — | `Proc` (`!Proc`) | External subprocess execution |
 | `std/log` | — | `Log` (`!Log`) | Structured logging (`info`, `warn`, `error`, `debug`) |
 | `std/list` | methods of `List`: `all`, `any`, `contains`, `find`, `fold`, `group_by`, `is_empty`, `join`, `sort_by`, `sort_by_key`, `sum` | — | What a list can be asked beyond `len`, `push`, `pop` |
