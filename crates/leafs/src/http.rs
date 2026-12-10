@@ -126,6 +126,29 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
             };
             Ok(query_map(raw))
         }
+        "build_multipart" => {
+            let Some(Value::List(parts)) = args.first() else {
+                return Err("`http::build_multipart` expects `parts: List<MultipartPart>`".into());
+            };
+            let (content_type, body) = build_multipart(parts);
+            Ok(Value::Tuple(Arc::new(vec![
+                Value::String(Arc::new(content_type)),
+                Value::Bytes(Arc::new(body)),
+            ])))
+        }
+        "content_type_of" | "extension_of" => {
+            let Some(Value::String(text)) = args.first() else {
+                return Err(format!("`http::{}` expects a `String`", ctx.method));
+            };
+            let found = if ctx.method == "content_type_of" {
+                content_type_of(text)
+            } else {
+                extension_of(text)
+            };
+            Ok(Value::Option(found.map(|found| {
+                Box::new(Value::String(Arc::new(found.to_string())))
+            })))
+        }
         "parse_multipart" => {
             let Some(Value::Struct(req)) = args.first() else {
                 return Err("`http::parse_multipart` expects `req: Request`".into());
@@ -609,7 +632,7 @@ fn extract_multipart_boundary(content_type: &str) -> Result<String, String> {
         {
             let boundary = unquote_param(v.trim());
             if !boundary.is_empty() {
-                return Ok(boundary.to_string());
+                return Ok(boundary);
             }
         }
     }
@@ -641,11 +664,21 @@ fn split_semicolon_params(input: &str) -> Vec<&str> {
     out
 }
 
-fn unquote_param(val: &str) -> &str {
+/// A parameter value, with the quotes of a quoted string taken off and its
+/// `\"` and `\\` read back.
+fn unquote_param(val: &str) -> String {
     if val.len() >= 2 && val.starts_with('"') && val.ends_with('"') {
-        &val[1..val.len() - 1]
+        let mut out = String::with_capacity(val.len());
+        let mut chars = val[1..val.len() - 1].chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' => out.extend(chars.next()),
+                c => out.push(c),
+            }
+        }
+        out
     } else {
-        val
+        val.to_string()
     }
 }
 
@@ -712,7 +745,7 @@ fn parse_content_disposition(cd: &str) -> Result<(String, Option<String>), Strin
     for param in split_semicolon_params(cd).into_iter().skip(1) {
         if let Some((k, v)) = param.split_once('=') {
             let key = k.trim();
-            let val = unquote_param(v.trim()).to_string();
+            let val = unquote_param(v.trim());
             if key.eq_ignore_ascii_case("name") {
                 name = Some(val);
             } else if key.eq_ignore_ascii_case("filename") {
@@ -893,23 +926,165 @@ fn sanitize_rel_path(req_path: &str) -> Option<PathBuf> {
 }
 
 pub(crate) fn guess_content_type(path: &Path) -> &'static str {
-    match path
-        .extension()
+    path.extension()
         .and_then(|e| e.to_str())
-        .map(|s| s.to_ascii_lowercase())
-        .as_deref()
-    {
-        Some("html" | "htm") => "text/html; charset=utf-8",
-        Some("js" | "mjs") => "application/javascript; charset=utf-8",
-        Some("css") => "text/css; charset=utf-8",
-        Some("svg") => "image/svg+xml",
-        Some("json") => "application/json; charset=utf-8",
-        Some("png") => "image/png",
-        Some("jpg" | "jpeg") => "image/jpeg",
-        Some("webp") => "image/webp",
-        Some("ico") => "image/x-icon",
-        Some("wasm") => "application/wasm",
-        Some("txt") => "text/plain; charset=utf-8",
-        _ => "application/octet-stream",
+        .and_then(content_type_of_extension)
+        .unwrap_or("application/octet-stream")
+}
+
+/// Extensions and their content types; the first extension of a type is
+/// the one `http::extension_of` gives.
+const CONTENT_TYPES: &[(&str, &str)] = &[
+    ("html", "text/html; charset=utf-8"),
+    ("htm", "text/html; charset=utf-8"),
+    ("css", "text/css; charset=utf-8"),
+    ("js", "text/javascript; charset=utf-8"),
+    ("mjs", "text/javascript; charset=utf-8"),
+    ("json", "application/json; charset=utf-8"),
+    ("xml", "text/xml; charset=utf-8"),
+    ("txt", "text/plain; charset=utf-8"),
+    ("csv", "text/csv; charset=utf-8"),
+    ("md", "text/markdown; charset=utf-8"),
+    ("ics", "text/calendar; charset=utf-8"),
+    ("svg", "image/svg+xml"),
+    ("png", "image/png"),
+    ("jpg", "image/jpeg"),
+    ("jpeg", "image/jpeg"),
+    ("gif", "image/gif"),
+    ("webp", "image/webp"),
+    ("avif", "image/avif"),
+    ("ico", "image/x-icon"),
+    ("bmp", "image/bmp"),
+    ("tiff", "image/tiff"),
+    ("tif", "image/tiff"),
+    ("pdf", "application/pdf"),
+    ("zip", "application/zip"),
+    ("gz", "application/gzip"),
+    ("tar", "application/x-tar"),
+    ("wasm", "application/wasm"),
+    ("rtf", "application/rtf"),
+    ("doc", "application/msword"),
+    (
+        "docx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ),
+    ("xls", "application/vnd.ms-excel"),
+    (
+        "xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ),
+    ("ppt", "application/vnd.ms-powerpoint"),
+    (
+        "pptx",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ),
+    ("odt", "application/vnd.oasis.opendocument.text"),
+    ("ods", "application/vnd.oasis.opendocument.spreadsheet"),
+    ("mp3", "audio/mpeg"),
+    ("wav", "audio/wav"),
+    ("ogg", "audio/ogg"),
+    ("mp4", "video/mp4"),
+    ("webm", "video/webm"),
+    ("woff", "font/woff"),
+    ("woff2", "font/woff2"),
+    ("ttf", "font/ttf"),
+    ("otf", "font/otf"),
+];
+
+fn content_type_of_extension(extension: &str) -> Option<&'static str> {
+    CONTENT_TYPES
+        .iter()
+        .find(|(known, _)| known.eq_ignore_ascii_case(extension))
+        .map(|(_, content_type)| *content_type)
+}
+
+/// The content type of a file name by its extension (`report.PDF`,
+/// `.pdf` and `pdf` alike).
+fn content_type_of(file_name: &str) -> Option<&'static str> {
+    let extension = file_name.rsplit_once('.').map_or(file_name, |(_, ext)| ext);
+    content_type_of_extension(extension)
+}
+
+/// The extension of a content type, without parameters such as
+/// `charset`.
+fn extension_of(content_type: &str) -> Option<&'static str> {
+    let media_type = content_type.split(';').next().unwrap_or("").trim();
+    CONTENT_TYPES
+        .iter()
+        .find(|(_, known)| {
+            known
+                .split(';')
+                .next()
+                .is_some_and(|known| known.eq_ignore_ascii_case(media_type))
+        })
+        .map(|(extension, _)| *extension)
+}
+
+/// `multipart/form-data` with its boundary, and the body that holds
+/// `parts`. The boundary is made from the parts, so the same parts give
+/// the same body, and it occurs in none of them.
+fn build_multipart(parts: &[Value]) -> (String, Vec<u8>) {
+    use sha2::{Digest, Sha256};
+    let mut written: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut digest = Sha256::new();
+    for part in parts {
+        let Value::Struct(part) = part else {
+            continue;
+        };
+        let field = |name: &str| {
+            part.fields
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, v)| v)
+        };
+        let text = |name: &str| match field(name) {
+            Some(Value::String(text)) => text.to_string(),
+            _ => String::new(),
+        };
+        let quoted = |value: &str| {
+            value
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace(['\r', '\n'], " ")
+        };
+        let mut head = format!(
+            "Content-Disposition: form-data; name=\"{}\"",
+            quoted(&text("name"))
+        );
+        if let Some(Value::Option(Some(file_name))) = field("filename")
+            && let Value::String(file_name) = &**file_name
+        {
+            head.push_str(&format!("; filename=\"{}\"", quoted(file_name)));
+        }
+        let content_type = text("content_type").replace(['\r', '\n'], " ");
+        head.push_str(&format!("\r\nContent-Type: {content_type}\r\n\r\n"));
+        let data = match field("data") {
+            Some(Value::Bytes(data)) => data.to_vec(),
+            _ => Vec::new(),
+        };
+        digest.update(head.as_bytes());
+        digest.update(&data);
+        written.push((head, data));
     }
+    let hash = digest.finalize();
+    let mut boundary: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+    boundary.truncate(32);
+    let mut boundary = format!("rsc-{boundary}");
+    while written.iter().any(|(head, data)| {
+        head.contains(&boundary)
+            || data
+                .windows(boundary.len())
+                .any(|window| window == boundary.as_bytes())
+    }) {
+        boundary.push('x');
+    }
+    let mut body = Vec::new();
+    for (head, data) in written {
+        body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+        body.extend_from_slice(head.as_bytes());
+        body.extend_from_slice(&data);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    (format!("multipart/form-data; boundary={boundary}"), body)
 }

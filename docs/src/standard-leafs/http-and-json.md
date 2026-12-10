@@ -66,6 +66,9 @@ pub fn sse(events: List<SseEvent>) -> Response
 pub fn sse_stream(producer: fn(Int) -> SseEvent?) -> Response
 pub fn parse_query(query: String) -> Map<String, String>
 pub fn parse_multipart(req: Request) -> Result<List<MultipartPart>, Error>
+pub fn build_multipart(parts: List<MultipartPart>) -> (String, Bytes)
+pub fn content_type_of(file_name: String) -> String?
+pub fn extension_of(content_type: String) -> String?
 pub fn bad_request(message: String) -> Response
 pub fn not_found(message: String = "Not found") -> Response
 pub fn redirect(location: String, status: Int = 302) -> Response
@@ -141,6 +144,21 @@ fn get_degree(id: String) -> Result<Response, Error> !Sql {
         Some(d) => Ok(http::json(d)),
         None => Err(Error { message: "degree ${id} not found", kind: ErrorKind::NotFound }),
     }
+}
+```
+
+### Content Types & Building Multipart Bodies
+
+- **`http::content_type_of(file_name)`** is the content type of a file by its extension, in any case: `"Report.PDF"` gives `Some("application/pdf")`, a text type has `; charset=utf-8`, an unknown extension is `None`. `Http.static_file` answers with the same types.
+- **`http::extension_of(content_type)`** is the usual extension, without the dot: `"image/jpeg"` gives `Some("jpg")`; parameters after `;` are ignored.
+- **`http::build_multipart(parts)`** gives the `content-type` (with its boundary) and the body of a `multipart/form-data` upload, each part sent with its `name`, `filename`, `content_type` and `data`; `text` is not read. The boundary is made from the parts, so the same parts give the same body, and `http::parse_multipart` reads it back.
+
+```rust
+use std/http::{MultipartPart}
+
+fn upload(name: String, data: Bytes) -> (String, Bytes) {
+    let content_type = http::content_type_of(name) ?? "application/octet-stream"
+    http::build_multipart([MultipartPart { name: "file", filename: Some(name), content_type: content_type, data: data }])
 }
 ```
 

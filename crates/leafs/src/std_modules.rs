@@ -738,7 +738,10 @@ mod tests {
                     "std/http",
                     vec![
                         "bad_request",
+                        "build_multipart",
                         "bytes",
+                        "content_type_of",
+                        "extension_of",
                         "html",
                         "json",
                         "not_found",

@@ -135,6 +135,15 @@ pub fn sse(events: List<SseEvent>) -> Response
 pub fn sse_stream(producer: fn(Int) -> SseEvent?) -> Response
 pub fn parse_query(query: String) -> Map<String, String>
 pub fn parse_multipart(req: Request) -> Result<List<MultipartPart>, Error>
+// The content type and the body of a `multipart/form-data` upload of
+// `parts`, each sent with its `data`; the same parts give the same body.
+pub fn build_multipart(parts: List<MultipartPart>) -> (String, Bytes)
+// The content type of a file name by its extension: `report.pdf` gives
+// `application/pdf`; `None` for an extension without a known type.
+pub fn content_type_of(file_name: String) -> String?
+// The usual extension of a content type, without the dot and whatever
+// parameters follow `;`: `image/jpeg` gives `jpg`.
+pub fn extension_of(content_type: String) -> String?
 pub fn bad_request(message: String) -> Response
 pub fn not_found(message: String = "Not found") -> Response
 pub fn redirect(location: String, status: Int = 302) -> Response

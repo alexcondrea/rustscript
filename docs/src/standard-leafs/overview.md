@@ -5,7 +5,7 @@ RustScript ships with **14 standard modules** compiled directly into the `rsc` b
 | Module | Functions (no effect) | Capability (effect) | Purpose |
 | :--- | :--- | :--- | :--- |
 | `std/sql` | — | `Sql` (`!Sql`) | SQLite queries, parameterized statements, struct row decoding |
-| `std/http` | `http::json`, `html`, `text`, `bytes`, `sse`, `sse_stream`, `bad_request`, `not_found`, `redirect`, `parse_query`, `parse_multipart` | `Http` (`!Http`: client, `static_file`) | HTTP server routing, SSE streaming, multipart uploads, static files, HTTP client |
+| `std/http` | `http::json`, `html`, `text`, `bytes`, `sse`, `sse_stream`, `bad_request`, `not_found`, `redirect`, `parse_query`, `parse_multipart`, `build_multipart`, `content_type_of`, `extension_of` | `Http` (`!Http`: client, `static_file`) | HTTP server routing, SSE streaming, multipart uploads, static files, HTTP client |
 | `std/json` | `json::encode`, `decode<T>`, `parse` | — | Zero-boilerplate struct/enum JSON codecs + dynamic `Json` |
 | `std/crypto` | `crypto::sha256`, `hmac_sha256`, `verify_password` | `Crypto` (`!Crypto` CSPRNG/Argon2) | SHA-256, HMAC-SHA256, Argon2 password hashing, CSPRNG tokens |
 | `std/fs` | — | `Fs` (`!Fs`) | Text & binary file I/O, directory listing, temp paths |
