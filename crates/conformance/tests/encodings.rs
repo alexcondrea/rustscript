@@ -79,3 +79,45 @@ fn quoted_printable_escapes_what_is_not_printable_and_reads_it_back() {
 
     assert_eq!(output, "Gr=C3=BC=C3=9Fe =3D hi=20 Grüße = hi | true");
 }
+
+#[test]
+fn fixed_width_number_is_written_and_read_in_either_byte_order() {
+    let output = printed(
+        r#"    let big = Bytes.from_int(-2, 2)
+    let little = Bytes.from_int(258, 4, true)
+    println("${big.to_hex()} ${big.read_int(0, 2)} ${big.read_uint(0, 2)} ${little.to_hex()} ${little.read_uint(0, 4, true)} ${little.read_uint(2, 4)}")"#,
+    );
+
+    assert_eq!(output, "fffe Some(-2) Some(65534) 02010000 Some(258) None");
+}
+
+#[test]
+fn varint_is_written_and_read_with_its_length() {
+    let output = printed(
+        r#"    println("${Bytes.from_uvarint(300).to_hex()} ${Bytes.from_uvarint(300).read_uvarint(0)} ${Bytes.from_varint(-3).read_varint(0)} ${(Bytes.from_hex("80") ?? Bytes.from_utf8("")).read_uvarint(0)}")"#,
+    );
+
+    assert_eq!(output, "ac02 Some((300, 2)) Some((-3, 1)) None");
+}
+
+#[test]
+fn number_that_does_not_fit_its_size_is_a_runtime_error() {
+    let output = printed("    println(Bytes.from_int(256, 1).to_hex())");
+
+    assert!(
+        output.contains("256 does not fit in 1 bytes; such a number is from -128 to 255"),
+        "{output}"
+    );
+}
+
+#[test]
+fn size_other_than_1_2_4_or_8_is_a_compile_error() {
+    let errors = check_source("fn main() {\n    let _ = Bytes.from_int(1, 3)\n}\n");
+
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("takes a size of 1, 2, 4 or 8 bytes, found `3`")),
+        "{errors:#?}"
+    );
+}

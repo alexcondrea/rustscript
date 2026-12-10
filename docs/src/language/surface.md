@@ -211,6 +211,10 @@ Everything a program can write without an import, with what each entry is for. T
 | :--- | :--- |
 | `data.is_utf8()` | whether the bytes are valid UTF-8, which `to_utf8` reads without replacing anything |
 | `data.len()` | the number of bytes |
+| `data.read_int(offset, 4)`, `data.read_int(0, 2, true)` | the signed number in `size` bytes (1, 2, 4 or 8) at `offset`, big-endian unless `little_endian`; `None` when the bytes are not there |
+| `data.read_uint(offset, 2)` | the unsigned number in `size` bytes at `offset`; `None` when the bytes are not there or an 8-byte one is larger than the largest `Int` |
+| `data.read_uvarint(offset)` | the unsigned varint at `offset` and the number of bytes it takes, as `(Int, Int)?` |
+| `data.read_varint(offset)` | the signed (zigzag) varint at `offset` and the number of bytes it takes, as `(Int, Int)?` |
 | `data.to_base32()`, `data.to_base32(false)` | the bytes in base32 (RFC 4648), padded with `=` unless `padded` is `false` |
 | `data.to_base32_hex()` | the bytes in base32 with the extended hex alphabet (`0-9A-V`), padded unless `padded` is `false` |
 | `data.to_base64()`, `data.to_base64(false)` | the bytes in base64 (RFC 4648), padded with `=` unless `padded` is `false` |
@@ -223,8 +227,11 @@ Everything a program can write without an import, with what each entry is for. T
 | `Bytes.from_base64(text) ?? fallback` | the bytes a base64 text holds, padded or not; `None` for a text base64 cannot write |
 | `Bytes.from_base64_url(token)` | the bytes a base64 text with the URL alphabet holds, padded or not; `None` if it is not one |
 | `Bytes.from_hex(text)` | the bytes hexadecimal digits hold, two per byte, either case; `None` for anything else |
+| `Bytes.from_int(n, 4)`, `Bytes.from_int(n, 2, true)` | `n` in `size` bytes (1, 2, 4 or 8), big-endian unless `little_endian`; a number that fits neither the signed nor the unsigned range of that size is a runtime error |
 | `Bytes.from_quoted_printable(text)` | the bytes a quoted-printable text holds, broken lines joined; `None` for a `=` without two hex digits |
 | `Bytes.from_utf8(text)` | a text as bytes |
+| `Bytes.from_uvarint(n)` | `n`, 0 or more, as an unsigned varint: 7 bits a byte, the high bit set on every byte but the last |
+| `Bytes.from_varint(n)` | `n` as a signed varint, zigzag-encoded so that small negative numbers stay short |
 | `at.to_iso()` | the time as ISO 8601 text |
 | `at.unix()` | the time as seconds since 1970 |
 | `DateTime.from_unix(seconds)` | the time of a count of seconds since 1970 |

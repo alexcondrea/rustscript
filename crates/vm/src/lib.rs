@@ -4,6 +4,7 @@
 //! and executes them with `Arc::make_mut` Copy-on-Write value semantics, XSS-safe
 //! `<Html>` rendering, zero-boilerplate JSON codecs, and deterministic `mock` dispatch.
 
+mod binary;
 mod encoding;
 mod text;
 pub mod time;
@@ -3326,6 +3327,34 @@ impl Vm {
                 };
                 Ok(Value::Bytes(Arc::new(s.as_bytes().to_vec())))
             }
+            ("Bytes", "from_int") => {
+                let (Value::Int(n), Value::Int(size)) = (&args[0], &args[1]) else {
+                    return Err("Bytes.from_int expects (Int, Int)".into());
+                };
+                let little_endian = matches!(args.get(2), Some(Value::Bool(true)));
+                Ok(Value::Bytes(Arc::new(binary::from_int(
+                    *n,
+                    *size,
+                    little_endian,
+                )?)))
+            }
+            ("Bytes", "from_varint") => {
+                let Value::Int(n) = args[0] else {
+                    return Err("Bytes.from_varint expects Int".into());
+                };
+                Ok(Value::Bytes(Arc::new(binary::from_uvarint(
+                    binary::zigzag(n),
+                ))))
+            }
+            ("Bytes", "from_uvarint") => {
+                let Value::Int(n) = args[0] else {
+                    return Err("Bytes.from_uvarint expects Int".into());
+                };
+                let n = u64::try_from(n).map_err(|_| {
+                    format!("`Bytes.from_uvarint` writes a number of 0 or more, found {n}; a negative one is `Bytes.from_varint(n)`")
+                })?;
+                Ok(Value::Bytes(Arc::new(binary::from_uvarint(n))))
+            }
             (
                 "Bytes",
                 "from_base32"
@@ -3665,6 +3694,22 @@ impl Vm {
                 Ok((false, Value::Bool(std::str::from_utf8(b).is_ok())))
             }
             (Value::Bytes(b), "len") => Ok((false, Value::Int(b.len() as i64))),
+            (Value::Bytes(b), "read_int" | "read_uint") => {
+                let (Some(Value::Int(offset)), Some(Value::Int(size))) =
+                    (args.first(), args.get(1))
+                else {
+                    return Err(format!("`{method}` expects (Int, Int)"));
+                };
+                let little_endian = matches!(args.get(2), Some(Value::Bool(true)));
+                let read = binary::read(b, method, *offset, *size, little_endian)?;
+                Ok((false, Value::Option(read.map(|n| Box::new(Value::Int(n))))))
+            }
+            (Value::Bytes(b), "read_varint" | "read_uvarint") => {
+                let Some(Value::Int(offset)) = args.first() else {
+                    return Err(format!("`{method}` expects Int"));
+                };
+                Ok((false, binary::read_varint_value(b, method, *offset)))
+            }
             (Value::Bytes(b), _) if encoding::ENCODE_METHODS.contains(&method) => {
                 let padded = !matches!(args.first(), Some(Value::Bool(false)));
                 Ok((

@@ -32,6 +32,30 @@ fn main() {
 }
 ```
 
+## Numbers as Bytes
+
+Binary formats and protocols hold numbers in a fixed number of bytes or as varints. `Bytes` reads and writes both without an import:
+
+| Write | Read | Form |
+| :--- | :--- | :--- |
+| `Bytes.from_int(n, size, little_endian = false)` | `data.read_int(offset, size, little_endian = false) -> Int?` (signed), `data.read_uint(...) -> Int?` (unsigned) | `size` is 1, 2, 4 or 8 bytes, big-endian unless `little_endian` |
+| `Bytes.from_uvarint(n)` | `data.read_uvarint(offset) -> (Int, Int)?` | unsigned varint, 7 bits a byte (Protocol Buffers) |
+| `Bytes.from_varint(n)` | `data.read_varint(offset) -> (Int, Int)?` | signed varint, zigzag-encoded so small negative numbers stay short |
+
+- **A read is `None` when the bytes are not there**: an `offset` past the end, a varint cut off. `read_uint` of 8 bytes is also `None` when the number is larger than the largest `Int`. A varint read gives the number and how many bytes it took, so the next one starts at `offset + length`.
+- **`Bytes.from_int` writes a number that fits `size` bytes as a signed or an unsigned number**: `Bytes.from_int(255, 1)` and `Bytes.from_int(-1, 1)` are both `ff`; `256` in one byte is a runtime error. A size other than 1, 2, 4 or 8 is a compile error where it is written as a literal and a runtime error otherwise; `Bytes.from_uvarint` of a negative number is a runtime error.
+
+```rust
+fn header_length(packet: Bytes) -> Int {
+    packet.read_uint(2, 2) ?? 0
+}
+
+fn main() {
+    let packet = Bytes.from_hex("0a0b0120") ?? Bytes.from_utf8("")
+    println("${header_length(packet)} ${Bytes.from_int(288, 2).to_hex()}")
+}
+```
+
 ## `std/url`
 
 <!-- ignore: the contract of std/url, which the compiler already defines, so a copy is defined twice -->

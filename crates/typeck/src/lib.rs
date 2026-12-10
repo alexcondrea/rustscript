@@ -569,6 +569,10 @@ const STRING_METHODS: &[&str] = &["len"];
 const BYTES_METHODS: &[&str] = &[
     "is_utf8",
     "len",
+    "read_int",
+    "read_uint",
+    "read_uvarint",
+    "read_varint",
     "to_base32",
     "to_base32_hex",
     "to_base64",
@@ -631,8 +635,11 @@ const BUILTIN_STATIC_METHODS: &[(&str, &[&str])] = &[
             "from_base64",
             "from_base64_url",
             "from_hex",
+            "from_int",
             "from_quoted_printable",
             "from_utf8",
+            "from_uvarint",
+            "from_varint",
         ],
     ),
     ("Date", &["from_parts", "parse"]),
@@ -7856,6 +7863,21 @@ impl TypeChecker {
                 self.expect_arg_types("Bytes.from_utf8", args, &[Ty::String], span);
                 Some(Ty::Bytes)
             }
+            ("Bytes", "from_int") => {
+                self.expect_optional_arg_types(
+                    "Bytes.from_int",
+                    args,
+                    &[Ty::Int, Ty::Int],
+                    &[Ty::Bool],
+                    span,
+                );
+                self.check_byte_size_literal("Bytes.from_int", args.get(1));
+                Some(Ty::Bytes)
+            }
+            ("Bytes", "from_varint" | "from_uvarint") => {
+                self.expect_arg_types(&format!("Bytes.{method}"), args, &[Ty::Int], span);
+                Some(Ty::Bytes)
+            }
             (
                 "Bytes",
                 "from_base32"
@@ -8098,6 +8120,21 @@ impl TypeChecker {
             (Ty::Bytes, "to_base32" | "to_base32_hex" | "to_base64" | "to_base64_url") => {
                 self.expect_optional_arg_types(method, args, &[], &[Ty::Bool], span);
                 Ty::String
+            }
+            (Ty::Bytes, "read_int" | "read_uint") => {
+                self.expect_optional_arg_types(
+                    method,
+                    args,
+                    &[Ty::Int, Ty::Int],
+                    &[Ty::Bool],
+                    span,
+                );
+                self.check_byte_size_literal(method, args.get(1));
+                Ty::Option(Box::new(Ty::Int))
+            }
+            (Ty::Bytes, "read_varint" | "read_uvarint") => {
+                self.expect_arg_types(method, args, &[Ty::Int], span);
+                Ty::Option(Box::new(Ty::Tuple(vec![Ty::Int, Ty::Int])))
             }
             (Ty::Bytes, "to_hex" | "to_quoted_printable") => {
                 self.expect_arg_types(method, args, &[], span);
@@ -8747,6 +8784,22 @@ impl TypeChecker {
 
     /// A base written as a literal must be one `to_base` and `Int.parse`
     /// know, from 2 to 36; any other is checked when the call runs.
+    fn check_byte_size_literal(&mut self, name: &str, size: Option<&CallArg>) {
+        if let Some(size) = size
+            && let Some(written) = int_literal(&size.value)
+            && ![1, 2, 4, 8].contains(&written)
+        {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "typeck",
+                    format!("`{name}` takes a size of 1, 2, 4 or 8 bytes, found `{written}`"),
+                    size.span,
+                )
+                .with_help("4 is a 32-bit number, 8 a 64-bit one"),
+            );
+        }
+    }
+
     fn check_base_literal(&mut self, name: &str, base: Option<&CallArg>) {
         if let Some(base) = base
             && let Some(written) = int_literal(&base.value)

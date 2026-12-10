@@ -179,6 +179,10 @@ static:String.from_code_points | `String.from_code_points(points)` | the text of
 # ---- Bytes, DateTime, Html ----
 method:Bytes.is_utf8 | `data.is_utf8()` | whether the bytes are valid UTF-8, which `to_utf8` reads without replacing anything
 method:Bytes.len | `data.len()` | the number of bytes
+method:Bytes.read_int | `data.read_int(offset, 4)`, `data.read_int(0, 2, true)` | the signed number in `size` bytes (1, 2, 4 or 8) at `offset`, big-endian unless `little_endian`; `None` when the bytes are not there
+method:Bytes.read_uint | `data.read_uint(offset, 2)` | the unsigned number in `size` bytes at `offset`; `None` when the bytes are not there or an 8-byte one is larger than the largest `Int`
+method:Bytes.read_uvarint | `data.read_uvarint(offset)` | the unsigned varint at `offset` and the number of bytes it takes, as `(Int, Int)?`
+method:Bytes.read_varint | `data.read_varint(offset)` | the signed (zigzag) varint at `offset` and the number of bytes it takes, as `(Int, Int)?`
 method:Bytes.to_base32 | `data.to_base32()`, `data.to_base32(false)` | the bytes in base32 (RFC 4648), padded with `=` unless `padded` is `false`
 method:Bytes.to_base32_hex | `data.to_base32_hex()` | the bytes in base32 with the extended hex alphabet (`0-9A-V`), padded unless `padded` is `false`
 method:Bytes.to_base64 | `data.to_base64()`, `data.to_base64(false)` | the bytes in base64 (RFC 4648), padded with `=` unless `padded` is `false`
@@ -191,8 +195,11 @@ static:Bytes.from_base32_hex | `Bytes.from_base32_hex(text)` | the bytes a base3
 static:Bytes.from_base64 | `Bytes.from_base64(text) ?? fallback` | the bytes a base64 text holds, padded or not; `None` for a text base64 cannot write
 static:Bytes.from_base64_url | `Bytes.from_base64_url(token)` | the bytes a base64 text with the URL alphabet holds, padded or not; `None` if it is not one
 static:Bytes.from_hex | `Bytes.from_hex(text)` | the bytes hexadecimal digits hold, two per byte, either case; `None` for anything else
+static:Bytes.from_int | `Bytes.from_int(n, 4)`, `Bytes.from_int(n, 2, true)` | `n` in `size` bytes (1, 2, 4 or 8), big-endian unless `little_endian`; a number that fits neither the signed nor the unsigned range of that size is a runtime error
 static:Bytes.from_quoted_printable | `Bytes.from_quoted_printable(text)` | the bytes a quoted-printable text holds, broken lines joined; `None` for a `=` without two hex digits
 static:Bytes.from_utf8 | `Bytes.from_utf8(text)` | a text as bytes
+static:Bytes.from_uvarint | `Bytes.from_uvarint(n)` | `n`, 0 or more, as an unsigned varint: 7 bits a byte, the high bit set on every byte but the last
+static:Bytes.from_varint | `Bytes.from_varint(n)` | `n` as a signed varint, zigzag-encoded so that small negative numbers stay short
 method:DateTime.to_iso | `at.to_iso()` | the time as ISO 8601 text
 method:DateTime.unix | `at.unix()` | the time as seconds since 1970
 static:DateTime.from_unix | `DateTime.from_unix(seconds)` | the time of a count of seconds since 1970
