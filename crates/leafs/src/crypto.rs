@@ -172,21 +172,37 @@ fn handle_crypto(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, S
         }
         "generate_key" => {
             let kind = arg.variant(0, "Ed25519")?;
-            let key = crypto_keys::Private::generate(kind)?;
+            let bits = usize::try_from(arg.int_or(1, 2048)?)
+                .map_err(|_| "`bits` is 2048 or more".to_string())?;
+            let key = crypto_keys::Private::generate(kind, bits)?;
             Ok(crypto_keys::private_value(&key))
         }
         "sign" => {
             let key = crypto_keys::private_of(arg.value(0)?)?;
             let message = arg.bytes(1)?;
-            Ok(answer(key.and_then(|key| key.sign(message))))
+            let options = arg.rsa_options(2)?;
+            Ok(answer(key.and_then(|key| key.sign(message, options))))
         }
         "verify" => {
             let key = crypto_keys::public_of(arg.value(0)?)?;
             let message = arg.bytes(1)?;
             let signature = arg.bytes(2)?;
+            let options = arg.rsa_options(3)?;
             Ok(Value::Bool(
-                key.is_ok_and(|key| key.verify(message, signature)),
+                key.is_ok_and(|key| key.verify(message, signature, options)),
             ))
+        }
+        "encrypt" => {
+            let key = crypto_keys::public_of(arg.value(0)?)?;
+            let message = arg.bytes(1)?;
+            let hash = arg.variant(2, "Sha256")?;
+            Ok(answer(key.and_then(|key| key.encrypt(message, hash))))
+        }
+        "decrypt" => {
+            let key = crypto_keys::private_of(arg.value(0)?)?;
+            let ciphertext = arg.bytes(1)?;
+            let hash = arg.variant(2, "Sha256")?;
+            Ok(answer(key.and_then(|key| key.decrypt(ciphertext, hash))))
         }
         "shared_secret" => {
             let key = crypto_keys::private_of(arg.value(0)?)?;
@@ -254,6 +270,19 @@ impl<'a> Args<'a> {
         self.args
             .get(at)
             .ok_or_else(|| format!("`crypto::{}` misses argument {}", self.method, at + 1))
+    }
+
+    /// The `hash` and `padding` arguments of `sign` and `verify` from
+    /// position `at` on.
+    pub(crate) fn rsa_options(&self, at: usize) -> Result<crypto_keys::RsaOptions<'a>, String> {
+        Ok(crypto_keys::RsaOptions {
+            hash: self.variant(at, "Sha256")?,
+            pss: match self.variant(at + 1, "Pss")? {
+                "Pss" => true,
+                "Pkcs1v15" => false,
+                other => return Err(format!("`RsaPadding` has no variant `{other}`")),
+            },
+        })
     }
 
     /// Bytes that may be left out, empty then.

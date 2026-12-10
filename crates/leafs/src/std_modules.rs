@@ -834,6 +834,7 @@ mod tests {
                     vec![
                         "checksum",
                         "constant_time_equal",
+                        "decrypt",
                         "hash",
                         "hkdf",
                         "hmac",

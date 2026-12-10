@@ -40,8 +40,8 @@ unicode-properties = { version = "0.1.5", default-features = false, features = [
 flate2 = "1.1.11"
 tar = { version = "0.4", default-features = false }
 zip = { version = "2", default-features = false, features = ["deflate"] }
-sha1 = "0.10"
-sha2 = "0.10"
+sha1 = { version = "0.10", features = ["oid"] }
+sha2 = { version = "0.10", features = ["oid"] }
 sha3 = "0.10"
 md-5 = "0.10"
 hmac = "0.12"
@@ -59,7 +59,13 @@ p384 = { version = "0.13", features = ["ecdsa", "ecdh", "pkcs8"] }
 pkcs8 = { version = "0.10", features = ["std"] }
 spki = "0.7"
 der = "0.7"
+rsa = { version = "0.9", features = ["sha2"] }
 
 [profile.release]
 lto = "thin"
 strip = true
+
+# RSA key generation searches for primes with big integers; unoptimised it
+# takes seconds per key in debug builds and tests.
+[profile.dev.package.num-bigint-dig]
+opt-level = 3

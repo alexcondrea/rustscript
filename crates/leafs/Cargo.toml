@@ -45,3 +45,4 @@ p384.workspace = true
 pkcs8.workspace = true
 spki.workspace = true
 der.workspace = true
+rsa.workspace = true

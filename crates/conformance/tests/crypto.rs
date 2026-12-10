@@ -440,7 +440,7 @@ fn bytes_that_hold_no_key_are_invalid() {
         Err(e) => println("${e.kind == ErrorKind::Invalid} ${e.message}"),
     }"#
         ),
-        "true the bytes are no private key in PKCS#8 or SEC1 DER"
+        "true the bytes are no private key in PKCS#8, SEC1 or PKCS#1 DER"
     );
 }
 
@@ -455,5 +455,126 @@ fn a_key_whose_bytes_hold_another_kind_is_invalid() {
     }"#
         ),
         "the key is of kind P256 but its bytes hold a key of kind Ed25519"
+    );
+}
+
+/// A 2048-bit RSA key OpenSSL made (`openssl genpkey -algorithm RSA`), in
+/// PKCS#8 and in PKCS#1, and its public key.
+const RSA_PEM: &str = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC3zTRbSirMXxtc\n6LrLHjAmxRnys7wj+ES8soNQ/7CTZ8poxiGdTn0f4PJaOcL4AIoyCq4pQ/UZn0DZ\nyVr+s1GfcUAwAKgM9LzpVBBLvlqyHy/pgoiDH+jDypqe9StBo5fHc5/7awEYFnAS\nKaWJQD75c37wm0PcQWyHzujeqDTXZ4UtHyoXojz50Ben5yrDRaoNc0Zy0KZkiV8s\nxk4sTP9I2ilVaYKf/Nx/16beFIAWo8QqARUj1hJj1Lv0FFBk/wfNAAFp6N+dRRY7\nmI+6KASNx3IiFWxRRZuJGW1g1rpTmZ/q22lPILpWFmJh46AAjm5/31uE9/xUtUH3\nBRK9IGOPAgMBAAECggEAT+SjuHbBqbpBg54p67aAiamtQMD9q8jz3+3chK3PzBMW\neXp+DAmc++lkjvGCnRhm+Z+I2qkOdgeyQbhzlDjP5vVsSDFQ2uja4LVIrBPfCoPh\n6KdzvUN2gvyjPysklVCN3gWVacy2WgkOx+ZQbRt/BCE+8UkcMzZA/btjn70P0v0O\n7DCCSsZdWt+AcyQ6hU9EVk50vNv/G1FSC47lBeluZj2FOuFCsiHGGresHT+9bc+l\nowEf0Nm2CjgcA5xNx6SI2OXGjanYor4siUEgGr5ZI41+bQYmTdjqhezA3IwJjGXo\nvaKcWvV9iC8tOeaWMdFAuSM50yWR/UVPX1W9k7WIkQKBgQD6lMIFVfOLkLcguApb\nAaF9ZZ0GCATZAa2qusVYSiNPDAQUgj5L3jP4bQNcFddaIaMP6c/XAweR4BiQkcD+\nbXKK2hkk1g0CdiqTpFhEl4plxVKurvTomSzOLisLGXLZ491NyY8/H7lFZvhiZpOf\nBAhfoP8U8T9XHsc0s8JdF1mZ6QKBgQC7xr+hxBgIQSUDPiW2qT6lwyPSu8IkXTzf\ni8J/qsQAtModszMABC6icwX69I/WIi1vZh4l2w6oc5NsHePWpRy+rn2UgF9VoVTW\n3zNXNJEYE1FB/mU9og0GxZAruAK0SBeBkv4EjagQ0VjrzBSzYkY/qgI1kjU+IuTH\n6F6ayF+utwKBgQDt7tRwJpYT3rzUV4yVr2282QCJmpGn0L0rkR8T34m5ZCp3otgu\nR/ZHHJQFG0QZ9DiWQqg0fE7yx7vrgkqkDB6oE8GuRYWi4bs55+JcdxxV2FDTR5OL\nTO7Lc/ExH9/7Xy9izlGzWZcdfFG7dbUUV8rvqrqrEwvW2IXE2C9lH2fYCQKBgGFD\nDxuhULll1OAbHrnAbFy7+SA8dNEVImTAJZyvPRsIifBcU7xcbjNi1OQqLR7DUTl0\ncYU2NB94zhGgYdVabMsv4og6/iaCjElID3XKGqWXy+0c8h+8gnbRel3K0EvFU7eg\nBcciAL3FUgPBD6/i5XQwgThyZPWsaUhKykXuJ/F9AoGAUbOiKsecanalF5MC+7aE\nsMOaD9mPcL1rs0fFe1ho//eYlt++wqrgcglF7kFQOAxDk5W2fyjIVpLcGqpVLSRW\ng1aKXMpT8gFUY3SVsAurTwMueNY8xI4BVPUDdap/tjgt8IToejMoXjNCGiQ5wbMy\nrtRrPbnuldqdA7cfRUM7SJQ=\n-----END PRIVATE KEY-----";
+const RSA_PKCS1_PEM: &str = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAt800W0oqzF8bXOi6yx4wJsUZ8rO8I/hEvLKDUP+wk2fKaMYh\nnU59H+DyWjnC+ACKMgquKUP1GZ9A2cla/rNRn3FAMACoDPS86VQQS75ash8v6YKI\ngx/ow8qanvUrQaOXx3Of+2sBGBZwEimliUA++XN+8JtD3EFsh87o3qg012eFLR8q\nF6I8+dAXp+cqw0WqDXNGctCmZIlfLMZOLEz/SNopVWmCn/zcf9em3hSAFqPEKgEV\nI9YSY9S79BRQZP8HzQABaejfnUUWO5iPuigEjcdyIhVsUUWbiRltYNa6U5mf6ttp\nTyC6VhZiYeOgAI5uf99bhPf8VLVB9wUSvSBjjwIDAQABAoIBAE/ko7h2wam6QYOe\nKeu2gImprUDA/avI89/t3IStz8wTFnl6fgwJnPvpZI7xgp0YZvmfiNqpDnYHskG4\nc5Q4z+b1bEgxUNro2uC1SKwT3wqD4einc71DdoL8oz8rJJVQjd4FlWnMtloJDsfm\nUG0bfwQhPvFJHDM2QP27Y5+9D9L9DuwwgkrGXVrfgHMkOoVPRFZOdLzb/xtRUguO\n5QXpbmY9hTrhQrIhxhq3rB0/vW3PpaMBH9DZtgo4HAOcTcekiNjlxo2p2KK+LIlB\nIBq+WSONfm0GJk3Y6oXswNyMCYxl6L2inFr1fYgvLTnmljHRQLkjOdMlkf1FT19V\nvZO1iJECgYEA+pTCBVXzi5C3ILgKWwGhfWWdBggE2QGtqrrFWEojTwwEFII+S94z\n+G0DXBXXWiGjD+nP1wMHkeAYkJHA/m1yitoZJNYNAnYqk6RYRJeKZcVSrq706Jks\nzi4rCxly2ePdTcmPPx+5RWb4YmaTnwQIX6D/FPE/Vx7HNLPCXRdZmekCgYEAu8a/\nocQYCEElAz4ltqk+pcMj0rvCJF0834vCf6rEALTKHbMzAAQuonMF+vSP1iItb2Ye\nJdsOqHOTbB3j1qUcvq59lIBfVaFU1t8zVzSRGBNRQf5lPaINBsWQK7gCtEgXgZL+\nBI2oENFY68wUs2JGP6oCNZI1PiLkx+hemshfrrcCgYEA7e7UcCaWE9681FeMla9t\nvNkAiZqRp9C9K5EfE9+JuWQqd6LYLkf2RxyUBRtEGfQ4lkKoNHxO8se764JKpAwe\nqBPBrkWFouG7OefiXHccVdhQ00eTi0zuy3PxMR/f+18vYs5Rs1mXHXxRu3W1FFfK\n76q6qxML1tiFxNgvZR9n2AkCgYBhQw8boVC5ZdTgGx65wGxcu/kgPHTRFSJkwCWc\nrz0bCInwXFO8XG4zYtTkKi0ew1E5dHGFNjQfeM4RoGHVWmzLL+KIOv4mgoxJSA91\nyhqll8vtHPIfvIJ20XpdytBLxVO3oAXHIgC9xVIDwQ+v4uV0MIE4cmT1rGlISspF\n7ifxfQKBgFGzoirHnGp2pReTAvu2hLDDmg/Zj3C9a7NHxXtYaP/3mJbfvsKq4HIJ\nRe5BUDgMQ5OVtn8oyFaS3BqqVS0kVoNWilzKU/IBVGN0lbALq08DLnjWPMSOAVT1\nA3Wqf7Y4LfCE6HozKF4zQhokOcGzMq7Uaz257pXanQO3H0VDO0iU\n-----END RSA PRIVATE KEY-----";
+const RSA_PUBLIC_PEM: &str = "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAt800W0oqzF8bXOi6yx4w\nJsUZ8rO8I/hEvLKDUP+wk2fKaMYhnU59H+DyWjnC+ACKMgquKUP1GZ9A2cla/rNR\nn3FAMACoDPS86VQQS75ash8v6YKIgx/ow8qanvUrQaOXx3Of+2sBGBZwEimliUA+\n+XN+8JtD3EFsh87o3qg012eFLR8qF6I8+dAXp+cqw0WqDXNGctCmZIlfLMZOLEz/\nSNopVWmCn/zcf9em3hSAFqPEKgEVI9YSY9S79BRQZP8HzQABaejfnUUWO5iPuigE\njcdyIhVsUUWbiRltYNa6U5mf6ttpTyC6VhZiYeOgAI5uf99bhPf8VLVB9wUSvSBj\njwIDAQAB\n-----END PUBLIC KEY-----";
+/// What OpenSSL made of "sample" with that key: `openssl dgst -sha256 -sign`
+/// with PKCS #1 v1.5 and with PSS (salt as long as the key allows), and
+/// `openssl pkeyutl -encrypt` with OAEP and SHA-256.
+const RSA_PKCS1V15_SIGNATURE: &str = "lDF3fy+KSsKgQA283xvMnatHu0Fx4liRuScDQT0RO0dlG9S0enfSqEFJ3oAt5EK7eciLj2BsuYa/+gRDo2Tpp65yz8I/1smVZ18VyciraUQMY4byntt+17hbmUN64wMlvK+FUTMIxiSBLEZvn6s6naKiKw54ItCas/K4xHCVyTVRoEjzNSkF6679ag4+HKbiEVAKJ3/4oDcMJSQ3Hapf5mR0JrwD3LA4VfunJU112Tp4A33CAAh6Qe0Lt4uqc0LLahMZLWcuUCdnZm2KnWdnFLItu5Q9lpWDFp5lReLQuOlGbi74owheZsZTtoxg9RVZCQQKJ30+tfiLPz2F4BW0ag==";
+const RSA_PSS_SIGNATURE: &str = "iVK/EmLazQib1Q5K34TJfCGqBujZhq0PItJxYtwh2tgAPTfoawF8XxQlq1OmFVBTFyBIBZwaAmc8mM8KZnHQsjcew+xj3d7zHV967q31vM7uQ8aPaW2A0VE5R3a7RLTJ/hlnSS1ooDeFu7EH3LLONuvrFLC7vj0NZsWHFaGWLW1zXhOanDFGadYIuKq1emjP4AUw6zMwuRSetrhWC0W3S7XWE9+lzh09WgkjMluSiZAPHac2ybpAlUrJRewVCjiQl19+knvFC/CJeyl3V5ISyZAFfwczjIp0gSke/TK1gXqWPla8xLZFUXPQMs/X0Ds32q9g5VMpSu3W3EEsqPY45w==";
+const RSA_OAEP_CIPHERTEXT: &str = "h7eMsiZMU6B8bXNrLOi+O8q/EKOHPm1KjtbYr72j+Wcsp9gMqMsEHkLOFqKdTauHReDv1aadLu55KEJs35N9mp38BdTbidJ+egWWLJey9cVNWq056cmDB2xUTp3jJHiO9gb9u9LRdg5SWwSsmyoFWQ3/Y0I1Re5ek1hL1AX9Ao3Jn3MHZ9+sdMsbYhUhz6QOOoo3DKNdvt0yzBNQvXZWLykAc3gXe4aAgW3m43X6LfCSL1OJSMZZfoWncwlfgRFsf/t9FCpm3JLYPo+oBKwHoKIsxPVHBDYdIXUE35txUAsI6OfmtOYlaDu824XUWRhvCBaGqDbzw/ujAq4yZXGqog==";
+
+fn rsa(body: &str) -> String {
+    let source = format!(
+        "use std/crypto::{{Crypto, KeyKind, PrivateKey, PublicKey, RsaPadding, Hash, Error, ErrorKind}}\nuse std/encoding\n\nfn block(pem: String) -> Bytes {{\n    match encoding::parse_pem(pem) {{\n        Ok(blocks) => (blocks[0]?.data) ?? Bytes.from_utf8(\"\"),\n        Err(_) => Bytes.from_utf8(\"\"),\n    }}\n}}\n\nfn base64(text: String) -> Bytes {{\n    Bytes.from_base64(text) ?? Bytes.from_utf8(\"\")\n}}\n\nfn main() -> Result<(), Error> !Crypto {{\n    let key = crypto::parse_private_key(block(\"{}\"))?\n    let legacy = crypto::parse_private_key(block(\"{}\"))?\n    let public = crypto::parse_public_key(block(\"{}\"))?\n    let message = Bytes.from_utf8(\"sample\")\n{body}\n    Ok(())\n}}\n",
+        RSA_PEM.replace('\n', "\\n"),
+        RSA_PKCS1_PEM.replace('\n', "\\n"),
+        RSA_PUBLIC_PEM.replace('\n', "\\n"),
+    );
+    run_source(&source).unwrap_or_else(|error| error)
+}
+
+#[test]
+fn rsa_keys_from_openssl_read_in_pkcs8_and_pkcs1() {
+    assert_eq!(
+        rsa(
+            r#"    println("${key.kind == KeyKind::Rsa} ${legacy == key} ${crypto::public_key(key)? == public}")"#
+        ),
+        "true true true"
+    );
+}
+
+#[test]
+fn rsa_pkcs1v15_signs_as_openssl_does() {
+    assert_eq!(
+        rsa(&format!(
+            "    let signature = Crypto.sign(key, message, Hash::Sha256, RsaPadding::Pkcs1v15)?\n    let theirs = base64(\"{RSA_PKCS1V15_SIGNATURE}\")\n    println(\"${{signature == theirs}} ${{crypto::verify(public, message, signature, Hash::Sha256, RsaPadding::Pkcs1v15)}}\")"
+        )),
+        "true true"
+    );
+}
+
+#[test]
+fn rsa_pss_signatures_of_openssl_and_of_sign_verify() {
+    assert_eq!(
+        rsa(&format!(
+            "    let ours = Crypto.sign(key, message)?\n    let theirs = base64(\"{RSA_PSS_SIGNATURE}\")\n    let other = Bytes.from_utf8(\"other\")\n    println(\"${{crypto::verify(public, message, ours)}} ${{crypto::verify(public, message, theirs)}} ${{crypto::verify(public, other, theirs)}} ${{crypto::verify(public, message, theirs, Hash::Sha256, RsaPadding::Pkcs1v15)}}\")"
+        )),
+        "true true false false"
+    );
+}
+
+#[test]
+fn rsa_oaep_decrypts_what_openssl_encrypted() {
+    assert_eq!(
+        rsa(&format!(
+            "    println(crypto::decrypt(key, base64(\"{RSA_OAEP_CIPHERTEXT}\"))?.to_utf8())"
+        )),
+        "sample"
+    );
+}
+
+#[test]
+fn rsa_oaep_with_another_hash_is_invalid() {
+    assert_eq!(
+        rsa(
+            r#"    let ciphertext = Crypto.encrypt(public, message, Hash::Sha512)?
+    let back = crypto::decrypt(key, ciphertext, Hash::Sha512)?.to_utf8()
+    match crypto::decrypt(key, ciphertext) {
+        Ok(_) => println("decrypted"),
+        Err(e) => println("${back} ${e.kind == ErrorKind::Invalid} ${e.message}"),
+    }"#
+        ),
+        "sample true the bytes were not encrypted for this key with this hash"
+    );
+}
+
+#[test]
+fn rsa_with_a_sha3_hash_is_invalid() {
+    assert_eq!(
+        rsa(r#"    match Crypto.sign(key, message, Hash::Sha3_256) {
+        Ok(_) => println("signed"),
+        Err(e) => println(e.message),
+    }"#),
+        "RSA works with SHA-1 and SHA-2 (`Hash::Sha1` to `Hash::Sha512`), found `Hash::Sha3_256`"
+    );
+}
+
+#[test]
+fn a_generated_rsa_key_signs_and_encrypts() {
+    assert_eq!(
+        rsa(r#"    let fresh = Crypto.generate_key(KeyKind::Rsa)
+    let fresh_public = crypto::public_key(fresh)?
+    let signature = Crypto.sign(fresh, message, Hash::Sha384)?
+    let ciphertext = Crypto.encrypt(fresh_public, message)?
+    println("${signature.len()} ${crypto::verify(fresh_public, message, signature, Hash::Sha384)} ${crypto::decrypt(fresh, ciphertext)?.to_utf8()}")"#),
+        "256 true sample"
+    );
+}
+
+#[test]
+fn an_rsa_key_of_fewer_than_2048_bits_is_a_compile_error() {
+    assert_eq!(
+        only("use std/crypto::{Crypto, KeyKind, PrivateKey}\n\npub fn weak() -> PrivateKey !Crypto {\n    Crypto.generate_key(KeyKind::Rsa, 1024)\n}\n").1,
+        "an RSA key has 2048 to 16384 bits; 2048 and 3072 are usual"
+    );
+}
+
+#[test]
+fn only_rsa_encrypts() {
+    assert_eq!(
+        rsa(
+            r#"    match Crypto.encrypt(crypto::public_key(Crypto.generate_key(KeyKind::P256))?, message) {
+        Ok(_) => println("encrypted"),
+        Err(e) => println(e.message),
+    }"#
+        ),
+        "only an RSA key encrypts, found a key of kind P256; seal with a shared secret instead"
     );
 }

@@ -13,12 +13,15 @@ use der::asn1::OctetStringRef;
 use p256::ecdsa::signature::{Signer, Verifier};
 use pkcs8::{DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey};
 use rand::RngCore;
+use rsa::pkcs1::{DecodeRsaPrivateKey, DecodeRsaPublicKey};
+use rsa::traits::PublicKeyParts;
 use rsc_vm::{EnumData, EnumVal, StructVal, Value};
 use spki::ObjectIdentifier;
 
 const ED25519: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.101.112");
 const X25519: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.101.110");
 const EC_PUBLIC_KEY: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.2.1");
+const RSA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.1");
 
 /// PKCS#8 of an Ed25519 or X25519 key (RFC 8410) up to its 32 bytes; the
 /// byte at `OID_LAST` names the curve.
@@ -38,6 +41,7 @@ pub(crate) enum Private {
     X25519(x25519_dalek::StaticSecret),
     P256(p256::SecretKey),
     P384(p384::SecretKey),
+    Rsa(rsa::RsaPrivateKey),
 }
 
 pub(crate) enum Public {
@@ -45,6 +49,45 @@ pub(crate) enum Public {
     X25519(x25519_dalek::PublicKey),
     P256(p256::PublicKey),
     P384(p384::PublicKey),
+    Rsa(rsa::RsaPublicKey),
+}
+
+/// How RSA signs and encrypts: the hash, and for signatures the padding.
+#[derive(Clone, Copy)]
+pub(crate) struct RsaOptions<'a> {
+    pub(crate) hash: &'a str,
+    pub(crate) pss: bool,
+}
+
+/// Calls `$body` with `$d` bound to the SHA-1 or SHA-2 type `$hash` names.
+macro_rules! with_rsa_digest {
+    ($hash:expr, $d:ident => $body:expr) => {
+        match $hash {
+            "Sha1" => {
+                type $d = sha1::Sha1;
+                Ok($body)
+            }
+            "Sha224" => {
+                type $d = sha2::Sha224;
+                Ok($body)
+            }
+            "Sha256" => {
+                type $d = sha2::Sha256;
+                Ok($body)
+            }
+            "Sha384" => {
+                type $d = sha2::Sha384;
+                Ok($body)
+            }
+            "Sha512" => {
+                type $d = sha2::Sha512;
+                Ok($body)
+            }
+            other => Err(format!(
+                "RSA works with SHA-1 and SHA-2 (`Hash::Sha1` to `Hash::Sha512`), found `Hash::{other}`"
+            )),
+        }
+    };
 }
 
 impl Private {
@@ -54,11 +97,12 @@ impl Private {
             Private::X25519(_) => "X25519",
             Private::P256(_) => "P256",
             Private::P384(_) => "P384",
+            Private::Rsa(_) => "Rsa",
         }
     }
 
     /// A key of `kind` from the system's secure generator.
-    pub(crate) fn generate(kind: &str) -> Result<Private, String> {
+    pub(crate) fn generate(kind: &str, bits: usize) -> Result<Private, String> {
         let mut seed = [0u8; 32];
         rand::rngs::OsRng.fill_bytes(&mut seed);
         Ok(match kind {
@@ -66,6 +110,10 @@ impl Private {
             "X25519" => Private::X25519(x25519_dalek::StaticSecret::from(seed)),
             "P256" => Private::P256(p256::SecretKey::random(&mut rand::rngs::OsRng)),
             "P384" => Private::P384(p384::SecretKey::random(&mut rand::rngs::OsRng)),
+            "Rsa" => Private::Rsa(
+                rsa::RsaPrivateKey::new(&mut rand::rngs::OsRng, bits)
+                    .map_err(|e| format!("no RSA key of {bits} bits: {e}"))?,
+            ),
             other => return Err(format!("`KeyKind` has no variant `{other}`")),
         })
     }
@@ -95,6 +143,11 @@ impl Private {
                 }
                 return Err("the EC private key is on a curve other than P-256 and P-384".into());
             }
+            if oid == RSA {
+                return rsa::RsaPrivateKey::from_pkcs8_der(der)
+                    .map(Private::Rsa)
+                    .map_err(|e| format!("the RSA private key does not read: {e}"));
+            }
             return Err(format!(
                 "the private key is of an algorithm this module does not know ({oid})"
             ));
@@ -105,7 +158,10 @@ impl Private {
         if let Ok(key) = p384::SecretKey::from_sec1_der(der) {
             return Ok(Private::P384(key));
         }
-        Err("the bytes are no private key in PKCS#8 or SEC1 DER".into())
+        if let Ok(key) = rsa::RsaPrivateKey::from_pkcs1_der(der) {
+            return Ok(Private::Rsa(key));
+        }
+        Err("the bytes are no private key in PKCS#8, SEC1 or PKCS#1 DER".into())
     }
 
     pub(crate) fn to_der(&self) -> Vec<u8> {
@@ -126,6 +182,11 @@ impl Private {
                 .expect("a P-384 key encodes")
                 .as_bytes()
                 .to_vec(),
+            Private::Rsa(key) => key
+                .to_pkcs8_der()
+                .expect("an RSA key encodes")
+                .as_bytes()
+                .to_vec(),
         }
     }
 
@@ -135,13 +196,14 @@ impl Private {
             Private::X25519(key) => Public::X25519(x25519_dalek::PublicKey::from(key)),
             Private::P256(key) => Public::P256(key.public_key()),
             Private::P384(key) => Public::P384(key.public_key()),
+            Private::Rsa(key) => Public::Rsa(key.to_public_key()),
         }
     }
 
     /// The signature of `message`: Ed25519 (RFC 8032), and ECDSA with the
     /// curve's own hash (SHA-256 on P-256, SHA-384 on P-384) and nonce
     /// (RFC 6979) as `r` and `s` side by side, 64 or 96 bytes.
-    pub(crate) fn sign(&self, message: &[u8]) -> Result<Vec<u8>, String> {
+    pub(crate) fn sign(&self, message: &[u8], options: RsaOptions<'_>) -> Result<Vec<u8>, String> {
         match self {
             Private::Ed25519(key) => Ok(key.sign(message).to_bytes().to_vec()),
             Private::P256(key) => {
@@ -154,10 +216,36 @@ impl Private {
                     p384::ecdsa::SigningKey::from(key).sign(message);
                 Ok(signature.to_bytes().to_vec())
             }
+            Private::Rsa(key) => {
+                let mut rng = rand::rngs::OsRng;
+                with_rsa_digest!(options.hash, D => {
+                    let hashed = <D as sha2::Digest>::digest(message);
+                    if options.pss {
+                        key.sign_with_rng(&mut rng, rsa::Pss::new::<D>(), &hashed)
+                    } else {
+                        key.sign_with_rng(&mut rng, rsa::Pkcs1v15Sign::new::<D>(), &hashed)
+                    }
+                    .map_err(|e| format!("RSA did not sign: {e}"))
+                })?
+            }
             Private::X25519(_) => {
                 Err("an X25519 key agrees on secrets and cannot sign; sign with Ed25519".into())
             }
         }
+    }
+
+    /// The plaintext of RSA-OAEP `ciphertext`; the private key is blinded
+    /// with fresh randomness, so the time it takes tells nothing about it.
+    pub(crate) fn decrypt(&self, ciphertext: &[u8], hash: &str) -> Result<Vec<u8>, String> {
+        let Private::Rsa(key) = self else {
+            return Err(format!(
+                "only an RSA key decrypts, found a key of kind {}; seal with a shared secret instead",
+                self.kind()
+            ));
+        };
+        with_rsa_digest!(hash, D => key
+            .decrypt_blinded(&mut rand::rngs::OsRng, rsa::Oaep::new::<D>(), ciphertext)
+            .map_err(|_| "the bytes were not encrypted for this key with this hash".to_string()))?
     }
 
     /// The secret this key and `peer` agree on (ECDH): the 32 bytes of
@@ -202,13 +290,19 @@ impl Public {
             Public::X25519(_) => "X25519",
             Public::P256(_) => "P256",
             Public::P384(_) => "P384",
+            Public::Rsa(_) => "Rsa",
         }
     }
 
     /// The key in SubjectPublicKeyInfo DER (RFC 5280).
     pub(crate) fn from_der(der: &[u8]) -> Result<Public, String> {
-        let info = spki::SubjectPublicKeyInfoRef::from_der(der)
-            .map_err(|_| "the bytes are no public key in SubjectPublicKeyInfo DER".to_string())?;
+        let Ok(info) = spki::SubjectPublicKeyInfoRef::from_der(der) else {
+            return rsa::RsaPublicKey::from_pkcs1_der(der)
+                .map(Public::Rsa)
+                .map_err(|_| {
+                    "the bytes are no public key in SubjectPublicKeyInfo or PKCS#1 DER".to_string()
+                });
+        };
         let oid = info.algorithm.oid;
         if oid == ED25519 || oid == X25519 {
             let raw: [u8; 32] = info
@@ -233,6 +327,11 @@ impl Public {
             }
             return Err("the EC public key is on a curve other than P-256 and P-384".into());
         }
+        if oid == RSA {
+            return rsa::RsaPublicKey::from_public_key_der(der)
+                .map(Public::Rsa)
+                .map_err(|e| format!("the RSA public key does not read: {e}"));
+        }
         Err(format!(
             "the public key is of an algorithm this module does not know ({oid})"
         ))
@@ -254,12 +353,16 @@ impl Public {
                 .to_public_key_der()
                 .expect("a P-384 key encodes")
                 .into_vec(),
+            Public::Rsa(key) => key
+                .to_public_key_der()
+                .expect("an RSA key encodes")
+                .into_vec(),
         }
     }
 
     /// Whether `signature` is one `Private::sign` made of `message` with
     /// the private half of this key.
-    pub(crate) fn verify(&self, message: &[u8], signature: &[u8]) -> bool {
+    pub(crate) fn verify(&self, message: &[u8], signature: &[u8], options: RsaOptions<'_>) -> bool {
         match self {
             Public::Ed25519(key) => ed25519_dalek::Signature::from_slice(signature)
                 .is_ok_and(|signature| key.verify(message, &signature).is_ok()),
@@ -277,8 +380,38 @@ impl Public {
                         .is_ok()
                 })
             }
+            Public::Rsa(key) => with_rsa_digest!(options.hash, D => {
+                let hashed = <D as sha2::Digest>::digest(message);
+                if options.pss {
+                    let most = key.size().saturating_sub(<D as sha2::Digest>::output_size() + 2);
+                    [<D as sha2::Digest>::output_size(), most, 0]
+                        .into_iter()
+                        .any(|salt| {
+                            key.verify(rsa::Pss::new_with_salt::<D>(salt), &hashed, signature)
+                                .is_ok()
+                        })
+                } else {
+                    key.verify(rsa::Pkcs1v15Sign::new::<D>(), &hashed, signature)
+                        .is_ok()
+                }
+            })
+            .unwrap_or(false),
             Public::X25519(_) => false,
         }
+    }
+
+    /// `message` encrypted with RSA-OAEP (RFC 8017) and `hash`, with fresh
+    /// randomness.
+    pub(crate) fn encrypt(&self, message: &[u8], hash: &str) -> Result<Vec<u8>, String> {
+        let Public::Rsa(key) = self else {
+            return Err(format!(
+                "only an RSA key encrypts, found a key of kind {}; seal with a shared secret instead",
+                self.kind()
+            ));
+        };
+        with_rsa_digest!(hash, D => key
+            .encrypt(&mut rand::rngs::OsRng, rsa::Oaep::new::<D>(), message)
+            .map_err(|e| format!("RSA did not encrypt: {e}")))?
     }
 }
 

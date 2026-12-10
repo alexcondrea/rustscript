@@ -147,13 +147,21 @@ A key is a value: the kind and the DER bytes of the key, PKCS#8 for a private ke
 
 <!-- ignore: part of the contract of std/crypto, which the compiler already defines, so a copy is defined twice -->
 ```rust,ignore
-// Ed25519 signs (RFC 8032), X25519 agrees on secrets (RFC 7748), and
-// P-256 and P-384 (FIPS 186-5) do both, signing with ECDSA.
+// Ed25519 signs (RFC 8032), X25519 agrees on secrets (RFC 7748), P-256
+// and P-384 (FIPS 186-5) do both, signing with ECDSA, and RSA (RFC 8017)
+// signs and encrypts.
 pub enum KeyKind {
     Ed25519,
     X25519,
     P256,
     P384,
+    Rsa,
+}
+
+// How RSA pads a signature: PSS, or PKCS #1 v1.5 (JWT's RS256).
+pub enum RsaPadding {
+    Pss,
+    Pkcs1v15,
 }
 
 // PKCS#8 DER (RFC 5208), in PEM with the label `PRIVATE KEY`.
@@ -168,25 +176,37 @@ pub struct PublicKey {
     pub der: Bytes,
 }
 
-// PKCS#8 (`PRIVATE KEY`) or SEC1 (`EC PRIVATE KEY`); `der` is PKCS#8 then.
+// PKCS#8 (`PRIVATE KEY`), SEC1 (`EC PRIVATE KEY`) or PKCS#1 (`RSA PRIVATE
+// KEY`); `der` is PKCS#8 then.
 pub fn parse_private_key(der: Bytes) -> Result<PrivateKey, Error>
+// SubjectPublicKeyInfo (`PUBLIC KEY`) or PKCS#1 (`RSA PUBLIC KEY`).
 pub fn parse_public_key(der: Bytes) -> Result<PublicKey, Error>
 pub fn public_key(key: PrivateKey) -> Result<PublicKey, Error>
-// `false` for a wrong signature and for a key that does not sign.
-pub fn verify(key: PublicKey, message: Bytes, signature: Bytes) -> Bool
+// `false` for a wrong signature and for a key that does not sign; `hash`
+// and `padding` are those of an RSA signature, whose PSS salt may be as
+// long as the hash or as long as the key allows.
+pub fn verify(key: PublicKey, message: Bytes, signature: Bytes, hash: Hash = Hash::Sha256, padding: RsaPadding = RsaPadding::Pss) -> Bool
+// The plaintext of RSA-OAEP bytes `Crypto.encrypt` made with the same hash.
+pub fn decrypt(key: PrivateKey, ciphertext: Bytes, hash: Hash = Hash::Sha256) -> Result<Bytes, Error>
 // ECDH: 32 bytes on X25519, the x-coordinate on P-256 and P-384; derive
 // keys from it with `hkdf`.
 pub fn shared_secret(key: PrivateKey, peer: PublicKey) -> Result<Bytes, Error>
 
 pub capability Crypto {
-    fn generate_key(kind: KeyKind) -> PrivateKey
-    // Ed25519, or ECDSA with the curve's own hash (SHA-256 on P-256,
-    // SHA-384 on P-384) as `r` and `s` side by side, 64 or 96 bytes.
-    fn sign(key: PrivateKey, message: Bytes) -> Result<Bytes, Error>
+    // `bits` is the size of an RSA key, 2048 to 16384.
+    fn generate_key(kind: KeyKind, bits: Int = 2048) -> PrivateKey
+    // Ed25519; ECDSA with the curve's own hash (SHA-256 on P-256, SHA-384
+    // on P-384) as `r` and `s` side by side, 64 or 96 bytes; RSA over
+    // `hash` (SHA-1 or SHA-2) with `padding`, PSS with a salt as long as
+    // the hash.
+    fn sign(key: PrivateKey, message: Bytes, hash: Hash = Hash::Sha256, padding: RsaPadding = RsaPadding::Pss) -> Result<Bytes, Error>
+    // RSA-OAEP: at most the key's bytes less twice the hash and 2 (190
+    // bytes for 2048 bits and SHA-256).
+    fn encrypt(key: PublicKey, message: Bytes, hash: Hash = Hash::Sha256) -> Result<Bytes, Error>
 }
 ```
 
-An ECDSA signature is `r` and `s` side by side, the form JWT (ES256, ES384) and WebCrypto use; X.509 certificates carry it in ASN.1 instead. A key read from a file:
+`hash` and `padding` matter only to RSA: Ed25519 and ECDSA have their own, so there is one `sign` for every kind of key. RSA encrypts only a short message; for more, seal it with a random key and encrypt that key. An ECDSA signature is `r` and `s` side by side, the form JWT (ES256, ES384) and WebCrypto use; X.509 certificates carry it in ASN.1 instead. A key read from a file:
 
 ```rust
 use std/crypto::{Crypto, PrivateKey, Error}

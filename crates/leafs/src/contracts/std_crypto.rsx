@@ -83,13 +83,21 @@ pub enum Cipher {
 // sealed with another key or associated data, or changed since.
 pub fn open(key: Bytes, sealed: Bytes, associated: Bytes = Bytes.from_utf8(""), cipher: Cipher = Cipher::AesGcm) -> Result<Bytes, Error>
 // The kinds of public-key pairs: Ed25519 signs (RFC 8032), X25519 agrees
-// on secrets (RFC 7748), and P-256 and P-384 (FIPS 186-5) do both, signing
-// with ECDSA.
+// on secrets (RFC 7748), P-256 and P-384 (FIPS 186-5) do both, signing
+// with ECDSA, and RSA (RFC 8017) signs and encrypts.
 pub enum KeyKind {
     Ed25519,
     X25519,
     P256,
     P384,
+    Rsa,
+}
+
+// How RSA pads a signature: PSS, or PKCS #1 v1.5, which older protocols
+// and JWT's RS256 use.
+pub enum RsaPadding {
+    Pss,
+    Pkcs1v15,
 }
 
 // A private key as its PKCS#8 DER bytes (RFC 5208): kept as a value,
@@ -107,18 +115,25 @@ pub struct PublicKey {
     pub der: Bytes,
 }
 
-// The private key in DER bytes: PKCS#8 (`PRIVATE KEY`) or SEC1 (`EC
-// PRIVATE KEY`), whose `der` is then PKCS#8. `Invalid` for anything else,
+// The private key in DER bytes: PKCS#8 (`PRIVATE KEY`), SEC1 (`EC PRIVATE
+// KEY`) or PKCS#1 (`RSA PRIVATE KEY`), whose `der` is then PKCS#8. `Invalid` for anything else,
 // and for an algorithm or curve other than those of `KeyKind`.
 pub fn parse_private_key(der: Bytes) -> Result<PrivateKey, Error>
-// The public key in SubjectPublicKeyInfo DER bytes (`PUBLIC KEY`).
+// The public key in SubjectPublicKeyInfo (`PUBLIC KEY`) or PKCS#1 (`RSA
+// PUBLIC KEY`) DER bytes.
 pub fn parse_public_key(der: Bytes) -> Result<PublicKey, Error>
 // The public half of a private key. `Invalid` when `der` does not hold a
 // key of its `kind`.
 pub fn public_key(key: PrivateKey) -> Result<PublicKey, Error>
 // Whether `signature` is one `Crypto.sign` made of `message` with the
-// private half of `key`; `false` for a key that does not sign.
-pub fn verify(key: PublicKey, message: Bytes, signature: Bytes) -> Bool
+// private half of `key`; `false` for a key that does not sign. `hash` and
+// `padding` are those of an RSA signature; a PSS one may have a salt as
+// long as the hash or as long as the key allows.
+pub fn verify(key: PublicKey, message: Bytes, signature: Bytes, hash: Hash = Hash::Sha256, padding: RsaPadding = RsaPadding::Pss) -> Bool
+// The plaintext of RSA-OAEP `ciphertext` that `Crypto.encrypt` made for
+// the public half of `key` with the same hash. `Invalid` for another key,
+// hash or changed bytes, and for a key other than RSA.
+pub fn decrypt(key: PrivateKey, ciphertext: Bytes, hash: Hash = Hash::Sha256) -> Result<Bytes, Error>
 // The secret `key` and the peer's public key agree on (ECDH): 32 bytes on
 // X25519, the x-coordinate on P-256 and P-384. Hash it, or derive keys
 // from it with `hkdf`, before using it as a key. `Invalid` for keys of two
@@ -130,13 +145,21 @@ pub fn verify_password(password: String, hash: String) -> Bool
 pub capability Crypto {
     fn hash_password(password: String) -> Result<String, Error>
     fn random_token(bytes: Int = 32) -> String
-    // A new key pair of `kind`.
-    fn generate_key(kind: KeyKind) -> PrivateKey
+    // A new key pair of `kind`; `bits` is the size of an RSA key.
+    fn generate_key(kind: KeyKind, bits: Int = 2048) -> PrivateKey
+        requires bits >= 2048 && bits <= 16384 else "an RSA key has 2048 to 16384 bits; 2048 and 3072 are usual"
     // The signature of `message`: Ed25519, or ECDSA with the curve's own
     // hash (SHA-256 on P-256, SHA-384 on P-384) as `r` and `s` side by
     // side, 64 or 96 bytes, the form JWT (ES256, ES384) and WebCrypto use.
-    // `Invalid` for an X25519 key.
-    fn sign(key: PrivateKey, message: Bytes) -> Result<Bytes, Error>
+    // RSA signs the `hash` of the message with `padding`, PSS with a salt
+    // as long as the hash. `Invalid` for an X25519 key, and for RSA with a
+    // hash other than SHA-1 and SHA-2.
+    fn sign(key: PrivateKey, message: Bytes, hash: Hash = Hash::Sha256, padding: RsaPadding = RsaPadding::Pss) -> Result<Bytes, Error>
+    // `message` encrypted for the RSA `key` with OAEP and `hash`, at most
+    // the key's bytes less twice the hash and 2 long (190 bytes for 2048
+    // bits and SHA-256); for more, seal it with a random key and encrypt
+    // the key. `Invalid` for a longer message and a key other than RSA.
+    fn encrypt(key: PublicKey, message: Bytes, hash: Hash = Hash::Sha256) -> Result<Bytes, Error>
     // `plaintext` encrypted and authenticated together with `associated`,
     // which is not encrypted but must be the same to open it: a fresh
     // random 12-byte nonce, the ciphertext and a 16-byte tag. `Invalid`
