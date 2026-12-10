@@ -11,6 +11,7 @@ categories.workspace = true
 [dependencies]
 rsc-diagnostics.workspace = true
 rsc-ir.workspace = true
+jiff.workspace = true
 
 [dev-dependencies]
 rsc-parser.workspace = true

@@ -95,7 +95,10 @@ type:Float | `Float` | a floating-point number
 type:Decimal | `Decimal` | an exact decimal number, for money
 type:String | `String` | a text
 type:Bytes | `Bytes` | raw bytes
-type:DateTime | `DateTime` | a point in time
+type:DateTime | `DateTime` | a point in time (UTC, to the nanosecond)
+type:Date | `Date` | a day of the calendar, without a time of day or zone
+type:Duration | `Duration` | a span of time, to the nanosecond (about 292 years either way)
+type:Zone | `Zone` | a named IANA time zone, for wall clock parts and layouts
 type:Html | `Html` | escaped HTML built with `<tag>`
 type:Json | `Json` | a JSON value of unknown shape; a type of `std/json`, imported with `use std/json::{Json}`
 type:List | `List<T>` | an ordered list
@@ -168,7 +171,53 @@ static:Bytes.from_utf8 | `Bytes.from_utf8(text)` | a text as bytes
 method:DateTime.to_iso | `at.to_iso()` | the time as ISO 8601 text
 method:DateTime.unix | `at.unix()` | the time as seconds since 1970
 static:DateTime.from_unix | `DateTime.from_unix(seconds)` | the time of a count of seconds since 1970
-static:DateTime.parse | `DateTime.parse(text)` | read a time from RFC 3339 text (`Z` or an offset such as `+02:00`, converted to UTC), as an optional
+static:DateTime.parse | `DateTime.parse(text, layout, zone)` | read a time from RFC 3339 text (`Z` or an offset such as `+02:00`, converted to UTC), or with a layout, a text without an offset read as wall clock time of the zone (default UTC), as an optional
+method:DateTime.hour | `at.hour(zone)` | the hour on the wall clock of the zone (default UTC)
+method:DateTime.minute | `at.minute(zone)` | the minute on the wall clock of the zone (default UTC)
+method:DateTime.second | `at.second(zone)` | the second on the wall clock of the zone (default UTC)
+method:DateTime.nanosecond | `at.nanosecond()` | the nanoseconds within the second
+method:DateTime.date | `at.date(zone)` | the calendar day in the zone (default UTC)
+method:DateTime.add_years | `at.add_years(count, zone)` | the same wall clock time years later in the zone; a day the month lacks carries over
+method:DateTime.add_months | `at.add_months(count, zone)` | the same wall clock time months later in the zone; a day the month lacks carries over
+method:DateTime.add_days | `at.add_days(count, zone)` | the same wall clock time days later in the zone, across summer time changes
+method:DateTime.truncate | `at.truncate(unit)` | the time rounded down to a multiple of a `Duration`
+method:DateTime.round | `at.round(unit)` | the time rounded to the nearest multiple of a `Duration`
+method:DateTime.format | `at.format(layout, zone)` | the time as text in a `%Y-%m-%d` layout, on the wall clock of the zone (default UTC)
+static:Date.parse | `Date.parse(text, layout)` | read a date from `YYYY-MM-DD` or a layout, as an optional
+static:Date.from_parts | `Date.from_parts(year, month, day)` | the date of a year, month and day, `None` when it does not exist
+method:Date.year | `day.year()` | the year
+method:Date.month | `day.month()` | the month, 1 to 12
+method:Date.day | `day.day()` | the day of the month, 1 to 31
+method:Date.weekday | `day.weekday()` | the day of the week, Monday 1 to Sunday 7
+method:Date.year_day | `day.year_day()` | the day of the year, 1 to 366
+method:Date.iso_week | `day.iso_week()` | the ISO 8601 week-numbering year and week, as `(year, week)`
+method:Date.add_years | `day.add_years(count)` | the date years later; a day the month lacks carries over (Feb 29 + 1 year is Mar 1)
+method:Date.add_months | `day.add_months(count)` | the date months later; a day the month lacks carries over (Jan 31 + 1 month is Mar 2 or 3)
+method:Date.add_days | `day.add_days(count)` | the date days later
+method:Date.days_until | `day.days_until(other)` | the number of days from one date to another
+method:Date.at | `day.at(hour, minute, second, zone)` | the time at which the wall clock of the zone (default UTC) shows that time on the day
+method:Date.format | `day.format(layout)` | the date as text in a `%d.%m.%Y` layout
+method:Date.to_iso | `day.to_iso()` | the date as `YYYY-MM-DD`
+static:Duration.hours | `Duration.hours(count)` | a duration of whole hours
+static:Duration.minutes | `Duration.minutes(count)` | a duration of whole minutes
+static:Duration.seconds | `Duration.seconds(count)` | a duration of whole seconds
+static:Duration.ms | `Duration.ms(count)` | a duration of whole milliseconds
+static:Duration.micros | `Duration.micros(count)` | a duration of whole microseconds
+static:Duration.nanos | `Duration.nanos(count)` | a duration of whole nanoseconds
+static:Duration.parse | `Duration.parse(text)` | read a duration such as `1h30m`, `1.5s` or `-250ms`, as an optional
+method:Duration.hours | `span.hours()` | the duration in whole hours, cut toward zero
+method:Duration.minutes | `span.minutes()` | the duration in whole minutes, cut toward zero
+method:Duration.seconds | `span.seconds()` | the duration in whole seconds, cut toward zero
+method:Duration.ms | `span.ms()` | the duration in whole milliseconds, cut toward zero
+method:Duration.micros | `span.micros()` | the duration in whole microseconds, cut toward zero
+method:Duration.nanos | `span.nanos()` | the duration in nanoseconds
+method:Duration.abs | `span.abs()` | the duration without its sign
+method:Duration.truncate | `span.truncate(unit)` | the duration cut toward zero to a multiple of a unit
+method:Duration.round | `span.round(unit)` | the duration rounded to the nearest multiple of a unit, halves away from zero
+static:Zone.named | `Zone.named(name)` | the IANA time zone of a name such as `Europe/Berlin`, `None` when there is none
+static:Zone.utc | `Zone.utc()` | the zone UTC, which every zone parameter defaults to
+method:Zone.name | `zone.name()` | the IANA name of the zone
+method:Zone.offset | `zone.offset(at)` | how far the wall clock of the zone is ahead of UTC at a time
 method:Html.render | `view.render()` | the HTML as a text
 
 # ---- List ----

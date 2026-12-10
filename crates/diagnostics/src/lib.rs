@@ -37,6 +37,61 @@ pub fn std_functions_name(qualifier: &str) -> String {
     format!("std/{qualifier}{MODULE_SEPARATOR}{qualifier}")
 }
 
+/// The specifiers a time layout (`"%Y-%m-%d %H:%M"`) knows, as the help of
+/// a wrong one lists them.
+pub const LAYOUT_HELP: &str = "a layout knows %Y %y %m %d %j %H %I %M %S %p %3f %6f %9f %a %A %b %B %u %V %G %z %:z %Z and %%, such as \"%Y-%m-%d %H:%M\"";
+
+/// What is wrong with a time layout, `None` when nothing is. A layout that
+/// text is read with (`reading`) cannot hold the specifiers that only
+/// repeat the date or name a zone ambiguously.
+pub fn layout_problem(layout: &str, reading: bool) -> Option<String> {
+    let mut chars = layout.chars();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            continue;
+        }
+        let spec = match chars.next() {
+            Some(':') => match chars.next() {
+                Some('z') => ":z".to_string(),
+                Some(other) => format!(":{other}"),
+                None => ":".to_string(),
+            },
+            Some(digit @ ('3' | '6' | '9')) => match chars.next() {
+                Some('f') => format!("{digit}f"),
+                Some(other) => format!("{digit}{other}"),
+                None => digit.to_string(),
+            },
+            Some(other) => other.to_string(),
+            None => {
+                return Some(format!(
+                    "the layout `{layout}` ends with a lone `%`; write `%%` for a percent sign"
+                ));
+            }
+        };
+        match spec.as_str() {
+            "%" | "Y" | "y" | "m" | "d" | "H" | "I" | "M" | "S" | "p" | "a" | "A" | "b" | "B"
+            | "z" | ":z" | "3f" | "6f" | "9f" => {}
+            "Z" if reading => {
+                return Some(format!(
+                    "`%Z` in the layout `{layout}` cannot be read back: an abbreviation such as `CST` names more than one zone; read the offset with `%z`, or pass the zone"
+                ));
+            }
+            "j" | "u" | "V" | "G" if reading => {
+                return Some(format!(
+                    "`%{spec}` in the layout `{layout}` cannot be read back; read the date with `%Y`, `%m` and `%d`"
+                ));
+            }
+            "j" | "u" | "V" | "G" | "Z" => {}
+            _ => {
+                return Some(format!(
+                    "`%{spec}` in the layout `{layout}` is not a layout specifier; {LAYOUT_HELP}"
+                ));
+            }
+        }
+    }
+    None
+}
+
 /// Stands where a pass before the type checker took out an expression it
 /// has reported. The type checker takes it for a mistake that needs no second
 /// message.

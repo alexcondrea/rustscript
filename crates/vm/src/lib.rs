@@ -4,10 +4,14 @@
 //! and executes them with `Arc::make_mut` Copy-on-Write value semantics, XSS-safe
 //! `<Html>` rendering, zero-boilerplate JSON codecs, and deterministic `mock` dispatch.
 
+pub mod time;
+
 use std::collections::{HashMap, HashSet};
+
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use time::{duration_unit, is_time_method, parse_date, parse_date_time, time_method};
 
 use rsc_diagnostics::{
     JSON_PATCH_ABSENT, JSON_PATCH_SET, display_name, is_json_patch, strip_module_prefixes,
@@ -180,8 +184,13 @@ pub enum Value {
     Decimal(Decimal),
     String(Arc<String>),
     Bytes(Arc<Vec<u8>>),
-    /// UTC epoch seconds
-    DateTime(i64),
+    /// Nanoseconds since 1970-01-01T00:00:00Z
+    DateTime(i128),
+    /// Nanoseconds
+    Duration(i64),
+    /// Days since 1970-01-01
+    Date(i64),
+    Zone(Arc<time::ZoneVal>),
     Html(Arc<HtmlNode>),
     Tuple(Arc<Vec<Value>>),
     List(Arc<Vec<Value>>),
@@ -208,6 +217,9 @@ impl PartialEq for Value {
             (Value::String(a), Value::String(b)) => a == b,
             (Value::Bytes(a), Value::Bytes(b)) => a == b,
             (Value::DateTime(a), Value::DateTime(b)) => a == b,
+            (Value::Duration(a), Value::Duration(b)) => a == b,
+            (Value::Date(a), Value::Date(b)) => a == b,
+            (Value::Zone(a), Value::Zone(b)) => a == b,
             (Value::Html(a), Value::Html(b)) => a == b,
             (Value::Tuple(a), Value::Tuple(b)) => a == b,
             (Value::List(a), Value::List(b)) => a == b,
@@ -249,7 +261,10 @@ impl fmt::Display for Value {
             Value::Decimal(d) => write!(f, "{d}"),
             Value::String(s) => write!(f, "{s}"),
             Value::Bytes(b) => write!(f, "<Bytes len={}>", b.len()),
-            Value::DateTime(ts) => write!(f, "{}", format_unix_iso(*ts)),
+            Value::DateTime(ts) => write!(f, "{}", time::format_iso(*ts)),
+            Value::Duration(d) => write!(f, "{}", time::format_duration(*d)),
+            Value::Date(days) => write!(f, "{}", time::format_date(*days)),
+            Value::Zone(zone) => write!(f, "{}", zone.name),
             Value::Html(h) => write!(f, "{}", h.render()),
             Value::Tuple(ts) => {
                 let parts: Vec<_> = ts.iter().map(|v| v.debug_str()).collect();
@@ -335,7 +350,10 @@ impl Value {
             Value::Float(n) => out.push_str(&n.to_string()),
             Value::Decimal(d) => out.push_str(&format!("\"{d}\"")),
             Value::String(s) => json_quote_into(s, out),
-            Value::DateTime(ts) => json_quote_into(&format_unix_iso(*ts), out),
+            Value::DateTime(ts) => json_quote_into(&time::format_iso(*ts), out),
+            Value::Duration(d) => json_quote_into(&time::format_duration(*d), out),
+            Value::Date(days) => json_quote_into(&time::format_date(*days), out),
+            Value::Zone(zone) => json_quote_into(&zone.name, out),
             Value::Html(h) => json_quote_into(&h.render(), out),
             Value::Bytes(b) => out.push_str(&format!("{b:?}")),
             Value::Tuple(vs) | Value::List(vs) => {
@@ -450,6 +468,9 @@ fn value_has_type(value: &Value, ty: &Ty) -> bool {
         | (Ty::String, Value::String(_))
         | (Ty::Bytes, Value::Bytes(_))
         | (Ty::DateTime, Value::DateTime(_))
+        | (Ty::Duration, Value::Duration(_))
+        | (Ty::Date, Value::Date(_))
+        | (Ty::Zone, Value::Zone(_))
         | (Ty::Html, Value::Html(_)) => true,
         (Ty::Json, Value::Enum(e)) => e.enum_name == "Json",
         (Ty::Option(_), Value::Option(None)) => true,
@@ -2115,6 +2136,10 @@ impl Vm {
                                 .ok_or_else(|| "integer overflow in unary `-`".to_string())?,
                         ),
                         Value::Float(v) => Value::Float(-v),
+                        Value::Duration(d) => Value::Duration(
+                            d.checked_neg()
+                                .ok_or_else(|| "Duration overflow in unary `-`".to_string())?,
+                        ),
                         Value::Decimal(d) => Value::Decimal(
                             d.checked_neg()
                                 .ok_or_else(|| "Decimal overflow in unary `-`".to_string())?,
@@ -2997,16 +3022,50 @@ impl Vm {
                 let Value::Int(ts) = args[0] else {
                     return Err("DateTime.from_unix expects Int".into());
                 };
-                Ok(Value::DateTime(ts))
+                Ok(Value::DateTime(i128::from(ts) * time::NANOS_PER_SECOND))
             }
-            ("DateTime", "parse") => {
-                let Value::String(s) = &args[0] else {
-                    return Ok(Value::Option(None));
+            ("DateTime", "parse") => parse_date_time(args),
+            ("Date", "parse") => parse_date(args),
+            ("Date", "from_parts") => {
+                let (Some(Value::Int(year)), Some(Value::Int(month)), Some(Value::Int(day))) =
+                    (args.first(), args.get(1), args.get(2))
+                else {
+                    return Err("Date.from_parts expects year, month and day".into());
                 };
                 Ok(Value::Option(
-                    parse_iso_unix(s).map(|ts| Box::new(Value::DateTime(ts))),
+                    time::date_from_parts(*year, *month, *day).map(|d| Box::new(Value::Date(d))),
                 ))
             }
+            ("Duration", unit @ ("hours" | "minutes" | "seconds" | "ms" | "micros" | "nanos")) => {
+                let Some(Value::Int(count)) = args.first() else {
+                    return Err(format!("Duration.{unit} expects Int"));
+                };
+                count
+                    .checked_mul(duration_unit(unit))
+                    .map(Value::Duration)
+                    .ok_or_else(|| {
+                        format!(
+                            "`Duration.{unit}({count})` is longer than a Duration holds (about 292 years)"
+                        )
+                    })
+            }
+            ("Duration", "parse") => {
+                let Some(Value::String(text)) = args.first() else {
+                    return Err("Duration.parse expects String".into());
+                };
+                Ok(Value::Option(
+                    time::parse_duration(text).map(|d| Box::new(Value::Duration(d))),
+                ))
+            }
+            ("Zone", "named") => {
+                let Some(Value::String(name)) = args.first() else {
+                    return Err("Zone.named expects String".into());
+                };
+                Ok(Value::Option(
+                    time::zone_named(name).map(|zone| Box::new(Value::Zone(zone))),
+                ))
+            }
+            ("Zone", "utc") => Ok(Value::Zone(time::utc_zone())),
             ("Json", "encode") => Ok(Value::String(Arc::new(
                 args[0].to_json(&self.program.enums)?,
             ))),
@@ -3179,9 +3238,20 @@ impl Vm {
                 false,
                 Value::String(Arc::new(String::from_utf8_lossy(b).into_owned())),
             )),
-            (Value::DateTime(ts), "unix") => Ok((false, Value::Int(*ts))),
+            (Value::DateTime(ts), "unix") => i64::try_from(ts.div_euclid(time::NANOS_PER_SECOND))
+                .map(|seconds| (false, Value::Int(seconds)))
+                .map_err(|_| "DateTime is too far from 1970 for `unix`".to_string()),
             (Value::DateTime(ts), "to_iso") => {
-                Ok((false, Value::String(Arc::new(format_unix_iso(*ts)))))
+                Ok((false, Value::String(Arc::new(time::format_iso(*ts)))))
+            }
+            (
+                receiver @ (Value::DateTime(_)
+                | Value::Date(_)
+                | Value::Duration(_)
+                | Value::Zone(_)),
+                _,
+            ) if is_time_method(receiver, method) => {
+                time_method(receiver, method, args).map(|value| (false, value))
             }
             (Value::Html(h), "render") => Ok((false, Value::String(Arc::new(h.render())))),
 
@@ -3408,6 +3478,8 @@ fn compare_values_ord(a: &Value, b: &Value) -> std::cmp::Ordering {
         (Value::String(x), Value::String(y)) => x.cmp(y),
         (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
         (Value::DateTime(x), Value::DateTime(y)) => x.cmp(y),
+        (Value::Duration(x), Value::Duration(y)) => x.cmp(y),
+        (Value::Date(x), Value::Date(y)) => x.cmp(y),
         _ => a.to_string().cmp(&b.to_string()),
     }
 }
@@ -3604,6 +3676,12 @@ fn eval_binary(op: IrBinOp, lhs: &Value, rhs: &Value) -> Result<Value, String> {
                 combined.extend(b.iter().cloned());
                 Ok(Value::List(Arc::new(combined)))
             }
+            (Value::Duration(a), Value::Duration(b)) => Ok(Value::Duration(
+                a.checked_add(*b).ok_or("Duration overflow in `+`")?,
+            )),
+            (Value::DateTime(a), Value::Duration(b)) => Ok(Value::DateTime(
+                a.checked_add(i128::from(*b)).ok_or("DateTime overflow in `+`")?,
+            )),
             _ => Err(format!("invalid `+` between `{lhs}` and `{rhs}`")),
         },
         IrBinOp::Sub => match (lhs, rhs) {
@@ -3614,6 +3692,20 @@ fn eval_binary(op: IrBinOp, lhs: &Value, rhs: &Value) -> Result<Value, String> {
             (Value::Decimal(a), Value::Decimal(b)) => Ok(Value::Decimal(
                 a.checked_sub(*b).ok_or("Decimal overflow in `-`")?,
             )),
+            (Value::Duration(a), Value::Duration(b)) => Ok(Value::Duration(
+                a.checked_sub(*b).ok_or("Duration overflow in `-`")?,
+            )),
+            (Value::DateTime(a), Value::Duration(b)) => Ok(Value::DateTime(
+                a.checked_sub(i128::from(*b)).ok_or("DateTime overflow in `-`")?,
+            )),
+            (Value::DateTime(a), Value::DateTime(b)) => a
+                .checked_sub(*b)
+                .and_then(|d| i64::try_from(d).ok())
+                .map(Value::Duration)
+                .ok_or_else(|| {
+                    "the time between the two DateTimes is longer than a Duration holds (about 292 years)"
+                        .to_string()
+                }),
             _ => Err(format!("invalid `-` between `{lhs}` and `{rhs}`")),
         },
         IrBinOp::Mul => match (lhs, rhs) {
@@ -3623,6 +3715,9 @@ fn eval_binary(op: IrBinOp, lhs: &Value, rhs: &Value) -> Result<Value, String> {
             (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a * b)),
             (Value::Decimal(a), Value::Decimal(b)) => Ok(Value::Decimal(
                 a.checked_mul(*b).ok_or("Decimal overflow in `*`")?,
+            )),
+            (Value::Duration(a), Value::Int(b)) => Ok(Value::Duration(
+                a.checked_mul(*b).ok_or("Duration overflow in `*`")?,
             )),
             _ => Err(format!("invalid `*` between `{lhs}` and `{rhs}`")),
         },
@@ -3637,6 +3732,10 @@ fn eval_binary(op: IrBinOp, lhs: &Value, rhs: &Value) -> Result<Value, String> {
             }
             (Value::Decimal(a), Value::Decimal(b)) => Ok(Value::Decimal(
                 a.checked_div(*b).ok_or("Decimal overflow in `/`")?,
+            )),
+            (Value::Duration(_), Value::Int(0)) => Err("division by zero".into()),
+            (Value::Duration(a), Value::Int(b)) => Ok(Value::Duration(
+                a.checked_div(*b).ok_or("Duration overflow in `/`")?,
             )),
             _ => Err(format!("invalid `/` between `{lhs}` and `{rhs}`")),
         },
@@ -3661,6 +3760,8 @@ fn eval_binary(op: IrBinOp, lhs: &Value, rhs: &Value) -> Result<Value, String> {
                 (Value::Decimal(a), Value::Decimal(b)) => a.partial_cmp(b),
                 (Value::String(a), Value::String(b)) => a.partial_cmp(b),
                 (Value::DateTime(a), Value::DateTime(b)) => a.partial_cmp(b),
+                (Value::Duration(a), Value::Duration(b)) => a.partial_cmp(b),
+                (Value::Date(a), Value::Date(b)) => a.partial_cmp(b),
                 _ => None,
             }
             .ok_or_else(|| format!("cannot order `{lhs}` and `{rhs}`"))?;
@@ -3699,27 +3800,6 @@ fn quoted(text: &str) -> String {
     out
 }
 
-fn format_unix_iso(secs: i64) -> String {
-    let days = secs.div_euclid(86_400);
-    let rem = secs.rem_euclid(86_400);
-    let hour = rem / 3600;
-    let min = (rem % 3600) / 60;
-    let sec = rem % 60;
-
-    // Howard Hinnant civil_from_days algorithm
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if m <= 2 { y + 1 } else { y };
-    format!("{year:04}-{m:02}-{d:02}T{hour:02}:{min:02}:{sec:02}Z")
-}
-
 /// A `Response` of `std/http` is built only with a status it can be sent
 /// with, so the error names the place it is built at, not the server.
 fn check_response_status(name: &str, fields: &[(String, Value)]) -> Result<(), String> {
@@ -3736,50 +3816,6 @@ fn check_response_status(name: &str, fields: &[(String, Value)]) -> Result<(), S
         )),
         _ => Ok(()),
     }
-}
-
-/// The seconds since the Unix epoch of an RFC 3339 time: `Z` or an offset of
-/// the form `+02:00` / `-05:30`, which is subtracted to give UTC.
-pub fn parse_iso_unix(raw: &str) -> Option<i64> {
-    let trimmed = raw.trim();
-    let (s, offset) = match trimmed.strip_suffix('Z') {
-        Some(rest) => (rest, 0),
-        None => {
-            let time_at = trimmed.find('T')?;
-            let sign_at = trimmed[time_at..].rfind(['+', '-'])? + time_at;
-            let (rest, written) = trimmed.split_at(sign_at);
-            let (sign, digits) = written.split_at(1);
-            let (hours, minutes) = digits.split_once(':')?;
-            if hours.len() != 2 || minutes.len() != 2 {
-                return None;
-            }
-            let (hours, minutes): (i64, i64) = (hours.parse().ok()?, minutes.parse().ok()?);
-            if hours > 23 || minutes > 59 {
-                return None;
-            }
-            let seconds = hours * 3600 + minutes * 60;
-            (rest, if sign == "-" { -seconds } else { seconds })
-        }
-    };
-    let (date_s, time_s) = s.split_once('T')?;
-    let mut dp = date_s.split('-');
-    let year: i64 = dp.next()?.parse().ok()?;
-    let month: i64 = dp.next()?.parse().ok()?;
-    let day: i64 = dp.next()?.parse().ok()?;
-    let mut tp = time_s.split(':');
-    let hour: i64 = tp.next()?.parse().ok()?;
-    let min: i64 = tp.next()?.parse().ok()?;
-    let sec_str = tp.next()?.split('.').next()?;
-    let sec: i64 = sec_str.parse().ok()?;
-
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let m_adj = if month > 2 { month - 3 } else { month + 9 };
-    let doy = (153 * m_adj + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    Some(days * 86_400 + hour * 3600 + min * 60 + sec - offset)
 }
 
 #[cfg(test)]

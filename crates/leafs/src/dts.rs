@@ -123,7 +123,9 @@ fn type_expr_to_ts(ty: &TypeExpr) -> String {
         }
         TypeExpr::Named { name, args, .. } => match name.as_str() {
             "Int" | "Float" => "number".into(),
-            "Decimal" | "String" | "DateTime" | "Html" => "string".into(),
+            "Decimal" | "String" | "DateTime" | "Date" | "Duration" | "Zone" | "Html" => {
+                "string".into()
+            }
             "Bool" => "boolean".into(),
             "Bytes" => "number[]".into(),
             "Json" => "unknown".into(),
@@ -195,6 +197,8 @@ mod tests {
 
         pub enum Channel { Email, Post }
 
+        pub struct Shift { pub day: Date, pub length: Duration, pub zone: Zone }
+
         pub enum OrderStatus {
             Pending,
             Paid { receipt_id: String, paid_at: DateTime },
@@ -228,6 +232,9 @@ mod tests {
         assert!(dts.contains("email?: string;"));
         assert!(dts.contains("tags: Array<string>;"));
         assert!(dts.contains("metadata: Record<string, unknown>;"));
+        assert!(dts.contains("day: string;"));
+        assert!(dts.contains("length: string;"));
+        assert!(dts.contains("zone: string;"));
         assert!(dts.contains("export type OrderStatus ="));
         assert!(dts.contains("{ type: \"Pending\" }"));
         assert!(dts.contains("export type Channel =\n  | \"Email\"\n  | \"Post\"\n;"));

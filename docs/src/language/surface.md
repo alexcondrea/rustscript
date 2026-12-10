@@ -109,7 +109,10 @@ Everything a program can write without an import, with what each entry is for. T
 | `Decimal` | an exact decimal number, for money |
 | `String` | a text |
 | `Bytes` | raw bytes |
-| `DateTime` | a point in time |
+| `DateTime` | a point in time (UTC, to the nanosecond) |
+| `Date` | a day of the calendar, without a time of day or zone |
+| `Duration` | a span of time, to the nanosecond (about 292 years either way) |
+| `Zone` | a named IANA time zone, for wall clock parts and layouts |
 | `Html` | escaped HTML built with `<tag>` |
 | `Json` | a JSON value of unknown shape; a type of `std/json`, imported with `use std/json::{Json}` |
 | `List<T>` | an ordered list |
@@ -200,7 +203,53 @@ Everything a program can write without an import, with what each entry is for. T
 | `at.to_iso()` | the time as ISO 8601 text |
 | `at.unix()` | the time as seconds since 1970 |
 | `DateTime.from_unix(seconds)` | the time of a count of seconds since 1970 |
-| `DateTime.parse(text)` | read a time from RFC 3339 text (`Z` or an offset such as `+02:00`, converted to UTC), as an optional |
+| `DateTime.parse(text, layout, zone)` | read a time from RFC 3339 text (`Z` or an offset such as `+02:00`, converted to UTC), or with a layout, a text without an offset read as wall clock time of the zone (default UTC), as an optional |
+| `at.hour(zone)` | the hour on the wall clock of the zone (default UTC) |
+| `at.minute(zone)` | the minute on the wall clock of the zone (default UTC) |
+| `at.second(zone)` | the second on the wall clock of the zone (default UTC) |
+| `at.nanosecond()` | the nanoseconds within the second |
+| `at.date(zone)` | the calendar day in the zone (default UTC) |
+| `at.add_years(count, zone)` | the same wall clock time years later in the zone; a day the month lacks carries over |
+| `at.add_months(count, zone)` | the same wall clock time months later in the zone; a day the month lacks carries over |
+| `at.add_days(count, zone)` | the same wall clock time days later in the zone, across summer time changes |
+| `at.truncate(unit)` | the time rounded down to a multiple of a `Duration` |
+| `at.round(unit)` | the time rounded to the nearest multiple of a `Duration` |
+| `at.format(layout, zone)` | the time as text in a `%Y-%m-%d` layout, on the wall clock of the zone (default UTC) |
+| `Date.parse(text, layout)` | read a date from `YYYY-MM-DD` or a layout, as an optional |
+| `Date.from_parts(year, month, day)` | the date of a year, month and day, `None` when it does not exist |
+| `day.year()` | the year |
+| `day.month()` | the month, 1 to 12 |
+| `day.day()` | the day of the month, 1 to 31 |
+| `day.weekday()` | the day of the week, Monday 1 to Sunday 7 |
+| `day.year_day()` | the day of the year, 1 to 366 |
+| `day.iso_week()` | the ISO 8601 week-numbering year and week, as `(year, week)` |
+| `day.add_years(count)` | the date years later; a day the month lacks carries over (Feb 29 + 1 year is Mar 1) |
+| `day.add_months(count)` | the date months later; a day the month lacks carries over (Jan 31 + 1 month is Mar 2 or 3) |
+| `day.add_days(count)` | the date days later |
+| `day.days_until(other)` | the number of days from one date to another |
+| `day.at(hour, minute, second, zone)` | the time at which the wall clock of the zone (default UTC) shows that time on the day |
+| `day.format(layout)` | the date as text in a `%d.%m.%Y` layout |
+| `day.to_iso()` | the date as `YYYY-MM-DD` |
+| `Duration.hours(count)` | a duration of whole hours |
+| `Duration.minutes(count)` | a duration of whole minutes |
+| `Duration.seconds(count)` | a duration of whole seconds |
+| `Duration.ms(count)` | a duration of whole milliseconds |
+| `Duration.micros(count)` | a duration of whole microseconds |
+| `Duration.nanos(count)` | a duration of whole nanoseconds |
+| `Duration.parse(text)` | read a duration such as `1h30m`, `1.5s` or `-250ms`, as an optional |
+| `span.hours()` | the duration in whole hours, cut toward zero |
+| `span.minutes()` | the duration in whole minutes, cut toward zero |
+| `span.seconds()` | the duration in whole seconds, cut toward zero |
+| `span.ms()` | the duration in whole milliseconds, cut toward zero |
+| `span.micros()` | the duration in whole microseconds, cut toward zero |
+| `span.nanos()` | the duration in nanoseconds |
+| `span.abs()` | the duration without its sign |
+| `span.truncate(unit)` | the duration cut toward zero to a multiple of a unit |
+| `span.round(unit)` | the duration rounded to the nearest multiple of a unit, halves away from zero |
+| `Zone.named(name)` | the IANA time zone of a name such as `Europe/Berlin`, `None` when there is none |
+| `Zone.utc()` | the zone UTC, which every zone parameter defaults to |
+| `zone.name()` | the IANA name of the zone |
+| `zone.offset(at)` | how far the wall clock of the zone is ahead of UTC at a time |
 | `view.render()` | the HTML as a text |
 
 ## List

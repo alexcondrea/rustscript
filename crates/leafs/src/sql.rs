@@ -13,7 +13,7 @@ use rusqlite::fallible_iterator::FallibleIterator;
 use rusqlite::types::{Value as SqlVal, ValueRef};
 use rusqlite::{Connection, Row};
 
-use crate::json::parse_iso_unix;
+use crate::json::{instant_of_unix, parse_iso_instant};
 
 /// Shared SQLite database handle backing `Sql.query`, `Sql.query_optional`, and `Sql.execute`.
 #[derive(Clone)]
@@ -316,7 +316,10 @@ fn value_to_sql(v: &Value, program: &CompiledProgram) -> Result<SqlVal, String> 
         Value::Bool(b) => Ok(SqlVal::Integer(if *b { 1 } else { 0 })),
         Value::String(s) => Ok(SqlVal::Text((**s).clone())),
         Value::Bytes(b) => Ok(SqlVal::Blob((**b).clone())),
-        Value::DateTime(ts) => Ok(SqlVal::Text(format_unix_iso(*ts))),
+        Value::DateTime(ts) => Ok(SqlVal::Text(rsc_vm::time::format_iso(*ts))),
+        Value::Duration(d) => Ok(SqlVal::Integer(*d)),
+        Value::Date(days) => Ok(SqlVal::Text(rsc_vm::time::format_date(*days))),
+        Value::Zone(zone) => Ok(SqlVal::Text(zone.name.clone())),
         Value::Option(None) | Value::Unit => Ok(SqlVal::Null),
         Value::Option(Some(inner)) => value_to_sql(inner, program),
         Value::Enum(e) => match crate::unit_enum(&e.enum_name, program) {
@@ -545,36 +548,50 @@ fn cell_to_rsc(
             other => Err(format!("expected Bytes SQL cell, got {other:?}")),
         },
         Ty::DateTime => match cell {
-            ValueRef::Integer(i) => Ok(Value::DateTime(i)),
+            ValueRef::Integer(i) => Ok(instant_of_unix(i)),
             ValueRef::Text(b) => {
                 let s = std::str::from_utf8(b).map_err(|e| e.to_string())?;
-                parse_iso_unix(s)
+                parse_iso_instant(s)
                     .map(Value::DateTime)
                     .ok_or_else(|| format!("cannot parse `{s}` as DateTime"))
             }
             other => Err(format!("expected DateTime SQL cell, got {other:?}")),
         },
+        Ty::Duration => match cell {
+            ValueRef::Integer(i) => Ok(Value::Duration(i)),
+            other => Err(format!(
+                "expected Duration SQL cell (an INTEGER of nanoseconds), got {other:?}"
+            )),
+        },
+        Ty::Date => match cell {
+            ValueRef::Text(b) => {
+                let s = std::str::from_utf8(b).map_err(|e| e.to_string())?;
+                let parsed = s
+                    .trim()
+                    .split('-')
+                    .map(str::parse)
+                    .collect::<Result<Vec<i64>, _>>();
+                match parsed.as_deref() {
+                    Ok([year, month, day]) => rsc_vm::time::date_from_parts(*year, *month, *day),
+                    _ => None,
+                }
+                .map(Value::Date)
+                .ok_or_else(|| format!("cannot parse `{s}` as Date, expected `YYYY-MM-DD`"))
+            }
+            other => Err(format!(
+                "expected Date SQL cell (TEXT `YYYY-MM-DD`), got {other:?}"
+            )),
+        },
+        Ty::Zone => match cell {
+            ValueRef::Text(b) => {
+                let s = std::str::from_utf8(b).map_err(|e| e.to_string())?;
+                rsc_vm::time::zone_named(s)
+                    .map(Value::Zone)
+                    .ok_or_else(|| format!("unknown time zone `{s}`"))
+            }
+            other => Err(format!("expected time zone SQL cell (TEXT), got {other:?}")),
+        },
         Ty::Enum { name, .. } => enum_from_cell(cell, name, column, program),
         other => Err(format!("cannot decode SQL cell into `{}`", other.display())),
     }
-}
-
-fn format_unix_iso(secs: i64) -> String {
-    let days = secs.div_euclid(86_400);
-    let rem = secs.rem_euclid(86_400);
-    let hour = rem / 3600;
-    let min = (rem % 3600) / 60;
-    let sec = rem % 60;
-
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if m <= 2 { y + 1 } else { y };
-    format!("{year:04}-{m:02}-{d:02}T{hour:02}:{min:02}:{sec:02}Z")
 }

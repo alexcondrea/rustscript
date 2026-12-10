@@ -20,6 +20,9 @@ pub enum Ty {
     String,
     Bytes,
     DateTime,
+    Date,
+    Duration,
+    Zone,
     Html,
     Json,
     SqlParam,
@@ -63,6 +66,9 @@ impl Ty {
             Ty::String => "String".into(),
             Ty::Bytes => "Bytes".into(),
             Ty::DateTime => "DateTime".into(),
+            Ty::Date => "Date".into(),
+            Ty::Duration => "Duration".into(),
+            Ty::Zone => "Zone".into(),
             Ty::Html => "Html".into(),
             Ty::Json => "Json".into(),
             Ty::SqlParam => "SqlParam".into(),
@@ -295,8 +301,10 @@ pub struct ExtensionScopes {
 const EXTENDABLE_TYPES: &[(&str, usize)] = &[
     ("Bool", 0),
     ("Bytes", 0),
+    ("Date", 0),
     ("DateTime", 0),
     ("Decimal", 0),
+    ("Duration", 0),
     ("Float", 0),
     ("Html", 0),
     ("Int", 0),
@@ -310,8 +318,10 @@ pub fn extendable_type_name(ty: &Ty) -> Option<&'static str> {
     Some(match ty {
         Ty::Bool => "Bool",
         Ty::Bytes => "Bytes",
+        Ty::Date => "Date",
         Ty::DateTime => "DateTime",
         Ty::Decimal => "Decimal",
+        Ty::Duration => "Duration",
         Ty::Float => "Float",
         Ty::Html => "Html",
         Ty::Int => "Int",
@@ -388,8 +398,10 @@ fn extendable_self_type(name: &str, args: &[Ty]) -> Option<Ty> {
     Some(match name {
         "Bool" => Ty::Bool,
         "Bytes" => Ty::Bytes,
+        "Date" => Ty::Date,
         "DateTime" => Ty::DateTime,
         "Decimal" => Ty::Decimal,
+        "Duration" => Ty::Duration,
         "Float" => Ty::Float,
         "Html" => Ty::Html,
         "Int" => Ty::Int,
@@ -543,7 +555,40 @@ const DECIMAL_METHODS: &[&str] = &["abs", "ceil", "floor", "round"];
 const BOOL_METHODS: &[&str] = &[];
 const STRING_METHODS: &[&str] = &["len"];
 const BYTES_METHODS: &[&str] = &["len", "to_utf8"];
-const DATE_TIME_METHODS: &[&str] = &["to_iso", "unix"];
+const DATE_TIME_METHODS: &[&str] = &[
+    "add_days",
+    "add_months",
+    "add_years",
+    "date",
+    "format",
+    "hour",
+    "minute",
+    "nanosecond",
+    "round",
+    "second",
+    "to_iso",
+    "truncate",
+    "unix",
+];
+const DATE_METHODS: &[&str] = &[
+    "add_days",
+    "add_months",
+    "add_years",
+    "at",
+    "day",
+    "days_until",
+    "format",
+    "iso_week",
+    "month",
+    "to_iso",
+    "weekday",
+    "year",
+    "year_day",
+];
+const DURATION_METHODS: &[&str] = &[
+    "abs", "hours", "micros", "minutes", "ms", "nanos", "round", "seconds", "truncate",
+];
+const ZONE_METHODS: &[&str] = &["name", "offset"];
 const HTML_METHODS: &[&str] = &["render"];
 const LIST_METHODS: &[&str] = &["len", "pop", "push"];
 const MAP_METHODS: &[&str] = &["len", "remove"];
@@ -557,8 +602,15 @@ const RESULT_METHODS: &[&str] = &[];
 const BUILTIN_STATIC_METHODS: &[(&str, &[&str])] = &[
     ("Bool", &[]),
     ("Bytes", &["from_utf8"]),
+    ("Date", &["from_parts", "parse"]),
     ("DateTime", &["from_unix", "parse"]),
     ("Decimal", &["from_int", "parse"]),
+    (
+        "Duration",
+        &[
+            "hours", "micros", "minutes", "ms", "nanos", "parse", "seconds",
+        ],
+    ),
     ("Float", &["from_decimal", "from_int", "parse"]),
     ("Html", &[]),
     ("Int", &["from_decimal", "from_float", "parse"]),
@@ -566,6 +618,7 @@ const BUILTIN_STATIC_METHODS: &[(&str, &[&str])] = &[
     ("List", &[]),
     ("Map", &[]),
     ("String", &[]),
+    ("Zone", &["named", "utc"]),
 ];
 
 /// The functions and value constructors that are part of the language and
@@ -578,8 +631,8 @@ const BUILTIN_VALUES: &[&str] = &["None"];
 /// The names of the built-in types. A type name is read as one of them only
 /// when it is listed.
 const BUILTIN_TYPE_NAMES: &[&str] = &[
-    "Bool", "Bytes", "DateTime", "Decimal", "Float", "Html", "Int", "Json", "List", "Map",
-    "Result", "SqlParam", "String",
+    "Bool", "Bytes", "Date", "DateTime", "Decimal", "Duration", "Float", "Html", "Int", "Json",
+    "List", "Map", "Result", "SqlParam", "String", "Zone",
 ];
 
 /// The names the type checker knows without a declaration, as it enforces
@@ -600,8 +653,10 @@ pub fn builtin_surface() -> BuiltinSurface {
         methods: vec![
             ("Bool", BOOL_METHODS),
             ("Bytes", BYTES_METHODS),
+            ("Date", DATE_METHODS),
             ("DateTime", DATE_TIME_METHODS),
             ("Decimal", DECIMAL_METHODS),
+            ("Duration", DURATION_METHODS),
             ("Float", FLOAT_METHODS),
             ("Html", HTML_METHODS),
             ("Int", INT_METHODS),
@@ -610,6 +665,7 @@ pub fn builtin_surface() -> BuiltinSurface {
             ("Result", RESULT_METHODS),
             ("String", STRING_METHODS),
             ("T?", OPTION_METHODS),
+            ("Zone", ZONE_METHODS),
         ],
         static_methods: BUILTIN_STATIC_METHODS,
         functions: BUILTIN_FUNCTIONS,
@@ -645,6 +701,9 @@ fn builtin_methods(ty: &Ty) -> Option<&'static [&'static str]> {
         Ty::String => Some(STRING_METHODS),
         Ty::Bytes => Some(BYTES_METHODS),
         Ty::DateTime => Some(DATE_TIME_METHODS),
+        Ty::Date => Some(DATE_METHODS),
+        Ty::Duration => Some(DURATION_METHODS),
+        Ty::Zone => Some(ZONE_METHODS),
         Ty::Html => Some(HTML_METHODS),
         Ty::List(_) => Some(LIST_METHODS),
         Ty::Map(_, _) => Some(MAP_METHODS),
@@ -1334,6 +1393,9 @@ impl TypeChecker {
             | Ty::String
             | Ty::Bytes
             | Ty::DateTime
+            | Ty::Date
+            | Ty::Duration
+            | Ty::Zone
             | Ty::SqlParam
             | Ty::Var(_) => true,
             Ty::Enum { name, .. } => self
@@ -2293,7 +2355,13 @@ impl TypeChecker {
     /// Whether values of `ty` can be put in order with `<`: what `<` accepts.
     fn is_ordered(&self, ty: &Ty) -> bool {
         match ty {
-            Ty::Int | Ty::Float | Ty::Decimal | Ty::String | Ty::DateTime => true,
+            Ty::Int
+            | Ty::Float
+            | Ty::Decimal
+            | Ty::String
+            | Ty::DateTime
+            | Ty::Date
+            | Ty::Duration => true,
             Ty::Param(name) => match &self.current_bounds {
                 Some(bounds) => bounds.get(name) == Some(&Bound::Ordered),
                 None => true,
@@ -2429,6 +2497,9 @@ impl TypeChecker {
                     (true, "String") => Ty::String,
                     (true, "Bytes") => Ty::Bytes,
                     (true, "DateTime") => Ty::DateTime,
+                    (true, "Date") => Ty::Date,
+                    (true, "Duration") => Ty::Duration,
+                    (true, "Zone") => Ty::Zone,
                     (true, "Html") => Ty::Html,
                     (true, "Json") => Ty::Json,
                     (true, "SqlParam") => Ty::SqlParam,
@@ -4729,7 +4800,10 @@ impl TypeChecker {
                 let resolved = self.resolve(&t);
                 match op {
                     UnaryOp::Neg => {
-                        if !matches!(resolved, Ty::Int | Ty::Float | Ty::Decimal | Ty::Error) {
+                        if !matches!(
+                            resolved,
+                            Ty::Int | Ty::Float | Ty::Decimal | Ty::Duration | Ty::Error
+                        ) {
                             self.diagnostics.push(Diagnostic::error(
                                 "typeck",
                                 format!("unary `-` cannot be applied to `{}`", resolved.display()),
@@ -5702,7 +5776,14 @@ impl TypeChecker {
                     }
                 } else if !matches!(
                     resolved,
-                    Ty::Int | Ty::Float | Ty::Decimal | Ty::String | Ty::DateTime | Ty::Error
+                    Ty::Int
+                        | Ty::Float
+                        | Ty::Decimal
+                        | Ty::String
+                        | Ty::DateTime
+                        | Ty::Date
+                        | Ty::Duration
+                        | Ty::Error
                 ) {
                     self.diagnostics.push(Diagnostic::error(
                         "typeck",
@@ -5714,6 +5795,9 @@ impl TypeChecker {
             }
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                 let l = self.check_expr(lhs, None);
+                if let Some(ty) = self.check_time_arithmetic(op, &l, lhs, rhs, span) {
+                    return ty;
+                }
                 let r = self.check_expr(rhs, Some(&l));
                 if self.report_int_mixed_with_decimal(lhs, &l, rhs, &r) {
                     return Ty::Decimal;
@@ -5742,6 +5826,101 @@ impl TypeChecker {
                 }
                 resolved
             }
+        }
+    }
+
+    /// `moment + duration`, `later - earlier`, `duration * 3`: what the
+    /// operators do with times. `None` when the left side is no time.
+    fn check_time_arithmetic(
+        &mut self,
+        op: BinOp,
+        l: &Ty,
+        lhs: &Expr,
+        rhs: &Expr,
+        span: Span,
+    ) -> Option<Ty> {
+        let left = self.resolve(l);
+        let symbol = binary_symbol(op);
+        match (&left, op) {
+            (Ty::DateTime, BinOp::Add) => {
+                let r = self.check_expr(rhs, Some(&Ty::Duration));
+                self.unify(&Ty::Duration, &r, rhs.span());
+                Some(Ty::DateTime)
+            }
+            (Ty::DateTime, BinOp::Sub) => {
+                let r = self.check_expr(rhs, None);
+                match self.resolve(&r) {
+                    Ty::DateTime => Some(Ty::Duration),
+                    Ty::Duration => Some(Ty::DateTime),
+                    Ty::Error => Some(Ty::Error),
+                    other => {
+                        self.diagnostics.push(
+                            Diagnostic::error(
+                                "typeck",
+                                format!(
+                                    "`-` takes a `DateTime` or a `Duration` from a `DateTime`, not {}",
+                                    article_and_type(&other)
+                                ),
+                                rhs.span(),
+                            )
+                            .with_help("`later - earlier` is the `Duration` between two times; `moment - Duration.hours(1)` is an hour earlier"),
+                        );
+                        Some(Ty::Error)
+                    }
+                }
+            }
+            (Ty::Duration, BinOp::Mul | BinOp::Div) => {
+                let r = self.check_expr(rhs, Some(&Ty::Int));
+                self.unify(&Ty::Int, &r, rhs.span());
+                Some(Ty::Duration)
+            }
+            (Ty::Duration, BinOp::Add | BinOp::Sub) => {
+                let r = self.check_expr(rhs, Some(&Ty::Duration));
+                if self.resolve(&r) == Ty::DateTime && op == BinOp::Add {
+                    let moment = expr_text(rhs).unwrap_or_else(|| "moment".to_string());
+                    let duration = expr_text(lhs).unwrap_or_else(|| "duration".to_string());
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "typeck",
+                            "a `Duration` is added to a `DateTime`, not the other way round",
+                            span,
+                        )
+                        .with_help(format!("write `{moment} + {duration}`")),
+                    );
+                    return Some(Ty::Error);
+                }
+                self.unify(&Ty::Duration, &r, rhs.span());
+                Some(Ty::Duration)
+            }
+            (Ty::DateTime | Ty::Duration | Ty::Date | Ty::Zone, _) => {
+                self.check_expr(rhs, None);
+                let help = match (&left, op) {
+                    (Ty::Duration, BinOp::Rem) => {
+                        "`duration.truncate(unit)` rounds down to a whole number of `unit`".to_string()
+                    }
+                    (Ty::Date, BinOp::Sub) => {
+                        "`earlier.days_until(later)` is the number of days between two dates".to_string()
+                    }
+                    (Ty::Date, BinOp::Add) => {
+                        "`date.add_days(1)`, `date.add_months(1)` and `date.add_years(1)` move a date".to_string()
+                    }
+                    (Ty::DateTime, _) => "a `DateTime` takes `+` and `-` with a `Duration`".to_string(),
+                    _ => "a `Duration` takes `+` and `-` with a `Duration`, `*` and `/` with an `Int`".to_string(),
+                };
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        format!(
+                            "`{symbol}` cannot be applied to {}",
+                            article_and_type(&left)
+                        ),
+                        span,
+                    )
+                    .with_help(help),
+                );
+                Some(Ty::Error)
+            }
+            _ => None,
         }
     }
 
@@ -7525,8 +7704,46 @@ impl TypeChecker {
                 Some(Ty::Bytes)
             }
             ("DateTime", "parse") => {
-                self.expect_arg_types("DateTime.parse", args, &[Ty::String], span);
+                self.expect_optional_arg_types(
+                    "DateTime.parse",
+                    args,
+                    &[Ty::String],
+                    &[Ty::String, Ty::Zone],
+                    span,
+                );
+                self.check_layout_argument(args.get(1), true);
                 Some(Ty::Option(Box::new(Ty::DateTime)))
+            }
+            ("Date", "parse") => {
+                self.expect_optional_arg_types(
+                    "Date.parse",
+                    args,
+                    &[Ty::String],
+                    &[Ty::String],
+                    span,
+                );
+                self.check_layout_argument(args.get(1), true);
+                Some(Ty::Option(Box::new(Ty::Date)))
+            }
+            ("Date", "from_parts") => {
+                self.expect_arg_types("Date.from_parts", args, &[Ty::Int, Ty::Int, Ty::Int], span);
+                Some(Ty::Option(Box::new(Ty::Date)))
+            }
+            ("Duration", "hours" | "minutes" | "seconds" | "ms" | "micros" | "nanos") => {
+                self.expect_arg_types(&format!("Duration.{method}"), args, &[Ty::Int], span);
+                Some(Ty::Duration)
+            }
+            ("Duration", "parse") => {
+                self.expect_arg_types("Duration.parse", args, &[Ty::String], span);
+                Some(Ty::Option(Box::new(Ty::Duration)))
+            }
+            ("Zone", "named") => {
+                self.expect_arg_types("Zone.named", args, &[Ty::String], span);
+                Some(Ty::Option(Box::new(Ty::Zone)))
+            }
+            ("Zone", "utc") => {
+                self.expect_arg_types("Zone.utc", args, &[], span);
+                Some(Ty::Zone)
             }
             ("DateTime", "from_unix") => {
                 self.expect_arg_types("DateTime.from_unix", args, &[Ty::Int], span);
@@ -7678,6 +7895,86 @@ impl TypeChecker {
             (Ty::DateTime, "unix") => {
                 self.expect_arg_types("unix", args, &[], span);
                 Ty::Int
+            }
+            (Ty::DateTime, "hour" | "minute" | "second") => {
+                self.expect_optional_arg_types(method, args, &[], &[Ty::Zone], span);
+                Ty::Int
+            }
+            (Ty::DateTime, "nanosecond") => {
+                self.expect_arg_types(method, args, &[], span);
+                Ty::Int
+            }
+            (Ty::DateTime, "date") => {
+                self.expect_optional_arg_types(method, args, &[], &[Ty::Zone], span);
+                Ty::Date
+            }
+            (Ty::DateTime, "add_years" | "add_months" | "add_days") => {
+                self.expect_optional_arg_types(method, args, &[Ty::Int], &[Ty::Zone], span);
+                Ty::DateTime
+            }
+            (Ty::DateTime, "truncate" | "round") => {
+                self.expect_arg_types(method, args, &[Ty::Duration], span);
+                Ty::DateTime
+            }
+            (Ty::DateTime, "format") => {
+                self.expect_optional_arg_types(method, args, &[Ty::String], &[Ty::Zone], span);
+                self.check_layout_argument(args.first(), false);
+                Ty::String
+            }
+            (Ty::Date, "year" | "month" | "day" | "weekday" | "year_day") => {
+                self.expect_arg_types(method, args, &[], span);
+                Ty::Int
+            }
+            (Ty::Date, "iso_week") => {
+                self.expect_arg_types(method, args, &[], span);
+                Ty::Tuple(vec![Ty::Int, Ty::Int])
+            }
+            (Ty::Date, "add_years" | "add_months" | "add_days") => {
+                self.expect_arg_types(method, args, &[Ty::Int], span);
+                Ty::Date
+            }
+            (Ty::Date, "days_until") => {
+                self.expect_arg_types(method, args, &[Ty::Date], span);
+                Ty::Int
+            }
+            (Ty::Date, "at") => {
+                self.expect_optional_arg_types(
+                    method,
+                    args,
+                    &[Ty::Int, Ty::Int, Ty::Int],
+                    &[Ty::Zone],
+                    span,
+                );
+                Ty::DateTime
+            }
+            (Ty::Date, "format") => {
+                self.expect_arg_types(method, args, &[Ty::String], span);
+                self.check_layout_argument(args.first(), false);
+                Ty::String
+            }
+            (Ty::Date, "to_iso") => {
+                self.expect_arg_types(method, args, &[], span);
+                Ty::String
+            }
+            (Ty::Duration, "hours" | "minutes" | "seconds" | "ms" | "micros" | "nanos") => {
+                self.expect_arg_types(method, args, &[], span);
+                Ty::Int
+            }
+            (Ty::Duration, "abs") => {
+                self.expect_arg_types(method, args, &[], span);
+                Ty::Duration
+            }
+            (Ty::Duration, "truncate" | "round") => {
+                self.expect_arg_types(method, args, &[Ty::Duration], span);
+                Ty::Duration
+            }
+            (Ty::Zone, "name") => {
+                self.expect_arg_types(method, args, &[], span);
+                Ty::String
+            }
+            (Ty::Zone, "offset") => {
+                self.expect_arg_types(method, args, &[Ty::DateTime], span);
+                Ty::Duration
             }
             (Ty::Html, "render") => {
                 self.expect_arg_types("render", args, &[], span);
@@ -8239,6 +8536,51 @@ impl TypeChecker {
             .with_help(help),
         );
         Ty::Error
+    }
+
+    /// The arguments of a built-in method whose last parameters may be left
+    /// out, such as the zone of `moment.hour(zone)`.
+    fn expect_optional_arg_types(
+        &mut self,
+        name: &str,
+        args: &[CallArg],
+        required: &[Ty],
+        optional: &[Ty],
+        span: Span,
+    ) {
+        let max = required.len() + optional.len();
+        if args.len() < required.len() || args.len() > max {
+            self.diagnostics.push(Diagnostic::error(
+                "typeck",
+                format!(
+                    "`{name}` expects {}, found {}",
+                    expected_arguments(required.len(), max),
+                    args.len()
+                ),
+                span,
+            ));
+        }
+        for (a, exp) in args.iter().zip(required.iter().chain(optional)) {
+            let act = self.check_expr(&a.value, Some(exp));
+            self.unify_value(exp, &act, &a.value, a.span);
+        }
+    }
+
+    /// A layout written as a literal is checked here rather than when the
+    /// program runs.
+    fn check_layout_argument(&mut self, layout: Option<&CallArg>, reading: bool) {
+        let Some(arg) = layout else {
+            return;
+        };
+        let Expr::String(text, _) = &arg.value else {
+            return;
+        };
+        if let Some(problem) = rsc_diagnostics::layout_problem(text, reading) {
+            self.diagnostics.push(
+                Diagnostic::error("typeck", problem, arg.span)
+                    .with_help(rsc_diagnostics::LAYOUT_HELP),
+            );
+        }
     }
 
     fn expect_arg_types(&mut self, name: &str, args: &[CallArg], expected: &[Ty], span: Span) {

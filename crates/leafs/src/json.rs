@@ -290,15 +290,42 @@ fn decode_scalar(val: &serde_json::Value, ty: &Ty) -> Result<Value, String> {
             other => Err(format!("expected Bytes array or string, got {other}")),
         },
         Ty::DateTime => match val {
-            serde_json::Value::String(s) => parse_iso_unix(s)
+            serde_json::Value::String(s) => parse_iso_instant(s)
                 .map(Value::DateTime)
                 .ok_or_else(|| format!("invalid ISO-8601 DateTime string `{s}`")),
             serde_json::Value::Number(n) => n
                 .as_i64()
-                .map(Value::DateTime)
+                .map(instant_of_unix)
                 .ok_or_else(|| format!("invalid unix timestamp `{n}`")),
             other => Err(format!(
                 "expected DateTime ISO string or unix int, got {other}"
+            )),
+        },
+        Ty::Duration => match val {
+            serde_json::Value::String(s) => rsc_vm::time::parse_duration(s)
+                .map(Value::Duration)
+                .ok_or_else(|| {
+                    format!("invalid Duration `{s}`, expected such as `1h30m` or `250ms`")
+                }),
+            other => Err(format!(
+                "expected Duration string such as `1h30m`, got {other}"
+            )),
+        },
+        Ty::Date => match val {
+            serde_json::Value::String(s) => parse_ymd(s)
+                .and_then(|(year, month, day)| rsc_vm::time::date_from_parts(year, month, day))
+                .map(Value::Date)
+                .ok_or_else(|| format!("invalid Date `{s}`, expected `YYYY-MM-DD`")),
+            other => Err(format!("expected Date string `YYYY-MM-DD`, got {other}")),
+        },
+        Ty::Zone => match val {
+            serde_json::Value::String(s) => {
+                rsc_vm::time::zone_named(s).map(Value::Zone).ok_or_else(|| {
+                    format!("unknown time zone `{s}`, expected such as `Europe/Berlin`")
+                })
+            }
+            other => Err(format!(
+                "expected time zone name such as `Europe/Berlin`, got {other}"
             )),
         },
         Ty::Json | Ty::Dynamic => Ok(json_to_dynamic_value(val)),
@@ -559,25 +586,39 @@ fn decode_enum(
     })))
 }
 
-/// An RFC 3339 time with `Z` or an offset (`+02:00`, converted to UTC), a time without a zone (read as UTC) or a date `YYYY-MM-DD`.
-pub fn parse_iso_unix(raw: &str) -> Option<i64> {
+/// An RFC 3339 time with `Z` or an offset (`+02:00`, converted to UTC), a
+/// time without a zone (read as UTC) or a date `YYYY-MM-DD`, as nanoseconds
+/// since 1970.
+pub fn parse_iso_instant(raw: &str) -> Option<i128> {
     let trimmed = raw.trim();
-    if let Some(zoned) = rsc_vm::parse_iso_unix(trimmed) {
+    if let Some(zoned) = rsc_vm::time::parse_iso(trimmed) {
         return Some(zoned);
     }
+    let day = rsc_vm::time::NANOS_PER_SECOND * 86_400;
     if let Some((date_s, time_s)) = trimmed.split_once('T') {
-        let (year, month, day) = parse_ymd(date_s)?;
+        let (year, month, day_of_month) = parse_ymd(date_s)?;
         let mut tp = time_s.split(':');
         let hour: i64 = tp.next()?.parse().ok()?;
         let min: i64 = tp.next()?.parse().ok()?;
-        let sec_str = tp.next()?.split('.').next()?;
+        let written = tp.next()?;
+        let (sec_str, fraction) = written.split_once('.').unwrap_or((written, ""));
         let sec: i64 = sec_str.parse().ok()?;
-        return Some(days_from_civil(year, month, day) * 86_400 + hour * 3600 + min * 60 + sec);
+        let nanos = rsc_vm::time::parse_fraction(fraction)?;
+        return Some(
+            i128::from(days_from_civil(year, month, day_of_month)) * day
+                + i128::from(hour * 3600 + min * 60 + sec) * rsc_vm::time::NANOS_PER_SECOND
+                + i128::from(nanos),
+        );
     }
-    if let Some((year, month, day)) = parse_ymd(trimmed) {
-        return Some(days_from_civil(year, month, day) * 86_400);
+    if let Some((year, month, day_of_month)) = parse_ymd(trimmed) {
+        return Some(i128::from(days_from_civil(year, month, day_of_month)) * day);
     }
     None
+}
+
+/// Seconds since 1970 as a `DateTime`.
+pub fn instant_of_unix(seconds: i64) -> Value {
+    Value::DateTime(i128::from(seconds) * rsc_vm::time::NANOS_PER_SECOND)
 }
 
 fn parse_ymd(date_s: &str) -> Option<(i64, i64, i64)> {

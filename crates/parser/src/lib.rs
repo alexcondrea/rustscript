@@ -118,8 +118,9 @@ pub fn type_text(ty: &TypeExpr) -> Option<String> {
 
 const QUIET_TOKENS_AFTER_ERROR: usize = 3;
 
-const BUILT_IN_TYPE_NAMES: [&str; 10] = [
-    "Int", "Float", "Decimal", "Bool", "String", "Bytes", "DateTime", "Html", "List", "Map",
+const BUILT_IN_TYPE_NAMES: [&str; 13] = [
+    "Int", "Float", "Decimal", "Bool", "String", "Bytes", "DateTime", "Date", "Duration", "Zone",
+    "Html", "List", "Map",
 ];
 
 /// The help of every `use` line that imports nothing RustScript has.
