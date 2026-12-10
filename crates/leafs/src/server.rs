@@ -251,6 +251,10 @@ pub(crate) fn build_rsc_request(
             ),
             ("body".to_string(), Value::String(Arc::new(body))),
             ("raw_body".to_string(), Value::Bytes(Arc::new(raw_body))),
+            (
+                "query_all".to_string(),
+                Value::Map(Arc::new(crate::url::query_lists(uri.query().unwrap_or("")))),
+            ),
         ],
     }))
 }

@@ -132,6 +132,7 @@ pub fn routes(req: Request) -> Result<Response, Error> {
         }
         (Method::Get, ["headers"]) => Ok(http::text("${req.headers["x-a"] ?? "-"} ${req.headers["cookie"] ?? "-"}")),
         (Method::Get, ["items", name]) => Ok(http::text("[${name}]")),
+        (Method::Get, ["tags"]) => Ok(http::text("${req.query["tag"] ?? "-"} ${req.query_all["tag"] ?? []}")),
         (Method::Get, ["login"]) => Ok(http::text("in").with_header("Set-Cookie", "a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT").with_header("set-cookie", "b=2").with_header("vary", "accept")),
         (Method::Get, ["stream"]) => Ok(http::sse_stream(tick).with_header("x-a", "1")),
         (Method::Get, ["stream-copy"]) => {
@@ -611,6 +612,15 @@ pub fn main() !Http {
         printed,
         r#"["a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT", "b=2"] - accept"#
     );
+}
+
+#[tokio::test]
+async fn repeated_query_key_keeps_every_value_in_query_all() {
+    let addr = serve(ROUTES).await;
+
+    let answer = get(&addr, "/tags?tag=a&tag=b+c").await;
+
+    assert!(answer.ends_with(r#"b c ["a", "b c"]"#), "{answer}");
 }
 
 #[tokio::test]

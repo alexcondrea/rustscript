@@ -755,6 +755,19 @@ mod tests {
                     "std/crypto",
                     vec!["hmac_sha256", "sha256", "verify_password"]
                 ),
+                (
+                    "std/url",
+                    vec![
+                        "build",
+                        "build_query",
+                        "escape",
+                        "escape_path",
+                        "parse",
+                        "parse_query",
+                        "unescape",
+                        "unescape_path",
+                    ]
+                ),
             ]
         );
     }

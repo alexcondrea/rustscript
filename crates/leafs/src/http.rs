@@ -323,7 +323,7 @@ pub(crate) fn decode_path_segment(raw: &str) -> String {
     percent_decode(raw, false)
 }
 
-fn decode_query_component(raw: &str) -> String {
+pub(crate) fn decode_query_component(raw: &str) -> String {
     percent_decode(raw, true)
 }
 

@@ -564,7 +564,7 @@ pub fn mirror(req: Request) -> Result<Response, Error> !Http {
 
 #### The 12 Standard Modules
 
-RustScript ships with 12 standard modules covering core data, networking, file I/O, OS integration, and system utilities:
+RustScript ships with 13 standard modules covering core data, networking, file I/O, OS integration, and system utilities:
 
 | Module | Functions (no effect) | Capability (effect) |
 | :--- | :--- | :--- |
@@ -580,6 +580,7 @@ RustScript ships with 12 standard modules covering core data, networking, file I
 | **`std/list`** | Methods of `List<T>` (`prices.sum()`): `all`, `any`, `binary_search`, `chunk`, `contains`, `dedupe`, `find`, `fold`, `group_by`, `heap_pop`, `heap_push`, `index_of`, `is_empty`, `is_sorted`, `join` (`List<String>`), `max`, `min`, `reverse`, `slice`, `sort_by`, `sort_by_key`, `sum` (`List<Int>`, `List<Float>`, `List<Decimal>`). Each returns a new value and leaves the list as it was. Both sorts are stable: equal elements keep their order. The natural order is `items.sort_by_key(fn(x) { x })`; an element is put in at a position with `items.slice(0, i) + [x] + items.slice(i)` and taken out with `items.slice(0, i) + items.slice(i + 1)`. A list is a priority queue through `heap_push(x, key)` and `heap_pop(key)`: `queue[0]` is the element with the smallest key, and `queue = queue.heap_push(job, fn(j) { j.priority })` takes time in proportion to the logarithm of the length. A file has them after `use std/list`. | — |
 | **`std/map`** | Methods of `Map<K, V>`: `contains_key`, `is_empty`, `keys`, `merge` (the entries of another map added, its values winning), `values`. The entries as a list are `for pair in totals { pair }`. | — |
 | **`std/text`** | Methods of `String`: `capitalize`, `chars`, `code_points`, `contains`, `count`, `ends_with`, `equals_ignore_case`, `index_of`, `is_digit`, `is_empty`, `is_letter`, `is_lower`, `is_punctuation`, `is_upper`, `is_whitespace`, `last_index_of`, `pad_end`, `pad_start`, `quote`, `repeat`, `replace`, `slice`, `split`, `split_once`, `starts_with`, `to_lower`, `to_upper`, `trim`, `trim_end`, `trim_prefix`, `trim_start`, `trim_suffix`, `unquote`, `words`. | — |
+| **`std/url`** | `url::parse(text) -> Result<Url, Error>` takes a URL apart (`scheme`, `user`, `host`, `port: Int?`, `path` and `fragment` as written, `query: Map<String, List<String>>` with every value of a key) and `url::build(url)` writes it back; `url::parse_query` and `url::build_query` do the same for a query string; `url::escape`/`unescape` for a query key or value (space is `+`), `url::escape_path`/`unescape_path` for one path segment (space is `%20`, `/` escaped); errors are `Invalid`. `Request.query_all` has every value of a repeated query key, `Request.query` the last. | — |
 
 ### Colorless Concurrency + `concurrent(...)`
 

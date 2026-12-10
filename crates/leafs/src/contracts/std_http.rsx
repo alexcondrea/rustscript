@@ -26,10 +26,13 @@ pub struct Request {
     pub method: Method,
     pub path: String,
     pub segments: List<String>,
+    // A key that comes more than once has its last value in `query` and
+    // every value, in order, in `query_all`.
     pub query: Map<String, String>,
     pub headers: Map<String, String>,
     pub body: String = "",
     pub raw_body: Bytes = Bytes.from_utf8(""),
+    pub query_all: Map<String, List<String>> = {},
 }
 
 impl Request {
@@ -44,6 +47,14 @@ impl Request {
                 segments.push(http::parse_query("s=${escaped}")["s"] ?? seg)
             }
         }
+        var query_all: Map<String, List<String>> = {}
+        for pair in (parts[1] ?? "").split("&") {
+            for (key, value) in http::parse_query(pair) {
+                var values = query_all[key] ?? []
+                values.push(value)
+                query_all[key] = values
+            }
+        }
         Request {
             method: Method::Get,
             path: path,
@@ -51,6 +62,7 @@ impl Request {
             query: http::parse_query(parts[1] ?? ""),
             headers: {},
             body: "",
+            query_all: query_all,
         }
     }
 

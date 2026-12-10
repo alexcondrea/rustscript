@@ -1,6 +1,6 @@
 # Standard Leafs
 
-RustScript ships with **12 standard modules** compiled directly into the `rsc` binary and backed by battle-tested Rust crates (`rusqlite`, `axum`/`tokio`, `ureq`, `argon2`, `sha2`, `serde_json`).
+RustScript ships with **13 standard modules** compiled directly into the `rsc` binary and backed by battle-tested Rust crates (`rusqlite`, `axum`/`tokio`, `ureq`, `argon2`, `sha2`, `serde_json`).
 
 | Module | Functions (no effect) | Capability (effect) | Purpose |
 | :--- | :--- | :--- | :--- |
@@ -16,6 +16,7 @@ RustScript ships with **12 standard modules** compiled directly into the `rsc` b
 | `std/list` | methods of `List`: `all`, `any`, `contains`, `find`, `fold`, `group_by`, `is_empty`, `join`, `sort_by`, `sort_by_key`, `sum` | — | What a list can be asked beyond `len`, `push`, `pop` |
 | `std/map` | methods of `Map`: `contains_key`, `is_empty`, `keys`, `values` | — | What a map can be asked beyond `len`, `remove` |
 | `std/text` | methods of `String` to search, cut, pad, trim, classify and quote it: `index_of`, `slice`, `split`, `split_once`, `pad_start`, `trim`, `is_digit`, `quote`, … | — | What a text can be asked beyond `len` |
+| `std/url` | `url::parse`, `build`, `parse_query`, `build_query`, `escape`, `unescape`, `escape_path`, `unescape_path` | — | URLs taken apart and built, query strings with every value of a key, escapes |
 
 ## Functions and Capabilities
 

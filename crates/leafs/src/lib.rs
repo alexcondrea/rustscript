@@ -23,6 +23,7 @@ pub mod server;
 pub mod sql;
 pub mod std_contracts;
 pub mod std_modules;
+pub mod url;
 
 pub use dts::emit_typescript_dts;
 pub use server::{serve_http, serve_http_async, serve_http_on};
@@ -49,6 +50,7 @@ pub fn attach_std_leafs(vm: &mut Vm, sql_state: SqlState) {
     vm.register_capability("Clock", clock::make_clock_handler());
     vm.register_capability("Proc", proc::make_proc_handler());
     vm.register_capability("Log", log::make_log_handler());
+    vm.register_capability(std_functions_name("url"), url::make_url_handler());
     vm.set_builtin_extension(Arc::new(json::handle_json_builtin));
 }
 
@@ -159,6 +161,7 @@ mod tests {
                 "std/list",
                 "std/map",
                 "std/text",
+                "std/url",
             ]
         );
         for path in list_std_leafs() {

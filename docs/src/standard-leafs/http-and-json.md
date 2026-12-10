@@ -22,9 +22,12 @@ pub struct Request {
     pub headers: Map<String, String>,
     pub body: String = "",
     pub raw_body: Bytes = Bytes.from_utf8(""),
+    pub query_all: Map<String, List<String>> = {},
 }
 // Helpers: Request.get(url), Request.post(url, body = ""), req.with_header(k, v), req.accepts_html()
 // `query` is URL-decoded in tests and in `rsc dev` alike: `?q=a+b&l=Sci%20ence` gives "a b" and "Sci ence".
+// A key that comes more than once has its last value in `query` and every value in `query_all`:
+// `?tag=a&tag=b` gives query["tag"] == "b" and query_all["tag"] == ["a", "b"].
 // `segments` are percent-decoded after the path is split at `/`: `/items/a%20b+c%2Fd` gives ["items", "a b+c/d"].
 // Header names are lowercase: `rsc dev` gives them so, and `with_header("Authorization", v)` stores "authorization".
 // `http::parse_query(raw)` decodes a form body (`application/x-www-form-urlencoded`) the same way.
