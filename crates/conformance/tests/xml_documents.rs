@@ -16,6 +16,7 @@ pub struct Invoice {
     pub line: List<Line>,
     pub paid: Bool = false,
 }
+pub struct Tagged { pub tags: List<String> = ["new"] }
 "#;
 
 fn printed(body: &str) -> String {
@@ -165,4 +166,21 @@ fn elements_nested_too_deep_are_refused() {
         output.contains("elements are nested more than 512 deep"),
         "{output}"
     );
+}
+
+#[test]
+fn a_list_without_any_child_is_empty_or_its_default() {
+    let output = printed(
+        r#"    println("${xml::decode<Invoice>("<invoice id=\"1\" status=\"Open\"><customer>A</customer><total currency=\"EUR\">1</total></invoice>")?.line}")
+    println("${xml::decode<Tagged>("<tagged/>")?}")"#,
+    );
+
+    assert_eq!(output, "[]\nTagged { tags: [\"new\"] }");
+}
+
+#[test]
+fn encode_stops_at_a_value_that_xml_cannot_hold() {
+    let output = printed(r#"    println(xml::encode(Bytes.from_utf8("a"), "data"))"#);
+
+    assert!(output.contains("`xml::encode` cannot write"), "{output}");
 }

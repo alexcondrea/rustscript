@@ -148,7 +148,8 @@ pub fn parse(text: String) -> Result<XmlElement, Error>
 pub fn build(root: XmlElement) -> String
 // The root element read into `T`: a field is the attribute of its name,
 // or else the child element of its name (every such child for a `List`,
-// a missing one is the field's default or `None`); a field named `text`
+// none an empty list unless the field has a default; any other missing
+// field is its default or `None`); a field named `text`
 // that is neither is the text of the element. Numbers, `Bool`, `Decimal`,
 // dates and enums without data are read from text. `Invalid`, naming the
 // field, when the text does not fit `T`.
@@ -160,7 +161,7 @@ pub fn encode<T>(value: T, root: String) -> String
 ```
 
 - **Two ways in, for two kinds of document.** A document whose shape the program knows is read with `xml::decode<T>`, as JSON is with `json::decode<T>`; any other document, or one whose order of text and elements matters (`<p>a <b>b</b> c</p>`), is read with `xml::parse` into `XmlElement` and `XmlNode`, the same way `json::parse` gives a `Json`.
-- **Attributes and child elements are read alike.** A field `id` is the attribute `id="7"`, or else the child `<id>7</id>`; a `List` field is every child of its name, and a missing one is the field's default (an empty list for `List<T> = []`) or `None`. A field named `text` holds the element's own text, so `<total currency="EUR">12.50</total>` is `Price { currency: String, text: Decimal }`.
+- **Attributes and child elements are read alike.** A field `id` is the attribute `id="7"`, or else the child `<id>7</id>`; a `List` field is every child of its name, an empty list when there is none (XML has no other way to write one) unless the field declares a default; any other missing field is its default or `None`. A field named `text` holds the element's own text, so `<total currency="EUR">12.50</total>` is `Price { currency: String, text: Decimal }`.
 - **`xml::encode` writes every field as a child element**, a `List` as one element per item (`item` for a list at the top), the `text` field as the element's text. A format that wants attributes, such as a feed or an SVG, is written with `xml::build`, which writes the tree exactly.
 - **What reading refuses**: a `<!DOCTYPE ...>` (a document type's entities can read local files or expand without end), a reference other than `&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;` and the numbered ones, and elements nested more than 512 deep. Each is an `Invalid` error with the line.
 - **Names stay as written**: `<atom:link>` is the element `atom:link`, and `xmlns:atom` is an attribute; namespaces are not resolved.

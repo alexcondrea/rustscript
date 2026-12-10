@@ -8,7 +8,7 @@ use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use rsc_ir::Ty;
 use rsc_vm::{
-    CapabilityCallCtx, CompiledProgram, ERROR_KIND_INVALID, EnumData, EnumVal,
+    CapabilityCallCtx, CompiledProgram, ERROR_KIND_INVALID, EnumData, EnumVal, FieldDefaults,
     HostCapabilityHandler, MapEntries, StructVal, Value,
 };
 
@@ -44,7 +44,7 @@ fn handle_xml(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Stri
                 return Err("`xml::decode` needs the type it reads the text into".into());
             };
             let decoded = parse(text(0)?).and_then(|root| {
-                let shaped = shape_element(&root, ty, ctx.program);
+                let shaped = shape_element(&root, ty, ctx.program, ctx.field_defaults);
                 json_value_to_rsc(&shaped, ty, ctx.program, ctx.field_defaults)
             });
             Ok(match decoded {
@@ -121,7 +121,11 @@ fn parse(text: &str) -> Result<Element, String> {
         let end = usize::try_from(position)
             .unwrap_or(text.len())
             .min(text.len());
-        text[..end].matches('\n').count() + 1
+        text.as_bytes()[..end]
+            .iter()
+            .filter(|byte| **byte == b'\n')
+            .count()
+            + 1
     };
     let mut open: Vec<Element> = Vec::new();
     let mut root: Option<Element> = None;
@@ -403,9 +407,14 @@ fn escape(text: &str, in_attribute: bool) -> String {
 
 /// The JSON a decoder of `ty` reads, made from the element: what JSON
 /// writes as a number or a list, XML writes as text and repeated elements.
-fn shape_element(element: &Element, ty: &Ty, program: &CompiledProgram) -> serde_json::Value {
+fn shape_element(
+    element: &Element,
+    ty: &Ty,
+    program: &CompiledProgram,
+    defaults: &FieldDefaults,
+) -> serde_json::Value {
     match ty {
-        Ty::Option(inner) => shape_element(element, inner, program),
+        Ty::Option(inner) => shape_element(element, inner, program, defaults),
         Ty::Struct { name, .. } => match program.structs.get(name) {
             Some(def) => {
                 let mut object = serde_json::Map::new();
@@ -415,11 +424,12 @@ fn shape_element(element: &Element, ty: &Ty, program: &CompiledProgram) -> serde
                     } else if let Ty::List(item) = &field.ty {
                         let items: Vec<serde_json::Value> = element
                             .elements_named(&field.name)
-                            .map(|child| shape_element(child, item, program))
+                            .map(|child| shape_element(child, item, program, defaults))
                             .collect();
-                        (!items.is_empty()).then_some(serde_json::Value::Array(items))
+                        let declared = defaults.contains_key(&(name.clone(), field.name.clone()));
+                        (!items.is_empty() || !declared).then_some(serde_json::Value::Array(items))
                     } else if let Some(child) = element.elements_named(&field.name).next() {
-                        Some(shape_element(child, &field.ty, program))
+                        Some(shape_element(child, &field.ty, program, defaults))
                     } else if field.name == "text" {
                         Some(shape_text(&element.text(), &field.ty))
                     } else {
@@ -438,7 +448,7 @@ fn shape_element(element: &Element, ty: &Ty, program: &CompiledProgram) -> serde
                 .children
                 .iter()
                 .filter_map(|child| match child {
-                    Node::Element(inner) => Some(shape_element(inner, item, program)),
+                    Node::Element(inner) => Some(shape_element(inner, item, program, defaults)),
                     Node::Text(_) => None,
                 })
                 .collect(),
@@ -448,9 +458,10 @@ fn shape_element(element: &Element, ty: &Ty, program: &CompiledProgram) -> serde
                 .children
                 .iter()
                 .filter_map(|child| match child {
-                    Node::Element(inner) => {
-                        Some((inner.name.clone(), shape_element(inner, value, program)))
-                    }
+                    Node::Element(inner) => Some((
+                        inner.name.clone(),
+                        shape_element(inner, value, program, defaults),
+                    )),
                     Node::Text(_) => None,
                 })
                 .collect(),

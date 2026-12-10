@@ -36,7 +36,8 @@ pub fn parse(text: String) -> Result<XmlElement, Error>
 pub fn build(root: XmlElement) -> String
 // The root element read into `T`: a field is the attribute of its name,
 // or else the child element of its name (every such child for a `List`,
-// a missing one is the field's default or `None`); a field named `text`
+// none an empty list unless the field has a default; any other missing
+// field is its default or `None`); a field named `text`
 // that is neither is the text of the element. Numbers, `Bool`, `Decimal`,
 // dates and enums without data are read from text. `Invalid`, naming the
 // field, when the text does not fit `T`.
