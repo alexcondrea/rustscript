@@ -2529,7 +2529,11 @@ impl Vm {
                     args,
                     writeback_reg,
                 } => {
-                    let mut recv_val = regs[*receiver as usize].clone();
+                    // The receiver register belongs to this call alone, so the
+                    // value is taken out of it: a copy left behind would make
+                    // the next change of the same text or list copy it whole.
+                    let mut recv_val =
+                        std::mem::replace(&mut regs[*receiver as usize], Value::Unit);
                     let call_args: Vec<Value> =
                         args.iter().map(|&r| regs[r as usize].clone()).collect();
                     let (mutated_recv, ret) =

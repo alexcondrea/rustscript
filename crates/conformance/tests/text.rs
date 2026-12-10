@@ -24,6 +24,20 @@ fn appending_to_a_text_in_a_loop_takes_time_in_proportion_to_its_length() {
 }
 
 #[test]
+fn appending_to_a_text_that_the_loop_also_asks_stays_in_place() {
+    let started = Instant::now();
+
+    let output = printed(
+        "    var s = \"\"\n    for _ in 0..1000000 {\n        if !s.is_empty() {\n            s = \"${s},\"\n        }\n        s = \"${s}x\"\n    }\n    println(\"${s.len()}\")",
+    );
+
+    assert_eq!(
+        (output.as_str(), started.elapsed() < Duration::from_secs(15)),
+        ("1999999", true)
+    );
+}
+
+#[test]
 fn appending_to_a_text_leaves_a_copy_taken_before_unchanged() {
     assert_eq!(
         printed(
