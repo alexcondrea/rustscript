@@ -400,25 +400,21 @@ fn main() {
 With `use std/text`, `text.chars()` is the `List<String>` of the characters of `text`: one element per character (Unicode scalar value), each a one-character `String`. `"héllo".chars().len()` is `5`, the same as `"héllo".len()`. There is no separate character type.
 
 ```rust
-use std/list
 use std/text
 
 fn main() {
-let text = "héllo"
-let start = 1
-let end = 3
-    for c in text.chars() { print(c) }                             // the one way through the characters
-    let chars = text.chars()
-    let part = for i in start..end {
-        chars[i] ?? ""
-    } // characters `start` up to, not including, `end`
-    println(part.join(""))
+    let text = "héllo"
+    for c in text.chars() { print(c) }   // the one way through the characters
+    println(text.slice(1, 3))            // "él": characters 1 up to, not including, 3
+    println("${text.index_of("l")}")     // Some(2): positions count characters
 }
 ```
 
 - `for c in text` is a compile error that names `for c in text.chars()`.
 - `text.split(separator)` `requires sep != ""` (see Conditions on Arguments). `text.split("")` is a compile error and an empty separator that only shows up at run time is a runtime error; both point to `text.chars()`.
-- A part of a string is the line above: a range of positions, mapped to characters and joined. Positions past the end add nothing, so the line never fails.
+- Every position, length and width of `std/text` counts characters, as `len` does: `index_of`, `last_index_of`, `slice`, `pad_start`, `pad_end`. A character is a Unicode scalar value, not what a reader sees as one letter: `"e\u{301}"` (an `e` and a combining accent) has two.
+- `text.slice(start, end)` is the part from character `start` up to, not including, `end`; `end` defaults to the end of the text, and an `end` past it stops there. A negative `start` or an `end` before `start` breaks its `requires`.
+- A limit that defaults to "all" (`split(sep, limit)`, `replace(from, to, limit)`) and the end of `slice` default to the largest `Int`; `trim(chars)`, `trim_start(chars)` and `trim_end(chars)` default to the characters Unicode calls white space.
 
 ### Built-in `<Html>` Expressions
 
@@ -576,7 +572,7 @@ RustScript ships with 12 standard modules covering core data, networking, file I
 | **`std/log`** | — | `!Log`: structured logging (`info`, `warn`, `error`, `debug` with `Map<String, String>` fields). |
 | **`std/list`** | Methods of `List<T>` (`prices.sum()`): `all`, `any`, `contains`, `find`, `fold`, `group_by`, `is_empty`, `join` (`List<String>`), `sort_by`, `sort_by_key`, `sum` (`List<Int>`, `List<Float>`, `List<Decimal>`). A file has them after `use std/list`. | — |
 | **`std/map`** | Methods of `Map<K, V>`: `contains_key`, `is_empty`, `keys`, `values`. | — |
-| **`std/text`** | Methods of `String`: `chars`, `contains`, `ends_with`, `is_empty`, `replace`, `split`, `starts_with`, `to_lower`, `to_upper`, `trim`. | — |
+| **`std/text`** | Methods of `String`: `capitalize`, `chars`, `contains`, `count`, `ends_with`, `equals_ignore_case`, `index_of`, `is_empty`, `last_index_of`, `pad_end`, `pad_start`, `repeat`, `replace`, `slice`, `split`, `split_once`, `starts_with`, `to_lower`, `to_upper`, `trim`, `trim_end`, `trim_prefix`, `trim_start`, `trim_suffix`, `words`. | — |
 
 ### Colorless Concurrency + `concurrent(...)`
 

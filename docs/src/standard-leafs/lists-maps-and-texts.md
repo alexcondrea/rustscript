@@ -46,17 +46,40 @@ The modules hold no types and no capability, so nothing goes into the braces of 
 
 ## `std/text`
 
+Positions, lengths and widths count characters (Unicode scalar values), as `text.len()` does.
+
 | Method | Result |
 | :--- | :--- |
+| `text.capitalize()` | the text with its first character in upper case |
 | `text.chars()` | `List<String>`: one one-character text per character |
 | `text.contains(part)` | `Bool` |
+| `text.count(part)` | `Int`: how often `part` occurs, without overlaps; it `requires part != ""` |
 | `text.ends_with(end)` | `Bool` |
+| `text.equals_ignore_case(other)` | `Bool`: the texts are equal once both are in lower case |
+| `text.index_of(part)` | `Int?`: the position of the first occurrence, `None` when there is none |
 | `text.is_empty()` | `Bool` |
-| `text.replace(from, to)` | the text with every occurrence of `from` replaced; it `requires from != ""` like `split` (to put text between the characters, write `text.chars().join(to)`) |
-| `text.split(sep)` | `List<String>`: the pieces between the separator; it `requires sep != ""`, so `text.split("")` is a compile error and an empty separator that only shows up at run time stops the call (the characters of a text are `text.chars()`) |
+| `text.last_index_of(part)` | `Int?`: the position of the last occurrence |
+| `text.pad_start(width, fill)`, `text.pad_end(width, fill)` | the text filled up to `width` characters at the start or the end with `fill` (default `" "`, one character); a text already that wide is returned as it is |
+| `text.repeat(count)` | the text `count` times; it `requires count >= 0` |
+| `text.replace(from, to, limit)` | the text with the first `limit` occurrences of `from` replaced (default: all); it `requires from != ""` like `split` (to put text between the characters, write `text.chars().join(to)`) |
+| `text.slice(start, end)` | the characters from `start` up to, not including, `end` (default: the end of the text); an `end` past the end stops there; it `requires start >= 0` and `end >= start` |
+| `text.split(sep, limit)` | `List<String>`: the pieces between the separator, at most `limit` of them (default: all), the last holding the rest; it `requires sep != ""`, so `text.split("")` is a compile error and an empty separator that only shows up at run time stops the call (the characters of a text are `text.chars()`) |
+| `text.split_once(sep)` | `(String, String)?`: the text before and after the first separator, `None` when there is none |
 | `text.starts_with(start)` | `Bool` |
 | `text.to_lower()`, `text.to_upper()` | the text in lower or upper case |
-| `text.trim()` | the text without white space at both ends |
+| `text.trim(chars)`, `text.trim_start(chars)`, `text.trim_end(chars)` | the text without the listed characters at both ends, the start or the end; `chars` defaults to white space |
+| `text.trim_prefix(prefix)`, `text.trim_suffix(suffix)` | the text without that start or end once, or as it is when it has none |
+| `text.words()` | `List<String>`: the pieces between runs of white space, none of them empty |
+
+```rust
+use std/text
+
+pub fn main() {
+    let line = "  total=19.99  "
+    let Some((key, value)) = line.trim().split_once("=") else { return }
+    println("${key.pad_end(8, ".")}${value.pad_start(8)}")
+}
+```
 
 ## Rules
 

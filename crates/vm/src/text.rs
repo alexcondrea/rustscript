@@ -1,0 +1,185 @@
+//! The methods `std/text` gives a `String`. Positions, lengths and widths
+//! count characters (Unicode scalar values), as `len` does.
+
+use std::sync::Arc;
+
+use crate::Value;
+
+/// The `std/text` methods the VM provides; `len` belongs to the base.
+const TEXT_METHODS: &[&str] = &[
+    "capitalize",
+    "chars",
+    "contains",
+    "count",
+    "ends_with",
+    "equals_ignore_case",
+    "index_of",
+    "is_empty",
+    "last_index_of",
+    "pad_end",
+    "pad_start",
+    "repeat",
+    "replace",
+    "slice",
+    "split",
+    "split_once",
+    "starts_with",
+    "to_lower",
+    "to_upper",
+    "trim",
+    "trim_end",
+    "trim_prefix",
+    "trim_start",
+    "trim_suffix",
+    "words",
+];
+
+/// The most bytes `repeat` and the paddings build, so that a mistaken count
+/// is an error instead of exhausting memory.
+const MAX_BUILT_TEXT_BYTES: usize = 1 << 30;
+
+pub(crate) fn is_text_method(method: &str) -> bool {
+    TEXT_METHODS.contains(&method)
+}
+
+fn text(value: String) -> Value {
+    Value::String(Arc::new(value))
+}
+
+fn texts<'a>(parts: impl Iterator<Item = &'a str>) -> Value {
+    Value::List(Arc::new(parts.map(|part| text(part.to_string())).collect()))
+}
+
+fn str_arg<'a>(args: &'a [Value], index: usize, method: &str) -> Result<&'a str, String> {
+    match args.get(index) {
+        Some(Value::String(s)) => Ok(s.as_str()),
+        _ => Err(format!("`{method}` expects a `String`")),
+    }
+}
+
+fn int_arg(args: &[Value], index: usize, method: &str) -> Result<i64, String> {
+    match args.get(index) {
+        Some(Value::Int(n)) => Ok(*n),
+        _ => Err(format!("`{method}` expects an `Int`")),
+    }
+}
+
+/// A count or position that may be as large as an `Int`, as a `usize`.
+fn count_arg(args: &[Value], index: usize, method: &str) -> Result<usize, String> {
+    Ok(usize::try_from(int_arg(args, index, method)?).unwrap_or(usize::MAX))
+}
+
+/// The character position of a byte offset of `s`.
+fn char_position(s: &str, byte: usize) -> Value {
+    Value::Int(s[..byte].chars().count() as i64)
+}
+
+/// The byte offset of the character at `position`, or the end of `s`.
+fn byte_offset(s: &str, position: usize) -> usize {
+    s.char_indices()
+        .nth(position)
+        .map_or(s.len(), |(byte, _)| byte)
+}
+
+fn padding(s: &str, width: i64, fill: &str) -> Result<String, String> {
+    let missing = usize::try_from(width)
+        .unwrap_or(0)
+        .saturating_sub(s.chars().count());
+    if missing.saturating_mul(fill.len()) > MAX_BUILT_TEXT_BYTES {
+        return Err(format!("a padded text of {width} characters is too long"));
+    }
+    Ok(fill.repeat(missing))
+}
+
+fn trimmed<'a>(s: &'a str, method: &str, chars: &str) -> &'a str {
+    let listed = |c: char| chars.contains(c);
+    match method {
+        "trim_start" => s.trim_start_matches(listed),
+        "trim_end" => s.trim_end_matches(listed),
+        _ => s.trim_matches(listed),
+    }
+}
+
+pub(crate) fn text_method(s: &str, method: &str, args: &[Value]) -> Result<Value, String> {
+    Ok(match method {
+        "capitalize" => {
+            let mut chars = s.chars();
+            text(match chars.next() {
+                Some(first) => first.to_uppercase().chain(chars).collect(),
+                None => String::new(),
+            })
+        }
+        "chars" => Value::List(Arc::new(s.chars().map(|c| text(c.to_string())).collect())),
+        "contains" => Value::Bool(s.contains(str_arg(args, 0, method)?)),
+        "count" => Value::Int(s.matches(str_arg(args, 0, method)?).count() as i64),
+        "ends_with" => Value::Bool(s.ends_with(str_arg(args, 0, method)?)),
+        "equals_ignore_case" => {
+            let other = str_arg(args, 0, method)?;
+            Value::Bool(
+                s.chars()
+                    .flat_map(char::to_lowercase)
+                    .eq(other.chars().flat_map(char::to_lowercase)),
+            )
+        }
+        "index_of" => Value::Option(
+            s.find(str_arg(args, 0, method)?)
+                .map(|byte| Box::new(char_position(s, byte))),
+        ),
+        "last_index_of" => Value::Option(
+            s.rfind(str_arg(args, 0, method)?)
+                .map(|byte| Box::new(char_position(s, byte))),
+        ),
+        "is_empty" => Value::Bool(s.is_empty()),
+        "pad_start" | "pad_end" => {
+            let fill = padding(s, int_arg(args, 0, method)?, str_arg(args, 1, method)?)?;
+            text(if method == "pad_start" {
+                format!("{fill}{s}")
+            } else {
+                format!("{s}{fill}")
+            })
+        }
+        "repeat" => {
+            let count = usize::try_from(int_arg(args, 0, method)?).unwrap_or(0);
+            if count.saturating_mul(s.len()) > MAX_BUILT_TEXT_BYTES {
+                return Err(format!(
+                    "`repeat({count})` would build a text of more than {MAX_BUILT_TEXT_BYTES} bytes"
+                ));
+            }
+            text(s.repeat(count))
+        }
+        "replace" => {
+            let (from, to) = (str_arg(args, 0, method)?, str_arg(args, 1, method)?);
+            text(s.replacen(from, to, count_arg(args, 2, method)?))
+        }
+        "slice" => {
+            let from = byte_offset(s, count_arg(args, 0, method)?);
+            let to = byte_offset(s, count_arg(args, 1, method)?).max(from);
+            text(s[from..to].to_string())
+        }
+        "split" => texts(s.splitn(count_arg(args, 1, method)?, str_arg(args, 0, method)?)),
+        "split_once" => Value::Option(s.split_once(str_arg(args, 0, method)?).map(
+            |(before, after)| {
+                Box::new(Value::Tuple(Arc::new(vec![
+                    text(before.to_string()),
+                    text(after.to_string()),
+                ])))
+            },
+        )),
+        "starts_with" => Value::Bool(s.starts_with(str_arg(args, 0, method)?)),
+        "to_lower" => text(s.to_lowercase()),
+        "to_upper" => text(s.to_uppercase()),
+        "trim" | "trim_start" | "trim_end" => {
+            text(trimmed(s, method, str_arg(args, 0, method)?).to_string())
+        }
+        "trim_prefix" => {
+            let prefix = str_arg(args, 0, method)?;
+            text(s.strip_prefix(prefix).unwrap_or(s).to_string())
+        }
+        "trim_suffix" => {
+            let suffix = str_arg(args, 0, method)?;
+            text(s.strip_suffix(suffix).unwrap_or(s).to_string())
+        }
+        "words" => texts(s.split_whitespace()),
+        _ => return Err(format!("unknown `String` method `{method}`")),
+    })
+}

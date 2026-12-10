@@ -4,6 +4,7 @@
 //! and executes them with `Arc::make_mut` Copy-on-Write value semantics, XSS-safe
 //! `<Html>` rendering, zero-boilerplate JSON codecs, and deterministic `mock` dispatch.
 
+mod text;
 pub mod time;
 
 use std::collections::{HashMap, HashSet};
@@ -11,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use text::{is_text_method, text_method};
 use time::{duration_unit, is_time_method, parse_date, parse_date_time, time_method};
 
 use rsc_diagnostics::{
@@ -3230,58 +3232,8 @@ impl Vm {
             // String
             (Value::String(s), "len") => Ok((false, Value::Int(s.chars().count() as i64))),
             (Value::String(s), "is_empty") => Ok((false, Value::Bool(s.is_empty()))),
-            (Value::String(s), "trim") => {
-                Ok((false, Value::String(Arc::new(s.trim().to_string()))))
-            }
-            (Value::String(s), "to_upper") => {
-                Ok((false, Value::String(Arc::new(s.to_uppercase()))))
-            }
-            (Value::String(s), "to_lower") => {
-                Ok((false, Value::String(Arc::new(s.to_lowercase()))))
-            }
-            (Value::String(s), "contains") => {
-                let Value::String(pat) = &args[0] else {
-                    return Ok((false, Value::Bool(false)));
-                };
-                Ok((false, Value::Bool(s.contains(pat.as_str()))))
-            }
-            (Value::String(s), "starts_with") => {
-                let Value::String(pat) = &args[0] else {
-                    return Ok((false, Value::Bool(false)));
-                };
-                Ok((false, Value::Bool(s.starts_with(pat.as_str()))))
-            }
-            (Value::String(s), "ends_with") => {
-                let Value::String(pat) = &args[0] else {
-                    return Ok((false, Value::Bool(false)));
-                };
-                Ok((false, Value::Bool(s.ends_with(pat.as_str()))))
-            }
-            (Value::String(s), "chars") => {
-                let characters = s
-                    .chars()
-                    .map(|character| Value::String(Arc::new(character.to_string())))
-                    .collect();
-                Ok((false, Value::List(Arc::new(characters))))
-            }
-            (Value::String(s), "split") => {
-                let Value::String(sep) = &args[0] else {
-                    return Ok((false, Value::List(Arc::new(Vec::new()))));
-                };
-                let parts = s
-                    .split(sep.as_str())
-                    .map(|p| Value::String(Arc::new(p.to_string())))
-                    .collect();
-                Ok((false, Value::List(Arc::new(parts))))
-            }
-            (Value::String(s), "replace") => {
-                let (Value::String(from), Value::String(to)) = (&args[0], &args[1]) else {
-                    return Ok((false, Value::String(s.clone())));
-                };
-                Ok((
-                    false,
-                    Value::String(Arc::new(s.replace(from.as_str(), to.as_str()))),
-                ))
+            (Value::String(s), _) if is_text_method(method) => {
+                text_method(s, method, args).map(|value| (false, value))
             }
 
             // Bytes, DateTime, Html

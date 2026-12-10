@@ -7320,6 +7320,9 @@ impl TypeChecker {
             self.unify_value(&exp_t, &act_t, &a.value, a.span);
         }
         self.check_call_requirements(m_info, Some(receiver_expr), args, span);
+        if found.is_native {
+            self.record_method_defaults(m_info, args, span);
+        }
         let ret = self.instantiate(&m_info.ret, &mapping);
         self.require_bounds(m_info, &mapping, method, BoundSite::MethodCall, span);
         if found.is_native && !m_info.requires.is_empty() {
