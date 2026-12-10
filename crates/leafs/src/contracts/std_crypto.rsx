@@ -70,10 +70,27 @@ pub fn hkdf(secret: Bytes, salt: Bytes, info: Bytes, length: Int, algorithm: Has
 pub fn pbkdf2(password: Bytes, salt: Bytes, iterations: Int, length: Int, algorithm: Hash = Hash::Sha256) -> Bytes
     requires iterations >= 1 else "PBKDF2 runs at least one iteration; formats ask for 600000 with SHA-256"
     requires length >= 0 else "`length` is the number of bytes to derive, 0 or more"
+// The authenticated ciphers `Crypto.seal` and `crypto::open` use: AES in
+// GCM mode (NIST SP 800-38D) with a key of 16, 24 or 32 bytes, and
+// ChaCha20-Poly1305 (RFC 8439) with a key of 32 bytes.
+pub enum Cipher {
+    AesGcm,
+    ChaCha20Poly1305,
+}
+
+// The plaintext of bytes `Crypto.seal` made with the same key, cipher and
+// associated data. `Invalid` for a key of the wrong length, and for bytes
+// sealed with another key or associated data, or changed since.
+pub fn open(key: Bytes, sealed: Bytes, associated: Bytes = Bytes.from_utf8(""), cipher: Cipher = Cipher::AesGcm) -> Result<Bytes, Error>
 // Whether `password` is the one an Argon2id `hash` was made from.
 pub fn verify_password(password: String, hash: String) -> Bool
 
 pub capability Crypto {
     fn hash_password(password: String) -> Result<String, Error>
     fn random_token(bytes: Int = 32) -> String
+    // `plaintext` encrypted and authenticated together with `associated`,
+    // which is not encrypted but must be the same to open it: a fresh
+    // random 12-byte nonce, the ciphertext and a 16-byte tag. `Invalid`
+    // for a key of the wrong length.
+    fn seal(key: Bytes, plaintext: Bytes, associated: Bytes = Bytes.from_utf8(""), cipher: Cipher = Cipher::AesGcm) -> Result<Bytes, Error>
 }

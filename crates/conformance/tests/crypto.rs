@@ -1,7 +1,7 @@
 //! `std/crypto`: hashes, HMAC and SHAKE checked against published test
 //! vectors, and the former spellings `sha256`/`hmac_sha256`.
 
-use rsc_conformance::{check_source, run_source};
+use rsc_conformance::{check_source, run_source, run_test_source};
 
 fn printed(body: &str) -> String {
     run_source(&format!(
@@ -237,4 +237,87 @@ fn pbkdf2_without_iterations_is_a_compile_error() {
         only("use std/crypto\n\npub fn key() -> Bytes {\n    crypto::pbkdf2(Bytes.from_utf8(\"pw\"), Bytes.from_utf8(\"salt\"), 0, 32)\n}\n").0,
         "`crypto::pbkdf2` requires `iterations >= 1`"
     );
+}
+
+fn sealed(body: &str) -> String {
+    run_source(&format!(
+        "use std/crypto::{{Crypto, Cipher, Error, ErrorKind}}\n\nfn main() -> Result<(), Error> !Crypto {{\n    let key = Bytes.from_hex(\"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\") ?? Bytes.from_utf8(\"\")\n    let note = Bytes.from_utf8(\"meet at noon\")\n{body}\n    Ok(())\n}}\n"
+    ))
+    .unwrap_or_else(|error| error)
+}
+
+#[test]
+fn open_reads_the_nist_aes_gcm_vector() {
+    // NIST GCM test case 2: zero key, zero nonce, 16 zero bytes.
+    assert_eq!(
+        printed(
+            r#"    let key = Bytes.from_hex("00000000000000000000000000000000") ?? abc
+    let sealed = Bytes.from_hex("0000000000000000000000000388dace60b6a392f328c2b971b2fe78ab6e47d42cec13bdf53a67b21257bddf") ?? abc
+    println(crypto::open(key, sealed)?.to_hex())"#
+        ),
+        "00000000000000000000000000000000"
+    );
+}
+
+#[test]
+fn sealed_bytes_open_with_each_cipher() {
+    assert_eq!(
+        sealed(
+            r#"    let gcm = Crypto.seal(key, note)?
+    let chacha = Crypto.seal(key, note, Bytes.from_utf8("order 7"), Cipher::ChaCha20Poly1305)?
+    let again = Crypto.seal(key, note)?
+    println("${gcm.len()} ${crypto::open(key, gcm)?.to_utf8()} ${crypto::open(key, chacha, Bytes.from_utf8("order 7"), Cipher::ChaCha20Poly1305)?.to_utf8()} ${gcm != again}")"#
+        ),
+        "40 meet at noon meet at noon true"
+    );
+}
+
+#[test]
+fn sealed_bytes_with_other_associated_data_are_invalid() {
+    assert_eq!(
+        sealed(
+            r#"    let sealed = Crypto.seal(key, note, Bytes.from_utf8("order 7"))?
+    match crypto::open(key, sealed, Bytes.from_utf8("order 8")) {
+        Ok(_) => println("opened"),
+        Err(e) => println("${e.kind == ErrorKind::Invalid} ${e.message}"),
+    }"#
+        ),
+        "true the bytes were not sealed with this key and associated data, or were changed"
+    );
+}
+
+#[test]
+fn a_key_of_the_wrong_length_is_invalid() {
+    assert_eq!(
+        sealed(
+            r#"    match Crypto.seal(note, note) {
+        Ok(_) => println("sealed"),
+        Err(e) => println(e.message),
+    }"#
+        ),
+        "an AES key is 16, 24 or 32 bytes long, found 12"
+    );
+}
+
+#[test]
+fn a_test_fixes_the_nonce_by_replacing_seal() {
+    let source = r#"
+use std/crypto::{Crypto, Error}
+
+fn ticket(key: Bytes) -> Result<String, Error> !Crypto {
+    Ok(Crypto.seal(key, Bytes.from_utf8("seat 12"))?.to_hex())
+}
+
+test "the sealed ticket is what seal gave" {
+    let found = mock Crypto {
+        seal(_key, plaintext, _associated, _cipher) => Ok(plaintext)
+    } in {
+        ticket(Bytes.from_utf8("k"))
+    }
+    assert_eq(found, Ok(Bytes.from_utf8("seat 12").to_hex()))
+    println("fixed")
+}
+"#;
+
+    assert_eq!(run_test_source(source), Ok("fixed".to_string()));
 }

@@ -99,6 +99,48 @@ pub fn pbkdf2(password: Bytes, salt: Bytes, iterations: Int, length: Int, algori
 
 For storing passwords `Crypto.hash_password` (Argon2id) is the one to use; PBKDF2 is for formats and protocols that prescribe it.
 
+## Encrypting
+
+`Crypto.seal` encrypts and authenticates in one step, with a cipher that tells when the bytes were changed (AEAD): it draws a fresh random nonce for every call and puts it in front of the ciphertext, so there is no nonce to keep or to reuse by mistake. `crypto::open` reads it back. Raw block modes (CBC, CTR) without authentication are not offered: bytes changed on the way would decrypt to garbage instead of an error.
+
+<!-- ignore: part of the contract of std/crypto, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
+// AES in GCM mode (NIST SP 800-38D) with a key of 16, 24 or 32 bytes,
+// and ChaCha20-Poly1305 (RFC 8439) with a key of 32 bytes.
+pub enum Cipher {
+    AesGcm,
+    ChaCha20Poly1305,
+}
+
+// The plaintext of bytes `Crypto.seal` made with the same key, cipher and
+// associated data. `Invalid` for a key of the wrong length, and for bytes
+// sealed with another key or associated data, or changed since.
+pub fn open(key: Bytes, sealed: Bytes, associated: Bytes = Bytes.from_utf8(""), cipher: Cipher = Cipher::AesGcm) -> Result<Bytes, Error>
+
+pub capability Crypto {
+    // `plaintext` encrypted and authenticated together with `associated`,
+    // which is not encrypted but must be the same to open it: a fresh
+    // random 12-byte nonce, the ciphertext and a 16-byte tag.
+    fn seal(key: Bytes, plaintext: Bytes, associated: Bytes = Bytes.from_utf8(""), cipher: Cipher = Cipher::AesGcm) -> Result<Bytes, Error>
+}
+```
+
+```rust
+use std/crypto::{Crypto, Error}
+
+pub fn store_note(key: Bytes, owner: String, note: String) -> Result<String, Error> !Crypto {
+    // The owner is bound to the note: opened under another owner, it fails.
+    Ok(Crypto.seal(key, Bytes.from_utf8(note), Bytes.from_utf8(owner))?.to_base64())
+}
+
+pub fn read_note(key: Bytes, owner: String, stored: String) -> Result<String, Error> {
+    let sealed = Bytes.from_base64(stored) ?? Bytes.from_utf8("")
+    Ok(crypto::open(key, sealed, Bytes.from_utf8(owner))?.to_utf8())
+}
+```
+
+A key is 32 random bytes: `Bytes.from_hex(Crypto.random_token(32))`, or `crypto::hkdf` of a longer secret.
+
 ## Passwords and tokens
 
 <!-- ignore: part of the contract of std/crypto, which the compiler already defines, so a copy is defined twice -->

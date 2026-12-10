@@ -36,3 +36,5 @@ pbkdf2.workspace = true
 subtle.workspace = true
 crc.workspace = true
 adler2.workspace = true
+aes-gcm.workspace = true
+chacha20poly1305.workspace = true

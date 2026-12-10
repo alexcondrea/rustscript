@@ -837,6 +837,7 @@ mod tests {
                         "hash",
                         "hkdf",
                         "hmac",
+                        "open",
                         "pbkdf2",
                         "shake",
                         "verify_password"

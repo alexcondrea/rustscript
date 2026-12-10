@@ -8,8 +8,11 @@
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use aes_gcm::aead::{Aead, AeadCore, KeyInit, Payload};
+use aes_gcm::{Aes128Gcm, Aes256Gcm};
 use argon2::password_hash::{SaltString, rand_core::OsRng as ArgonOsRng};
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
+use chacha20poly1305::ChaCha20Poly1305;
 use hmac::{Mac, SimpleHmac};
 use rand::RngCore;
 use rsc_vm::{CapabilityCallCtx, HostCapabilityHandler, Value};
@@ -132,6 +135,22 @@ fn handle_crypto(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, S
                 .map_err(|_| format!("`iterations` is at most {}", u32::MAX))?;
             Ok(bytes(pbkdf2(algorithm, password, salt, rounds, length)))
         }
+        "seal" => {
+            let key = arg.bytes(0)?;
+            let plaintext = arg.bytes(1)?;
+            let associated = arg.bytes_or_empty(2)?;
+            let cipher = arg.variant(3, "AesGcm")?;
+            let mut nonce = [0u8; NONCE_LEN];
+            rand::rngs::OsRng.fill_bytes(&mut nonce);
+            Ok(answer(seal(cipher, key, &nonce, plaintext, associated)))
+        }
+        "open" => {
+            let key = arg.bytes(0)?;
+            let sealed = arg.bytes(1)?;
+            let associated = arg.bytes_or_empty(2)?;
+            let cipher = arg.variant(3, "AesGcm")?;
+            Ok(answer(open(cipher, key, sealed, associated)))
+        }
         "hash_password" => {
             let password = arg.string(0)?;
             let salt = SaltString::generate(&mut ArgonOsRng);
@@ -184,6 +203,14 @@ impl<'a> Args<'a> {
         match self.args.get(at) {
             Some(Value::Bytes(data)) => Ok(data.as_slice()),
             other => Err(self.expected("Bytes", at, other)),
+        }
+    }
+
+    /// Bytes that may be left out, empty then.
+    pub(crate) fn bytes_or_empty(&self, at: usize) -> Result<&'a [u8], String> {
+        match self.args.get(at) {
+            None => Ok(&[]),
+            Some(_) => self.bytes(at),
         }
     }
 
@@ -356,6 +383,109 @@ fn pbkdf2(
             .expect("HMAC takes a key of any length");
         out
     })
+}
+
+/// The bytes of the random nonce `seal` puts in front of what it seals.
+const NONCE_LEN: usize = 12;
+
+/// The bytes of the tag both ciphers put after the ciphertext.
+const TAG_LEN: usize = 16;
+
+/// `nonce`, then `plaintext` encrypted and authenticated with `associated`.
+fn seal(
+    cipher: &str,
+    key: &[u8],
+    nonce: &[u8; NONCE_LEN],
+    plaintext: &[u8],
+    associated: &[u8],
+) -> Result<Vec<u8>, String> {
+    let payload = Payload {
+        msg: plaintext,
+        aad: associated,
+    };
+    let sealed = with_aead(cipher, key, |aead| {
+        aead.encrypt(nonce.into(), payload)
+            .map_err(|_| "the bytes are too long to seal".to_string())
+    })?;
+    let mut out = nonce.to_vec();
+    out.extend_from_slice(&sealed);
+    Ok(out)
+}
+
+fn open(cipher: &str, key: &[u8], sealed: &[u8], associated: &[u8]) -> Result<Vec<u8>, String> {
+    if sealed.len() < NONCE_LEN + TAG_LEN {
+        return Err(format!(
+            "sealed bytes are at least {} long: a {NONCE_LEN}-byte nonce and a {TAG_LEN}-byte tag",
+            NONCE_LEN + TAG_LEN
+        ));
+    }
+    let (nonce, ciphertext) = sealed.split_at(NONCE_LEN);
+    let payload = Payload {
+        msg: ciphertext,
+        aad: associated,
+    };
+    with_aead(cipher, key, |aead| {
+        aead.decrypt(nonce.into(), payload).map_err(|_| {
+            "the bytes were not sealed with this key and associated data, or were changed"
+                .to_string()
+        })
+    })
+}
+
+/// Runs `body` with the cipher `Cipher::<cipher>` under `key`.
+fn with_aead<T>(
+    cipher: &str,
+    key: &[u8],
+    body: impl FnOnce(&dyn NonceTwelveAead) -> Result<T, String>,
+) -> Result<T, String> {
+    match (cipher, key.len()) {
+        ("AesGcm", 16) => body(&Aes128Gcm::new(key.into())),
+        ("AesGcm", 24) => body(&Aes192Gcm::new(key.into())),
+        ("AesGcm", 32) => body(&Aes256Gcm::new(key.into())),
+        ("AesGcm", other) => Err(format!(
+            "an AES key is 16, 24 or 32 bytes long, found {other}"
+        )),
+        ("ChaCha20Poly1305", 32) => body(&ChaCha20Poly1305::new(key.into())),
+        ("ChaCha20Poly1305", other) => Err(format!(
+            "a ChaCha20-Poly1305 key is 32 bytes long, found {other}"
+        )),
+        (other, _) => Err(format!("`Cipher` has no variant `{other}`")),
+    }
+}
+
+type Aes192Gcm = aes_gcm::AesGcm<aes_gcm::aes::Aes192, aes_gcm::aead::consts::U12>;
+
+/// The one shape of `encrypt` and `decrypt` both ciphers share, with a
+/// 12-byte nonce.
+trait NonceTwelveAead {
+    fn encrypt(
+        &self,
+        nonce: &aes_gcm::Nonce<aes_gcm::aead::consts::U12>,
+        payload: Payload<'_, '_>,
+    ) -> Result<Vec<u8>, aes_gcm::Error>;
+    fn decrypt(
+        &self,
+        nonce: &aes_gcm::Nonce<aes_gcm::aead::consts::U12>,
+        payload: Payload<'_, '_>,
+    ) -> Result<Vec<u8>, aes_gcm::Error>;
+}
+
+impl<A: Aead + AeadCore<NonceSize = aes_gcm::aead::consts::U12>> NonceTwelveAead for A {
+    fn encrypt(
+        &self,
+        nonce: &aes_gcm::Nonce<aes_gcm::aead::consts::U12>,
+        payload: Payload<'_, '_>,
+    ) -> Result<Vec<u8>, aes_gcm::Error> {
+        Aead::encrypt(self, nonce, payload)
+    }
+
+    fn decrypt(
+        &self,
+        nonce: &aes_gcm::Nonce<aes_gcm::aead::consts::U12>,
+        payload: Payload<'_, '_>,
+    ) -> Result<Vec<u8>, aes_gcm::Error> {
+        Aead::decrypt(self, nonce, payload)
+    }
 }
 
 /// `Ok(bytes)`, or an `Invalid` error with the message.
