@@ -641,6 +641,13 @@ pub enum Instr {
         dst: Reg,
         src: Reg,
     },
+    /// The value at a field of a variable moved into `dst`: the receiver of
+    /// `x.f = x.f.method(...)`.
+    TakePlace {
+        dst: Reg,
+        root: Reg,
+        path: Vec<LValueStep>,
+    },
     /// `text = "${text}..."`: the rest of the parts appended to the text in
     /// `dst`, in place when no other value shares it.
     AppendText {
@@ -1279,8 +1286,7 @@ impl FnCompiler<'_> {
                 self.emit(Instr::Concat { dst, srcs });
             }
             IrExpr::GetField { base, field } => {
-                let br = self.alloc_reg();
-                self.compile_expr(base, br);
+                let br = self.read_in_place(base, &IrExpr::Unit);
                 self.emit(Instr::GetField {
                     dst,
                     base: br,
@@ -1343,41 +1349,24 @@ impl FnCompiler<'_> {
                     writeback_reg: wb,
                 });
             }
+            // The lowering calls every method by name (`CallMethodByName`),
+            // which also writes a changed receiver back; this form is kept
+            // as a plain call of the method's function.
             IrExpr::CallMethod {
                 method_func_id,
-                mutates_self,
                 receiver,
-                writeback,
                 args,
+                ..
             } => {
                 let recv_reg = self.alloc_reg();
                 self.compile_expr(receiver, recv_reg);
                 let mut call_args = vec![recv_reg];
                 call_args.extend(self.compile_args(args));
-                let wb = if *mutates_self {
-                    writeback.as_ref().and_then(|lv| self.compile_lvalue(lv))
-                } else {
-                    None
-                };
                 self.emit(Instr::CallFn {
                     dst,
                     func_id: *method_func_id,
                     args: call_args,
                 });
-                if let Some((root_reg, steps)) = wb {
-                    if steps.is_empty() && root_reg != recv_reg {
-                        self.emit(Instr::Move {
-                            dst: root_reg,
-                            src: recv_reg,
-                        });
-                    } else if !steps.is_empty() {
-                        self.emit(Instr::SetField {
-                            obj_reg: root_reg,
-                            path: steps,
-                            val: recv_reg,
-                        });
-                    }
-                }
             }
             IrExpr::CallMethodByName {
                 method,
@@ -1472,6 +1461,35 @@ impl FnCompiler<'_> {
                                     self.current_span = outer;
                                 } else if steps.is_empty() {
                                     self.compile_expr(value, root_reg);
+                                } else if let Some((span, method, args)) =
+                                    rebuilt_by_a_method(target, value)
+                                {
+                                    let outer = match span {
+                                        Some(span) => self.current_span.replace(span),
+                                        None => self.current_span,
+                                    };
+                                    let recv_reg = self.alloc_reg();
+                                    self.emit(Instr::TakePlace {
+                                        dst: recv_reg,
+                                        root: root_reg,
+                                        path: steps.clone(),
+                                    });
+                                    let arg_regs = self.compile_args(args);
+                                    let val_reg = self.alloc_reg();
+                                    self.emit(Instr::CallMethodByName {
+                                        dst: val_reg,
+                                        method: method.to_string(),
+                                        receiver: recv_reg,
+                                        args: arg_regs,
+                                        writeback_reg: None,
+                                        in_place: false,
+                                    });
+                                    self.emit(Instr::SetField {
+                                        obj_reg: root_reg,
+                                        path: steps,
+                                        val: val_reg,
+                                    });
+                                    self.current_span = outer;
                                 } else {
                                     let val_reg = self.alloc_reg();
                                     self.compile_expr(value, val_reg);
@@ -2319,6 +2337,14 @@ impl Vm {
             match instr {
                 Instr::LoadConst { dst, val } => regs[*dst as usize] = val.clone(),
                 Instr::Move { dst, src } => regs[*dst as usize] = regs[*src as usize].clone(),
+                Instr::TakePlace { dst, root, path } => {
+                    let steps = resolve_steps(path, regs);
+                    regs[*dst as usize] = if shared.bound.iter().any(|(reg, _)| reg == root) {
+                        read_at_path(&regs[*root as usize], &steps)?
+                    } else {
+                        take_at_path(&mut regs[*root as usize], &steps)?
+                    };
+                }
                 Instr::TakeVar { dst, src } => {
                     // A variable a mock handler shares is read by the handler
                     // during the call, so it keeps its value.
@@ -2544,7 +2570,8 @@ impl Vm {
                     };
                 }
                 Instr::SetField { obj_reg, path, val } => {
-                    let new_val = regs[*val as usize].clone();
+                    // The value register holds the value for this write alone.
+                    let new_val = std::mem::replace(&mut regs[*val as usize], Value::Unit);
                     let resolved_steps: Vec<ResolvedStep> = path
                         .iter()
                         .map(|s| match s {
@@ -3924,14 +3951,19 @@ fn resolve_steps(steps: &[LValueStep], regs: &[Value]) -> Vec<ResolvedStep> {
         .collect()
 }
 
-/// `x = x.method(args)` where no argument reads `x`: the method, its
+/// `x = x.method(args)` (or `x.f = x.f.method(args)`) where no argument
+/// reads `x`: the method, its
 /// arguments and the span of the call. The receiver can be moved out of
 /// `x` for the call, so a method that builds a new list from it reuses it.
 fn rebuilt_by_a_method<'a>(
     target: &IrLValue,
     value: &'a IrExpr,
 ) -> Option<(Option<rsc_diagnostics::Span>, &'a str, &'a [IrExpr])> {
-    let IrLValue::Var(name) = target else {
+    let mut root = target;
+    while let IrLValue::Field { base, .. } = root {
+        root = base;
+    }
+    let IrLValue::Var(name) = root else {
         return None;
     };
     let (span, call) = match value {
@@ -3947,14 +3979,47 @@ fn rebuilt_by_a_method<'a>(
     else {
         return None;
     };
-    let IrExpr::Var(receiver) = &**receiver else {
-        return None;
-    };
     let mut read = BTreeSet::new();
     for arg in args {
         collect_free_vars(arg, &mut read);
     }
-    (receiver == name && !read.contains(name)).then_some((span, method.as_str(), args.as_slice()))
+    (reads_the_place(target, receiver) && !read.contains(name)).then_some((
+        span,
+        method.as_str(),
+        args.as_slice(),
+    ))
+}
+
+/// Whether `read` reads the variable or field `place` names.
+fn reads_the_place(place: &IrLValue, read: &IrExpr) -> bool {
+    match (place, read) {
+        (IrLValue::Var(name), IrExpr::Var(read)) => name == read,
+        (
+            IrLValue::Field { base, field },
+            IrExpr::GetField {
+                base: read,
+                field: read_field,
+            },
+        ) => field == read_field && reads_the_place(base, read),
+        _ => false,
+    }
+}
+
+/// The value at a place, read without changing it.
+fn read_at_path(target: &Value, steps: &[ResolvedStep]) -> Result<Value, String> {
+    let mut value = target.clone();
+    for step in steps {
+        value = match (&value, step) {
+            (Value::Struct(s), ResolvedStep::Field(fname)) => s
+                .fields
+                .iter()
+                .find(|(k, _)| k == fname)
+                .map(|(_, v)| v.clone())
+                .ok_or_else(|| format!("missing field `{fname}`"))?,
+            _ => return Err("invalid mutation target".into()),
+        };
+    }
+    Ok(value)
 }
 
 /// The built-in methods that change the list or the map they are called on.

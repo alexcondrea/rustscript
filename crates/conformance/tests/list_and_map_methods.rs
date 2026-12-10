@@ -135,3 +135,18 @@ fn min_of_an_int_and_a_float_is_a_type_error() {
             .contains("expected `Int`, found `Float`")
     );
 }
+
+#[test]
+fn a_heap_kept_in_a_field_takes_time_in_proportion_to_n_log_n() {
+    let started = Instant::now();
+
+    let output = run_source(
+        "use std/list\n\nstruct Scheduler {\n    queue: List<Int>,\n}\n\nfn main() {\n    var scheduler = Scheduler { queue: [] }\n    for i in 0..100000 {\n        scheduler.queue = scheduler.queue.heap_push(100000 - i, fn(x) { x })\n    }\n    println(\"${scheduler.queue[0] ?? 0} ${scheduler.queue.len()}\")\n}\n",
+    )
+    .unwrap_or_else(|error| error);
+
+    assert_eq!(
+        (output.as_str(), started.elapsed() < Duration::from_secs(15)),
+        ("1 100000", true)
+    );
+}

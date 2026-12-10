@@ -165,3 +165,27 @@ fn a_list_rebuilt_from_itself_keeps_a_copy_taken_before() {
         "[3, 1, 2] [1, 2, 3]"
     );
 }
+
+#[test]
+fn reading_a_field_before_pushing_to_it_leaves_no_copy_behind() {
+    let started = Instant::now();
+
+    let output = printed(
+        "    var bag = Bag { items: [] }\n    for i in 0..150000 {\n        if bag.items.len() < 1000000 {\n            bag.items.push(i)\n        }\n    }\n    println(\"${bag.items.len()}\")",
+    );
+
+    assert_eq!(
+        (output.as_str(), started.elapsed() < Duration::from_secs(15)),
+        ("150000", true)
+    );
+}
+
+#[test]
+fn a_field_rebuilt_by_its_own_method_keeps_a_copy_taken_before() {
+    assert_eq!(
+        printed(
+            "    var bag = Bag { items: [3, 1, 2] }\n    let kept = bag\n    bag.items = bag.items.sort_by_key(fn(x) { x })\n    println(\"${kept.items} ${bag.items}\")"
+        ),
+        "[3, 1, 2] [1, 2, 3]"
+    );
+}

@@ -32,7 +32,7 @@ The modules hold no types and no capability, so nothing goes into the braces of 
 | `items.find(fn(x) { ... })` | `T?`: the first element the condition holds for |
 | `items.fold(init, fn(acc, x) { ... })` | the value built up over all elements, starting with `init` |
 | `items.group_by(fn(x) { ... })` | `Map<K, List<T>>`: the elements by the key the function returns |
-| `queue.heap_push(x, fn(x) { key })`, `queue.heap_pop(fn(x) { key })` | the list as a priority queue: `queue[0]` is the element with the smallest key, `heap_push` adds one and `heap_pop` takes the first off; both take time in proportion to the logarithm of the length when written as `queue = queue.heap_push(...)`; every call on one queue gives the same key function |
+| `queue.heap_push(x, fn(x) { key })`, `queue.heap_pop(fn(x) { key })` | the list as a priority queue: `queue[0]` is the element with the smallest key, `heap_push` adds one and `heap_pop` takes the first off; both take time in proportion to the logarithm of the length when written as `queue = queue.heap_push(...)` (or `s.queue = s.queue.heap_push(...)` for a field); every call on one queue gives the same key function |
 | `items.index_of(x)` | `Int?`: the position of the first element equal to `x` |
 | `items.is_empty()` | `Bool` |
 | `items.is_sorted()` | `Bool`: every element is less than or equal to the next |
@@ -56,7 +56,7 @@ The modules hold no types and no capability, so nothing goes into the braces of 
 
 `binary_search`, `is_sorted`, `min` and `max` need `T: Ordered`, `contains`, `dedupe` and `index_of` need `T: Equatable`.
 
-Every method returns a new value. What Go's `slices.Insert` and `slices.Delete` do is cutting and joining: `items.slice(0, i) + [x] + items.slice(i)` puts `x` in at `i`, `items.slice(0, i) + items.slice(i + 1)` takes the element at `i` out, and `[x] + items` and `items.slice(1)` work at the front. The natural order is `items.sort_by_key(fn(x) { x })`. The entries of a map as a list of pairs are `for pair in totals { pair }`.
+Every method returns a new value. Putting elements in and taking them out is cutting and joining: `items.slice(0, i) + [x] + items.slice(i)` puts `x` in at `i`, `items.slice(0, i) + items.slice(i + 1)` takes the element at `i` out, and `[x] + items` and `items.slice(1)` work at the front; each of these copies the list, so a queue taken from the front in a loop is better walked by position (`for i in 0..limit { let Some(job) = jobs[i] else { break } ... }`) or kept as a heap. The natural order is `items.sort_by_key(fn(x) { x })`. The entries of a map as a list of pairs are `for pair in totals { pair }`.
 
 ```rust
 use std/list

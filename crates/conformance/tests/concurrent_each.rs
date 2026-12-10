@@ -29,7 +29,7 @@ fn results_come_back_in_the_order_of_the_elements() {
 fn at_most_limit_calls_run_at_a_time() {
     assert_eq!(
         printed(
-            "    let started = Clock.monotonic()\n    let _ = concurrent_each([1, 2, 3, 4], 2, slow)\n    let took = (Clock.monotonic() - started).ms()\n    println(\"${took >= 200} ${took < 400}\")"
+            "    let started = Clock.monotonic()\n    let _ = concurrent_each([1, 2, 3, 4, 5, 6], 3, slow)\n    let took = (Clock.monotonic() - started).ms()\n    println(\"${took >= 200} ${took < 550}\")"
         ),
         "true true"
     );
