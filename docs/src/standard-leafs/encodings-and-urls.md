@@ -151,6 +151,7 @@ pub struct PemBlock {
 
 pub fn parse_csv(text: String, separator: String = ",") -> Result<List<List<String>>, Error>
 pub fn build_csv(rows: List<List<String>>, separator: String = ",") -> String
+pub fn build_table(rows: List<List<String>>, gap: Int = 2, align_right: List<Int> = []) -> String
 pub fn parse_pem(text: String) -> Result<List<PemBlock>, Error>
 pub fn build_pem(blocks: List<PemBlock>) -> String
 ```
@@ -158,6 +159,7 @@ pub fn build_pem(blocks: List<PemBlock>) -> String
 - **CSV follows RFC 4180.** A field in `"` may hold the separator, line breaks and `""` for a quote; a line ends with `\n` or `\r\n`; empty lines are skipped. Every row has as many fields as the first, and a row that does not, a quote inside an unquoted field or a quoted field never closed is an `Err` of kind `Invalid` that names the line.
 - **`encoding::build_csv` quotes a field only where it needs it**: when it holds the separator, a quote or a line break, or starts with a space or a tab. Each row ends with `\n`.
 - **The separator is one character** other than a quote or a line break, `,` unless given: `encoding::parse_csv(text, ";")`, `encoding::parse_csv(text, "\t")`. Another separator is a compile error where the call is written with a literal, a runtime error otherwise.
+- **`encoding::build_table` writes rows in aligned columns** for a terminal or a log: each column as wide as its widest cell in characters, `gap` spaces between columns (2 unless given), `\n` after each row. A column listed in `align_right` (from 0) is padded on its left, as amounts are; the last cell of a row aligned left gets no spaces after it. `encoding::build_table([["name", "qty"], ["Kiwi", "3"]], 1, [1])` is `"name qty\nKiwi   3\n"`.
 - **A table with a header row** is the first row and the rest: `rows[0]` names the columns, `rows.slice(1)` holds the records (with `use std/list`).
 - **`encoding::parse_pem` reads every block** (`-----BEGIN CERTIFICATE-----` ... `-----END CERTIFICATE-----`) and skips the text around them; `Key: Value` lines at the start of a block are its `headers`. A block without its end line or with a body that is not base64 is an `Err` of kind `Invalid`. **`encoding::build_pem`** writes the bytes in lines of 64 characters.
 

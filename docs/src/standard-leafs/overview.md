@@ -17,7 +17,7 @@ RustScript ships with **20 standard modules** compiled directly into the `rsc` b
 | `std/map` | methods of `Map`: `contains_key`, `is_empty`, `keys`, `values` | — | What a map can be asked beyond `len`, `remove` |
 | `std/text` | methods of `String` to search, cut, pad, trim, classify and quote it: `index_of`, `slice`, `split`, `split_once`, `pad_start`, `trim`, `is_digit`, `quote`, … | — | What a text can be asked beyond `len` |
 | `std/url` | `url::parse`, `build`, `parse_query`, `build_query`, `escape`, `unescape`, `escape_path`, `unescape_path` | — | URLs taken apart and built, query strings with every value of a key, escapes |
-| `std/encoding` | `encoding::parse_csv`, `build_csv`, `parse_pem`, `build_pem` | — | CSV tables (RFC 4180) and PEM blocks |
+| `std/encoding` | `encoding::parse_csv`, `build_csv`, `build_table`, `parse_pem`, `build_pem` | — | CSV tables (RFC 4180), aligned text tables and PEM blocks |
 | `std/math` | constants `math::PI`, `MAX_INT`, `INFINITY`, …; methods of `Float`: `sqrt`, `pow`, `log`, `sin`, `atan2`, `hypot`, `is_nan`, …; `math::float_from_bits`; methods of `Int` on its bits: `shift_right_unsigned`, `rotate_left`, `count_ones`, … | — | Analysis and trigonometry on floats, number limits, what the bit operators leave out |
 | `std/random` | — | `!Random`: `int(start, end)`, `float`, `choice`, `shuffle` | Random numbers and orders from the system's secure generator, fixed in tests with `mock` |
 | `std/path` | `path::join`, `clean`, `dir`, `base`, `ext`, `is_abs`, `relative`, `matches` | — | Paths taken apart, joined, made relative and matched against a pattern, as text |

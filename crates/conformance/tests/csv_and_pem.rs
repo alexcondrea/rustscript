@@ -92,3 +92,24 @@ fn pem_block_without_its_end_line_is_invalid() {
         "error: the block `KEY` has no `-----END KEY-----` line ErrorKind::Invalid"
     );
 }
+
+#[test]
+fn a_table_is_written_in_aligned_columns() {
+    let output = printed(
+        r#"    let rows = [["name", "qty", "note"], ["Äpfel", "12", "fresh"], ["Kiwi", "3"]]
+    println(encoding::build_table(rows).quote())
+    println(encoding::build_table(rows, 1, [1]).quote())"#,
+    );
+
+    assert_eq!(
+        output,
+        "\"name   qty  note\\nÄpfel  12   fresh\\nKiwi   3\\n\"\n\"name  qty note\\nÄpfel  12 fresh\\nKiwi    3\\n\""
+    );
+}
+
+#[test]
+fn a_negative_gap_is_an_error() {
+    let output = printed(r#"    println(encoding::build_table([["a"]], -1))"#);
+
+    assert!(output.contains("requires `gap >= 0`"), "{output}");
+}

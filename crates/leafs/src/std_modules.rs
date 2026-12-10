@@ -866,7 +866,13 @@ mod tests {
                 ),
                 (
                     "std/encoding",
-                    vec!["build_csv", "build_pem", "parse_csv", "parse_pem"]
+                    vec![
+                        "build_csv",
+                        "build_pem",
+                        "build_table",
+                        "parse_csv",
+                        "parse_pem"
+                    ]
                 ),
                 ("std/math", vec!["float_from_bits"]),
                 (

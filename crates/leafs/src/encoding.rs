@@ -31,6 +31,38 @@ fn handle_encoding(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value,
             };
             Ok(string(build_csv(rows, separator(args.get(1)))))
         }
+        "build_table" => {
+            let (Some(Value::List(rows)), Some(Value::Int(gap)), Some(Value::List(right))) =
+                (args.first(), args.get(1), args.get(2))
+            else {
+                return Err(wrong());
+            };
+            let right: Vec<usize> = right
+                .iter()
+                .filter_map(|column| match column {
+                    Value::Int(column) => usize::try_from(*column).ok(),
+                    _ => None,
+                })
+                .collect();
+            let rows: Vec<Vec<&str>> = rows
+                .iter()
+                .map(|row| match row {
+                    Value::List(cells) => cells
+                        .iter()
+                        .map(|cell| match cell {
+                            Value::String(text) => text.as_str(),
+                            _ => "",
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                })
+                .collect();
+            Ok(string(build_table(
+                &rows,
+                usize::try_from(*gap).unwrap_or(0),
+                &right,
+            )))
+        }
         "parse_pem" => {
             let Some(Value::String(text)) = args.first() else {
                 return Err(wrong());
@@ -178,6 +210,42 @@ fn build_csv(rows: &[Value], separator: char) -> String {
             })
             .collect();
         out.push_str(&written.join(&separator.to_string()));
+        out.push('\n');
+    }
+    out
+}
+
+/// The rows in columns as wide as their widest cell, in characters.
+fn build_table(rows: &[Vec<&str>], gap: usize, right: &[usize]) -> String {
+    let mut widths: Vec<usize> = Vec::new();
+    for row in rows {
+        for (column, cell) in row.iter().enumerate() {
+            let width = cell.chars().count();
+            match widths.get_mut(column) {
+                Some(widest) => *widest = (*widest).max(width),
+                None => widths.push(width),
+            }
+        }
+    }
+    let mut out = String::new();
+    for row in rows {
+        let mut line = String::new();
+        for (column, cell) in row.iter().enumerate() {
+            if column > 0 {
+                line.push_str(&" ".repeat(gap));
+            }
+            let fill = " ".repeat(widths[column] - cell.chars().count());
+            if right.contains(&column) {
+                line.push_str(&fill);
+                line.push_str(cell);
+            } else {
+                line.push_str(cell);
+                if column + 1 < row.len() {
+                    line.push_str(&fill);
+                }
+            }
+        }
+        out.push_str(&line);
         out.push('\n');
     }
     out
