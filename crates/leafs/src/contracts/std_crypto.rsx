@@ -34,6 +34,43 @@ pub fn hmac(key: Bytes, message: Bytes, algorithm: Hash = Hash::Sha256) -> Bytes
 pub fn shake(data: Bytes, length: Int, strength: Int = 256) -> Bytes
     requires length >= 0 else "`length` is the number of bytes to make, 0 or more"
     requires strength == 128 || strength == 256 else "the strength is 128 (SHAKE128) or 256 (SHAKE256)"
+// Whether `a` and `b` are the same bytes, in a time that depends only on
+// their lengths: compare a secret (a MAC, a token) this way, never with
+// `==`, which stops at the first difference and tells an attacker where.
+pub fn constant_time_equal(a: Bytes, b: Bytes) -> Bool
+
+// Checksums for errors in transmission and storage, and hashes for hash
+// tables, not for secrets: CRC-32 (IEEE, as in gzip, zip and PNG), CRC-32C
+// (Castagnoli, as in iSCSI and ext4), CRC-64 (ISO and ECMA), Adler-32 (as
+// in zlib), and FNV-1 and FNV-1a with 32 and 64 bits.
+pub enum Checksum {
+    Crc32,
+    Crc32c,
+    Crc64Iso,
+    Crc64Ecma,
+    Adler32,
+    Fnv32,
+    Fnv32a,
+    Fnv64,
+    Fnv64a,
+}
+
+// The checksum of `data`; a 32-bit one is its value from 0 up, a 64-bit
+// one its 64 bits as an `Int`, negative when the highest bit is set.
+pub fn checksum(data: Bytes, algorithm: Checksum = Checksum::Crc32) -> Int
+
+// `length` bytes of key material derived from `secret` with HKDF (RFC
+// 5869); `salt` and `info` may be empty. `Invalid` for more than 255
+// digests of the hash.
+pub fn hkdf(secret: Bytes, salt: Bytes, info: Bytes, length: Int, algorithm: Hash = Hash::Sha256) -> Result<Bytes, Error>
+    requires length >= 0 else "`length` is the number of bytes to derive, 0 or more"
+// `length` bytes of a key derived from a password with PBKDF2 (RFC 8018)
+// over HMAC. For storing passwords `Crypto.hash_password` is the one to
+// use; PBKDF2 is for formats and protocols that prescribe it.
+pub fn pbkdf2(password: Bytes, salt: Bytes, iterations: Int, length: Int, algorithm: Hash = Hash::Sha256) -> Bytes
+    requires iterations >= 1 else "PBKDF2 runs at least one iteration; formats ask for 600000 with SHA-256"
+    requires length >= 0 else "`length` is the number of bytes to derive, 0 or more"
+// Whether `password` is the one an Argon2id `hash` was made from.
 pub fn verify_password(password: String, hash: String) -> Bool
 
 pub capability Crypto {

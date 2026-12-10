@@ -831,7 +831,16 @@ mod tests {
                 ("std/json", vec!["decode", "encode", "parse"]),
                 (
                     "std/crypto",
-                    vec!["hash", "hmac", "shake", "verify_password"]
+                    vec![
+                        "checksum",
+                        "constant_time_equal",
+                        "hash",
+                        "hkdf",
+                        "hmac",
+                        "pbkdf2",
+                        "shake",
+                        "verify_password"
+                    ]
                 ),
                 (
                     "std/url",

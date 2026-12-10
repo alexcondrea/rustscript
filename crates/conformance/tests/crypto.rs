@@ -5,7 +5,7 @@ use rsc_conformance::{check_source, run_source};
 
 fn printed(body: &str) -> String {
     run_source(&format!(
-        "use std/crypto::{{Hash, Error, ErrorKind}}\n\nfn main() -> Result<(), Error> {{\n    let abc = Bytes.from_utf8(\"abc\")\n{body}\n    Ok(())\n}}\n"
+        "use std/crypto::{{Hash, Checksum, Error, ErrorKind}}\n\nfn main() -> Result<(), Error> {{\n    let abc = Bytes.from_utf8(\"abc\")\n{body}\n    Ok(())\n}}\n"
     ))
     .unwrap_or_else(|error| error)
 }
@@ -138,5 +138,103 @@ fn the_former_hmac_sha256_shows_the_call_to_write() {
     assert_eq!(
         only("use std/crypto\n\npub fn tag(key: String, text: String) -> String {\n    crypto::hmac_sha256(key, text)\n}\n").0,
         "`crypto::hmac_sha256` was replaced by `crypto::hmac`"
+    );
+}
+
+#[test]
+fn every_checksum_gives_its_published_value() {
+    let cases = [
+        ("Crc32", "\"123456789\"", "3421780262"),
+        ("Crc32c", "\"123456789\"", "3808858755"),
+        ("Crc64Iso", "\"123456789\"", "-5113460487230320639"),
+        ("Crc64Ecma", "\"123456789\"", "-7395533204333446662"),
+        ("Adler32", "\"Wikipedia\"", "300286872"),
+        ("Fnv32", "\"a\"", "84696446"),
+        ("Fnv32a", "\"a\"", "3826002220"),
+        ("Fnv64", "\"a\"", "-5808590958014384194"),
+        ("Fnv64a", "\"a\"", "-5808556873153909620"),
+    ];
+
+    let wrong: Vec<String> = cases
+        .iter()
+        .map(|(algorithm, text, expected)| {
+            (
+                algorithm,
+                printed(&format!(
+                    "    println(\"${{crypto::checksum(Bytes.from_utf8({text}), Checksum::{algorithm})}}\")"
+                )),
+                expected,
+            )
+        })
+        .filter(|(_, found, expected)| found != *expected)
+        .map(|(algorithm, found, _)| format!("{algorithm}: {found}"))
+        .collect();
+
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
+#[test]
+fn crc32_is_the_default_checksum() {
+    assert_eq!(
+        printed(r#"    println("${crypto::checksum(Bytes.from_utf8("123456789"))}")"#),
+        "3421780262"
+    );
+}
+
+#[test]
+fn constant_time_equal_compares_contents_and_lengths() {
+    assert_eq!(
+        printed(
+            r#"    println("${crypto::constant_time_equal(abc, Bytes.from_utf8("abc"))} ${crypto::constant_time_equal(abc, Bytes.from_utf8("abd"))} ${crypto::constant_time_equal(abc, Bytes.from_utf8("ab"))}")"#
+        ),
+        "true false false"
+    );
+}
+
+#[test]
+fn hkdf_gives_the_rfc_5869_key() {
+    // RFC 5869, test case 1.
+    assert_eq!(
+        printed(
+            r#"    let secret = Bytes.from_hex("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b") ?? abc
+    let salt = Bytes.from_hex("000102030405060708090a0b0c") ?? abc
+    let info = Bytes.from_hex("f0f1f2f3f4f5f6f7f8f9") ?? abc
+    println(crypto::hkdf(secret, salt, info, 42)?.to_hex())"#
+        ),
+        "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
+    );
+}
+
+#[test]
+fn hkdf_past_255_digests_is_invalid() {
+    assert_eq!(
+        printed(
+            r#"    match crypto::hkdf(abc, abc, abc, 255 * 20 + 1, Hash::Sha1) {
+        Ok(_) => println("derived"),
+        Err(e) => println("${e.kind == ErrorKind::Invalid} ${e.message}"),
+    }"#
+        ),
+        "true HKDF makes at most 5100 bytes with this hash, asked for 5101"
+    );
+}
+
+#[test]
+fn pbkdf2_gives_the_published_keys() {
+    // RFC 6070 (SHA-1) and the matching SHA-256 vector.
+    assert_eq!(
+        printed(
+            r#"    let password = Bytes.from_utf8("password")
+    let salt = Bytes.from_utf8("salt")
+    println("${crypto::pbkdf2(password, salt, 2, 20, Hash::Sha1).to_hex()} ${crypto::pbkdf2(password, salt, 1, 32).to_hex()}")"#
+        ),
+        "ea6c014dc72d6f8ccd1ed92ace1d41f0d8de8957 120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"
+    );
+}
+
+#[test]
+fn pbkdf2_without_iterations_is_a_compile_error() {
+    assert_eq!(
+        only("use std/crypto\n\npub fn key() -> Bytes {\n    crypto::pbkdf2(Bytes.from_utf8(\"pw\"), Bytes.from_utf8(\"salt\"), 0, 32)\n}\n").0,
+        "`crypto::pbkdf2` requires `iterations >= 1`"
     );
 }

@@ -105,6 +105,33 @@ fn handle_crypto(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, S
             let strength = arg.int_or(2, 256)?;
             Ok(bytes(shake(data, length, strength)?))
         }
+        "checksum" => {
+            let data = arg.bytes(0)?;
+            Ok(Value::Int(checksum(arg.variant(1, "Crc32")?, data)?))
+        }
+        "constant_time_equal" => {
+            let a = arg.bytes(0)?;
+            let b = arg.bytes(1)?;
+            Ok(Value::Bool(bool::from(subtle::ConstantTimeEq::ct_eq(a, b))))
+        }
+        "hkdf" => {
+            let secret = arg.bytes(0)?;
+            let salt = arg.bytes(1)?;
+            let info = arg.bytes(2)?;
+            let length = arg.count(3, "length")?;
+            let algorithm = arg.algorithm(4)?;
+            Ok(answer(hkdf(algorithm, secret, salt, info, length)))
+        }
+        "pbkdf2" => {
+            let password = arg.bytes(0)?;
+            let salt = arg.bytes(1)?;
+            let iterations = arg.count(2, "iterations")?;
+            let length = arg.count(3, "length")?;
+            let algorithm = arg.algorithm(4)?;
+            let rounds = u32::try_from(iterations.max(1))
+                .map_err(|_| format!("`iterations` is at most {}", u32::MAX))?;
+            Ok(bytes(pbkdf2(algorithm, password, salt, rounds, length)))
+        }
         "hash_password" => {
             let password = arg.string(0)?;
             let salt = SaltString::generate(&mut ArgonOsRng);
@@ -259,6 +286,84 @@ fn shake(data: &[u8], length: usize, strength: i64) -> Result<Vec<u8>, String> {
         other => return Err(format!("the strength is 128 or 256, found {other}")),
     }
     Ok(out)
+}
+
+/// The checksum of `Checksum::<variant>`, 32-bit ones as their unsigned
+/// value and 64-bit ones as their bit pattern.
+fn checksum(variant: &str, data: &[u8]) -> Result<i64, String> {
+    use crc::{CRC_32_ISCSI, CRC_32_ISO_HDLC, CRC_64_GO_ISO, CRC_64_XZ, Crc};
+
+    const FNV32_OFFSET: u32 = 0x811c_9dc5;
+    const FNV32_PRIME: u32 = 0x0100_0193;
+    const FNV64_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV64_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+    Ok(match variant {
+        "Crc32" => i64::from(Crc::<u32>::new(&CRC_32_ISO_HDLC).checksum(data)),
+        "Crc32c" => i64::from(Crc::<u32>::new(&CRC_32_ISCSI).checksum(data)),
+        "Crc64Iso" => Crc::<u64>::new(&CRC_64_GO_ISO).checksum(data) as i64,
+        "Crc64Ecma" => Crc::<u64>::new(&CRC_64_XZ).checksum(data) as i64,
+        "Adler32" => {
+            let mut adler = adler2::Adler32::new();
+            adler.write_slice(data);
+            i64::from(adler.checksum())
+        }
+        "Fnv32" => i64::from(data.iter().fold(FNV32_OFFSET, |h, &b| {
+            h.wrapping_mul(FNV32_PRIME) ^ u32::from(b)
+        })),
+        "Fnv32a" => i64::from(data.iter().fold(FNV32_OFFSET, |h, &b| {
+            (h ^ u32::from(b)).wrapping_mul(FNV32_PRIME)
+        })),
+        "Fnv64" => data.iter().fold(FNV64_OFFSET, |h, &b| {
+            h.wrapping_mul(FNV64_PRIME) ^ u64::from(b)
+        }) as i64,
+        "Fnv64a" => data.iter().fold(FNV64_OFFSET, |h, &b| {
+            (h ^ u64::from(b)).wrapping_mul(FNV64_PRIME)
+        }) as i64,
+        other => return Err(format!("`Checksum` has no variant `{other}`")),
+    })
+}
+
+fn hkdf(
+    algorithm: Algorithm,
+    secret: &[u8],
+    salt: &[u8],
+    info: &[u8],
+    length: usize,
+) -> Result<Vec<u8>, String> {
+    with_digest!(algorithm, D => {
+        let mut out = vec![0u8; length];
+        hkdf::SimpleHkdf::<D>::new(Some(salt), secret)
+            .expand(info, &mut out)
+            .map(|()| out)
+            .map_err(|_| {
+                let most = 255 * <D as sha2::Digest>::output_size();
+                format!("HKDF makes at most {most} bytes with this hash, asked for {length}")
+            })
+    })
+}
+
+fn pbkdf2(
+    algorithm: Algorithm,
+    password: &[u8],
+    salt: &[u8],
+    rounds: u32,
+    length: usize,
+) -> Vec<u8> {
+    with_digest!(algorithm, D => {
+        let mut out = vec![0u8; length];
+        pbkdf2::pbkdf2::<SimpleHmac<D>>(password, salt, rounds, &mut out)
+            .expect("HMAC takes a key of any length");
+        out
+    })
+}
+
+/// `Ok(bytes)`, or an `Invalid` error with the message.
+pub(crate) fn answer(outcome: Result<Vec<u8>, String>) -> Value {
+    match outcome {
+        Ok(data) => crate::make_ok_result(bytes(data)),
+        Err(message) => crate::std_error_result_of_kind(message, rsc_vm::ERROR_KIND_INVALID),
+    }
 }
 
 pub(crate) fn bytes(data: Vec<u8>) -> Value {
