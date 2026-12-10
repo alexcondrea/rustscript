@@ -90,8 +90,12 @@ pub enum TokenKind {
     Percent,
     AmpAmp,
     Amp,
+    AmpEq,
     PipePipe,
     Pipe,
+    PipeEq,
+    Caret,
+    CaretEq,
 
     Eof,
 }
@@ -205,8 +209,12 @@ impl TokenKind {
             TokenKind::Percent => "`%`",
             TokenKind::AmpAmp => "`&&`",
             TokenKind::Amp => "`&`",
+            TokenKind::AmpEq => "`&=`",
             TokenKind::PipePipe => "`||`",
             TokenKind::Pipe => "`|`",
+            TokenKind::PipeEq => "`|=`",
+            TokenKind::Caret => "`^`",
+            TokenKind::CaretEq => "`^=`",
             TokenKind::Eof => "end of file",
         }
     }
@@ -444,14 +452,30 @@ impl<'a> Lexer<'a> {
                     self.pos += 2;
                     self.push(TokenKind::AmpAmp, start, self.pos);
                 }
+                b'&' if self.peek_at(1) == Some(b'=') => {
+                    self.pos += 2;
+                    self.push(TokenKind::AmpEq, start, self.pos);
+                }
                 b'&' => {
                     self.pos += 1;
                     self.push(TokenKind::Amp, start, self.pos);
+                }
+                b'^' => {
+                    if self.peek_at(1) == Some(b'=') {
+                        self.pos += 2;
+                        self.push(TokenKind::CaretEq, start, self.pos);
+                    } else {
+                        self.pos += 1;
+                        self.push(TokenKind::Caret, start, self.pos);
+                    }
                 }
                 b'|' => {
                     if self.peek_at(1) == Some(b'|') {
                         self.pos += 2;
                         self.push(TokenKind::PipePipe, start, self.pos);
+                    } else if self.peek_at(1) == Some(b'=') {
+                        self.pos += 2;
+                        self.push(TokenKind::PipeEq, start, self.pos);
                     } else {
                         self.pos += 1;
                         self.push(TokenKind::Pipe, start, self.pos);

@@ -121,13 +121,23 @@ op:>= | `a >= b` | greater than or equal
 op:&& | `a && b` | both
 op:|| | `a || b` | at least one
 op:?? | `a ?? b` | the value of an optional, or a fallback when it is `None`
+op:& | `a & b` | the bits set in both `Int`s
+op:| | `a | b` | the bits set in at least one `Int`
+op:^ | `a ^ b` | the bits set in exactly one `Int` (exclusive or, not a power)
+op:<< | `n << count` | the bits of an `Int` moved to the left, zeros coming in; a count of 64 or more gives `0`, a negative one is an error
+op:>> | `n >> count` | the bits of an `Int` moved to the right, the sign bit coming in; a count of 64 or more gives `0` or `-1`, a negative one is an error
 unary:- | `-x` | negate a number
-unary:! | `!done` | negate a truth value
+unary:! | `!done`, `!bits` | negate a truth value; flip every bit of an `Int`
 assign:= | `x = y` | set
 assign:+= | `x += y` | add to
 assign:-= | `x -= y` | subtract from
 assign:*= | `x *= y` | multiply by
 assign:/= | `x /= y` | divide by
+assign:&= | `x &= y` | keep only the bits also set in `y`
+assign:|= | `x |= y` | set the bits of `y` too
+assign:^= | `x ^= y` | flip the bits set in `y`
+assign:<<= | `x <<= n` | move the bits to the left
+assign:>>= | `x >>= n` | move the bits to the right
 
 # ---- built-in values and functions ----
 value:None | `None` | the missing value of an optional

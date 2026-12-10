@@ -8,7 +8,7 @@ use rsc_diagnostics::Span;
 use rsc_parser::ast::{BinOp, Expr, UnaryOp};
 
 /// What a condition is made of, for the help of an error.
-pub(crate) const CONDITION_HELP: &str = "a condition reads the parameters and `const`s with literals, `==` `!=` `<` `<=` `>` `>=` `&&` `||` `!` `+` `-` `*` `/` `%`, fields and `len()`";
+pub(crate) const CONDITION_HELP: &str = "a condition reads the parameters and `const`s with literals, `==` `!=` `<` `<=` `>` `>=` `&&` `||` `!` `+` `-` `*` `/` `%` `&` `|` `^` `<<` `>>`, fields and `len()`";
 
 /// A value a condition can be evaluated on at compile time.
 #[derive(Debug, Clone, PartialEq)]
@@ -114,6 +114,7 @@ pub(crate) fn constant_with(expr: &Expr, lookup: &dyn Fn(&str) -> Option<Const>)
 pub(crate) enum Fault {
     Overflow(&'static str),
     DivideByZero,
+    NegativeShift,
 }
 
 /// The first operation in `expr` whose operands are constants and that
@@ -130,7 +131,13 @@ pub(crate) fn arithmetic_fault(
         if fault.is_some()
             || !matches!(
                 op,
-                BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem
+                BinOp::Add
+                    | BinOp::Sub
+                    | BinOp::Mul
+                    | BinOp::Div
+                    | BinOp::Rem
+                    | BinOp::Shl
+                    | BinOp::Shr
             )
         {
             return;
@@ -139,6 +146,12 @@ pub(crate) fn arithmetic_fault(
         else {
             return;
         };
+        if matches!(op, BinOp::Shl | BinOp::Shr) {
+            if matches!(right, Const::Int(count) if count < 0) {
+                fault = Some(Fault::NegativeShift);
+            }
+            return;
+        }
         let divides = matches!(op, BinOp::Div | BinOp::Rem);
         fault = match (left, right) {
             (Const::Int(_), Const::Int(0)) if divides => Some(Fault::DivideByZero),
@@ -195,6 +208,7 @@ pub(crate) fn evaluate(expr: &Expr, bound: &HashMap<String, Const>) -> Option<Co
             ..
         } => match evaluate(expr, bound)? {
             Const::Bool(value) => Some(Const::Bool(!value)),
+            Const::Int(value) => Some(Const::Int(!value)),
             _ => None,
         },
         Expr::Unary {
@@ -303,8 +317,32 @@ fn evaluate_binary(
                 _ => None,
             }
         }
+        (
+            BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr,
+            Const::Int(left),
+            Const::Int(right),
+        ) => match op {
+            BinOp::BitAnd => Some(Const::Int(left & right)),
+            BinOp::BitOr => Some(Const::Int(left | right)),
+            BinOp::BitXor => Some(Const::Int(left ^ right)),
+            BinOp::Shl => shift_left(left, right).map(Const::Int),
+            _ => shift_right(left, right).map(Const::Int),
+        },
         _ => None,
     }
+}
+
+/// `value << count` as the VM does it, `None` for a negative count.
+fn shift_left(value: i64, count: i64) -> Option<i64> {
+    let count = u32::try_from(count.min(64)).ok()?;
+    Some(if count >= 64 { 0 } else { value << count })
+}
+
+/// `value >> count` as the VM does it, the sign bit coming in, `None` for
+/// a negative count.
+fn shift_right(value: i64, count: i64) -> Option<i64> {
+    let count = u32::try_from(count.min(64)).ok()?;
+    Some(value >> count.min(63))
 }
 
 /// A `Decimal` literal as written, `19.99` for `19.99d`.

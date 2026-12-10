@@ -44,26 +44,19 @@ impl Float {
 }
 
 // The bits of an `Int` are its 64-bit two's complement pattern: `-1` has
-// all 64 bits set.
+// all 64 bits set. `& | ^ << >>` and `!` are operators of the language.
 impl Int {
-    pub fn bit_and(self, other: Int) -> Int
     // How many bits the number needs: 0 for 0, 64 for a negative number.
     pub fn bit_length(self) -> Int
-    pub fn bit_not(self) -> Int
-    pub fn bit_or(self, other: Int) -> Int
-    pub fn bit_xor(self, other: Int) -> Int
     pub fn count_ones(self) -> Int
     pub fn leading_zeros(self) -> Int
     pub fn reverse_bits(self) -> Int
     pub fn reverse_bytes(self) -> Int
     // A negative count rotates to the right.
     pub fn rotate_left(self, count: Int) -> Int
-    // Bits shifted out on the left are lost; 64 or more gives 0.
-    pub fn shift_left(self, count: Int) -> Int
-        requires count >= 0 else "a shift moves the bits by zero places or more; `rotate_left` takes a negative count"
-    // The sign bit comes in from the left, unless `unsigned` reads the 64
-    // bits without a sign, so that zeros come in.
-    pub fn shift_right(self, count: Int, unsigned: Bool = false) -> Int
+    // `self >> count` with zeros coming in from the left instead of the
+    // sign bit, the 64 bits read without a sign; 64 or more gives 0.
+    pub fn shift_right_unsigned(self, count: Int) -> Int
         requires count >= 0 else "a shift moves the bits by zero places or more; `rotate_left` takes a negative count"
     pub fn trailing_zeros(self) -> Int
 }

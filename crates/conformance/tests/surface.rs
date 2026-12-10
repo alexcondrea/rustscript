@@ -230,6 +230,11 @@ node_kinds!(BINARY_OPERATORS, binary_operator_key, BinOp {
     BinOp::And => "op:&&",
     BinOp::Or => "op:||",
     BinOp::NullCoalesce => "op:??",
+    BinOp::BitAnd => "op:&",
+    BinOp::BitOr => "op:|",
+    BinOp::BitXor => "op:^",
+    BinOp::Shl => "op:<<",
+    BinOp::Shr => "op:>>",
 });
 
 node_kinds!(UNARY_OPERATORS, unary_operator_key, UnaryOp {
@@ -243,6 +248,11 @@ node_kinds!(ASSIGNMENTS, assignment_key, AssignOp {
     AssignOp::SubAssign => "assign:-=",
     AssignOp::MulAssign => "assign:*=",
     AssignOp::DivAssign => "assign:/=",
+    AssignOp::BitAndAssign => "assign:&=",
+    AssignOp::BitOrAssign => "assign:|=",
+    AssignOp::BitXorAssign => "assign:^=",
+    AssignOp::ShlAssign => "assign:<<=",
+    AssignOp::ShrAssign => "assign:>>=",
 });
 
 node_kinds!(RECEIVERS, receiver_key, Receiver {
@@ -527,13 +537,15 @@ fn inventory() -> Vec<Line> {
             if line.is_empty() || line.starts_with('#') {
                 return None;
             }
-            let parts: Vec<&str> = line.splitn(3, " | ").collect();
-            assert_eq!(parts.len(), 3, "not `key | written | job`: {line}");
-            Some(Line::Entry(Entry {
-                key: parts[0],
-                written: parts[1],
-                job: parts[2],
-            }))
+            // The job is split off from the right, so that the way an entry
+            // is written may hold ` | ` itself (`a | b`).
+            let parts = line
+                .split_once(" | ")
+                .and_then(|(key, rest)| Some((key, rest.rsplit_once(" | ")?)));
+            let Some((key, (written, job))) = parts else {
+                panic!("not `key | written | job`: {line}");
+            };
+            Some(Line::Entry(Entry { key, written, job }))
         })
         .collect()
 }

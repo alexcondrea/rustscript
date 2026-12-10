@@ -177,11 +177,12 @@ fn macro_help(name: &str) -> String {
     }
 }
 
-/// `start..end` binds looser than arithmetic and tighter than comparison, so
-/// `0..n - 1` is `0..(n - 1)` and `0..n == other` is `(0..n) == other`.
+/// `start..end` binds looser than arithmetic and the bit operators and
+/// tighter than comparison, so `0..n - 1` is `0..(n - 1)`, `0..1 << k` is
+/// `0..(1 << k)` and `0..n == other` is `(0..n) == other`.
 const RANGE_LEFT_BP: u8 = 11;
 const RANGE_RIGHT_BP: u8 = 12;
-const UNARY_BP: u8 = 17;
+const UNARY_BP: u8 = 25;
 
 struct Parser<'a> {
     file_id: u32,
@@ -1679,10 +1680,32 @@ impl<'a> Parser<'a> {
             TokenKind::MinusEq => AssignOp::SubAssign,
             TokenKind::StarEq => AssignOp::MulAssign,
             TokenKind::SlashEq => AssignOp::DivAssign,
+            TokenKind::AmpEq => AssignOp::BitAndAssign,
+            TokenKind::PipeEq => AssignOp::BitOrAssign,
+            TokenKind::CaretEq => AssignOp::BitXorAssign,
+            TokenKind::Lt if self.joined_with_next(&TokenKind::LtEq) => {
+                self.advance();
+                AssignOp::ShlAssign
+            }
+            TokenKind::Gt if self.joined_with_next(&TokenKind::GtEq) => {
+                self.advance();
+                AssignOp::ShrAssign
+            }
             _ => return None,
         };
         self.advance();
         Some(op)
+    }
+
+    /// Whether the next token is `kind` and touches the current one. The
+    /// lexer reads `>>` as two `>`, so that `List<List<Int>>` closes two
+    /// lists; written without a space between them, they are a shift.
+    fn joined_with_next(&self, kind: &TokenKind) -> bool {
+        self.peek_kind(1) == kind
+            && self
+                .tokens
+                .get(self.pos + 1)
+                .is_some_and(|next| next.span.start == self.cur().span.end)
     }
 
     /// Whether the next token, on the line of the last one, begins a value:
@@ -2078,7 +2101,10 @@ impl<'a> Parser<'a> {
             if l_bp < min_bp {
                 break;
             }
-            let op_span = self.advance().span;
+            let mut op_span = self.advance().span;
+            if matches!(op, BinOp::Shl | BinOp::Shr) {
+                op_span = op_span.merge(self.advance().span);
+            }
             let triple = matches!(op, BinOp::Eq | BinOp::NotEq)
                 && self.kind() == &TokenKind::Eq
                 && self.cur().span.start == op_span.end;
@@ -2168,6 +2194,29 @@ impl<'a> Parser<'a> {
 
     /// `..end` where an expression starts: reported once, and the end is
     /// consumed with it.
+    /// The parameters and the body of a Rust closure `|x| x + 1` behind its
+    /// first `|` (or its `||`), consumed after the one error, so that the
+    /// `|` of the parameters is not read as a bit operator.
+    fn skip_rust_closure(&mut self, opening: Span) -> Expr {
+        if self.tokens[self.pos.saturating_sub(1)].kind == TokenKind::Pipe {
+            while !self.cur().had_newline
+                && !matches!(
+                    self.kind(),
+                    TokenKind::Pipe | TokenKind::RParen | TokenKind::LBrace | TokenKind::Eof
+                )
+            {
+                self.advance();
+            }
+            if !self.eat(&TokenKind::Pipe) {
+                return Expr::Unit(opening);
+            }
+        }
+        if !self.range_end_is_missing() {
+            self.parse_expr();
+        }
+        Expr::Unit(opening.merge(self.prev_span()))
+    }
+
     fn reject_range_without_start(&mut self) -> Expr {
         let dots = self.advance().span;
         self.eat(&TokenKind::Eq);
@@ -2182,6 +2231,8 @@ impl<'a> Parser<'a> {
         Expr::Unit(dots)
     }
 
+    /// The binding powers follow Rust: `* / %`, then `+ -`, then `<< >>`,
+    /// `&`, `^`, `|`, the comparisons, `&&`, `||` and `??`.
     fn infix_bp(&self) -> Option<(BinOp, u8, u8)> {
         match self.kind() {
             // Right-associative so `a ?? b ?? default` groups as `a ?? (b ?? default)`
@@ -2190,15 +2241,23 @@ impl<'a> Parser<'a> {
             TokenKind::AmpAmp => Some((BinOp::And, 5, 6)),
             TokenKind::EqEq => Some((BinOp::Eq, 7, 8)),
             TokenKind::BangEq => Some((BinOp::NotEq, 7, 8)),
+            // `x <<= n` and `x >>= n` are assignments, left to the statement.
+            TokenKind::Lt if self.joined_with_next(&TokenKind::LtEq) => None,
+            TokenKind::Gt if self.joined_with_next(&TokenKind::GtEq) => None,
+            TokenKind::Lt if self.joined_with_next(&TokenKind::Lt) => Some((BinOp::Shl, 19, 20)),
+            TokenKind::Gt if self.joined_with_next(&TokenKind::Gt) => Some((BinOp::Shr, 19, 20)),
             TokenKind::Lt => Some((BinOp::Lt, 9, 10)),
             TokenKind::LtEq => Some((BinOp::LtEq, 9, 10)),
             TokenKind::Gt => Some((BinOp::Gt, 9, 10)),
             TokenKind::GtEq => Some((BinOp::GtEq, 9, 10)),
-            TokenKind::Plus => Some((BinOp::Add, 13, 14)),
-            TokenKind::Minus => Some((BinOp::Sub, 13, 14)),
-            TokenKind::Star => Some((BinOp::Mul, 15, 16)),
-            TokenKind::Slash => Some((BinOp::Div, 15, 16)),
-            TokenKind::Percent => Some((BinOp::Rem, 15, 16)),
+            TokenKind::Pipe => Some((BinOp::BitOr, 13, 14)),
+            TokenKind::Caret => Some((BinOp::BitXor, 15, 16)),
+            TokenKind::Amp => Some((BinOp::BitAnd, 17, 18)),
+            TokenKind::Plus => Some((BinOp::Add, 21, 22)),
+            TokenKind::Minus => Some((BinOp::Sub, 21, 22)),
+            TokenKind::Star => Some((BinOp::Mul, 23, 24)),
+            TokenKind::Slash => Some((BinOp::Div, 23, 24)),
+            TokenKind::Percent => Some((BinOp::Rem, 23, 24)),
             _ => None,
         }
     }
@@ -2428,7 +2487,7 @@ impl<'a> Parser<'a> {
                     )
                     .with_help("write closures as `fn(x) { ... }` instead of `|x| ...`"),
                 );
-                Expr::Unit(sp)
+                self.skip_rust_closure(sp)
             }
             TokenKind::Ident(name) if name == "while" => self.reject_while(),
             TokenKind::Ident(name)

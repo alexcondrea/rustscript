@@ -11,7 +11,7 @@ use std::fmt;
 
 use rsc_diagnostics::JSON_FUNCTIONS;
 pub use rsc_parser::ast::UnaryOp as IrUnaryOp;
-use rsc_parser::ast::{self, AssignOp, BinOp, Receiver};
+use rsc_parser::ast::{self, BinOp, Receiver};
 pub use rsc_typeck::{FieldInfo, Ty, TypeEnv, VariantInfo};
 
 pub type FuncId = usize;
@@ -445,6 +445,73 @@ pub enum IrBinOp {
     GtEq,
     And,
     Or,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
+}
+
+impl IrBinOp {
+    fn of(op: BinOp) -> Option<IrBinOp> {
+        Some(match op {
+            BinOp::Add => IrBinOp::Add,
+            BinOp::Sub => IrBinOp::Sub,
+            BinOp::Mul => IrBinOp::Mul,
+            BinOp::Div => IrBinOp::Div,
+            BinOp::Rem => IrBinOp::Rem,
+            BinOp::Eq => IrBinOp::Eq,
+            BinOp::NotEq => IrBinOp::NotEq,
+            BinOp::Lt => IrBinOp::Lt,
+            BinOp::LtEq => IrBinOp::LtEq,
+            BinOp::Gt => IrBinOp::Gt,
+            BinOp::GtEq => IrBinOp::GtEq,
+            BinOp::And => IrBinOp::And,
+            BinOp::Or => IrBinOp::Or,
+            BinOp::BitAnd => IrBinOp::BitAnd,
+            BinOp::BitOr => IrBinOp::BitOr,
+            BinOp::BitXor => IrBinOp::BitXor,
+            BinOp::Shl => IrBinOp::Shl,
+            BinOp::Shr => IrBinOp::Shr,
+            BinOp::NullCoalesce => return None,
+        })
+    }
+
+    /// Whether the operation can stop the program, so that it carries the
+    /// place in the source for the error.
+    fn can_fail(self) -> bool {
+        matches!(
+            self,
+            IrBinOp::Add
+                | IrBinOp::Sub
+                | IrBinOp::Mul
+                | IrBinOp::Div
+                | IrBinOp::Rem
+                | IrBinOp::Lt
+                | IrBinOp::LtEq
+                | IrBinOp::Gt
+                | IrBinOp::GtEq
+                | IrBinOp::Shl
+                | IrBinOp::Shr
+        )
+    }
+}
+
+/// `lhs op rhs`, located at `span` when it can fail.
+fn binary_at(op: IrBinOp, lhs: IrExpr, rhs: IrExpr, span: rsc_diagnostics::Span) -> IrExpr {
+    let binary = IrExpr::Binary {
+        op,
+        lhs: Box::new(lhs),
+        rhs: Box::new(rhs),
+    };
+    if op.can_fail() {
+        IrExpr::Located {
+            span,
+            expr: Box::new(binary),
+        }
+    } else {
+        binary
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1267,25 +1334,13 @@ impl<'a> Lowerer<'a> {
                         .lower_lvalue(target)
                         .unwrap_or_else(|| IrLValue::Var("_invalid".into()));
                     let rhs_ir = self.lower_expr(value);
-                    let final_val = match op {
-                        AssignOp::Assign => rhs_ir,
-                        AssignOp::AddAssign => IrExpr::Binary {
-                            op: IrBinOp::Add,
-                            lhs: Box::new(self.lower_expr(target)),
-                            rhs: Box::new(rhs_ir),
-                        },
-                        AssignOp::SubAssign => IrExpr::Binary {
-                            op: IrBinOp::Sub,
-                            lhs: Box::new(self.lower_expr(target)),
-                            rhs: Box::new(rhs_ir),
-                        },
-                        AssignOp::MulAssign => IrExpr::Binary {
-                            op: IrBinOp::Mul,
-                            lhs: Box::new(self.lower_expr(target)),
-                            rhs: Box::new(rhs_ir),
-                        },
-                        AssignOp::DivAssign => IrExpr::Binary {
-                            op: IrBinOp::Div,
+                    let final_val = match op.operator().and_then(IrBinOp::of) {
+                        None => rhs_ir,
+                        Some(ir_op @ (IrBinOp::Shl | IrBinOp::Shr)) => {
+                            binary_at(ir_op, self.lower_expr(target), rhs_ir, *assign_span)
+                        }
+                        Some(ir_op) => IrExpr::Binary {
+                            op: ir_op,
                             lhs: Box::new(self.lower_expr(target)),
                             rhs: Box::new(rhs_ir),
                         },
@@ -1452,46 +1507,10 @@ impl<'a> Lowerer<'a> {
                         ],
                     };
                 }
-                let ir_op = match op {
-                    BinOp::Add => IrBinOp::Add,
-                    BinOp::Sub => IrBinOp::Sub,
-                    BinOp::Mul => IrBinOp::Mul,
-                    BinOp::Div => IrBinOp::Div,
-                    BinOp::Rem => IrBinOp::Rem,
-                    BinOp::Eq => IrBinOp::Eq,
-                    BinOp::NotEq => IrBinOp::NotEq,
-                    BinOp::Lt => IrBinOp::Lt,
-                    BinOp::LtEq => IrBinOp::LtEq,
-                    BinOp::Gt => IrBinOp::Gt,
-                    BinOp::GtEq => IrBinOp::GtEq,
-                    BinOp::And => IrBinOp::And,
-                    BinOp::Or => IrBinOp::Or,
-                    BinOp::NullCoalesce => unreachable!(),
-                };
-                let binary = IrExpr::Binary {
-                    op: ir_op,
-                    lhs: Box::new(self.lower_expr(lhs)),
-                    rhs: Box::new(self.lower_expr(rhs)),
-                };
-                if matches!(
-                    ir_op,
-                    IrBinOp::Add
-                        | IrBinOp::Sub
-                        | IrBinOp::Mul
-                        | IrBinOp::Div
-                        | IrBinOp::Rem
-                        | IrBinOp::Lt
-                        | IrBinOp::LtEq
-                        | IrBinOp::Gt
-                        | IrBinOp::GtEq
-                ) {
-                    IrExpr::Located {
-                        span: *span,
-                        expr: Box::new(binary),
-                    }
-                } else {
-                    binary
-                }
+                let ir_op = IrBinOp::of(*op).expect("`??` is lowered above");
+                let lhs = self.lower_expr(lhs);
+                let rhs = self.lower_expr(rhs);
+                binary_at(ir_op, lhs, rhs, *span)
             }
             ast::Expr::Field {
                 base,

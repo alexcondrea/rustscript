@@ -138,13 +138,23 @@ Everything a program can write without an import, with what each entry is for. T
 | `a && b` | both |
 | `a \|\| b` | at least one |
 | `a ?? b` | the value of an optional, or a fallback when it is `None` |
+| `a & b` | the bits set in both `Int`s |
+| `a \| b` | the bits set in at least one `Int` |
+| `a ^ b` | the bits set in exactly one `Int` (exclusive or, not a power) |
+| `n << count` | the bits of an `Int` moved to the left, zeros coming in; a count of 64 or more gives `0`, a negative one is an error |
+| `n >> count` | the bits of an `Int` moved to the right, the sign bit coming in; a count of 64 or more gives `0` or `-1`, a negative one is an error |
 | `-x` | negate a number |
-| `!done` | negate a truth value |
+| `!done`, `!bits` | negate a truth value; flip every bit of an `Int` |
 | `x = y` | set |
 | `x += y` | add to |
 | `x -= y` | subtract from |
 | `x *= y` | multiply by |
 | `x /= y` | divide by |
+| `x &= y` | keep only the bits also set in `y` |
+| `x \|= y` | set the bits of `y` too |
+| `x ^= y` | flip the bits set in `y` |
+| `x <<= n` | move the bits to the left |
+| `x >>= n` | move the bits to the right |
 
 ## Built-in values and functions
 

@@ -1,8 +1,8 @@
 # Numbers & Randomness (`std/math`, `std/random`)
 
 `Int`, `Float` and `Decimal` have their arithmetic, `abs`, `min`, `max` and rounding
-without an import. `use std/math` adds constants, the functions of analysis
-and trigonometry, and the bits of an `Int`; none of it touches the outside world.
+without an import, and an `Int` has the bit operators `&`, `|`, `^`, `<<`, `>>` and `!`. `use std/math` adds constants, the functions of analysis
+and trigonometry, and more on the bits of an `Int`; none of it touches the outside world.
 `std/random` draws random numbers, an effect, through the capability `Random`.
 
 ## Constants
@@ -51,35 +51,45 @@ fn main() {
 
 ## Bits of `Int`
 
-RustScript has no bit operators: `&`, `|`, `^`, `<<` and `>>` are not in the language, and these
-methods are the one way. They work on the 64-bit two's complement pattern of the number (`-1` has
-all 64 bits set) and never overflow, unlike `+` and `*`, which stop the program when the result
-does not fit.
+The bits of an `Int` are its 64-bit two's complement pattern (`-1` has all 64 bits set). The
+base language works on them with operators, written and bound as in Rust; they never overflow:
+
+| Operator | What it gives |
+| :--- | :--- |
+| `a & b`, `a \| b`, `a ^ b` | the bits set in both, in at least one, in exactly one (`^` is not a power: that is `x.pow(y)`) |
+| `!a` | every bit flipped (`!` on a `Bool` stays the logical not) |
+| `a << n` | the bits moved `n` places to the left, zeros coming in; `n` of 64 or more gives `0` |
+| `a >> n` | the bits moved `n` places to the right, the sign bit coming in; `n` of 64 or more gives `0` or `-1` |
+| `x &= b`, `x \|= b`, `x ^= b`, `x <<= n`, `x >>= n` | the same, assigned back to a `var` |
+
+`* / %` bind tighter than `+ -`, then come `<< >>`, `&`, `^`, `|`, and the comparisons last:
+`flags & mask != 0` is `(flags & mask) != 0`, `1 + 2 << 3` is `24`.
+
+- **A shift count is zero or more.** A negative one is a compile error when it is written in the source and stops the program otherwise.
+
+`use std/math` adds what has no operator:
 
 | Method | What it gives |
 | :--- | :--- |
-| `a.bit_and(b)`, `a.bit_or(b)`, `a.bit_xor(b)`, `a.bit_not()` | and, or, exclusive or, every bit flipped |
-| `a.shift_left(n)` | the bits moved `n` places to the left, zeros coming in; `n` of 64 or more gives `0` |
-| `a.shift_right(n, unsigned = false)` | the bits moved `n` places to the right; the sign bit comes in, or zeros with `unsigned` set to `true` |
+| `a.shift_right_unsigned(n)` | `a >> n` with zeros coming in instead of the sign bit, the 64 bits read without a sign; `n` of 64 or more gives `0`, a negative `n` is an error as for `>>` |
 | `a.rotate_left(n)` | the bits rotated, those that leave on the left coming back on the right; a negative `n` rotates to the right |
 | `a.count_ones()`, `a.leading_zeros()`, `a.trailing_zeros()` | how many bits are set, how many zeros lead or trail |
 | `a.bit_length()` | how many bits the number needs: `0` for `0`, `64` for a negative number |
 | `a.reverse_bits()`, `a.reverse_bytes()` | the bits, or the 8 bytes, in reverse order |
 
-- **A shift count is zero or more.** A negative one is a compile error when it is written in the source and stops the program otherwise; `rotate_left` takes either direction.
-
 ```rust
 use std/math
 
+const READ: Int = 1 << 0
+const WRITE: Int = 1 << 1
+
 fn has_flag(flags: Int, flag: Int) -> Bool {
-    flags.bit_and(flag) != 0
+    flags & flag != 0
 }
 
 fn main() {
-    let read = 1
-    let write = 1.shift_left(1)
-    let flags = read.bit_or(write)
-    println("${has_flag(flags, write)} ${flags.count_ones()} ${flags.to_base(2)}")
+    let flags = READ | WRITE
+    println("${has_flag(flags, WRITE)} ${flags.count_ones()} ${flags.to_base(2)}")
 }
 ```
 

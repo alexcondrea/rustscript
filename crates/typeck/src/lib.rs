@@ -924,24 +924,17 @@ fn key_text(expr: &Expr) -> Option<String> {
     }
 }
 
-/// What other languages call the method that turns a value into text.
-fn binary_symbol(op: BinOp) -> &'static str {
-    match op {
-        BinOp::Add => "+",
-        BinOp::Sub => "-",
-        BinOp::Mul => "*",
-        BinOp::Div => "/",
-        BinOp::Rem => "%",
-        BinOp::Eq => "==",
-        BinOp::NotEq => "!=",
-        BinOp::Lt => "<",
-        BinOp::LtEq => "<=",
-        BinOp::Gt => ">",
-        BinOp::GtEq => ">=",
-        BinOp::And => "&&",
-        BinOp::Or => "||",
-        BinOp::NullCoalesce => "??",
-    }
+/// The operator other languages spell as a method of an integer.
+fn bit_operator_of_method(method: &str) -> Option<&'static str> {
+    Some(match method {
+        "bit_and" | "bitand" => "&",
+        "bit_or" | "bitor" => "|",
+        "bit_xor" | "bitxor" | "xor" => "^",
+        "shift_left" | "shl" => "<<",
+        "shift_right" | "shr" => ">>",
+        "bit_not" | "not" => "!",
+        _ => return None,
+    })
 }
 
 /// A condition as the program would write it, for a help: a name, a
@@ -957,7 +950,7 @@ fn condition_text(expr: &Expr) -> Option<String> {
         Expr::Binary { op, lhs, rhs, .. } => Some(format!(
             "{} {} {}",
             condition_text(lhs)?,
-            binary_symbol(*op),
+            op.symbol(),
             condition_text(rhs)?
         )),
         other => expr_text(other),
@@ -3510,6 +3503,10 @@ impl TypeChecker {
                 format!("the value of `{name}` divides by zero"),
                 "divide by a value other than `0`",
             ),
+            Some(requires::Fault::NegativeShift) => (
+                format!("the value of `{name}` shifts by a negative count"),
+                "shift by zero places or more, the other way round: `>>` instead of `<<`",
+            ),
             None => return,
         };
         self.diagnostics
@@ -4371,12 +4368,7 @@ impl TypeChecker {
                     };
                     self.check_expr(value, None);
                     if let Some((element, when_none)) = element {
-                        let symbol = match op {
-                            AssignOp::AddAssign => "+",
-                            AssignOp::SubAssign => "-",
-                            AssignOp::MulAssign => "*",
-                            _ => "/",
-                        };
+                        let symbol = op.operator().map_or("", BinOp::symbol);
                         let start = match self.resolve(&element) {
                             Ty::Int => "0",
                             Ty::Float => "0.0",
@@ -4440,7 +4432,33 @@ impl TypeChecker {
                         return Ty::Unit;
                     }
                     let rhs_ty = self.check_expr(value, Some(&target_ty));
-                    if *op != AssignOp::Assign {
+                    let bitwise = op.operator().is_some_and(BinOp::is_bitwise);
+                    if bitwise {
+                        let resolved = self.resolve(&target_ty);
+                        if !matches!(resolved, Ty::Int | Ty::Error) {
+                            let operator = op.operator().unwrap_or(BinOp::BitAnd);
+                            self.report_bitwise_operand(operator, &resolved, *span);
+                        } else if matches!(op, AssignOp::ShlAssign | AssignOp::ShrAssign)
+                            && let Some(count) = int_literal(value)
+                            && count < 0
+                        {
+                            let symbol = op.operator().unwrap_or(BinOp::Shl).symbol();
+                            self.diagnostics.push(
+                                Diagnostic::error(
+                                    "typeck",
+                                    format!(
+                                        "`{symbol}=` moves the bits by zero places or more, found {count}"
+                                    ),
+                                    value.span(),
+                                )
+                                .with_help(format!(
+                                    "shift the other way: `{}= {}`",
+                                    if *op == AssignOp::ShlAssign { ">>" } else { "<<" },
+                                    count.unsigned_abs()
+                                )),
+                            );
+                        }
+                    } else if *op != AssignOp::Assign {
                         let resolved = self.resolve(&target_ty);
                         if *op == AssignOp::AddAssign && resolved == Ty::String {
                             self.report_plus_assign_on_text(target, value, *span);
@@ -4888,6 +4906,21 @@ impl TypeChecker {
                             return Ty::Error;
                         }
                         resolved
+                    }
+                    UnaryOp::Not if resolved == Ty::Int => Ty::Int,
+                    UnaryOp::Not if !matches!(resolved, Ty::Bool | Ty::Var(_) | Ty::Error) => {
+                        self.diagnostics.push(
+                            Diagnostic::error(
+                                "typeck",
+                                format!(
+                                    "`!` negates a `Bool` or flips the bits of an `Int`, found `{}`",
+                                    resolved.display()
+                                ),
+                                *span,
+                            )
+                            .with_help("a condition is a `Bool`: compare the value, as in `!(count == 0)` or `text.len() == 0`"),
+                        );
+                        Ty::Bool
                     }
                     UnaryOp::Not => {
                         self.unify(&Ty::Bool, &resolved, *span);
@@ -5761,6 +5794,9 @@ impl TypeChecker {
 
     fn check_binary(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr, span: Span) -> Ty {
         match op {
+            BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr => {
+                self.check_bitwise(op, lhs, rhs)
+            }
             BinOp::NullCoalesce => {
                 let l_ty = self.check_expr(lhs, None);
                 match self.resolve(&l_ty) {
@@ -5905,6 +5941,76 @@ impl TypeChecker {
         }
     }
 
+    /// `a & b`, `a | b`, `a ^ b`, `a << n`, `a >> n`: both operands are
+    /// `Int`, and a shift count written as a literal is zero or more.
+    fn check_bitwise(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr) -> Ty {
+        let mut fits = true;
+        for side in [lhs, rhs] {
+            let found = self.check_expr(side, Some(&Ty::Int));
+            let resolved = self.resolve(&found);
+            match resolved {
+                Ty::Int | Ty::Error => {}
+                Ty::Var(_) => {
+                    self.unify(&Ty::Int, &resolved, side.span());
+                }
+                other => {
+                    if fits {
+                        self.report_bitwise_operand(op, &other, side.span());
+                    }
+                    fits = false;
+                }
+            }
+        }
+        if !fits {
+            return Ty::Error;
+        }
+        if matches!(op, BinOp::Shl | BinOp::Shr)
+            && let Some(count) = int_literal(rhs)
+            && count < 0
+        {
+            let symbol = op.symbol();
+            let other = if op == BinOp::Shl { ">>" } else { "<<" };
+            let value = expr_text(lhs).unwrap_or_else(|| "x".to_string());
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "typeck",
+                    format!("`{symbol}` moves the bits by zero places or more, found {count}"),
+                    rhs.span(),
+                )
+                .with_help(format!(
+                    "shift the other way: `{value} {other} {}`",
+                    count.unsigned_abs()
+                )),
+            );
+        }
+        Ty::Int
+    }
+
+    fn report_bitwise_operand(&mut self, op: BinOp, found: &Ty, span: Span) {
+        let symbol = op.symbol();
+        let help = match (op, found) {
+            (BinOp::BitAnd, Ty::Bool) => "both of two truth values is `a && b`".to_string(),
+            (BinOp::BitOr, Ty::Bool) => "at least one of two truth values is `a || b`".to_string(),
+            (BinOp::BitXor, Ty::Bool) => "exactly one of two truth values is `a != b`".to_string(),
+            (BinOp::BitXor, Ty::Float) => {
+                "`^` is the exclusive or of bits, not a power: write `x.pow(y)` after `use std/math`"
+                    .to_string()
+            }
+            _ => "the bit operators `&` `|` `^` `<<` `>>` work on `Int` only".to_string(),
+        };
+        self.diagnostics.push(
+            Diagnostic::error(
+                "typeck",
+                format!(
+                    "`{symbol}` works on the bits of an `Int`, found `{}`",
+                    found.display()
+                ),
+                span,
+            )
+            .with_help(help),
+        );
+    }
+
     /// `moment + duration`, `later - earlier`, `duration * 3`: what the
     /// operators do with times. `None` when the left side is no time.
     fn check_time_arithmetic(
@@ -5916,7 +6022,7 @@ impl TypeChecker {
         span: Span,
     ) -> Option<Ty> {
         let left = self.resolve(l);
-        let symbol = binary_symbol(op);
+        let symbol = op.symbol();
         match (&left, op) {
             (Ty::DateTime, BinOp::Add) => {
                 let r = self.check_expr(rhs, Some(&Ty::Duration));
@@ -8579,6 +8685,18 @@ impl TypeChecker {
                     .unwrap_or_default();
                 Some(format!(
                     "parse text with `{target}.parse({text})`: it returns `{target}?`, `None` when the text is not a number (`{target}.parse({text}) ?? {fallback}`, or `let Some(number) = {target}.parse({text}) else {{ return ... }}`){also}"
+                ))
+            }
+            Ty::Int if bit_operator_of_method(method).is_some() => {
+                let operator = bit_operator_of_method(method)?;
+                if operator == "!" {
+                    let value = receiver.unwrap_or_else(|| "n".to_string());
+                    return Some(format!("flip every bit with the operator: `!{value}`"));
+                }
+                let value = receiver.unwrap_or_else(|| "a".to_string());
+                let other = first_argument.unwrap_or_else(|| "b".to_string());
+                Some(format!(
+                    "the bits of an `Int` have operators: `{value} {operator} {other}`"
                 ))
             }
             Ty::Option(_) => {

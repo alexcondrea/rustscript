@@ -87,18 +87,13 @@ fn log(x: f64, base: f64) -> f64 {
 }
 
 const INT_METHODS: &[&str] = &[
-    "bit_and",
     "bit_length",
-    "bit_not",
-    "bit_or",
-    "bit_xor",
     "count_ones",
     "leading_zeros",
     "reverse_bits",
     "reverse_bytes",
     "rotate_left",
-    "shift_left",
-    "shift_right",
+    "shift_right_unsigned",
     "trailing_zeros",
 ];
 
@@ -116,11 +111,7 @@ pub(crate) fn int_method(n: i64, method: &str, args: &[Value]) -> Result<Value, 
     let bits = n as u64;
     let count = |n: u32| Value::Int(i64::from(n));
     Ok(match method {
-        "bit_and" => Value::Int(n & other()?),
         "bit_length" => count(u64::BITS - bits.leading_zeros()),
-        "bit_not" => Value::Int(!n),
-        "bit_or" => Value::Int(n | other()?),
-        "bit_xor" => Value::Int(n ^ other()?),
         "count_ones" => count(bits.count_ones()),
         "leading_zeros" => count(bits.leading_zeros()),
         "reverse_bits" => Value::Int(n.reverse_bits()),
@@ -129,26 +120,37 @@ pub(crate) fn int_method(n: i64, method: &str, args: &[Value]) -> Result<Value, 
             let places = other()?.rem_euclid(64) as u32;
             Value::Int(n.rotate_left(places))
         }
-        "shift_left" => {
-            let places = shift_count(other()?, method)?;
-            Value::Int(if places >= 64 { 0 } else { n << places })
-        }
-        "shift_right" => {
-            let places = shift_count(other()?, method)?;
-            let unsigned = matches!(args.get(1), Some(Value::Bool(true)));
-            Value::Int(match (unsigned, places >= 64) {
-                (true, true) => 0,
-                (true, false) => (bits >> places) as i64,
-                (false, true) => n >> 63,
-                (false, false) => n >> places,
-            })
-        }
+        "shift_right_unsigned" => Value::Int(shift_right(n, other()?, true, method)?),
         "trailing_zeros" => count(bits.trailing_zeros()),
         _ => return Err(format!("unknown method `Int.{method}`")),
     })
 }
 
-fn shift_count(places: i64, method: &str) -> Result<u32, String> {
+/// `n << count`: zeros come in on the right, and a count of 64 or more
+/// leaves `0`.
+pub(crate) fn shift_left(n: i64, count: i64, written: &str) -> Result<i64, String> {
+    let places = shift_count(count, written)?;
+    Ok(if places >= 64 { 0 } else { n << places })
+}
+
+/// `n >> count`: the sign bit comes in on the left, or zeros when the 64
+/// bits are read without a sign; a count of 64 or more leaves only those.
+pub(crate) fn shift_right(
+    n: i64,
+    count: i64,
+    unsigned: bool,
+    written: &str,
+) -> Result<i64, String> {
+    let places = shift_count(count, written)?;
+    Ok(match (unsigned, places >= 64) {
+        (true, true) => 0,
+        (true, false) => ((n as u64) >> places) as i64,
+        (false, true) => n >> 63,
+        (false, false) => n >> places,
+    })
+}
+
+fn shift_count(places: i64, written: &str) -> Result<u32, String> {
     u32::try_from(places.min(64))
-        .map_err(|_| format!("`{method}` needs a count of zero or more, found {places}"))
+        .map_err(|_| format!("`{written}` needs a count of zero or more, found {places}"))
 }

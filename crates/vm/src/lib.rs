@@ -2389,6 +2389,7 @@ impl Vm {
                 }
                 Instr::UnaryNot { dst, src } => match &regs[*src as usize] {
                     Value::Bool(b) => regs[*dst as usize] = Value::Bool(!b),
+                    Value::Int(n) => regs[*dst as usize] = Value::Int(!n),
                     other => return Err(format!("expected Bool in `!`, got `{other}`")),
                 },
                 Instr::Binary { dst, op, lhs, rhs } => {
@@ -4495,6 +4496,18 @@ fn eval_binary(op: IrBinOp, lhs: &Value, rhs: &Value) -> Result<Value, String> {
                 _ => unreachable!(),
             };
             Ok(Value::Bool(res))
+        }
+        IrBinOp::BitAnd | IrBinOp::BitOr | IrBinOp::BitXor | IrBinOp::Shl | IrBinOp::Shr => {
+            let (Value::Int(a), Value::Int(b)) = (lhs, rhs) else {
+                return Err(format!("invalid bit operation between `{lhs}` and `{rhs}`"));
+            };
+            Ok(Value::Int(match op {
+                IrBinOp::BitAnd => a & b,
+                IrBinOp::BitOr => a | b,
+                IrBinOp::BitXor => a ^ b,
+                IrBinOp::Shl => math::shift_left(*a, *b, "<<")?,
+                _ => math::shift_right(*a, *b, false, ">>")?,
+            }))
         }
         IrBinOp::And | IrBinOp::Or => unreachable!("short-circuited in bytecode compiler"),
     }

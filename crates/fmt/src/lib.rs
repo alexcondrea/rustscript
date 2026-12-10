@@ -1186,6 +1186,11 @@ impl<'a> Formatter<'a> {
                     AssignOp::SubAssign => " -= ",
                     AssignOp::MulAssign => " *= ",
                     AssignOp::DivAssign => " /= ",
+                    AssignOp::BitAndAssign => " &= ",
+                    AssignOp::BitOrAssign => " |= ",
+                    AssignOp::BitXorAssign => " ^= ",
+                    AssignOp::ShlAssign => " <<= ",
+                    AssignOp::ShrAssign => " >>= ",
                 };
                 self.push_str(op_str);
                 self.format_expr(value, true);
@@ -1489,7 +1494,7 @@ impl<'a> Formatter<'a> {
                 }
 
                 self.push_char(' ');
-                self.push_str(binop_str(*op));
+                self.push_str(op.symbol());
                 self.push_char(' ');
 
                 let rhs_parens = match rhs.as_ref() {
@@ -1703,12 +1708,12 @@ impl<'a> Formatter<'a> {
         }
     }
 
-    /// A range binds looser than arithmetic and tighter than everything else
-    /// with two operands, so only arithmetic goes into a bound without
-    /// parentheses.
+    /// A range binds looser than arithmetic and the bit operators and tighter
+    /// than everything else with two operands, so only those go into a bound
+    /// without parentheses.
     fn format_range_bound(&mut self, bound: &Expr, allow_struct_lit: bool) {
         let needs_parens = match bound {
-            Expr::Binary { op, .. } => binop_prec(*op) < binop_prec(BinOp::Add),
+            Expr::Binary { op, .. } => binop_prec(*op) < binop_prec(BinOp::BitOr),
             Expr::Range { .. } | Expr::Return(_, _) => true,
             _ => false,
         };
@@ -2241,27 +2246,12 @@ fn binop_prec(op: BinOp) -> u8 {
         BinOp::And => 3,
         BinOp::Eq | BinOp::NotEq => 4,
         BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq => 5,
-        BinOp::Add | BinOp::Sub => 6,
-        BinOp::Mul | BinOp::Div | BinOp::Rem => 7,
-    }
-}
-
-fn binop_str(op: BinOp) -> &'static str {
-    match op {
-        BinOp::Add => "+",
-        BinOp::Sub => "-",
-        BinOp::Mul => "*",
-        BinOp::Div => "/",
-        BinOp::Rem => "%",
-        BinOp::Eq => "==",
-        BinOp::NotEq => "!=",
-        BinOp::Lt => "<",
-        BinOp::LtEq => "<=",
-        BinOp::Gt => ">",
-        BinOp::GtEq => ">=",
-        BinOp::And => "&&",
-        BinOp::Or => "||",
-        BinOp::NullCoalesce => "??",
+        BinOp::BitOr => 6,
+        BinOp::BitXor => 7,
+        BinOp::BitAnd => 8,
+        BinOp::Shl | BinOp::Shr => 9,
+        BinOp::Add | BinOp::Sub => 10,
+        BinOp::Mul | BinOp::Div | BinOp::Rem => 11,
     }
 }
 

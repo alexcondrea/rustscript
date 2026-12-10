@@ -171,16 +171,6 @@ fn pow_takes_a_float_exponent() {
 }
 
 #[test]
-fn bitwise_operations_work_on_the_two_s_complement_bits() {
-    assert_eq!(
-        printed(
-            "    println(\"${12.bit_and(10)} ${12.bit_or(3)} ${12.bit_xor(10)} ${0.bit_not()} ${(-8).bit_and(255)}\")"
-        ),
-        "8 15 6 -1 248"
-    );
-}
-
-#[test]
 fn bits_are_counted_on_all_64_bits() {
     assert_eq!(
         printed(
@@ -191,20 +181,23 @@ fn bits_are_counted_on_all_64_bits() {
 }
 
 #[test]
-fn a_shift_by_64_or_more_leaves_only_the_fill() {
+fn shift_right_unsigned_lets_zeros_come_in_from_the_left() {
     assert_eq!(
         printed(
-            "    println(\"${1.shift_left(62)} ${1.shift_left(63)} ${1.shift_left(64)} ${(-1).shift_right(64)} ${(-1).shift_right(64, true)} ${5.shift_right(0)}\")"
+            "    println(\"${(-16).shift_right_unsigned(2)} ${(-1).shift_right_unsigned(63)} ${(-1).shift_right_unsigned(64)} ${5.shift_right_unsigned(0)}\")"
         ),
-        "4611686018427387904 -9223372036854775808 0 -1 0 5"
+        "4611686018427387900 1 0 5"
     );
 }
 
 #[test]
-fn shift_right_keeps_the_sign_unless_unsigned() {
+fn the_bit_methods_of_the_operators_are_gone() {
     assert_eq!(
-        printed("    println(\"${(-16).shift_right(2)} ${(-16).shift_right(2, true)}\")"),
-        "-4 4611686018427387900"
+        first_error(&in_main("    println(\"${12.bit_and(10)}\")")),
+        (
+            "type `Int` has no method `bit_and`".to_string(),
+            "the bits of an `Int` have operators: `12 & 10`".to_string()
+        )
     );
 }
 
@@ -219,11 +212,11 @@ fn rotations_and_reversals_keep_every_bit() {
 }
 
 #[test]
-fn a_negative_shift_written_in_the_source_is_a_compile_error() {
+fn a_negative_unsigned_shift_written_in_the_source_is_a_compile_error() {
     assert_eq!(
-        first_error(&in_main("    println(\"${1.shift_left(-1)}\")")),
+        first_error(&in_main("    println(\"${1.shift_right_unsigned(-1)}\")")),
         (
-            "`shift_left` requires `count >= 0`".to_string(),
+            "`shift_right_unsigned` requires `count >= 0`".to_string(),
             "a shift moves the bits by zero places or more; `rotate_left` takes a negative count"
                 .to_string()
         )
@@ -231,11 +224,11 @@ fn a_negative_shift_written_in_the_source_is_a_compile_error() {
 }
 
 #[test]
-fn a_negative_shift_known_when_it_runs_stops_the_program() {
+fn a_negative_unsigned_shift_known_when_it_runs_stops_the_program() {
     assert_eq!(
         run_source(&in_main(
-            "    let count = Int.parse(\"-3\") ?? 0\n    println(\"${8.shift_right(count)}\")"
+            "    let count = Int.parse(\"-3\") ?? 0\n    println(\"${8.shift_right_unsigned(count)}\")"
         )),
-        Err("`shift_right` requires `count >= 0`: a shift moves the bits by zero places or more; `rotate_left` takes a negative count".to_string())
+        Err("`shift_right_unsigned` requires `count >= 0`: a shift moves the bits by zero places or more; `rotate_left` takes a negative count".to_string())
     );
 }
