@@ -26,18 +26,69 @@ pub capability Crypto {
 
 <!-- ignore: the contract of std/fs, which the compiler already defines, so a copy is defined twice -->
 ```rust,ignore
-use std/fs::{Fs, Error}
+use std/fs::{Fs, FileInfo, Error}
+
+// What `Fs.metadata` tells about a file or a folder.
+pub struct FileInfo {
+    // The length in bytes; 0 for a folder.
+    pub size: Int,
+    pub modified: DateTime,
+    pub is_dir: Bool,
+}
 
 pub capability Fs {
     fn read_text(path: String) -> Result<String, Error>
     fn read_bytes(path: String) -> Result<Bytes, Error>
-    fn write_text(path: String, content: String) -> Result<(), Error>
-    fn write_bytes(path: String, data: Bytes) -> Result<(), Error>
+    // Replaces the file, or adds to its end when `append` is `true`; a
+    // missing file is created either way.
+    fn write_text(path: String, content: String, append: Bool = false) -> Result<(), Error>
+    fn write_bytes(path: String, data: Bytes, append: Bool = false) -> Result<(), Error>
     fn exists(path: String) -> Bool
+    fn metadata(path: String) -> Result<FileInfo, Error>
+    // The names in a folder, sorted.
     fn list_dir(path: String) -> Result<List<String>, Error>
+    // Every file and folder below a folder, as paths relative to it joined
+    // with `/`, sorted.
+    fn walk(path: String) -> Result<List<String>, Error>
     fn create_dir_all(path: String) -> Result<(), Error>
+    // A file, or a folder with all it holds.
     fn remove(path: String) -> Result<(), Error>
+    // Moves a file or a folder; a file at `to` is replaced.
+    fn rename(from: String, to: String) -> Result<(), Error>
+    // Copies a file; a file at `to` is replaced.
+    fn copy(from: String, to: String) -> Result<(), Error>
+    // The folder of the system for temporary files.
     fn temp_dir() -> String
+    // A new, empty folder inside `temp_dir()` with a name no other has.
+    fn create_temp_dir() -> Result<String, Error>
+    // A new, empty file inside `temp_dir()` with a name no other has.
+    fn create_temp_file() -> Result<String, Error>
+}
+```
+
+- **An error names the path and has a kind:** a missing file or folder is `NotFound`, one that is already there (`create_temp_*` aside, which pick another name) is `Conflict`, `read_text` of bytes that are not UTF-8 and `copy` of a folder are `Invalid`, anything else is `Internal`.
+- **A file is a value:** it is read and written whole. A file too large to hold is read in parts by a program that splits it before, as a log is rotated; a text read whole is taken line by line with `text.lines()` (`std/text`).
+- **Nothing is fenced in:** `Fs` reaches every path the user running the program may reach, `..` included. `Http.static_file` is the call that refuses a path outside its folder.
+
+```rust
+use std/fs::{Fs, Error}
+use std/text
+
+fn count_lines(dir: String) -> Result<Int, Error> !Fs {
+    var total = 0
+    for path in Fs.walk(dir)? {
+        if path.ends_with(".rsx") {
+            total = total + Fs.read_text("${dir}/${path}")?.lines().len()
+        }
+    }
+    Ok(total)
+}
+
+fn main() -> Result<(), Error> !Fs {
+    let dir = Fs.create_temp_dir()?
+    Fs.write_text("${dir}/log.txt", "started\n", true)?
+    println("${count_lines(dir)?} ${Fs.metadata("${dir}/log.txt")?.size}")
+    Fs.remove(dir)
 }
 ```
 

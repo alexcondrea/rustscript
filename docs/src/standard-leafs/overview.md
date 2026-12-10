@@ -8,7 +8,7 @@ RustScript ships with **16 standard modules** compiled directly into the `rsc` b
 | `std/http` | `http::json`, `html`, `text`, `bytes`, `sse`, `sse_stream`, `bad_request`, `not_found`, `redirect`, `parse_query`, `parse_multipart`, `build_multipart`, `content_type_of`, `extension_of` | `Http` (`!Http`: client, `static_file`) | HTTP server routing, SSE streaming, multipart uploads, static files, HTTP client |
 | `std/json` | `json::encode`, `decode<T>`, `parse` | — | Zero-boilerplate struct/enum JSON codecs + dynamic `Json` |
 | `std/crypto` | `crypto::sha256`, `hmac_sha256`, `verify_password` | `Crypto` (`!Crypto` CSPRNG/Argon2) | SHA-256, HMAC-SHA256, Argon2 password hashing, CSPRNG tokens |
-| `std/fs` | — | `Fs` (`!Fs`) | Text & binary file I/O, directory listing, temp paths |
+| `std/fs` | — | `Fs` (`!Fs`) | Files and folders: read, write or append text and bytes, metadata, list and walk folders, rename, copy, remove, temporary paths |
 | `std/env` | — | `Env` (`!Env`) | Environment variables, CLI args, current working directory |
 | `std/clock` | — | `Clock` (`!Clock`) | Wall clock (`DateTime`), Unix ms timestamps, sleeping, a monotonic reading for elapsed time, the machine's time zone |
 | `std/proc` | — | `Proc` (`!Proc`) | External subprocess execution |
