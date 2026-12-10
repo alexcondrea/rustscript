@@ -8,6 +8,7 @@
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use crate::crypto_keys;
 use aes_gcm::aead::{Aead, AeadCore, KeyInit, Payload};
 use aes_gcm::{Aes128Gcm, Aes256Gcm};
 use argon2::password_hash::{SaltString, rand_core::OsRng as ArgonOsRng};
@@ -151,6 +152,49 @@ fn handle_crypto(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, S
             let cipher = arg.variant(3, "AesGcm")?;
             Ok(answer(open(cipher, key, sealed, associated)))
         }
+        "parse_private_key" => {
+            let der = arg.bytes(0)?;
+            Ok(invalid_or(
+                crypto_keys::Private::from_der(der).map(|key| crypto_keys::private_value(&key)),
+            ))
+        }
+        "parse_public_key" => {
+            let der = arg.bytes(0)?;
+            Ok(invalid_or(
+                crypto_keys::Public::from_der(der).map(|key| crypto_keys::public_value(&key)),
+            ))
+        }
+        "public_key" => {
+            let key = crypto_keys::private_of(arg.value(0)?)?;
+            Ok(invalid_or(
+                key.map(|key| crypto_keys::public_value(&key.public())),
+            ))
+        }
+        "generate_key" => {
+            let kind = arg.variant(0, "Ed25519")?;
+            let key = crypto_keys::Private::generate(kind)?;
+            Ok(crypto_keys::private_value(&key))
+        }
+        "sign" => {
+            let key = crypto_keys::private_of(arg.value(0)?)?;
+            let message = arg.bytes(1)?;
+            Ok(answer(key.and_then(|key| key.sign(message))))
+        }
+        "verify" => {
+            let key = crypto_keys::public_of(arg.value(0)?)?;
+            let message = arg.bytes(1)?;
+            let signature = arg.bytes(2)?;
+            Ok(Value::Bool(
+                key.is_ok_and(|key| key.verify(message, signature)),
+            ))
+        }
+        "shared_secret" => {
+            let key = crypto_keys::private_of(arg.value(0)?)?;
+            let peer = crypto_keys::public_of(arg.value(1)?)?;
+            Ok(answer(key.and_then(|key| {
+                peer.and_then(|peer| key.shared_secret(&peer))
+            })))
+        }
         "hash_password" => {
             let password = arg.string(0)?;
             let salt = SaltString::generate(&mut ArgonOsRng);
@@ -204,6 +248,12 @@ impl<'a> Args<'a> {
             Some(Value::Bytes(data)) => Ok(data.as_slice()),
             other => Err(self.expected("Bytes", at, other)),
         }
+    }
+
+    pub(crate) fn value(&self, at: usize) -> Result<&'a Value, String> {
+        self.args
+            .get(at)
+            .ok_or_else(|| format!("`crypto::{}` misses argument {}", self.method, at + 1))
     }
 
     /// Bytes that may be left out, empty then.
@@ -485,6 +535,14 @@ impl<A: Aead + AeadCore<NonceSize = aes_gcm::aead::consts::U12>> NonceTwelveAead
         payload: Payload<'_, '_>,
     ) -> Result<Vec<u8>, aes_gcm::Error> {
         Aead::decrypt(self, nonce, payload)
+    }
+}
+
+/// `Ok(value)`, or an `Invalid` error with the message.
+fn invalid_or(outcome: Result<Value, String>) -> Value {
+    match outcome {
+        Ok(value) => crate::make_ok_result(value),
+        Err(message) => crate::std_error_result_of_kind(message, rsc_vm::ERROR_KIND_INVALID),
     }
 }
 

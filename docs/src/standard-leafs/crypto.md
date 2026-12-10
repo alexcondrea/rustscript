@@ -141,6 +141,69 @@ pub fn read_note(key: Bytes, owner: String, stored: String) -> Result<String, Er
 
 A key is 32 random bytes: `Bytes.from_hex(Crypto.random_token(32))`, or `crypto::hkdf` of a longer secret.
 
+## Signing and agreeing on secrets
+
+A key is a value: the kind and the DER bytes of the key, PKCS#8 for a private key and SubjectPublicKeyInfo for a public one. It is stored as bytes, and written to and read from PEM with `std/encoding`, so a key from OpenSSL or another language reads as it is. Generating a key and signing are methods of `Crypto`; checking a signature and agreeing on a secret only compute.
+
+<!-- ignore: part of the contract of std/crypto, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
+// Ed25519 signs (RFC 8032), X25519 agrees on secrets (RFC 7748), and
+// P-256 and P-384 (FIPS 186-5) do both, signing with ECDSA.
+pub enum KeyKind {
+    Ed25519,
+    X25519,
+    P256,
+    P384,
+}
+
+// PKCS#8 DER (RFC 5208), in PEM with the label `PRIVATE KEY`.
+pub struct PrivateKey {
+    pub kind: KeyKind,
+    pub der: Bytes,
+}
+
+// SubjectPublicKeyInfo DER (RFC 5280), in PEM with the label `PUBLIC KEY`.
+pub struct PublicKey {
+    pub kind: KeyKind,
+    pub der: Bytes,
+}
+
+// PKCS#8 (`PRIVATE KEY`) or SEC1 (`EC PRIVATE KEY`); `der` is PKCS#8 then.
+pub fn parse_private_key(der: Bytes) -> Result<PrivateKey, Error>
+pub fn parse_public_key(der: Bytes) -> Result<PublicKey, Error>
+pub fn public_key(key: PrivateKey) -> Result<PublicKey, Error>
+// `false` for a wrong signature and for a key that does not sign.
+pub fn verify(key: PublicKey, message: Bytes, signature: Bytes) -> Bool
+// ECDH: 32 bytes on X25519, the x-coordinate on P-256 and P-384; derive
+// keys from it with `hkdf`.
+pub fn shared_secret(key: PrivateKey, peer: PublicKey) -> Result<Bytes, Error>
+
+pub capability Crypto {
+    fn generate_key(kind: KeyKind) -> PrivateKey
+    // Ed25519, or ECDSA with the curve's own hash (SHA-256 on P-256,
+    // SHA-384 on P-384) as `r` and `s` side by side, 64 or 96 bytes.
+    fn sign(key: PrivateKey, message: Bytes) -> Result<Bytes, Error>
+}
+```
+
+An ECDSA signature is `r` and `s` side by side, the form JWT (ES256, ES384) and WebCrypto use; X.509 certificates carry it in ASN.1 instead. A key read from a file:
+
+```rust
+use std/crypto::{Crypto, PrivateKey, Error}
+use std/encoding
+
+pub fn signing_key(pem: String) -> Result<PrivateKey, Error> {
+    match encoding::parse_pem(pem)?[0] {
+        Some(block) => crypto::parse_private_key(block.data),
+        None => Err(Error { message: "no PEM block" }),
+    }
+}
+
+pub fn signed(pem: String, body: Bytes) -> Result<String, Error> !Crypto {
+    Ok(Crypto.sign(signing_key(pem)?, body)?.to_base64_url(false))
+}
+```
+
 ## Passwords and tokens
 
 <!-- ignore: part of the contract of std/crypto, which the compiler already defines, so a copy is defined twice -->

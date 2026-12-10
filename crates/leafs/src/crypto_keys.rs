@@ -1,0 +1,355 @@
+//! The public-key part of `std/crypto`: keys as values that hold their DER
+//! bytes (PKCS#8 for a private key, SubjectPublicKeyInfo for a public one),
+//! signatures, and key agreement.
+//!
+//! A key is read again from its bytes on every call, so a `PrivateKey` or
+//! `PublicKey` a program builds or stores is checked the same way as one
+//! this module made.
+
+use std::sync::Arc;
+
+use der::Decode;
+use der::asn1::OctetStringRef;
+use p256::ecdsa::signature::{Signer, Verifier};
+use pkcs8::{DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey};
+use rand::RngCore;
+use rsc_vm::{EnumData, EnumVal, StructVal, Value};
+use spki::ObjectIdentifier;
+
+const ED25519: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.101.112");
+const X25519: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.101.110");
+const EC_PUBLIC_KEY: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.2.1");
+
+/// PKCS#8 of an Ed25519 or X25519 key (RFC 8410) up to its 32 bytes; the
+/// byte at `OID_LAST` names the curve.
+const PKCS8_PREFIX: [u8; 16] = [
+    0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
+];
+/// SubjectPublicKeyInfo of an Ed25519 or X25519 key up to its 32 bytes.
+const SPKI_PREFIX: [u8; 12] = [
+    0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+];
+/// Where the last byte of the curve's OID is in both prefixes.
+const PKCS8_OID_LAST: usize = 11;
+const SPKI_OID_LAST: usize = 8;
+
+pub(crate) enum Private {
+    Ed25519(ed25519_dalek::SigningKey),
+    X25519(x25519_dalek::StaticSecret),
+    P256(p256::SecretKey),
+    P384(p384::SecretKey),
+}
+
+pub(crate) enum Public {
+    Ed25519(ed25519_dalek::VerifyingKey),
+    X25519(x25519_dalek::PublicKey),
+    P256(p256::PublicKey),
+    P384(p384::PublicKey),
+}
+
+impl Private {
+    fn kind(&self) -> &'static str {
+        match self {
+            Private::Ed25519(_) => "Ed25519",
+            Private::X25519(_) => "X25519",
+            Private::P256(_) => "P256",
+            Private::P384(_) => "P384",
+        }
+    }
+
+    /// A key of `kind` from the system's secure generator.
+    pub(crate) fn generate(kind: &str) -> Result<Private, String> {
+        let mut seed = [0u8; 32];
+        rand::rngs::OsRng.fill_bytes(&mut seed);
+        Ok(match kind {
+            "Ed25519" => Private::Ed25519(ed25519_dalek::SigningKey::from_bytes(&seed)),
+            "X25519" => Private::X25519(x25519_dalek::StaticSecret::from(seed)),
+            "P256" => Private::P256(p256::SecretKey::random(&mut rand::rngs::OsRng)),
+            "P384" => Private::P384(p384::SecretKey::random(&mut rand::rngs::OsRng)),
+            other => return Err(format!("`KeyKind` has no variant `{other}`")),
+        })
+    }
+
+    /// The key in PKCS#8 bytes (RFC 5208), its bytes in PKCS#8, a SEC1
+    /// `EC PRIVATE KEY` or (for RSA) a PKCS#1 `RSA PRIVATE KEY`.
+    pub(crate) fn from_der(der: &[u8]) -> Result<Private, String> {
+        if let Ok(info) = pkcs8::PrivateKeyInfo::from_der(der) {
+            let oid = info.algorithm.oid;
+            if oid == ED25519 || oid == X25519 {
+                let seed: [u8; 32] = OctetStringRef::from_der(info.private_key)
+                    .ok()
+                    .and_then(|inner| inner.as_bytes().try_into().ok())
+                    .ok_or_else(|| "the private key does not hold 32 bytes".to_string())?;
+                return Ok(if oid == ED25519 {
+                    Private::Ed25519(ed25519_dalek::SigningKey::from_bytes(&seed))
+                } else {
+                    Private::X25519(x25519_dalek::StaticSecret::from(seed))
+                });
+            }
+            if oid == EC_PUBLIC_KEY {
+                if let Ok(key) = p256::SecretKey::from_pkcs8_der(der) {
+                    return Ok(Private::P256(key));
+                }
+                if let Ok(key) = p384::SecretKey::from_pkcs8_der(der) {
+                    return Ok(Private::P384(key));
+                }
+                return Err("the EC private key is on a curve other than P-256 and P-384".into());
+            }
+            return Err(format!(
+                "the private key is of an algorithm this module does not know ({oid})"
+            ));
+        }
+        if let Ok(key) = p256::SecretKey::from_sec1_der(der) {
+            return Ok(Private::P256(key));
+        }
+        if let Ok(key) = p384::SecretKey::from_sec1_der(der) {
+            return Ok(Private::P384(key));
+        }
+        Err("the bytes are no private key in PKCS#8 or SEC1 DER".into())
+    }
+
+    pub(crate) fn to_der(&self) -> Vec<u8> {
+        match self {
+            Private::Ed25519(key) => {
+                curve25519_der(&PKCS8_PREFIX, PKCS8_OID_LAST, 0x70, &key.to_bytes())
+            }
+            Private::X25519(key) => {
+                curve25519_der(&PKCS8_PREFIX, PKCS8_OID_LAST, 0x6e, key.as_bytes())
+            }
+            Private::P256(key) => key
+                .to_pkcs8_der()
+                .expect("a P-256 key encodes")
+                .as_bytes()
+                .to_vec(),
+            Private::P384(key) => key
+                .to_pkcs8_der()
+                .expect("a P-384 key encodes")
+                .as_bytes()
+                .to_vec(),
+        }
+    }
+
+    pub(crate) fn public(&self) -> Public {
+        match self {
+            Private::Ed25519(key) => Public::Ed25519(key.verifying_key()),
+            Private::X25519(key) => Public::X25519(x25519_dalek::PublicKey::from(key)),
+            Private::P256(key) => Public::P256(key.public_key()),
+            Private::P384(key) => Public::P384(key.public_key()),
+        }
+    }
+
+    /// The signature of `message`: Ed25519 (RFC 8032), and ECDSA with the
+    /// curve's own hash (SHA-256 on P-256, SHA-384 on P-384) and nonce
+    /// (RFC 6979) as `r` and `s` side by side, 64 or 96 bytes.
+    pub(crate) fn sign(&self, message: &[u8]) -> Result<Vec<u8>, String> {
+        match self {
+            Private::Ed25519(key) => Ok(key.sign(message).to_bytes().to_vec()),
+            Private::P256(key) => {
+                let signature: p256::ecdsa::Signature =
+                    p256::ecdsa::SigningKey::from(key).sign(message);
+                Ok(signature.to_bytes().to_vec())
+            }
+            Private::P384(key) => {
+                let signature: p384::ecdsa::Signature =
+                    p384::ecdsa::SigningKey::from(key).sign(message);
+                Ok(signature.to_bytes().to_vec())
+            }
+            Private::X25519(_) => {
+                Err("an X25519 key agrees on secrets and cannot sign; sign with Ed25519".into())
+            }
+        }
+    }
+
+    /// The secret this key and `peer` agree on (ECDH): the 32 bytes of
+    /// X25519, the x-coordinate on P-256 and P-384.
+    pub(crate) fn shared_secret(&self, peer: &Public) -> Result<Vec<u8>, String> {
+        match (self, peer) {
+            (Private::X25519(key), Public::X25519(peer)) => {
+                let shared = key.diffie_hellman(peer);
+                if !shared.was_contributory() {
+                    return Err("the peer's X25519 key is a point of small order".into());
+                }
+                Ok(shared.as_bytes().to_vec())
+            }
+            (Private::P256(key), Public::P256(peer)) => Ok(p256::ecdh::diffie_hellman(
+                key.to_nonzero_scalar(),
+                peer.as_affine(),
+            )
+            .raw_secret_bytes()
+            .to_vec()),
+            (Private::P384(key), Public::P384(peer)) => Ok(p384::ecdh::diffie_hellman(
+                key.to_nonzero_scalar(),
+                peer.as_affine(),
+            )
+            .raw_secret_bytes()
+            .to_vec()),
+            (Private::Ed25519(_), _) => {
+                Err("an Ed25519 key signs and cannot agree on secrets; use X25519".into())
+            }
+            (key, peer) => Err(format!(
+                "keys of kind {} agree only with each other, found a key of kind {}",
+                key.kind(),
+                peer.kind()
+            )),
+        }
+    }
+}
+
+impl Public {
+    fn kind(&self) -> &'static str {
+        match self {
+            Public::Ed25519(_) => "Ed25519",
+            Public::X25519(_) => "X25519",
+            Public::P256(_) => "P256",
+            Public::P384(_) => "P384",
+        }
+    }
+
+    /// The key in SubjectPublicKeyInfo DER (RFC 5280).
+    pub(crate) fn from_der(der: &[u8]) -> Result<Public, String> {
+        let info = spki::SubjectPublicKeyInfoRef::from_der(der)
+            .map_err(|_| "the bytes are no public key in SubjectPublicKeyInfo DER".to_string())?;
+        let oid = info.algorithm.oid;
+        if oid == ED25519 || oid == X25519 {
+            let raw: [u8; 32] = info
+                .subject_public_key
+                .as_bytes()
+                .and_then(|bytes| bytes.try_into().ok())
+                .ok_or_else(|| "the public key does not hold 32 bytes".to_string())?;
+            return if oid == ED25519 {
+                ed25519_dalek::VerifyingKey::from_bytes(&raw)
+                    .map(Public::Ed25519)
+                    .map_err(|_| "the bytes are no point on Ed25519".to_string())
+            } else {
+                Ok(Public::X25519(x25519_dalek::PublicKey::from(raw)))
+            };
+        }
+        if oid == EC_PUBLIC_KEY {
+            if let Ok(key) = p256::PublicKey::from_public_key_der(der) {
+                return Ok(Public::P256(key));
+            }
+            if let Ok(key) = p384::PublicKey::from_public_key_der(der) {
+                return Ok(Public::P384(key));
+            }
+            return Err("the EC public key is on a curve other than P-256 and P-384".into());
+        }
+        Err(format!(
+            "the public key is of an algorithm this module does not know ({oid})"
+        ))
+    }
+
+    pub(crate) fn to_der(&self) -> Vec<u8> {
+        match self {
+            Public::Ed25519(key) => {
+                curve25519_der(&SPKI_PREFIX, SPKI_OID_LAST, 0x70, key.as_bytes())
+            }
+            Public::X25519(key) => {
+                curve25519_der(&SPKI_PREFIX, SPKI_OID_LAST, 0x6e, key.as_bytes())
+            }
+            Public::P256(key) => key
+                .to_public_key_der()
+                .expect("a P-256 key encodes")
+                .into_vec(),
+            Public::P384(key) => key
+                .to_public_key_der()
+                .expect("a P-384 key encodes")
+                .into_vec(),
+        }
+    }
+
+    /// Whether `signature` is one `Private::sign` made of `message` with
+    /// the private half of this key.
+    pub(crate) fn verify(&self, message: &[u8], signature: &[u8]) -> bool {
+        match self {
+            Public::Ed25519(key) => ed25519_dalek::Signature::from_slice(signature)
+                .is_ok_and(|signature| key.verify(message, &signature).is_ok()),
+            Public::P256(key) => {
+                p256::ecdsa::Signature::from_slice(signature).is_ok_and(|signature| {
+                    p256::ecdsa::VerifyingKey::from(key)
+                        .verify(message, &signature)
+                        .is_ok()
+                })
+            }
+            Public::P384(key) => {
+                p384::ecdsa::Signature::from_slice(signature).is_ok_and(|signature| {
+                    p384::ecdsa::VerifyingKey::from(key)
+                        .verify(message, &signature)
+                        .is_ok()
+                })
+            }
+            Public::X25519(_) => false,
+        }
+    }
+}
+
+fn curve25519_der(prefix: &[u8], oid_last: usize, oid_byte: u8, key: &[u8; 32]) -> Vec<u8> {
+    let mut der = prefix.to_vec();
+    der[oid_last] = oid_byte;
+    der.extend_from_slice(key);
+    der
+}
+
+/// The `der` bytes of a `PrivateKey` or `PublicKey` value, and the variant
+/// of its `kind`.
+pub(crate) fn key_fields<'a>(value: &'a Value, ty: &str) -> Result<(&'a str, &'a [u8]), String> {
+    let Value::Struct(key) = value else {
+        return Err(format!("expected a `{ty}`, got {value}"));
+    };
+    let field = |name: &str| {
+        key.fields
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, v)| v)
+    };
+    match (field("kind"), field("der")) {
+        (Some(Value::Enum(kind)), Some(Value::Bytes(der))) => Ok((kind.variant.as_str(), der)),
+        _ => Err(format!("a `{ty}` has `kind: KeyKind` and `der: Bytes`")),
+    }
+}
+
+/// The key a `PrivateKey` value holds, `Err` when its bytes do not hold a
+/// key of its kind.
+pub(crate) fn private_of(value: &Value) -> Result<Result<Private, String>, String> {
+    let (kind, der) = key_fields(value, "PrivateKey")?;
+    Ok(Private::from_der(der).and_then(|key| same_kind(kind, key.kind()).map(|()| key)))
+}
+
+pub(crate) fn public_of(value: &Value) -> Result<Result<Public, String>, String> {
+    let (kind, der) = key_fields(value, "PublicKey")?;
+    Ok(Public::from_der(der).and_then(|key| same_kind(kind, key.kind()).map(|()| key)))
+}
+
+fn same_kind(declared: &str, found: &str) -> Result<(), String> {
+    if declared == found {
+        Ok(())
+    } else {
+        Err(format!(
+            "the key is of kind {declared} but its bytes hold a key of kind {found}"
+        ))
+    }
+}
+
+pub(crate) fn private_value(key: &Private) -> Value {
+    key_value("PrivateKey", key.kind(), key.to_der())
+}
+
+pub(crate) fn public_value(key: &Public) -> Value {
+    key_value("PublicKey", key.kind(), key.to_der())
+}
+
+fn key_value(ty: &str, kind: &str, der: Vec<u8>) -> Value {
+    Value::Struct(Arc::new(StructVal {
+        name: ty.to_string(),
+        fields: vec![
+            (
+                "kind".to_string(),
+                Value::Enum(Arc::new(EnumVal {
+                    enum_name: "KeyKind".to_string(),
+                    variant: kind.to_string(),
+                    data: EnumData::Unit,
+                })),
+            ),
+            ("der".to_string(), Value::Bytes(Arc::new(der))),
+        ],
+    }))
+}

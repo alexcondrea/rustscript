@@ -838,8 +838,13 @@ mod tests {
                         "hkdf",
                         "hmac",
                         "open",
+                        "parse_private_key",
+                        "parse_public_key",
                         "pbkdf2",
+                        "public_key",
                         "shake",
+                        "shared_secret",
+                        "verify",
                         "verify_password"
                     ]
                 ),

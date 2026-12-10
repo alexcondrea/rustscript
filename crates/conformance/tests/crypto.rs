@@ -321,3 +321,139 @@ test "the sealed ticket is what seal gave" {
 
     assert_eq!(run_test_source(source), Ok("fixed".to_string()));
 }
+
+fn keyed(body: &str) -> String {
+    run_source(&format!(
+        "use std/crypto::{{Crypto, KeyKind, PrivateKey, PublicKey, Error, ErrorKind}}\n\nfn hex(text: String) -> Bytes {{\n    Bytes.from_hex(text) ?? Bytes.from_utf8(\"\")\n}}\n\nfn main() -> Result<(), Error> !Crypto {{\n    let message = Bytes.from_utf8(\"sample\")\n{body}\n    Ok(())\n}}\n"
+    ))
+    .unwrap_or_else(|error| error)
+}
+
+#[test]
+fn ed25519_signs_the_rfc_8032_vector() {
+    // RFC 8032, section 7.1, test 1: the empty message.
+    assert_eq!(
+        keyed(
+            r#"    let key = crypto::parse_private_key(hex("302e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"))?
+    let public = crypto::public_key(key)?
+    let signature = Crypto.sign(key, Bytes.from_utf8(""))?
+    println("${public.der.slice(12).to_hex()} ${signature.to_hex()}")"#
+        ),
+        "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
+    );
+}
+
+#[test]
+fn ecdsa_on_p256_signs_the_rfc_6979_vector() {
+    // RFC 6979, A.2.5: P-256, SHA-256, the message "sample"; the key as
+    // SEC1 DER.
+    assert_eq!(
+        keyed(
+            r#"    let key = crypto::parse_private_key(hex("30310201010420c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721a00a06082a8648ce3d030107"))?
+    let signature = Crypto.sign(key, message)?
+    println("${key.kind == KeyKind::P256} ${signature.to_hex()} ${crypto::verify(crypto::public_key(key)?, message, signature)}")"#
+        ),
+        "true efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8 true"
+    );
+}
+
+#[test]
+fn x25519_agrees_on_the_rfc_7748_secret() {
+    // RFC 7748, section 6.1: Alice's private key and Bob's public key.
+    assert_eq!(
+        keyed(
+            r#"    let alice = crypto::parse_private_key(hex("302e020100300506032b656e0422042077076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"))?
+    let bob = crypto::parse_public_key(hex("302a300506032b656e032100de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"))?
+    println(crypto::shared_secret(alice, bob)?.to_hex())"#
+        ),
+        "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"
+    );
+}
+
+#[test]
+fn generated_keys_sign_verify_and_agree() {
+    let source = r#"
+use std/crypto::{Crypto, KeyKind, PrivateKey, Error}
+
+fn signs(kind: KeyKind) -> Result<Bool, Error> !Crypto {
+    let key = Crypto.generate_key(kind)
+    let message = Bytes.from_utf8("sample")
+    let signature = Crypto.sign(key, message)?
+    let public = crypto::public_key(key)?
+    Ok(crypto::verify(public, message, signature) && !crypto::verify(public, Bytes.from_utf8("other"), signature))
+}
+
+fn agrees(kind: KeyKind) -> Result<Bool, Error> !Crypto {
+    let a = Crypto.generate_key(kind)
+    let b = Crypto.generate_key(kind)
+    Ok(crypto::shared_secret(a, crypto::public_key(b)?)? == crypto::shared_secret(b, crypto::public_key(a)?)?)
+}
+
+fn main() -> Result<(), Error> !Crypto {
+    let p384 = Crypto.generate_key(KeyKind::P384)
+    let length = Crypto.sign(p384, Bytes.from_utf8("m"))?.len()
+    println("${signs(KeyKind::Ed25519)?} ${signs(KeyKind::P256)?} ${signs(KeyKind::P384)?} ${agrees(KeyKind::X25519)?} ${agrees(KeyKind::P256)?} ${agrees(KeyKind::P384)?} ${length} ${crypto::parse_private_key(p384.der)? == p384}")
+    Ok(())
+}
+"#;
+
+    assert_eq!(
+        run_source(source),
+        Ok("true true true true true true 96 true".to_string())
+    );
+}
+
+#[test]
+fn an_x25519_key_cannot_sign() {
+    assert_eq!(
+        keyed(
+            r#"    match Crypto.sign(Crypto.generate_key(KeyKind::X25519), message) {
+        Ok(_) => println("signed"),
+        Err(e) => println("${e.kind == ErrorKind::Invalid} ${e.message}"),
+    }"#
+        ),
+        "true an X25519 key agrees on secrets and cannot sign; sign with Ed25519"
+    );
+}
+
+#[test]
+fn keys_of_two_kinds_agree_on_nothing() {
+    assert_eq!(
+        keyed(
+            r#"    let mine = Crypto.generate_key(KeyKind::X25519)
+    let theirs = crypto::public_key(Crypto.generate_key(KeyKind::P256))?
+    match crypto::shared_secret(mine, theirs) {
+        Ok(_) => println("agreed"),
+        Err(e) => println(e.message),
+    }"#
+        ),
+        "keys of kind X25519 agree only with each other, found a key of kind P256"
+    );
+}
+
+#[test]
+fn bytes_that_hold_no_key_are_invalid() {
+    assert_eq!(
+        keyed(
+            r#"    match crypto::parse_private_key(message) {
+        Ok(_) => println("parsed"),
+        Err(e) => println("${e.kind == ErrorKind::Invalid} ${e.message}"),
+    }"#
+        ),
+        "true the bytes are no private key in PKCS#8 or SEC1 DER"
+    );
+}
+
+#[test]
+fn a_key_whose_bytes_hold_another_kind_is_invalid() {
+    assert_eq!(
+        keyed(
+            r#"    let key = Crypto.generate_key(KeyKind::Ed25519)
+    match crypto::public_key(PrivateKey { kind: KeyKind::P256, der: key.der }) {
+        Ok(_) => println("derived"),
+        Err(e) => println(e.message),
+    }"#
+        ),
+        "the key is of kind P256 but its bytes hold a key of kind Ed25519"
+    );
+}

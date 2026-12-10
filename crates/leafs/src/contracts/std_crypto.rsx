@@ -82,12 +82,61 @@ pub enum Cipher {
 // associated data. `Invalid` for a key of the wrong length, and for bytes
 // sealed with another key or associated data, or changed since.
 pub fn open(key: Bytes, sealed: Bytes, associated: Bytes = Bytes.from_utf8(""), cipher: Cipher = Cipher::AesGcm) -> Result<Bytes, Error>
+// The kinds of public-key pairs: Ed25519 signs (RFC 8032), X25519 agrees
+// on secrets (RFC 7748), and P-256 and P-384 (FIPS 186-5) do both, signing
+// with ECDSA.
+pub enum KeyKind {
+    Ed25519,
+    X25519,
+    P256,
+    P384,
+}
+
+// A private key as its PKCS#8 DER bytes (RFC 5208): kept as a value,
+// stored as bytes, written to PEM with `encoding::build_pem` and the label
+// `PRIVATE KEY`.
+pub struct PrivateKey {
+    pub kind: KeyKind,
+    pub der: Bytes,
+}
+
+// A public key as its SubjectPublicKeyInfo DER bytes (RFC 5280), in PEM
+// with the label `PUBLIC KEY`.
+pub struct PublicKey {
+    pub kind: KeyKind,
+    pub der: Bytes,
+}
+
+// The private key in DER bytes: PKCS#8 (`PRIVATE KEY`) or SEC1 (`EC
+// PRIVATE KEY`), whose `der` is then PKCS#8. `Invalid` for anything else,
+// and for an algorithm or curve other than those of `KeyKind`.
+pub fn parse_private_key(der: Bytes) -> Result<PrivateKey, Error>
+// The public key in SubjectPublicKeyInfo DER bytes (`PUBLIC KEY`).
+pub fn parse_public_key(der: Bytes) -> Result<PublicKey, Error>
+// The public half of a private key. `Invalid` when `der` does not hold a
+// key of its `kind`.
+pub fn public_key(key: PrivateKey) -> Result<PublicKey, Error>
+// Whether `signature` is one `Crypto.sign` made of `message` with the
+// private half of `key`; `false` for a key that does not sign.
+pub fn verify(key: PublicKey, message: Bytes, signature: Bytes) -> Bool
+// The secret `key` and the peer's public key agree on (ECDH): 32 bytes on
+// X25519, the x-coordinate on P-256 and P-384. Hash it, or derive keys
+// from it with `hkdf`, before using it as a key. `Invalid` for keys of two
+// kinds, an Ed25519 key, and a peer key of small order.
+pub fn shared_secret(key: PrivateKey, peer: PublicKey) -> Result<Bytes, Error>
 // Whether `password` is the one an Argon2id `hash` was made from.
 pub fn verify_password(password: String, hash: String) -> Bool
 
 pub capability Crypto {
     fn hash_password(password: String) -> Result<String, Error>
     fn random_token(bytes: Int = 32) -> String
+    // A new key pair of `kind`.
+    fn generate_key(kind: KeyKind) -> PrivateKey
+    // The signature of `message`: Ed25519, or ECDSA with the curve's own
+    // hash (SHA-256 on P-256, SHA-384 on P-384) as `r` and `s` side by
+    // side, 64 or 96 bytes, the form JWT (ES256, ES384) and WebCrypto use.
+    // `Invalid` for an X25519 key.
+    fn sign(key: PrivateKey, message: Bytes) -> Result<Bytes, Error>
     // `plaintext` encrypted and authenticated together with `associated`,
     // which is not encrypted but must be the same to open it: a fresh
     // random 12-byte nonce, the ciphertext and a 16-byte tag. `Invalid`
