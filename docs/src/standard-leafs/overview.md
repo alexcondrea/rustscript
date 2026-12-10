@@ -1,6 +1,6 @@
 # Standard Leafs
 
-RustScript ships with **17 standard modules** compiled directly into the `rsc` binary and backed by battle-tested Rust crates (`rusqlite`, `axum`/`tokio`, `ureq`, `argon2`, `sha2`, `serde_json`).
+RustScript ships with **18 standard modules** compiled directly into the `rsc` binary and backed by battle-tested Rust crates (`rusqlite`, `axum`/`tokio`, `ureq`, `argon2`, `sha2`, `serde_json`).
 
 | Module | Functions (no effect) | Capability (effect) | Purpose |
 | :--- | :--- | :--- | :--- |
@@ -21,6 +21,7 @@ RustScript ships with **17 standard modules** compiled directly into the `rsc` b
 | `std/math` | constants `math::PI`, `MAX_INT`, `INFINITY`, …; methods of `Float`: `sqrt`, `pow`, `log`, `sin`, `atan2`, `hypot`, `is_nan`, …; `math::float_from_bits`; methods of `Int` on its bits: `bit_and`, `shift_left`, `count_ones`, … | — | Analysis and trigonometry on floats, number limits, bit operations |
 | `std/random` | — | `!Random`: `int(start, end)`, `float`, `choice`, `shuffle` | Random numbers and orders from the system's secure generator, fixed in tests with `mock` |
 | `std/path` | `path::join`, `clean`, `dir`, `base`, `ext`, `is_abs`, `relative`, `matches` | — | Paths taken apart, joined, made relative and matched against a pattern, as text |
+| `std/archive` | `archive::compress`, `decompress`, `read_zip`, `write_zip`, `read_tar`, `write_tar` | — | gzip, zlib and deflate; zip and tar archives as lists of entries |
 
 ## Functions and Capabilities
 

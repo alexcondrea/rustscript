@@ -8,6 +8,7 @@ use rsc_diagnostics::std_functions_name;
 use rsc_ir::IrEnumDef;
 use rsc_vm::{CompiledProgram, EnumData, EnumVal, Value, Vm};
 
+pub mod archive;
 pub mod clock;
 pub mod crypto;
 pub mod dts;
@@ -62,6 +63,10 @@ pub fn attach_std_leafs(vm: &mut Vm, sql_state: SqlState) {
     );
     vm.register_capability(std_functions_name("math"), math::make_math_handler());
     vm.register_capability(std_functions_name("path"), path::make_path_handler());
+    vm.register_capability(
+        std_functions_name("archive"),
+        archive::make_archive_handler(),
+    );
     vm.set_builtin_extension(Arc::new(json::handle_json_builtin));
 }
 
@@ -177,6 +182,7 @@ mod tests {
                 "std/math",
                 "std/random",
                 "std/path",
+                "std/archive",
             ]
         );
         for path in list_std_leafs() {

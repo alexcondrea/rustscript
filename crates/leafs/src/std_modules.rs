@@ -829,6 +829,17 @@ mod tests {
                         "base", "clean", "dir", "ext", "is_abs", "join", "matches", "relative"
                     ]
                 ),
+                (
+                    "std/archive",
+                    vec![
+                        "compress",
+                        "decompress",
+                        "read_tar",
+                        "read_zip",
+                        "write_tar",
+                        "write_zip"
+                    ]
+                ),
             ]
         );
     }

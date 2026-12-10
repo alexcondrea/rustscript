@@ -2028,7 +2028,7 @@ fn import_of_an_unknown_standard_module_lists_the_standard_modules() {
         (messages(&source), only_help(&source)),
         (
             vec!["`std/stats` is not a standard module".to_string()],
-            "the standard modules are `std/sql`, `std/http`, `std/json`, `std/crypto`, `std/fs`, `std/env`, `std/clock`, `std/proc`, `std/log`, `std/list`, `std/map`, `std/text`, `std/url`, `std/encoding`, `std/math`, `std/random` and `std/path`; built-in types and functions need no import".to_string()
+            "the standard modules are `std/sql`, `std/http`, `std/json`, `std/crypto`, `std/fs`, `std/env`, `std/clock`, `std/proc`, `std/log`, `std/list`, `std/map`, `std/text`, `std/url`, `std/encoding`, `std/math`, `std/random`, `std/path` and `std/archive`; built-in types and functions need no import".to_string()
         )
     );
 }
