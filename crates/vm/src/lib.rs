@@ -31,6 +31,17 @@ pub type Reg = u16;
 /// The entries of a `Map`, in insertion order and found by a hash of the key.
 pub type MapEntries = indexmap::IndexMap<Value, Value>;
 
+/// `data` in padded base64, as `data.to_base64()` writes it.
+pub fn encode_base64(data: &[u8]) -> String {
+    encoding::encode("to_base64", data, true)
+}
+
+/// The bytes of a base64 text, padded or not, as `Bytes.from_base64` reads
+/// them.
+pub fn decode_base64(text: &str) -> Option<Vec<u8>> {
+    encoding::decode("from_base64", text)
+}
+
 /// A `Map` of pairs read from outside (headers, a query, a JSON object):
 /// a key that comes again keeps its first value, which is the one a lookup
 /// found when the pairs were kept as they came.

@@ -564,7 +564,7 @@ pub fn mirror(req: Request) -> Result<Response, Error> !Http {
 
 #### The 12 Standard Modules
 
-RustScript ships with 13 standard modules covering core data, networking, file I/O, OS integration, and system utilities:
+RustScript ships with 14 standard modules covering core data, networking, file I/O, OS integration, and system utilities:
 
 | Module | Functions (no effect) | Capability (effect) |
 | :--- | :--- | :--- |
@@ -581,6 +581,7 @@ RustScript ships with 13 standard modules covering core data, networking, file I
 | **`std/map`** | Methods of `Map<K, V>`: `contains_key`, `is_empty`, `keys`, `merge` (the entries of another map added, its values winning), `values`. The entries as a list are `for pair in totals { pair }`. | — |
 | **`std/text`** | Methods of `String`: `capitalize`, `chars`, `code_points`, `contains`, `count`, `ends_with`, `equals_ignore_case`, `index_of`, `is_digit`, `is_empty`, `is_letter`, `is_lower`, `is_punctuation`, `is_upper`, `is_whitespace`, `last_index_of`, `pad_end`, `pad_start`, `quote`, `repeat`, `replace`, `slice`, `split`, `split_once`, `starts_with`, `to_lower`, `to_upper`, `trim`, `trim_end`, `trim_prefix`, `trim_start`, `trim_suffix`, `unquote`, `words`. | — |
 | **`std/url`** | `url::parse(text) -> Result<Url, Error>` takes a URL apart (`scheme`, `user`, `host`, `port: Int?`, `path` and `fragment` as written, `query: Map<String, List<String>>` with every value of a key) and `url::build(url)` writes it back; `url::parse_query` and `url::build_query` do the same for a query string; `url::escape`/`unescape` for a query key or value (space is `+`), `url::escape_path`/`unescape_path` for one path segment (space is `%20`, `/` escaped); errors are `Invalid`. `Request.query_all` has every value of a repeated query key, `Request.query` the last. | — |
+| **`std/encoding`** | `encoding::parse_csv(text, separator = ",") -> Result<List<List<String>>, Error>` reads CSV (RFC 4180: quoted fields hold separators, `""` and line breaks; every row as long as the first, else `Invalid`) and `encoding::build_csv(rows, separator = ",")` writes it, quoting only where needed; `encoding::parse_pem(text) -> Result<List<PemBlock>, Error>` reads every `-----BEGIN label-----` block (`label`, `headers`, `data: Bytes`) and `encoding::build_pem(blocks)` writes them. | — |
 
 ### Colorless Concurrency + `concurrent(...)`
 

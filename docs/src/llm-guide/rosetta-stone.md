@@ -62,6 +62,7 @@ pub fn CartView(items: List<Item>) -> Html {
 - `std/json`: `json::encode(val)`, `json::decode<T>(raw) -> Result<T, Error>`, `json::parse(raw) -> Result<Json, Error>`.
 - `std/crypto`: `crypto::sha256`, `hmac_sha256`, `verify_password`; `!Crypto`: `Crypto.hash_password`, `Crypto.random_token(bytes = 32)`.
 - `std/url`: `url::parse(text) -> Result<Url, Error>` (`scheme`, `user`, `host`, `port: Int?`, `path`, `query: Map<String, List<String>>`, `fragment`), `url::build(url)`, `url::parse_query`/`build_query` (every value of a key), `url::escape`/`unescape` (query value, space is `+`), `url::escape_path`/`unescape_path` (one segment); `req.query_all[k]` is every value of a repeated query key, `req.query[k]` the last.
+- `std/encoding`: `encoding::parse_csv(text, separator = ",") -> Result<List<List<String>>, Error>`, `encoding::build_csv(rows, separator = ",")`, `encoding::parse_pem(text) -> Result<List<PemBlock>, Error>` (`label`, `headers`, `data: Bytes`), `encoding::build_pem(blocks)`.
 - `std/list`, `std/map`, `std/text` add methods to `List`, `Map`, `String` (see section 1); a file says `use std/text` to call `s.trim()`; a `String` has only `.len()` without it.
 - `Fs` (`!Fs`): `read_text`, `read_bytes`, `write_text`, `write_bytes`, `exists`, `list_dir`, `create_dir_all`, `remove`, `temp_dir`.
 - `Env` (`!Env`): `get`, `require`, `args`, `cwd`. `Clock` (`!Clock`): `now`, `unix_ms`, `sleep_ms`, `monotonic` (`Clock.monotonic() - start` is the elapsed `Duration`), `local_zone`.

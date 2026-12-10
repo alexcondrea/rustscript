@@ -1,6 +1,6 @@
 # Standard Leafs
 
-RustScript ships with **13 standard modules** compiled directly into the `rsc` binary and backed by battle-tested Rust crates (`rusqlite`, `axum`/`tokio`, `ureq`, `argon2`, `sha2`, `serde_json`).
+RustScript ships with **14 standard modules** compiled directly into the `rsc` binary and backed by battle-tested Rust crates (`rusqlite`, `axum`/`tokio`, `ureq`, `argon2`, `sha2`, `serde_json`).
 
 | Module | Functions (no effect) | Capability (effect) | Purpose |
 | :--- | :--- | :--- | :--- |
@@ -17,6 +17,7 @@ RustScript ships with **13 standard modules** compiled directly into the `rsc` b
 | `std/map` | methods of `Map`: `contains_key`, `is_empty`, `keys`, `values` | — | What a map can be asked beyond `len`, `remove` |
 | `std/text` | methods of `String` to search, cut, pad, trim, classify and quote it: `index_of`, `slice`, `split`, `split_once`, `pad_start`, `trim`, `is_digit`, `quote`, … | — | What a text can be asked beyond `len` |
 | `std/url` | `url::parse`, `build`, `parse_query`, `build_query`, `escape`, `unescape`, `escape_path`, `unescape_path` | — | URLs taken apart and built, query strings with every value of a key, escapes |
+| `std/encoding` | `encoding::parse_csv`, `build_csv`, `parse_pem`, `build_pem` | — | CSV tables (RFC 4180) and PEM blocks |
 
 ## Functions and Capabilities
 

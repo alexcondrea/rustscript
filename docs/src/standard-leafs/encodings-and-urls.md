@@ -83,3 +83,47 @@ fn main() {
     }
 }
 ```
+
+## `std/encoding`
+
+<!-- ignore: the contract of std/encoding, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
+use std/encoding::{PemBlock, Error}
+
+pub struct PemBlock {
+    pub label: String,
+    pub headers: Map<String, String> = {},
+    pub data: Bytes,
+}
+
+pub fn parse_csv(text: String, separator: String = ",") -> Result<List<List<String>>, Error>
+pub fn build_csv(rows: List<List<String>>, separator: String = ",") -> String
+pub fn parse_pem(text: String) -> Result<List<PemBlock>, Error>
+pub fn build_pem(blocks: List<PemBlock>) -> String
+```
+
+- **CSV follows RFC 4180.** A field in `"` may hold the separator, line breaks and `""` for a quote; a line ends with `\n` or `\r\n`; empty lines are skipped. Every row has as many fields as the first, and a row that does not, a quote inside an unquoted field or a quoted field never closed is an `Err` of kind `Invalid` that names the line.
+- **`encoding::build_csv` quotes a field only where it needs it**: when it holds the separator, a quote or a line break, or starts with a space or a tab. Each row ends with `\n`.
+- **The separator is one character** other than a quote or a line break, `,` unless given: `encoding::parse_csv(text, ";")`, `encoding::parse_csv(text, "\t")`. Another separator is a compile error where the call is written with a literal, a runtime error otherwise.
+- **A table with a header row** is the first row and the rest: `rows[0]` names the columns, `rows.slice(1)` holds the records (with `use std/list`).
+- **`encoding::parse_pem` reads every block** (`-----BEGIN CERTIFICATE-----` ... `-----END CERTIFICATE-----`) and skips the text around them; `Key: Value` lines at the start of a block are its `headers`. A block without its end line or with a body that is not base64 is an `Err` of kind `Invalid`. **`encoding::build_pem`** writes the bytes in lines of 64 characters.
+
+```rust
+use std/encoding::{Error}
+
+fn totals(csv: String) -> Result<String, Error> {
+    let rows = encoding::parse_csv(csv, ";")?
+    var out: List<List<String>> = []
+    for row in rows {
+        out.push([row[0] ?? "", "${(Int.parse(row[1] ?? "") ?? 0) * 2}"])
+    }
+    Ok(encoding::build_csv(out))
+}
+
+fn main() {
+    match totals("a;1\nb;2\n") {
+        Ok(text) => print(text),
+        Err(error) => println(error.message),
+    }
+}
+```

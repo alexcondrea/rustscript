@@ -25,7 +25,7 @@
 - [HTTP & JSON (`std/http`, `std/json`)](./standard-leafs/http-and-json.md)
 - [System Leafs (`crypto`, `fs`, `env`, `clock`, `proc`, `log`)](./standard-leafs/system-leafs.md)
 - [Lists, Maps & Texts (`std/list`, `std/map`, `std/text`)](./standard-leafs/lists-maps-and-texts.md)
-- [Encodings & URLs (`Bytes`, `std/url`)](./standard-leafs/encodings-and-urls.md)
+- [Encodings & URLs (`Bytes`, `std/url`, `std/encoding`)](./standard-leafs/encodings-and-urls.md)
 
 # Ecosystem & Production
 

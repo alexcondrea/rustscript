@@ -11,6 +11,7 @@ use rsc_vm::{CompiledProgram, EnumData, EnumVal, Value, Vm};
 pub mod clock;
 pub mod crypto;
 pub mod dts;
+pub mod encoding;
 pub mod env;
 pub mod fs;
 pub mod http;
@@ -51,6 +52,10 @@ pub fn attach_std_leafs(vm: &mut Vm, sql_state: SqlState) {
     vm.register_capability("Proc", proc::make_proc_handler());
     vm.register_capability("Log", log::make_log_handler());
     vm.register_capability(std_functions_name("url"), url::make_url_handler());
+    vm.register_capability(
+        std_functions_name("encoding"),
+        encoding::make_encoding_handler(),
+    );
     vm.set_builtin_extension(Arc::new(json::handle_json_builtin));
 }
 
@@ -162,6 +167,7 @@ mod tests {
                 "std/map",
                 "std/text",
                 "std/url",
+                "std/encoding",
             ]
         );
         for path in list_std_leafs() {

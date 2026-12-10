@@ -768,6 +768,10 @@ mod tests {
                         "unescape_path",
                     ]
                 ),
+                (
+                    "std/encoding",
+                    vec!["build_csv", "build_pem", "parse_csv", "parse_pem"]
+                ),
             ]
         );
     }
