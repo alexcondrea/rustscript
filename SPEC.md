@@ -74,7 +74,9 @@ Numbers never convert silently, and there is one way per direction: a function o
 
 `d.round(places)` rounds a `Decimal` half away from zero to `places` fractional digits, and the result **has exactly that many**: `19.9d.round(2)` is `19.90`, `2.345d.round(2)` is `2.35`, `-2.345d.round(2)` is `-2.35`, `7d.round(2)` is `7.00`. This is the one way to get a money amount with two decimals, in text (`"${total.round(2)}"`) and in JSON alike. `places` is an `Int` from 0 to 18; anything else is an error (at compile time for a literal, at run time otherwise). The nearest `Int` is `Int.from_decimal(d.round(0))`. `d.floor()` and `d.ceil()` are the next `Int` down and up, as for a `Float`: `2.5d.floor()` is `2`, `(0d - 2.5d).floor()` is `-3`, `2.1d.ceil()` is `3`, and a result that does not fit into an `Int` is a runtime error.
 
-There is no `as` cast and no `.to_int()`, `.to_float()`, `.to_decimal()` or `.to_fixed(n)`: each is a compile error whose help names the form above.
+There is no `as` cast and no `.to_int()`, `.to_float()` or `.to_decimal()`, and a `Decimal` has no `.to_fixed(n)`: each is a compile error whose help names the form above.
+
+A `Float` is put into text with a given number of fractional digits by `f.to_fixed(places)` and in exponent form by `f.to_exponential(places)`, `places` from 0 to 100 (checked like `round`'s): `2.5.to_fixed(2)` is `"2.50"`, `12345.678.to_exponential(2)` is `"1.23e4"`. Both round the exact binary value of the `Float` half to even, so `2.675.to_fixed(2)` is `"2.67"` (2.675 is stored as 2.67499…) and `0.125.to_fixed(2)` is `"0.12"`; `NaN`, `inf` and `-inf` are written as interpolation writes them. They give text, not a number: an amount that stays a number with two decimals is a `Decimal` and `d.round(2)`. `Float.parse` does not read the exponent form; `json::decode<Float>(text)` does.
 
 ### Collections & Optionals
 

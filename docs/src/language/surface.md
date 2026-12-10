@@ -178,6 +178,8 @@ Everything a program can write without an import, with what each entry is for. T
 | `f.ceil()` | the next whole number upwards, as an `Int` |
 | `f.floor()` | the next whole number downwards, as an `Int` |
 | `f.round()` | the nearest whole number, as an `Int` |
+| `f.to_fixed(2)` | the number as text with that many fractional digits, from 0 to 100, rounded half to even on its exact value |
+| `f.to_exponential(2)` | the number as text in exponent form, such as `1.23e4`, with that many fractional digits |
 | `Float.parse(text)` | read a float from a text, as an optional |
 | `Float.from_int(n)` | a whole number as a float |
 | `Float.from_decimal(d)` | a decimal as a float |

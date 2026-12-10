@@ -287,3 +287,31 @@ fn unquote_of_what_is_no_string_literal_is_none() {
         "[None, None, None, None, None, None, None, Some(\"$x\")]"
     );
 }
+
+#[test]
+fn a_float_is_written_with_a_number_of_fractional_digits() {
+    assert_eq!(
+        printed(
+            "    let zero = 0.0\n    println(\"${2.5.to_fixed(2)} ${2.675.to_fixed(2)} ${0.125.to_fixed(2)} ${(0.1 + 0.2).to_fixed(2)} ${1234.5.to_fixed(0)} ${(zero / zero).to_fixed(2)}\")"
+        ),
+        "2.50 2.67 0.12 0.30 1234 NaN"
+    );
+}
+
+#[test]
+fn a_float_in_exponent_form_reads_back_as_json() {
+    assert_eq!(
+        run_source(
+            "use std/json\n\nfn main() {\n    let written = 12345.678.to_exponential(2)\n    println(\"${written} ${0.00012.to_exponential(1)} ${json::decode<Float>(written)}\")\n}\n"
+        ),
+        Ok("1.23e4 1.2e-4 Ok(12300)".to_string())
+    );
+}
+
+#[test]
+fn fractional_digits_outside_0_to_100_are_an_error() {
+    assert_eq!(
+        first_error(&in_main("    println(1.5.to_fixed(101))")).0,
+        "`to_fixed` needs a number of fractional digits from 0 to 100, found `101`"
+    );
+}

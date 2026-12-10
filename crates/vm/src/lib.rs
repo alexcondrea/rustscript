@@ -3212,6 +3212,25 @@ impl Vm {
                 let base = text::checked_base(*base, "to_base")?;
                 Ok((false, Value::String(Arc::new(text::int_to_base(*n, base)))))
             }
+            (Value::Float(v), "to_fixed" | "to_exponential") => {
+                let Some(Value::Int(places)) = args.first() else {
+                    return Err(format!("{method} expects Int"));
+                };
+                let digits = usize::try_from(*places)
+                    .ok()
+                    .filter(|digits| *digits <= 100)
+                    .ok_or_else(|| {
+                        format!(
+                            "`{method}` needs a number of fractional digits from 0 to 100, found {places}"
+                        )
+                    })?;
+                let written = if method == "to_fixed" {
+                    format!("{v:.digits$}")
+                } else {
+                    format!("{v:.digits$e}")
+                };
+                Ok((false, Value::String(Arc::new(written))))
+            }
             (Value::Float(v), "abs") => Ok((false, Value::Float(v.abs()))),
             (Value::Decimal(d), "abs") => {
                 let magnitude = if d.mantissa < 0 {

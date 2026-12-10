@@ -550,7 +550,17 @@ pub fn extension_owner(imp: &ImplDecl) -> String {
 /// is listed here, and a "no method" error shows the same list, so what the
 /// compiler says a type has cannot drift from what it accepts.
 const INT_METHODS: &[&str] = &["abs", "to_base"];
-const FLOAT_METHODS: &[&str] = &["abs", "ceil", "floor", "round"];
+const FLOAT_METHODS: &[&str] = &[
+    "abs",
+    "ceil",
+    "floor",
+    "round",
+    "to_exponential",
+    "to_fixed",
+];
+/// The most fractional digits `f.to_fixed(places)` and
+/// `f.to_exponential(places)` write.
+const MAX_FLOAT_DIGITS: i64 = 100;
 const DECIMAL_METHODS: &[&str] = &["abs", "ceil", "floor", "round"];
 const BOOL_METHODS: &[&str] = &[];
 const STRING_METHODS: &[&str] = &["len"];
@@ -7868,6 +7878,25 @@ impl TypeChecker {
                 self.expect_arg_types("abs", args, &[], span);
                 Ty::Decimal
             }
+            (Ty::Float, "to_fixed" | "to_exponential") => {
+                self.expect_arg_types(method, args, &[Ty::Int], span);
+                if let [places] = args
+                    && let Some(digits) = int_literal(&places.value)
+                    && !(0..=MAX_FLOAT_DIGITS).contains(&digits)
+                {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "typeck",
+                            format!(
+                                "`{method}` needs a number of fractional digits from 0 to {MAX_FLOAT_DIGITS}, found `{digits}`"
+                            ),
+                            places.span,
+                        )
+                        .with_help(format!("`{method}(2)` writes two fractional digits")),
+                    );
+                }
+                Ty::String
+            }
             (Ty::Float, "ceil" | "floor" | "round") => {
                 self.expect_arg_types(method, args, &[], span);
                 Ty::Int
@@ -8480,8 +8509,8 @@ impl TypeChecker {
                     "to_decimal" | "as_decimal" | "into_decimal" => {
                         Some(float_to_decimal_help(&number))
                     }
-                    "to_fixed" | "round_to" => Some(format!(
-                        "only a `Decimal` keeps a fixed number of fractional digits (`amount.round(2)`); a `Float` becomes one through its text: `Decimal.parse(\"${{{number}}}\")` returns a `Decimal?`"
+                    "round_to" => Some(format!(
+                        "`{number}.to_fixed(2)` is the number as text with two fractional digits; only a `Decimal` keeps them as a number (`amount.round(2)`)"
                     )),
                     _ => None,
                 }
