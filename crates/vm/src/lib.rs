@@ -5,6 +5,7 @@
 //! `<Html>` rendering, zero-boilerplate JSON codecs, and deterministic `mock` dispatch.
 
 mod binary;
+mod bytes;
 mod encoding;
 mod math;
 mod text;
@@ -3718,6 +3719,9 @@ impl Vm {
                 Ok((false, Value::Bool(std::str::from_utf8(b).is_ok())))
             }
             (Value::Bytes(b), "len") => Ok((false, Value::Int(b.len() as i64))),
+            (Value::Bytes(b), _) if bytes::METHODS.contains(&method) => {
+                bytes::method(b, method, args).map(|value| (false, value))
+            }
             (Value::Bytes(b), "read_int" | "read_uint") => {
                 let (Some(Value::Int(offset)), Some(Value::Int(size))) =
                     (args.first(), args.get(1))
@@ -4382,6 +4386,12 @@ fn eval_binary(op: IrBinOp, lhs: &Value, rhs: &Value) -> Result<Value, String> {
                 a.checked_add(*b).ok_or("Decimal overflow in `+`")?,
             )),
             (Value::String(a), Value::String(b)) => Ok(Value::String(Arc::new(format!("{a}{b}")))),
+            (Value::Bytes(a), Value::Bytes(b)) => {
+                let mut combined = Vec::with_capacity(a.len() + b.len());
+                combined.extend_from_slice(a);
+                combined.extend_from_slice(b);
+                Ok(Value::Bytes(Arc::new(combined)))
+            }
             (Value::List(a), Value::List(b)) => {
                 let mut combined = (**a).clone();
                 combined.extend(b.iter().cloned());

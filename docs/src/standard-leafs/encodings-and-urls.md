@@ -32,6 +32,34 @@ fn main() {
 }
 ```
 
+## Joining, Finding and Cutting Bytes
+
+`a + b` joins two `Bytes`, `==` compares them, and these methods are the byte forms of the `std/text` methods, without an import. Every position counts bytes, where a `String` counts characters:
+
+| Method | Gives |
+| :--- | :--- |
+| `data.slice(start, end = len)` | the bytes from `start` up to, not including, `end`; a position past the end stops there, an `end` before `start` or a negative position is a runtime error |
+| `data.index_of(part)`, `data.last_index_of(part)` | the position of the first or last `part`, as `Int?` |
+| `data.contains(part)`, `data.starts_with(part)`, `data.ends_with(part)` | whether `part` occurs, starts or ends the bytes |
+| `data.split(separator)` | the pieces between each `separator`, as `List<Bytes>`; an empty separator is a runtime error |
+
+One byte is `data.read_uint(i, 1)`, and `Bytes.from_int(n, 1)` is the byte `n`.
+
+```rust
+fn after_header(packet: Bytes) -> Bytes {
+    let marker = Bytes.from_hex("0d0a0d0a") ?? Bytes.from_utf8("")
+    match packet.index_of(marker) {
+        Some(at) => packet.slice(at + marker.len()),
+        None => packet,
+    }
+}
+
+fn main() {
+    let packet = Bytes.from_utf8("Host: a\r\n\r\nbody")
+    println("${after_header(packet).to_utf8()} ${(Bytes.from_utf8("ab") + Bytes.from_int(33, 1)).to_utf8()}")
+}
+```
+
 ## Numbers as Bytes
 
 Binary formats and protocols hold numbers in a fixed number of bytes or as varints. `Bytes` reads and writes both without an import:

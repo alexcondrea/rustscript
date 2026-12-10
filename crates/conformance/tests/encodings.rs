@@ -121,3 +121,28 @@ fn size_other_than_1_2_4_or_8_is_a_compile_error() {
         "{errors:#?}"
     );
 }
+
+#[test]
+fn bytes_are_joined_searched_and_cut_by_byte_positions() {
+    let output = printed(
+        r#"    let comma = Bytes.from_utf8(",")
+    let data = Bytes.from_utf8("é,b") + comma + Bytes.from_utf8("c")
+    let parts = data.split(comma)
+    println("${data.index_of(comma)} ${data.last_index_of(comma)} ${data.slice(3).to_utf8()} ${parts.len()} ${data.starts_with(Bytes.from_utf8("é"))} ${data.ends_with(comma)} ${data.contains(Bytes.from_utf8("b,"))}")"#,
+    );
+
+    assert_eq!(output, "Some(2) Some(4) b,c 3 true false true");
+}
+
+#[test]
+fn bytes_slice_ending_before_its_start_is_a_runtime_error() {
+    let output = printed(
+        r#"    let data = Bytes.from_utf8("abc")
+    println("${data.slice(2, 1).len()}")"#,
+    );
+
+    assert!(
+        output.contains("the end of a slice comes at or after its start"),
+        "{output}"
+    );
+}

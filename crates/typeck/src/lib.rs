@@ -568,12 +568,19 @@ const DECIMAL_METHODS: &[&str] = &["abs", "ceil", "compare", "floor", "max", "mi
 const BOOL_METHODS: &[&str] = &[];
 const STRING_METHODS: &[&str] = &["compare", "len", "max", "min"];
 const BYTES_METHODS: &[&str] = &[
+    "contains",
+    "ends_with",
+    "index_of",
     "is_utf8",
+    "last_index_of",
     "len",
     "read_int",
     "read_uint",
     "read_uvarint",
     "read_varint",
+    "slice",
+    "split",
+    "starts_with",
     "to_base32",
     "to_base32_hex",
     "to_base64",
@@ -5877,7 +5884,7 @@ impl TypeChecker {
                     self.report_plus_on_texts(lhs, rhs, span);
                     return resolved;
                 }
-                if op == BinOp::Add && matches!(resolved, Ty::List(_)) {
+                if op == BinOp::Add && matches!(resolved, Ty::List(_) | Ty::Bytes) {
                     return resolved;
                 }
                 if !matches!(resolved, Ty::Int | Ty::Float | Ty::Decimal | Ty::Error) {
@@ -8132,6 +8139,22 @@ impl TypeChecker {
             (Ty::Bytes, "to_utf8") => {
                 self.expect_arg_types("to_utf8", args, &[], span);
                 Ty::String
+            }
+            (Ty::Bytes, "contains" | "ends_with" | "starts_with") => {
+                self.expect_arg_types(method, args, &[Ty::Bytes], span);
+                Ty::Bool
+            }
+            (Ty::Bytes, "index_of" | "last_index_of") => {
+                self.expect_arg_types(method, args, &[Ty::Bytes], span);
+                Ty::Option(Box::new(Ty::Int))
+            }
+            (Ty::Bytes, "slice") => {
+                self.expect_optional_arg_types(method, args, &[Ty::Int], &[Ty::Int], span);
+                Ty::Bytes
+            }
+            (Ty::Bytes, "split") => {
+                self.expect_arg_types(method, args, &[Ty::Bytes], span);
+                Ty::List(Box::new(Ty::Bytes))
             }
             (Ty::Bytes, "is_utf8") => {
                 self.expect_arg_types("is_utf8", args, &[], span);

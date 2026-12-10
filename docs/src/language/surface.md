@@ -124,7 +124,7 @@ Everything a program can write without an import, with what each entry is for. T
 
 | Written | What it is for |
 | :--- | :--- |
-| `a + b` | add numbers, join lists |
+| `a + b` | add numbers, join lists or bytes |
 | `a - b` | subtract |
 | `a * b` | multiply |
 | `a / b` | divide |
@@ -215,12 +215,19 @@ Everything a program can write without an import, with what each entry is for. T
 
 | Written | What it is for |
 | :--- | :--- |
+| `data.contains(part)` | whether `part` occurs in the bytes |
+| `data.ends_with(part)` | whether the bytes end with `part` |
+| `data.index_of(part)` | the byte position where `part` first occurs, as `Int?` |
 | `data.is_utf8()` | whether the bytes are valid UTF-8, which `to_utf8` reads without replacing anything |
+| `data.last_index_of(part)` | the byte position where `part` last occurs, as `Int?` |
 | `data.len()` | the number of bytes |
 | `data.read_int(offset, 4)`, `data.read_int(0, 2, true)` | the signed number in `size` bytes (1, 2, 4 or 8) at `offset`, big-endian unless `little_endian`; `None` when the bytes are not there |
 | `data.read_uint(offset, 2)` | the unsigned number in `size` bytes at `offset`; `None` when the bytes are not there or an 8-byte one is larger than the largest `Int` |
 | `data.read_uvarint(offset)` | the unsigned varint at `offset` and the number of bytes it takes, as `(Int, Int)?` |
 | `data.read_varint(offset)` | the signed (zigzag) varint at `offset` and the number of bytes it takes, as `(Int, Int)?` |
+| `data.slice(start, end)`, `data.slice(start)` | the bytes from position `start` up to, not including, `end` (to the end when left out); positions past the end stop there |
+| `data.split(separator)` | the pieces between each occurrence of `separator`, which is one or more bytes, as `List<Bytes>` |
+| `data.starts_with(part)` | whether the bytes start with `part` |
 | `data.to_base32()`, `data.to_base32(false)` | the bytes in base32 (RFC 4648), padded with `=` unless `padded` is `false` |
 | `data.to_base32_hex()` | the bytes in base32 with the extended hex alphabet (`0-9A-V`), padded unless `padded` is `false` |
 | `data.to_base64()`, `data.to_base64(false)` | the bytes in base64 (RFC 4648), padded with `=` unless `padded` is `false` |
