@@ -106,6 +106,11 @@ fn handle_crypto(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, S
         "shake" => {
             let data = arg.bytes(0)?;
             let length = arg.count(1, "length")?;
+            if length > MAX_SHAKE_LENGTH {
+                return Err(format!(
+                    "SHAKE makes at most {MAX_SHAKE_LENGTH} bytes at once, asked for {length}"
+                ));
+            }
             let strength = arg.int_or(2, 256)?;
             Ok(bytes(shake(data, length, strength)?))
         }
@@ -131,6 +136,11 @@ fn handle_crypto(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, S
             let salt = arg.bytes(1)?;
             let iterations = arg.count(2, "iterations")?;
             let length = arg.count(3, "length")?;
+            if length > MAX_PBKDF2_LENGTH {
+                return Err(format!(
+                    "PBKDF2 derives at most {MAX_PBKDF2_LENGTH} bytes, asked for {length}"
+                ));
+            }
             let algorithm = arg.algorithm(4)?;
             let rounds = u32::try_from(iterations.max(1))
                 .map_err(|_| format!("`iterations` is at most {}", u32::MAX))?;
@@ -452,14 +462,17 @@ fn hkdf(
     length: usize,
 ) -> Result<Vec<u8>, String> {
     with_digest!(algorithm, D => {
+        let most = 255 * <D as sha2::Digest>::output_size();
+        if length > most {
+            return Err(format!(
+                "HKDF makes at most {most} bytes with this hash, asked for {length}"
+            ));
+        }
         let mut out = vec![0u8; length];
         hkdf::SimpleHkdf::<D>::new(Some(salt), secret)
             .expand(info, &mut out)
-            .map(|()| out)
-            .map_err(|_| {
-                let most = 255 * <D as sha2::Digest>::output_size();
-                format!("HKDF makes at most {most} bytes with this hash, asked for {length}")
-            })
+            .expect("the length is within what HKDF makes");
+        Ok(out)
     })
 }
 
@@ -477,6 +490,12 @@ fn pbkdf2(
         out
     })
 }
+
+/// The most bytes one call of `shake` makes.
+const MAX_SHAKE_LENGTH: usize = 1 << 30;
+
+/// The most bytes one call of `pbkdf2` derives.
+const MAX_PBKDF2_LENGTH: usize = 1 << 20;
 
 /// The bytes of the random nonce `seal` puts in front of what it seals.
 const NONCE_LEN: usize = 12;

@@ -5,7 +5,7 @@ use rsc_conformance::{check_source, run_source, run_test_source};
 
 fn printed(body: &str) -> String {
     run_source(&format!(
-        "use std/crypto::{{Hash, Checksum, Error, ErrorKind}}\n\nfn main() -> Result<(), Error> {{\n    let abc = Bytes.from_utf8(\"abc\")\n{body}\n    Ok(())\n}}\n"
+        "use std/crypto::{{Hash, Checksum, Cipher, Error, ErrorKind}}\n\nfn main() -> Result<(), Error> {{\n    let abc = Bytes.from_utf8(\"abc\")\n{body}\n    Ok(())\n}}\n"
     ))
     .unwrap_or_else(|error| error)
 }
@@ -646,5 +646,84 @@ fn bytes_that_hold_no_certificate_are_invalid() {
     }"#
         ),
         "true"
+    );
+}
+
+#[test]
+fn hkdf_asked_for_any_length_answers_without_running_out_of_memory() {
+    assert_eq!(
+        printed(
+            r#"    match crypto::hkdf(abc, abc, abc, 9223372036854775807) {
+        Ok(_) => println("derived"),
+        Err(e) => println("${e.kind == ErrorKind::Invalid} ${e.message}"),
+    }"#
+        ),
+        "true HKDF makes at most 8160 bytes with this hash, asked for 9223372036854775807"
+    );
+}
+
+#[test]
+fn shake_and_pbkdf2_past_their_bounds_are_compile_errors() {
+    let shake = only("use std/crypto\n\npub fn many() -> Bytes {\n    crypto::shake(Bytes.from_utf8(\"a\"), 9223372036854775807)\n}\n").1;
+    let pbkdf2 = only("use std/crypto\n\npub fn many() -> Bytes {\n    crypto::pbkdf2(Bytes.from_utf8(\"a\"), Bytes.from_utf8(\"b\"), 1, 2000000)\n}\n").1;
+
+    assert_eq!(
+        (shake.as_str(), pbkdf2.as_str()),
+        (
+            "`length` is the number of bytes to make, from 0 up to 1073741824 (1 GiB)",
+            "`length` is the number of bytes to derive, from 0 up to 1048576 (1 MiB)"
+        )
+    );
+}
+
+#[test]
+fn open_reads_the_rfc_8439_chacha20_poly1305_vector() {
+    // RFC 8439, section 2.8.2: nonce, ciphertext and tag side by side.
+    assert_eq!(
+        printed(
+            r#"    let key = Bytes.from_hex("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f") ?? abc
+    let associated = Bytes.from_hex("50515253c0c1c2c3c4c5c6c7") ?? abc
+    let sealed = Bytes.from_hex("070000004041424344454647d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b61161ae10b594f09e26a7e902ecbd0600691") ?? abc
+    println(crypto::open(key, sealed, associated, Cipher::ChaCha20Poly1305)?.to_utf8())"#
+        ),
+        "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it."
+    );
+}
+
+#[test]
+fn ecdsa_on_p384_signs_the_rfc_6979_vector() {
+    // RFC 6979, A.2.6: P-384, SHA-384, the message "sample".
+    assert_eq!(
+        keyed(
+            r#"    let key = crypto::parse_private_key(hex("303e02010104306b9d3dad2e1b8c1c05b19875b6659f4de23c3b667bf297ba9aa47740787137d896d5724e4c70a825f872c9ea60d2edf5a00706052b81040022"))?
+    println(Crypto.sign(key, message)?.to_hex())"#
+        ),
+        "94edbb92a5ecb8aad4736e56c691916b3f88140666ce9fa73d64c4ea95ad133c81a648152e44acf96e36dd1e80fabe4699ef4aeb15f178cea1fe40db2603138f130e740a19624526203b6351d0a3a94fa329c145786e679e7b82c71a38628ac8"
+    );
+}
+
+#[test]
+fn verify_reads_an_ecdsa_signature_in_asn1_from_openssl() {
+    // `openssl dgst -sha256 -sign` with a P-256 key gives ASN.1 DER.
+    assert_eq!(
+        keyed(
+            r#"    let public = crypto::parse_public_key(Bytes.from_base64("MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEoIFozPr3mOBEBx2zg0lf3wXfm57i7jRrEHqtSjKJFJV5SImY3I8OgDMvVX4H44Fa88YLMJM9Ly2jnvVf0qnAVA==") ?? message)?
+    let signature = Bytes.from_base64("MEUCIQD4afXt6xbmg7CkVpYrSwDL+Bm8eaTfBT1u12TKZ9AOVAIgGwo/YZPHqO0LXRmAxhYv69jsPVpQBkS13U3+ApbZMqY=") ?? message
+    println("${crypto::verify(public, message, signature)} ${crypto::verify(public, Bytes.from_utf8("other"), signature)}")"#
+        ),
+        "true false"
+    );
+}
+
+#[test]
+fn bytes_that_hold_no_public_key_are_invalid() {
+    assert_eq!(
+        keyed(
+            r#"    match crypto::parse_public_key(message) {
+        Ok(_) => println("parsed"),
+        Err(e) => println("${e.kind == ErrorKind::Invalid} ${e.message}"),
+    }"#
+        ),
+        "true the bytes are no public key in SubjectPublicKeyInfo or PKCS#1 DER"
     );
 }

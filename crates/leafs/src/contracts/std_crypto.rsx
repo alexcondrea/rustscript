@@ -32,7 +32,7 @@ pub fn hash(data: Bytes, algorithm: Hash = Hash::Sha256) -> Bytes
 pub fn hmac(key: Bytes, message: Bytes, algorithm: Hash = Hash::Sha256) -> Bytes
 // `length` bytes of SHAKE128 or SHAKE256 (FIPS 202) of `data`.
 pub fn shake(data: Bytes, length: Int, strength: Int = 256) -> Bytes
-    requires length >= 0 else "`length` is the number of bytes to make, 0 or more"
+    requires length >= 0 && length <= 1073741824 else "`length` is the number of bytes to make, from 0 up to 1073741824 (1 GiB)"
     requires strength == 128 || strength == 256 else "the strength is 128 (SHAKE128) or 256 (SHAKE256)"
 // Whether `a` and `b` are the same bytes, in a time that depends only on
 // their lengths: compare a secret (a MAC, a token) this way, never with
@@ -69,7 +69,7 @@ pub fn hkdf(secret: Bytes, salt: Bytes, info: Bytes, length: Int, algorithm: Has
 // use; PBKDF2 is for formats and protocols that prescribe it.
 pub fn pbkdf2(password: Bytes, salt: Bytes, iterations: Int, length: Int, algorithm: Hash = Hash::Sha256) -> Bytes
     requires iterations >= 1 else "PBKDF2 runs at least one iteration; formats ask for 600000 with SHA-256"
-    requires length >= 0 else "`length` is the number of bytes to derive, 0 or more"
+    requires length >= 0 && length <= 1048576 else "`length` is the number of bytes to derive, from 0 up to 1048576 (1 MiB)"
 // The authenticated ciphers `Crypto.seal` and `crypto::open` use: AES in
 // GCM mode (NIST SP 800-38D) with a key of 16, 24 or 32 bytes, and
 // ChaCha20-Poly1305 (RFC 8439) with a key of 32 bytes.
@@ -126,7 +126,8 @@ pub fn parse_public_key(der: Bytes) -> Result<PublicKey, Error>
 // key of its `kind`.
 pub fn public_key(key: PrivateKey) -> Result<PublicKey, Error>
 // Whether `signature` is one `Crypto.sign` made of `message` with the
-// private half of `key`; `false` for a key that does not sign. `hash` and
+// private half of `key`; `false` for a key that does not sign. An ECDSA
+// signature may also be in ASN.1 DER, as OpenSSL makes it. `hash` and
 // `padding` are those of an RSA signature; a PSS one may have a salt as
 // long as the hash or as long as the key allows.
 pub fn verify(key: PublicKey, message: Bytes, signature: Bytes, hash: Hash = Hash::Sha256, padding: RsaPadding = RsaPadding::Pss) -> Bool

@@ -37,8 +37,8 @@ pub enum Hash {
 pub fn hash(data: Bytes, algorithm: Hash = Hash::Sha256) -> Bytes
 // HMAC (RFC 2104) of `message` under `key`, as long as the hash's digest.
 pub fn hmac(key: Bytes, message: Bytes, algorithm: Hash = Hash::Sha256) -> Bytes
-// `length` bytes of SHAKE128 or SHAKE256 (FIPS 202); another strength
-// is a compile error where it is a literal.
+// `length` bytes, up to 1 GiB, of SHAKE128 or SHAKE256 (FIPS 202);
+// another strength is a compile error where it is a literal.
 pub fn shake(data: Bytes, length: Int, strength: Int = 256) -> Bytes
 ```
 
@@ -91,9 +91,9 @@ pub fn is_signed(secret: Bytes, body: Bytes, signature: String) -> Bool {
 // 5869); `salt` and `info` may be empty. `Invalid` for more than 255
 // digests of the hash.
 pub fn hkdf(secret: Bytes, salt: Bytes, info: Bytes, length: Int, algorithm: Hash = Hash::Sha256) -> Result<Bytes, Error>
-// `length` bytes of a key derived from a password with PBKDF2 (RFC 8018)
-// over HMAC; fewer than one iteration is a compile error where it is a
-// literal.
+// `length` bytes, up to 1 MiB, of a key derived from a password with
+// PBKDF2 (RFC 8018) over HMAC; fewer than one iteration is a compile error
+// where it is a literal.
 pub fn pbkdf2(password: Bytes, salt: Bytes, iterations: Int, length: Int, algorithm: Hash = Hash::Sha256) -> Bytes
 ```
 
@@ -206,7 +206,7 @@ pub capability Crypto {
 }
 ```
 
-`hash` and `padding` matter only to RSA: Ed25519 and ECDSA have their own, so there is one `sign` for every kind of key. RSA encrypts only a short message; for more, seal it with a random key and encrypt that key. An ECDSA signature is `r` and `s` side by side, the form JWT (ES256, ES384) and WebCrypto use; X.509 certificates carry it in ASN.1 instead. A key read from a file:
+`hash` and `padding` matter only to RSA: Ed25519 and ECDSA have their own, so there is one `sign` for every kind of key. RSA encrypts only a short message; for more, seal it with a random key and encrypt that key. `sign` gives an ECDSA signature as `r` and `s` side by side, the form JWT (ES256, ES384) and WebCrypto use; `verify` reads that form and the ASN.1 DER one OpenSSL and X.509 use. A key read from a file:
 
 ```rust
 use std/crypto::{Crypto, PrivateKey, Error}

@@ -366,20 +366,20 @@ impl Public {
         match self {
             Public::Ed25519(key) => ed25519_dalek::Signature::from_slice(signature)
                 .is_ok_and(|signature| key.verify(message, &signature).is_ok()),
-            Public::P256(key) => {
-                p256::ecdsa::Signature::from_slice(signature).is_ok_and(|signature| {
+            Public::P256(key) => p256::ecdsa::Signature::from_slice(signature)
+                .or_else(|_| p256::ecdsa::Signature::from_der(signature))
+                .is_ok_and(|signature| {
                     p256::ecdsa::VerifyingKey::from(key)
                         .verify(message, &signature)
                         .is_ok()
-                })
-            }
-            Public::P384(key) => {
-                p384::ecdsa::Signature::from_slice(signature).is_ok_and(|signature| {
+                }),
+            Public::P384(key) => p384::ecdsa::Signature::from_slice(signature)
+                .or_else(|_| p384::ecdsa::Signature::from_der(signature))
+                .is_ok_and(|signature| {
                     p384::ecdsa::VerifyingKey::from(key)
                         .verify(message, &signature)
                         .is_ok()
-                })
-            }
+                }),
             Public::Rsa(key) => with_rsa_digest!(options.hash, D => {
                 let hashed = <D as sha2::Digest>::digest(message);
                 if options.pss {
