@@ -30,3 +30,5 @@ A **warning** (phase `lint`) is advice about a program that is valid: `check`, `
 | `--static <DIR>` | *(none)* | Static frontend asset directory to serve (e.g. `./web/dist`). |
 | `--db <PATH>` | `RSC_DATABASE_URL` or `./app.db` | SQLite database file path, or `:memory:` for ephemeral runs. |
 | `--dts <PATH>` | `./.rsc/types.d.ts` | Output path for automatically synced TypeScript definitions during `rsc dev`. |
+
+The server of `rsc dev` and of a built executable stops on Ctrl-C or `SIGTERM` gracefully: it takes no new connection and answers the requests already running before it exits. A request body larger than 10 MiB is a `400`.

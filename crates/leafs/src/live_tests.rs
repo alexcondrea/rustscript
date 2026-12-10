@@ -1291,3 +1291,41 @@ pub fn main() !Mail {{
         ("sent", true, true, true, true, false, true)
     );
 }
+
+#[tokio::test]
+async fn stopped_server_answers_the_request_it_is_running_and_takes_no_new_one() {
+    let program = compile(
+        r#"
+use std/http::{Request, Response, Error}
+use std/clock::{Clock}
+
+pub fn routes(req: Request) -> Result<Response, Error> !Clock {
+    Clock.sleep_ms(300)
+    Ok(http::text("finished ${req.path}"))
+}
+"#,
+    );
+    let make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync> =
+        Arc::new(move || new_vm(&program));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(crate::serve_http_until(listener, None, make_vm, async {
+        let _ = stopped.await;
+    }));
+    let running = tokio::spawn({
+        let addr = addr.clone();
+        async move { get(&addr, "/slow").await }
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let _ = stop.send(());
+    let answer = running.await.unwrap();
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+    let refused = std::net::TcpStream::connect(&addr).is_err();
+
+    assert!(
+        answer.starts_with("HTTP/1.1 200") && answer.ends_with("finished /slow") && refused,
+        "{answer} {refused}"
+    );
+}

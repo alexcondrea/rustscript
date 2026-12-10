@@ -80,11 +80,47 @@ pub async fn serve_http_async(
 }
 
 /// Serves on a listener the caller has bound, for a caller that needs the
-/// address before the server runs (port 0 picks a free one).
+/// address before the server runs (port 0 picks a free one). Ctrl-C or
+/// `SIGTERM` stops it gracefully: no new connection is taken and the
+/// requests already running are answered.
 pub async fn serve_http_on(
     listener: tokio::net::TcpListener,
     static_dir: Option<PathBuf>,
     make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>,
+) -> Result<(), String> {
+    serve_http_until(listener, static_dir, make_vm, stop_signal()).await
+}
+
+/// Ctrl-C, or `SIGTERM` where there is one: what a terminal or a service
+/// manager sends to stop the server.
+async fn stop_signal() {
+    let interrupt = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        () = interrupt => {}
+        () = terminate => {}
+    }
+}
+
+/// Serves until `stop` completes, then answers the requests already running
+/// and returns.
+pub async fn serve_http_until(
+    listener: tokio::net::TcpListener,
+    static_dir: Option<PathBuf>,
+    make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>,
+    stop: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> Result<(), String> {
     let state = Arc::new(ServerState {
         static_dir,
@@ -93,6 +129,7 @@ pub async fn serve_http_on(
     let app = Router::new().fallback(handle_request).with_state(state);
 
     axum::serve(listener, app)
+        .with_graceful_shutdown(stop)
         .await
         .map_err(|e| format!("HTTP server error: {e}"))
 }

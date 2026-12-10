@@ -40,7 +40,7 @@ pub mod url;
 pub mod xml;
 
 pub use dts::emit_typescript_dts;
-pub use server::{serve_http, serve_http_async, serve_http_on};
+pub use server::{serve_http, serve_http_async, serve_http_on, serve_http_until};
 pub use sql::SqlState;
 pub use std_contracts::{
     ERROR_DECL, Export, STD_MODULES_WITH_ERROR, check_imports, exports_of, leaf_contract,
