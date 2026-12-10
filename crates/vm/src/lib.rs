@@ -3328,7 +3328,12 @@ impl Vm {
             }
             (
                 "Bytes",
-                "from_base32" | "from_base32_hex" | "from_base64" | "from_base64_url" | "from_hex",
+                "from_base32"
+                | "from_base32_hex"
+                | "from_base64"
+                | "from_base64_url"
+                | "from_hex"
+                | "from_quoted_printable",
             ) => {
                 let Value::String(s) = &args[0] else {
                     return Err(format!("Bytes.{method} expects String"));

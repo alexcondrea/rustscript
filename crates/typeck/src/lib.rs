@@ -574,6 +574,7 @@ const BYTES_METHODS: &[&str] = &[
     "to_base64",
     "to_base64_url",
     "to_hex",
+    "to_quoted_printable",
     "to_utf8",
 ];
 const DATE_TIME_METHODS: &[&str] = &[
@@ -630,6 +631,7 @@ const BUILTIN_STATIC_METHODS: &[(&str, &[&str])] = &[
             "from_base64",
             "from_base64_url",
             "from_hex",
+            "from_quoted_printable",
             "from_utf8",
         ],
     ),
@@ -7856,7 +7858,12 @@ impl TypeChecker {
             }
             (
                 "Bytes",
-                "from_base32" | "from_base32_hex" | "from_base64" | "from_base64_url" | "from_hex",
+                "from_base32"
+                | "from_base32_hex"
+                | "from_base64"
+                | "from_base64_url"
+                | "from_hex"
+                | "from_quoted_printable",
             ) => {
                 self.expect_arg_types(&format!("Bytes.{method}"), args, &[Ty::String], span);
                 Some(Ty::Option(Box::new(Ty::Bytes)))
@@ -8092,7 +8099,7 @@ impl TypeChecker {
                 self.expect_optional_arg_types(method, args, &[], &[Ty::Bool], span);
                 Ty::String
             }
-            (Ty::Bytes, "to_hex") => {
+            (Ty::Bytes, "to_hex" | "to_quoted_printable") => {
                 self.expect_arg_types(method, args, &[], span);
                 Ty::String
             }

@@ -1,5 +1,5 @@
-//! Bytes written as text and read back: base64 and base32 (RFC 4648) and
-//! hexadecimal.
+//! Bytes written as text and read back: base64 and base32 (RFC 4648),
+//! hexadecimal and quoted-printable (RFC 2045).
 
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const BASE64_URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -13,6 +13,7 @@ pub(crate) const ENCODE_METHODS: &[&str] = &[
     "to_base64",
     "to_base64_url",
     "to_hex",
+    "to_quoted_printable",
 ];
 
 /// `data.to_base64()` and the other methods of [`ENCODE_METHODS`]; `padded`
@@ -23,6 +24,7 @@ pub(crate) fn encode(method: &str, data: &[u8], padded: bool) -> String {
         "to_base64_url" => encode_bits(data, BASE64_URL, 6, padded),
         "to_base32" => encode_bits(data, BASE32, 5, padded),
         "to_base32_hex" => encode_bits(data, BASE32_HEX, 5, padded),
+        "to_quoted_printable" => encode_quoted_printable(data),
         _ => data.iter().map(|byte| format!("{byte:02x}")).collect(),
     }
 }
@@ -35,6 +37,7 @@ pub(crate) fn decode(method: &str, text: &str) -> Option<Vec<u8>> {
         "from_base64_url" => decode_bits(text, BASE64_URL, 6),
         "from_base32" => decode_bits(text, BASE32, 5),
         "from_base32_hex" => decode_bits(text, BASE32_HEX, 5),
+        "from_quoted_printable" => decode_quoted_printable(text),
         _ => decode_hex(text),
     }
 }
@@ -118,6 +121,81 @@ fn decode_hex(text: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
+/// The longest line quoted-printable writes, soft line break included.
+const QUOTED_PRINTABLE_LINE: usize = 76;
+
+/// Quoted-printable: printable ASCII stays, every other byte, `=` and a
+/// space or tab at the end of a line is `=XX`; a line break of the input is
+/// `\r\n`, and a longer line is broken with `=` at the end.
+fn encode_quoted_printable(data: &[u8]) -> String {
+    let mut out = String::with_capacity(data.len() * 3 / 2);
+    let mut lines = data.split(|&byte| byte == b'\n').peekable();
+    while let Some(line) = lines.next() {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let mut width = 0;
+        for (at, &byte) in line.iter().enumerate() {
+            let at_end = at + 1 == line.len();
+            let literal = (byte.is_ascii_graphic() && byte != b'=')
+                || (matches!(byte, b' ' | b'\t') && !at_end);
+            let token = if literal {
+                (byte as char).to_string()
+            } else {
+                format!("={byte:02X}")
+            };
+            let room = if at_end {
+                QUOTED_PRINTABLE_LINE
+            } else {
+                QUOTED_PRINTABLE_LINE - 1
+            };
+            if width + token.len() > room {
+                out.push_str("=\r\n");
+                width = 0;
+            }
+            width += token.len();
+            out.push_str(&token);
+        }
+        if lines.peek().is_some() {
+            out.push_str("\r\n");
+        }
+    }
+    out
+}
+
+fn decode_quoted_printable(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut lines = text.split('\n').peekable();
+    while let Some(line) = lines.next() {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let line = line.trim_end_matches([' ', '\t']);
+        // An escape ends in two hex digits, so a line that ends in `=` is
+        // broken on purpose and goes on in the next one.
+        let (line, soft) = match line.strip_suffix('=') {
+            Some(rest) => (rest, true),
+            None => (line, false),
+        };
+        let bytes = line.as_bytes();
+        let mut at = 0;
+        while at < bytes.len() {
+            if bytes[at] == b'=' {
+                let hex = line.get(at + 1..at + 3)?;
+                out.push(
+                    u8::from_str_radix(hex, 16)
+                        .ok()
+                        .filter(|_| hex.bytes().all(|d| d.is_ascii_hexdigit()))?,
+                );
+                at += 3;
+            } else {
+                out.push(bytes[at]);
+                at += 1;
+            }
+        }
+        if !soft && lines.peek().is_some() {
+            out.extend_from_slice(b"\r\n");
+        }
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,6 +222,20 @@ mod tests {
     }
 
     #[test]
+    fn quoted_printable_breaks_long_lines_and_reads_them_back() {
+        let text = format!("{}é=\nend ", "a".repeat(80));
+        let encoded = encode("to_quoted_printable", text.as_bytes(), true);
+
+        assert_eq!(
+            (
+                encoded.lines().map(str::len).max(),
+                decode("from_quoted_printable", &encoded)
+            ),
+            (Some(76), Some(text.replace('\n', "\r\n").into_bytes()))
+        );
+    }
+
+    #[test]
     fn text_an_encoding_cannot_write_is_none() {
         let bad = [
             ("from_base64", "Z"),
@@ -153,6 +245,8 @@ mod tests {
             ("from_base32", "MZX"),
             ("from_hex", "abc"),
             ("from_hex", "zz"),
+            ("from_quoted_printable", "a=4"),
+            ("from_quoted_printable", "a=ZZ"),
         ];
         for (method, text) in bad {
             assert_eq!(decode(method, text), None, "{method}({text})");

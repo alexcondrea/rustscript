@@ -1,6 +1,6 @@
 # Encodings & URLs
 
-Bytes written as text, URLs taken apart and put together, and the escapes of
+Bytes written as text (base64, base32, hex, quoted-printable), URLs taken apart and put together, and the escapes of
 a query or a path. None of it touches the outside world, so nothing here is a
 capability and nothing needs a `mock`.
 
@@ -15,6 +15,7 @@ capability and nothing needs a `mock`.
 | `data.to_base32(padded = true)` | `Bytes.from_base32(text) -> Bytes?` | RFC 4648 base32, `A-Z2-7` |
 | `data.to_base32_hex(padded = true)` | `Bytes.from_base32_hex(text) -> Bytes?` | base32 with the extended hex alphabet, `0-9A-V` |
 | `data.to_hex()` | `Bytes.from_hex(text) -> Bytes?` | two lowercase hex digits a byte; either case is read |
+| `data.to_quoted_printable()` | `Bytes.from_quoted_printable(text) -> Bytes?` | RFC 2045 quoted-printable for mail bodies: printable ASCII stays, other bytes are `=XX`, line breaks are `\r\n`, lines are broken with `=` after 76 characters |
 
 - **Padding is chosen when writing and either form is read.** `data.to_base64_url(false)` writes a JWT segment without `=`; `Bytes.from_base64_url` reads it with or without.
 - **A text the encoding cannot have written is `None`**, as for `Int.parse`: a character outside the alphabet, a length no input gives, or padding in the wrong place.

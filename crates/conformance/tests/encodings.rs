@@ -67,3 +67,15 @@ fn decoding_gives_an_optional_that_must_be_handled() {
 
     assert!(!errors.is_empty());
 }
+
+#[test]
+fn quoted_printable_escapes_what_is_not_printable_and_reads_it_back() {
+    let output = printed(
+        r#"    let body = Bytes.from_utf8("Grüße = hi ")
+    let text = body.to_quoted_printable()
+    let back = Bytes.from_quoted_printable(text) ?? Bytes.from_utf8("-")
+    println("${text} ${back.to_utf8()}| ${Bytes.from_quoted_printable("a=4") == None}")"#,
+    );
+
+    assert_eq!(output, "Gr=C3=BC=C3=9Fe =3D hi=20 Grüße = hi | true");
+}

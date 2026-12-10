@@ -216,12 +216,14 @@ Everything a program can write without an import, with what each entry is for. T
 | `data.to_base64()`, `data.to_base64(false)` | the bytes in base64 (RFC 4648), padded with `=` unless `padded` is `false` |
 | `data.to_base64_url(false)` | the bytes in base64 with the URL and file name alphabet (`-` and `_`), padded unless `padded` is `false` |
 | `data.to_hex()` | the bytes as lowercase hexadecimal, two digits each |
+| `body.to_quoted_printable()` | the bytes in quoted-printable (RFC 2045) for mail: printable ASCII stays, other bytes are `=XX`, line breaks are `\r\n` and lines longer than 76 are broken with `=` |
 | `data.to_utf8()` | the bytes as a text |
 | `Bytes.from_base32(text) ?? fallback` | the bytes a base32 text holds, padded or not; `None` for a text base32 cannot write |
 | `Bytes.from_base32_hex(text)` | the bytes a base32 text with the extended hex alphabet holds; `None` if it is not one |
 | `Bytes.from_base64(text) ?? fallback` | the bytes a base64 text holds, padded or not; `None` for a text base64 cannot write |
 | `Bytes.from_base64_url(token)` | the bytes a base64 text with the URL alphabet holds, padded or not; `None` if it is not one |
 | `Bytes.from_hex(text)` | the bytes hexadecimal digits hold, two per byte, either case; `None` for anything else |
+| `Bytes.from_quoted_printable(text)` | the bytes a quoted-printable text holds, broken lines joined; `None` for a `=` without two hex digits |
 | `Bytes.from_utf8(text)` | a text as bytes |
 | `at.to_iso()` | the time as ISO 8601 text |
 | `at.unix()` | the time as seconds since 1970 |
