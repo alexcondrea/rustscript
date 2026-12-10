@@ -17,6 +17,7 @@ pub mod dts;
 pub mod encoding;
 pub mod env;
 pub mod fs;
+mod host_errors;
 pub mod html;
 pub mod http;
 pub mod json;

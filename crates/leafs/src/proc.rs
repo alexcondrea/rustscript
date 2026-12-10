@@ -1,4 +1,7 @@
 //! Native Subprocess Capability Leaf (`std/proc`).
+//!
+//! An error names the program and the folder; `rsc dev` keeps both from the
+//! client, as it keeps the paths of `Fs`.
 
 use std::io::{ErrorKind, Read, Write};
 use std::process::{Child, Command, Stdio};
@@ -11,7 +14,8 @@ use rsc_vm::{
     HostCapabilityHandler, StructVal, Value,
 };
 
-use crate::{make_ok_result, std_error_result_of_kind};
+use crate::host_errors::host_error_result_of_kind;
+use crate::make_ok_result;
 
 /// How often a run with a timeout looks whether the program has finished.
 const POLL_INTERVAL: Duration = Duration::from_millis(5);
@@ -130,7 +134,7 @@ fn run_program(run: &Run<'_>) -> Value {
         Ok(None) => {
             let _ = child.kill();
             let _ = child.wait();
-            return std_error_result_of_kind(
+            return host_error_result_of_kind(
                 format!(
                     "`{}` did not finish within {} ms and was stopped",
                     run.program,
@@ -140,7 +144,7 @@ fn run_program(run: &Run<'_>) -> Value {
             );
         }
         Err(e) => {
-            return std_error_result_of_kind(
+            return host_error_result_of_kind(
                 format!("waiting for `{}` failed: {e}", run.program),
                 ERROR_KIND_INTERNAL,
             );
@@ -202,22 +206,24 @@ fn text(reader: Option<JoinHandle<Vec<u8>>>) -> Value {
 
 fn spawn_error(run: &Run<'_>, error: &std::io::Error) -> Value {
     match error.kind() {
-        ErrorKind::NotFound if !std::path::Path::new(run.dir).is_dir() => std_error_result_of_kind(
-            format!(
-                "the folder `{}` to run `{}` in does not exist",
-                run.dir, run.program
-            ),
-            ERROR_KIND_NOT_FOUND,
-        ),
-        ErrorKind::NotFound => std_error_result_of_kind(
+        ErrorKind::NotFound if !std::path::Path::new(run.dir).is_dir() => {
+            host_error_result_of_kind(
+                format!(
+                    "the folder `{}` to run `{}` in does not exist",
+                    run.dir, run.program
+                ),
+                ERROR_KIND_NOT_FOUND,
+            )
+        }
+        ErrorKind::NotFound => host_error_result_of_kind(
             format!("program `{}` not found", run.program),
             ERROR_KIND_NOT_FOUND,
         ),
-        ErrorKind::PermissionDenied => std_error_result_of_kind(
+        ErrorKind::PermissionDenied => host_error_result_of_kind(
             format!("program `{}` cannot be run: permission denied", run.program),
             ERROR_KIND_INVALID,
         ),
-        _ => std_error_result_of_kind(
+        _ => host_error_result_of_kind(
             format!("program `{}` could not be started: {error}", run.program),
             ERROR_KIND_INTERNAL,
         ),

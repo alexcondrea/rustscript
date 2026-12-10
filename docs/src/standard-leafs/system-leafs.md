@@ -52,7 +52,7 @@ pub capability Fs {
 }
 ```
 
-- **An error names the path and has a kind:** a missing file or folder is `NotFound`, one that is already there (`create_temp_*` aside, which pick another name) is `Conflict`, `read_text` of bytes that are not UTF-8 and `copy` of a folder are `Invalid`, anything else is `Internal`.
+- **An error names the path and has a kind:** a missing file or folder is `NotFound`, one that is already there (`create_temp_*` aside, which pick another name) is `Conflict`, `read_text` of bytes that are not UTF-8 and `copy` of a folder are `Invalid`, anything else is `Internal`. `rsc dev` keeps the path from the client: passed on from `routes` with `?`, such an error is answered with the text of its status (`{"error":"not found"}`) and its message goes to the log.
 - **A file is a value:** it is read and written whole. A file too large to hold is read in parts by a program that splits it before, as a log is rotated; a text read whole is taken line by line with `text.lines()` (`std/text`).
 - **Paths are joined and taken apart by [`std/path`](paths-and-archives.md)**, which touches no disk: `Fs.read_text(path::join([dir, name]))`.
 - **Nothing is fenced in:** `Fs` reaches every path the user running the program may reach, `..` included. `Http.static_file` is the call that refuses a path outside its folder.
@@ -163,7 +163,7 @@ pub capability Proc {
 ```
 
 - **No shell:** `Proc.run("git", ["commit", "-m", message])` hands `message` over as one argument, whatever it holds; a pipe or a `*` is written as `Proc.run("sh", ["-c", script])` where a shell is meant.
-- **The status is the caller's:** a program that ends with status 3 gives `Ok` with `status: 3`. A program that cannot be found (or a `dir` that does not exist) is `NotFound`, one that may not be run `Invalid`.
+- **The status is the caller's:** a program that ends with status 3 gives `Ok` with `status: 3`. A program that cannot be found (or a `dir` that does not exist) is `NotFound`, one that may not be run `Invalid`. The message names the program and the folder; `rsc dev` sends the client only the text of the status, as for `Fs`.
 - **Output is read whole**, as a text (bytes that are not UTF-8 are replaced). A program that runs on, a server, a watcher, is started with a `timeout_ms` or by the system's service manager.
 - **A mock names every parameter**, `run(_program, _args, _, _, _, _) => ...`.
 

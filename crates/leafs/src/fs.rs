@@ -2,7 +2,9 @@
 //!
 //! An error names the path and has the kind of what went wrong: a missing
 //! file or folder is `NotFound`, one that is already there `Conflict`, a
-//! text file that is not UTF-8 `Invalid`, anything else `Internal`.
+//! text file that is not UTF-8 `Invalid`, anything else `Internal`. The
+//! path stays on the server: `rsc dev` answers such an error passed on from
+//! `routes` with the text of its status and logs the message.
 
 use std::io::{ErrorKind, Write};
 use std::path::Path;
@@ -15,7 +17,8 @@ use rsc_vm::{
     ERROR_KIND_NOT_FOUND, HostCapabilityHandler, StructVal, Value,
 };
 
-use crate::{make_ok_result, std_error_result_of_kind};
+use crate::host_errors::host_error_result_of_kind;
+use crate::make_ok_result;
 
 /// How many names `create_temp_dir` and `create_temp_file` try before they
 /// give up.
@@ -38,7 +41,7 @@ fn handle_fs(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Strin
             Ok(match std::fs::read(path) {
                 Ok(data) => match String::from_utf8(data) {
                     Ok(text) => make_ok_result(Value::String(Arc::new(text))),
-                    Err(_) => std_error_result_of_kind(
+                    Err(_) => host_error_result_of_kind(
                         format!("`{path}` is not UTF-8 text; read it with `Fs.read_bytes`"),
                         ERROR_KIND_INVALID,
                     ),
@@ -105,7 +108,7 @@ fn handle_fs(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Strin
         "copy" => {
             let (from, to) = (path(0)?, path(1)?);
             if Path::new(from).is_dir() {
-                return Ok(std_error_result_of_kind(
+                return Ok(host_error_result_of_kind(
                     format!("`{from}` is a folder; `Fs.copy` copies a file"),
                     ERROR_KIND_INVALID,
                 ));
@@ -157,7 +160,7 @@ fn io_error(path: &str, error: &std::io::Error) -> Value {
         | ErrorKind::IsADirectory => ERROR_KIND_INVALID,
         _ => ERROR_KIND_INTERNAL,
     };
-    std_error_result_of_kind(format!("`{path}`: {}", describe(error)), kind)
+    host_error_result_of_kind(format!("`{path}`: {}", describe(error)), kind)
 }
 
 /// The error without the number the operating system gives it.
@@ -242,7 +245,7 @@ fn create_temp(create: impl Fn(&Path) -> std::io::Result<()>) -> Value {
             Err(e) => return io_error(&dir.to_string_lossy(), &e),
         }
     }
-    std_error_result_of_kind(
+    host_error_result_of_kind(
         format!(
             "no free name for a temporary file or folder in `{}`",
             dir.display()

@@ -156,9 +156,13 @@ async fn handle_request(State(state): State<Arc<ServerState>>, req: AxumRequest)
     let method = method_variant.to_ascii_uppercase();
     let outcome = match call_res {
         Ok((Ok(val), _)) => match client_error(&val) {
-            Some((status, message)) => {
+            Some(ClientError {
+                status,
+                message,
+                sent,
+            }) => {
                 eprintln!("{method} {req_path}: {status}: {message}");
-                return json_error_response(status, message);
+                return json_error_response(status, sent);
             }
             None => rsc_result_to_axum_with_vm(val, Some(state.make_vm.clone())),
         },
@@ -450,10 +454,20 @@ fn rsc_response_to_axum(
         .map_err(|e| (e.to_string(), None))
 }
 
-/// The status and message of an `Err` of `routes` whose kind is the
-/// client's: `Invalid` is a 400, `NotFound` a 404 and `Conflict` a 409.
-/// `None` for anything else, which stays a 500 with its message in the log.
-fn client_error(val: &Value) -> Option<(StatusCode, String)> {
+/// An `Err` of `routes` that is the client's: the status, the message for
+/// the log and what the client is sent.
+struct ClientError {
+    status: StatusCode,
+    message: String,
+    sent: String,
+}
+
+/// The `Err` of `routes` whose kind is the client's: `Invalid` is a 400,
+/// `NotFound` a 404 and `Conflict` a 409. The client is sent the message,
+/// unless a leaf made it naming a path or a program of this machine; then
+/// it is sent what the status says. `None` for any other kind, which stays
+/// a 500 with its message in the log.
+fn client_error(val: &Value) -> Option<ClientError> {
     let Value::Result { is_ok: false, val } = val else {
         return None;
     };
@@ -473,16 +487,25 @@ fn client_error(val: &Value) -> Option<(StatusCode, String)> {
     if kind.enum_name != "ErrorKind" {
         return None;
     }
-    let status = match kind.variant.as_str() {
-        rsc_vm::ERROR_KIND_INVALID => StatusCode::BAD_REQUEST,
-        rsc_vm::ERROR_KIND_NOT_FOUND => StatusCode::NOT_FOUND,
-        rsc_vm::ERROR_KIND_CONFLICT => StatusCode::CONFLICT,
+    let (status, generic) = match kind.variant.as_str() {
+        rsc_vm::ERROR_KIND_INVALID => (StatusCode::BAD_REQUEST, "invalid request"),
+        rsc_vm::ERROR_KIND_NOT_FOUND => (StatusCode::NOT_FOUND, "not found"),
+        rsc_vm::ERROR_KIND_CONFLICT => (StatusCode::CONFLICT, "conflict"),
         _ => return None,
     };
     let Some(Value::String(message)) = field("message") else {
         return None;
     };
-    Some((status, (**message).clone()))
+    let sent = if crate::host_errors::names_the_host(message) {
+        generic.to_string()
+    } else {
+        (**message).clone()
+    };
+    Some(ClientError {
+        status,
+        message: (**message).clone(),
+        sent,
+    })
 }
 
 fn extract_error_message(val: &Value) -> String {

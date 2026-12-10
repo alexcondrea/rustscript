@@ -739,3 +739,104 @@ async fn runtime_error_in_routes_is_a_500_without_its_message() {
         "{answer}"
     );
 }
+
+const HOST_ERRORS: &str = r#"
+use std/http::{Request, Response, Error}
+use std/fs::{Fs}
+use std/proc::{Proc}
+
+fn load(name: String) -> Result<String, Error> !Fs {
+    let text = Fs.read_text("/rsc-no-such-folder/reports/${name}.json")?
+    Ok(text)
+}
+
+fn loaded_in_parallel(names: List<String>) -> Result<String, Error> !Fs {
+    let found = concurrent_each(names, 2, load)
+    var text = ""
+    for result in found {
+        text = "${text}${result?}"
+    }
+    Ok(text)
+}
+
+pub fn routes(req: Request) -> Result<Response, Error> !Fs, !Proc {
+    match req.segments {
+        ["file", name] => Ok(http::text(load(name)?)),
+        ["parallel", name] => Ok(http::text(loaded_in_parallel([name])?)),
+        ["copied", name] => match load(name) {
+            Ok(text) => Ok(http::text(text)),
+            Err(error) => Err(Error { ...error }),
+        },
+        ["reworded", name] => match load(name) {
+            Ok(text) => Ok(http::text(text)),
+            Err(error) => Err(Error { ...error, message: "report ${name} not found" }),
+        },
+        ["program"] => {
+            let out = Proc.run("rsc-no-such-program", [], "", "/rsc-no-such-folder")?
+            Ok(http::text(out.stdout))
+        }
+        _ => Ok(http::not_found()),
+    }
+}
+"#;
+
+#[tokio::test]
+async fn missing_file_passed_on_from_routes_is_a_404_without_its_path() {
+    let addr = serve(HOST_ERRORS).await;
+
+    let answer = get(&addr, "/file/q1").await;
+
+    assert!(
+        answer.starts_with("HTTP/1.1 404") && answer.ends_with(r#"{"error":"not found"}"#),
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn missing_file_from_a_concurrent_each_is_a_404_without_its_path() {
+    let addr = serve(HOST_ERRORS).await;
+
+    let answer = get(&addr, "/parallel/q1").await;
+
+    assert!(
+        answer.starts_with("HTTP/1.1 404") && !answer.contains("rsc-no-such-folder"),
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn copied_file_error_from_routes_keeps_its_path_out() {
+    let addr = serve(HOST_ERRORS).await;
+
+    let answer = get(&addr, "/copied/q1").await;
+
+    assert!(
+        answer.starts_with("HTTP/1.1 404") && !answer.contains("rsc-no-such-folder"),
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn file_error_reworded_by_the_program_is_sent_with_its_message() {
+    let addr = serve(HOST_ERRORS).await;
+
+    let answer = get(&addr, "/reworded/q1").await;
+
+    assert!(
+        answer.starts_with("HTTP/1.1 404")
+            && answer.ends_with(r#"{"error":"report q1 not found"}"#),
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn failed_program_passed_on_from_routes_names_no_program_or_folder() {
+    let addr = serve(HOST_ERRORS).await;
+
+    let answer = get(&addr, "/program").await;
+
+    assert!(
+        answer.starts_with("HTTP/1.1 404") && answer.ends_with(r#"{"error":"not found"}"#),
+        "{answer}"
+    );
+}
