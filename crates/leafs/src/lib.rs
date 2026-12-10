@@ -66,6 +66,7 @@ pub fn attach_std_leafs(vm: &mut Vm, sql_state: SqlState) {
     vm.register_capability("Random", random::make_random_handler());
     vm.register_capability(std_functions_name("url"), url::make_url_handler());
     vm.register_capability(std_functions_name("net"), net::make_net_functions_handler());
+    vm.register_capability("Net", net::make_net_handler());
     vm.register_capability(
         std_functions_name("encoding"),
         encoding::make_encoding_handler(),

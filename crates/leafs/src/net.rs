@@ -1,7 +1,12 @@
-//! `std/net`: IP addresses and prefixes, pure.
+//! `std/net`: IP addresses and prefixes, pure, and the `Net` capability:
+//! name lookups, TCP connections and UDP exchanges.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpStream, ToSocketAddrs, UdpSocket};
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use rsc_vm::{CapabilityCallCtx, HostCapabilityHandler, StructVal, Value};
 
@@ -155,4 +160,191 @@ fn prefix_value(ip: &IpAddr, bits: u8) -> Value {
             ("bits".to_string(), Value::Int(i64::from(bits))),
         ],
     }))
+}
+
+/// The open connections of `Net.connect`, by id.
+static CONNECTIONS: Mutex<BTreeMap<i64, TcpStream>> = Mutex::new(BTreeMap::new());
+
+static NEXT_ID: AtomicI64 = AtomicI64::new(1);
+
+/// Builds the host capability handler for `Net`.
+pub fn make_net_handler() -> HostCapabilityHandler {
+    Arc::new(handle_net)
+}
+
+fn handle_net(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, String> {
+    let method = ctx.method;
+    let text = |at: usize| match args.get(at) {
+        Some(Value::String(text)) => Ok(text.as_str()),
+        _ => Err(format!("`Net.{method}` expects a `String`")),
+    };
+    let millis = |at: usize, default: u64| match args.get(at) {
+        Some(Value::Int(ms)) => Duration::from_millis(u64::try_from(*ms).unwrap_or(default)),
+        _ => Duration::from_millis(default),
+    };
+    let connection = || match args.first() {
+        Some(Value::Struct(connection)) => match field(connection, "id") {
+            Some(Value::Int(id)) => Ok(*id),
+            _ => Err(format!("`Net.{method}` expects a `Connection`")),
+        },
+        _ => Err(format!("`Net.{method}` expects a `Connection`")),
+    };
+    let bytes = |at: usize| match args.get(at) {
+        Some(Value::Bytes(data)) => Ok(data.as_slice()),
+        _ => Err(format!("`Net.{method}` expects `data: Bytes`")),
+    };
+    match method {
+        "lookup" => Ok(lookup(text(0)?)),
+        "connect" => Ok(connect(text(0)?, millis(1, 30_000))),
+        "write" => {
+            let (id, data) = (connection()?, bytes(1)?);
+            Ok(with_connection(id, |stream| {
+                stream.set_write_timeout(Some(millis(2, 30_000)))?;
+                stream.write_all(data)?;
+                Ok(Value::Unit)
+            }))
+        }
+        "read" => {
+            let id = connection()?;
+            let max = match args.get(1) {
+                Some(Value::Int(max)) => usize::try_from(*max).unwrap_or(1).max(1),
+                _ => 65_536,
+            };
+            Ok(with_connection(id, |stream| {
+                stream.set_read_timeout(Some(millis(2, 30_000)))?;
+                let mut buf = vec![0u8; max];
+                let n = stream.read(&mut buf)?;
+                buf.truncate(n);
+                Ok(Value::Bytes(Arc::new(buf)))
+            }))
+        }
+        "close" => {
+            let id = connection()?;
+            if let Some(stream) = connections().remove(&id) {
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+            }
+            Ok(Value::Unit)
+        }
+        "exchange_datagram" => Ok(exchange_datagram(text(0)?, bytes(1)?, millis(2, 5_000))),
+        other => Err(format!("unknown method `Net.{other}`")),
+    }
+}
+
+fn connections() -> std::sync::MutexGuard<'static, BTreeMap<i64, TcpStream>> {
+    CONNECTIONS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// `Ok` of what `work` does with the connection `id`, or the error. The
+/// stream is a clone, so a slow read does not hold the table.
+fn with_connection(id: i64, work: impl FnOnce(&mut TcpStream) -> std::io::Result<Value>) -> Value {
+    let stream = connections().get(&id).map(TcpStream::try_clone);
+    match stream {
+        None => std_error_result_of_kind(
+            format!("connection {id} is not open; it was closed or never opened"),
+            rsc_vm::ERROR_KIND_INVALID,
+        ),
+        Some(Err(e)) => io_error(&e),
+        Some(Ok(mut stream)) => match work(&mut stream) {
+            Ok(value) => make_ok_result(value),
+            Err(e) => io_error(&e),
+        },
+    }
+}
+
+fn io_error(error: &std::io::Error) -> Value {
+    let message = match error.kind() {
+        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => "timeout".to_string(),
+        _ => error.to_string(),
+    };
+    std_error_result_of_kind(message, rsc_vm::ERROR_KIND_INTERNAL)
+}
+
+fn lookup(host: &str) -> Value {
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return make_ok_result(Value::List(Arc::new(vec![address_value(&ip)])));
+    }
+    match (host, 0).to_socket_addrs() {
+        Ok(found) => {
+            let mut ips: Vec<IpAddr> = Vec::new();
+            for address in found {
+                if !ips.contains(&address.ip()) {
+                    ips.push(address.ip());
+                }
+            }
+            make_ok_result(Value::List(Arc::new(
+                ips.iter().map(address_value).collect(),
+            )))
+        }
+        Err(e) => std_error_result_of_kind(
+            format!("`{host}` cannot be resolved: {e}"),
+            rsc_vm::ERROR_KIND_NOT_FOUND,
+        ),
+    }
+}
+
+fn connect(address: &str, timeout: Duration) -> Value {
+    let targets = match address.to_socket_addrs() {
+        Ok(targets) => targets.collect::<Vec<_>>(),
+        Err(e) => {
+            return std_error_result_of_kind(
+                format!("`{address}` is not an address to connect to (`host:port`): {e}"),
+                rsc_vm::ERROR_KIND_INVALID,
+            );
+        }
+    };
+    let mut last = None;
+    for target in targets {
+        match TcpStream::connect_timeout(&target, timeout) {
+            Ok(stream) => {
+                let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+                connections().insert(id, stream);
+                return make_ok_result(Value::Struct(Arc::new(StructVal {
+                    name: "Connection".to_string(),
+                    fields: vec![
+                        ("id".to_string(), Value::Int(id)),
+                        (
+                            "address".to_string(),
+                            Value::String(Arc::new(address.to_string())),
+                        ),
+                    ],
+                })));
+            }
+            Err(e) => last = Some(e),
+        }
+    }
+    match last {
+        Some(e) => io_error(&e),
+        None => std_error_result_of_kind(
+            format!("`{address}` resolves to no address"),
+            rsc_vm::ERROR_KIND_NOT_FOUND,
+        ),
+    }
+}
+
+fn exchange_datagram(address: &str, data: &[u8], timeout: Duration) -> Value {
+    let exchanged = (|| {
+        let target = address
+            .to_socket_addrs()?
+            .next()
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no address"))?;
+        let local = if target.is_ipv4() {
+            "0.0.0.0:0"
+        } else {
+            "[::]:0"
+        };
+        let socket = UdpSocket::bind(local)?;
+        socket.set_read_timeout(Some(timeout))?;
+        socket.connect(target)?;
+        socket.send(data)?;
+        let mut buf = vec![0u8; 65_536];
+        let n = socket.recv(&mut buf)?;
+        buf.truncate(n);
+        Ok::<_, std::io::Error>(buf)
+    })();
+    match exchanged {
+        Ok(answer) => make_ok_result(Value::Bytes(Arc::new(answer))),
+        Err(e) => io_error(&e),
+    }
 }

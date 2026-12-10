@@ -40,3 +40,41 @@ fn is_internal(client: String) -> Result<Bool, Error> {
     Ok(ip.is_loopback || net::contains(office, ip))
 }
 ```
+
+## `std/net`: the `Net` capability
+
+<!-- ignore: the contract of std/net, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
+pub struct Connection {
+    pub id: Int,
+    pub address: String,
+}
+
+pub capability Net {
+    fn lookup(host: String) -> Result<List<IpAddress>, Error>
+    fn connect(address: String, timeout_ms: Int = 30000) -> Result<Connection, Error>
+    fn write(connection: Connection, data: Bytes, timeout_ms: Int = 30000) -> Result<(), Error>
+    fn read(connection: Connection, max: Int = 65536, timeout_ms: Int = 30000) -> Result<Bytes, Error>
+    fn close(connection: Connection)
+    fn exchange_datagram(address: String, data: Bytes, timeout_ms: Int = 5000) -> Result<Bytes, Error>
+}
+```
+
+- **`Net.lookup(host)`** resolves a name the way the system does (hosts file, DNS) into every distinct address; text that is already an address gives itself. A name nobody knows is `NotFound`.
+- **A TCP connection is a value naming an open socket:** `Net.connect("host:port")` opens it, `write` sends all of the bytes, `read` answers with what has come (at most `max` bytes, empty once the other side closed) and `close` ends it. Using a closed connection is `Invalid`. A program closes what it opens; a connection left open lives as long as the program.
+- **`Net.exchange_datagram(address, data)`** sends one UDP datagram and answers with the first that comes back, for request-and-answer protocols such as DNS or NTP.
+- **Timeouts** give `Err` with the message `timeout`; other failures (refused, reset) are `Internal` with the system's text.
+- **Not here:** listening for connections (a server is `routes` under `rsc dev`), TLS on a raw connection (use `Http.send` or `Mail.send`).
+- **Tests mock it** like any capability: `mock Net { connect(a, _t) => Ok(Connection { id: 1, address: a }), read(_c, _m, _t) => Ok(Bytes.from_utf8("220 ready")), close(_c) => () } in { ... }`.
+
+```rust
+use std/net::{Net, Connection, Error}
+use std/text
+
+fn banner(address: String) -> Result<String, Error> !Net {
+    let connection = Net.connect(address, 5000)?
+    let greeting = Net.read(connection, 512, 5000)?
+    Net.close(connection)
+    Ok(greeting.to_utf8().trim())
+}
+```

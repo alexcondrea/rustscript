@@ -94,3 +94,60 @@ fn prefix_longer_than_its_address_is_invalid() {
         "error: `10.0.0.0/33` has 33 prefix bits; an IPv4 prefix has 0 to 32 ErrorKind::Invalid"
     );
 }
+
+#[test]
+fn mocked_net_answers_without_a_network() {
+    let source = r#"
+use std/net::{Net, Connection, Error}
+use std/text
+
+fn greeting(address: String) -> Result<String, Error> !Net {
+    let connection = Net.connect(address)?
+    let answer = Net.read(connection)?
+    Net.close(connection)
+    Ok(answer.to_utf8().trim())
+}
+
+test "reads the greeting" {
+    let got = mock Net {
+        connect(address, _t) => Ok(Connection { id: 7, address: address }),
+        read(_c, _m, _t) => Ok(Bytes.from_utf8("220 mail.example.com\r\n")),
+        close(_c) => (),
+    } in { greeting("mail.example.com:25") }
+    println("${got}")
+}
+"#;
+
+    assert_eq!(
+        rsc_conformance::run_test_source(source),
+        Ok("Ok(\"220 mail.example.com\")".into())
+    );
+}
+
+#[test]
+fn read_of_no_bytes_is_refused() {
+    let source = r#"
+use std/net::{Net, Connection, Error}
+
+test "refused" {
+    let got = mock Net { read(_c, _m, _t) => Ok(Bytes.from_utf8("")) } in {
+        Net.read(Connection { id: 1, address: "x:1" }, 0)
+    }
+    println("${got}")
+}
+"#;
+
+    assert_eq!(
+        rsc_conformance::run_test_source(source),
+        Err("`Net.read` requires `max > 0`".into())
+    );
+}
+
+#[test]
+fn lookup_of_an_unknown_name_is_not_found() {
+    let output = run_source(
+        "use std/net::{Net, Error, ErrorKind}\n\nfn main() !Net {\n    match Net.lookup(\"rsc-no-such-host.invalid\") {\n        Ok(_) => println(\"found\"),\n        Err(e) => println(\"${e.kind == ErrorKind::NotFound}\"),\n    }\n}\n",
+    );
+
+    assert_eq!(output, Ok("true".into()));
+}

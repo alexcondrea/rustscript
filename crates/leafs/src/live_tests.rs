@@ -1075,3 +1075,127 @@ async fn send_proves_the_client_with_its_certificate() {
 
     assert_eq!((without.as_str(), with.as_str()), ("error", "200 ok"));
 }
+
+/// What `main()` of `src` prints, run on a thread of its own.
+async fn printed_by(src: String) -> String {
+    tokio::task::spawn_blocking(move || {
+        let mut vm = new_vm(&compile(&src)).unwrap();
+        match vm.call_named("main", &[]) {
+            Ok(_) => vm.stdout.join("\n"),
+            Err(error) => format!("runtime error: {error}"),
+        }
+    })
+    .await
+    .unwrap()
+}
+
+/// A TCP server on a free port that answers each line with it in capitals.
+fn shouting_server() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 256];
+                while let Ok(n) = stream.read(&mut buf) {
+                    if n == 0 {
+                        return;
+                    }
+                    let _ = stream.write_all(&buf[..n].to_ascii_uppercase());
+                }
+            });
+        }
+    });
+    addr
+}
+
+#[tokio::test]
+async fn net_connection_writes_and_reads_bytes_until_closed() {
+    let addr = shouting_server();
+    let src = format!(
+        r#"
+use std/net::{{Net, Connection, Error}}
+use std/text
+
+pub fn main() -> Result<(), Error> !Net {{
+    let connection = Net.connect("{addr}", 2000)?
+    Net.write(connection, Bytes.from_utf8("hello\n"))?
+    let answer = Net.read(connection, 64, 2000)?
+    Net.close(connection)
+    let after = match Net.read(connection) {{
+        Ok(_) => "still open",
+        Err(e) => e.message,
+    }}
+    println("${{answer.to_utf8()}}|${{after.contains("is not open")}}")
+    Ok(())
+}}
+"#
+    );
+
+    assert_eq!(printed_by(src).await, "HELLO\n|true");
+}
+
+#[tokio::test]
+async fn net_lookup_of_localhost_has_a_loopback_address() {
+    let src = r#"
+use std/net::{Net, Error}
+use std/list
+
+pub fn main() -> Result<(), Error> !Net {
+    let found = Net.lookup("localhost")?
+    let numeric = Net.lookup("10.0.0.7")?
+    println("${found.any(fn(ip) { ip.is_loopback })} ${numeric.len()} ${numeric[0]?.text ?? "-"}")
+    Ok(())
+}
+"#;
+
+    assert_eq!(printed_by(src.to_string()).await, "true 1 10.0.0.7");
+}
+
+#[tokio::test]
+async fn net_exchange_datagram_answers_with_the_reply() {
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let addr = socket.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 64];
+        if let Ok((n, from)) = socket.recv_from(&mut buf) {
+            let _ = socket.send_to(&buf[..n].to_ascii_uppercase(), from);
+        }
+    });
+    let src = format!(
+        r#"
+use std/net::{{Net, Error}}
+
+pub fn main() -> Result<(), Error> !Net {{
+    let answer = Net.exchange_datagram("{addr}", Bytes.from_utf8("ping"), 2000)?
+    println(answer.to_utf8())
+    Ok(())
+}}
+"#
+    );
+
+    assert_eq!(printed_by(src).await, "PING");
+}
+
+#[tokio::test]
+async fn net_connect_to_a_closed_port_is_an_error() {
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let src = format!(
+        r#"
+use std/net::{{Net, Error}}
+
+pub fn main() !Net {{
+    match Net.connect("127.0.0.1:{port}", 2000) {{
+        Ok(_) => println("connected"),
+        Err(e) => println("${{e.kind}}"),
+    }}
+}}
+"#
+    );
+
+    assert_eq!(printed_by(src).await, "ErrorKind::Internal");
+}

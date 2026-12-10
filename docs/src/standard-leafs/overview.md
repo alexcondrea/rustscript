@@ -25,7 +25,7 @@ RustScript ships with **22 standard modules** compiled directly into the `rsc` b
 | `std/regex` | `regex::parse`, `is_match`, `find`, `find_all`, `replace`, `split`, `escape` | — | Regular expressions read once and matched in linear time, positions in characters |
 | `std/html` | `html::escape`, `unescape` | — | Text escaped for HTML outside an `<Html>` literal, character references read back |
 | `std/xml` | `xml::decode`, `encode`, `parse`, `build` | — | XML read into a type or a tree and written back; DOCTYPEs refused |
-| `std/net` | `net::parse_ip`, `parse_prefix`, `contains` | — | IP addresses and networks read from text and asked what they are |
+| `std/net` | `net::parse_ip`, `parse_prefix`, `contains` | `Net` (`!Net`: `lookup`, `connect`, `write`, `read`, `close`, `exchange_datagram`) | IP addresses and networks, name lookups, TCP connections, UDP exchanges |
 
 ## Functions and Capabilities
 

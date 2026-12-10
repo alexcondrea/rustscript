@@ -37,3 +37,33 @@ pub fn parse_prefix(text: String) -> Result<IpPrefix, Error>
 // Whether `address` is in the network `prefix`; an address of the other
 // version never is.
 pub fn contains(prefix: IpPrefix, address: IpAddress) -> Bool
+
+// A TCP connection that `Net.connect` opened; `id` names it to `write`,
+// `read` and `close`, and `address` is the address it was opened to.
+pub struct Connection {
+    pub id: Int,
+    pub address: String,
+}
+
+pub capability Net {
+    // The addresses `host` stands for, as the system resolves names; an
+    // address written as text gives itself. A name nobody knows is `NotFound`.
+    fn lookup(host: String) -> Result<List<IpAddress>, Error>
+    // A TCP connection to `address` (`host:port`, `[::1]:25`). It stays open
+    // until `close`.
+    fn connect(address: String, timeout_ms: Int = 30000) -> Result<Connection, Error>
+        requires timeout_ms > 0 else "a timeout is a positive number of milliseconds"
+    // Sends all of `data`.
+    fn write(connection: Connection, data: Bytes, timeout_ms: Int = 30000) -> Result<(), Error>
+        requires timeout_ms > 0 else "a timeout is a positive number of milliseconds"
+    // What has come, at most `max` bytes, waiting up to `timeout_ms` for the
+    // first; empty once the other side has closed the connection.
+    fn read(connection: Connection, max: Int = 65536, timeout_ms: Int = 30000) -> Result<Bytes, Error>
+        requires max > 0 else "max is the most bytes to read, 1 or more"
+        requires timeout_ms > 0 else "a timeout is a positive number of milliseconds"
+    fn close(connection: Connection)
+    // Sends `data` as one UDP datagram to `address` and answers with the
+    // first datagram that comes back within `timeout_ms`.
+    fn exchange_datagram(address: String, data: Bytes, timeout_ms: Int = 5000) -> Result<Bytes, Error>
+        requires timeout_ms > 0 else "a timeout is a positive number of milliseconds"
+}
