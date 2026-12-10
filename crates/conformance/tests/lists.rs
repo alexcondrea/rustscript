@@ -7,7 +7,7 @@ use rsc_conformance::run_source;
 
 fn printed(body: &str) -> String {
     run_source(&format!(
-        "use std/list\nuse std/map\n\nstruct Bag {{\n    items: List<Int>,\n}}\n\nfn main() {{\n{body}\n}}\n"
+        "use std/list\nuse std/map\n\nstruct Bag {{\n    items: List<Int>,\n}}\n\nimpl Bag {{\n    fn add(mut self, x: Int) {{\n        self.items.push(x)\n    }}\n}}\n\nfn main() {{\n{body}\n}}\n"
     ))
     .unwrap_or_else(|error| error)
 }
@@ -57,5 +57,19 @@ fn an_argument_that_assigns_the_list_runs_before_the_push() {
             "    var xs = [1]\n    xs.push({\n        xs = [7, 8]\n        9\n    })\n    println(\"${xs.len()}\")"
         ),
         "2"
+    );
+}
+
+#[test]
+fn a_mut_self_method_that_pushes_to_a_field_stays_in_place() {
+    let started = Instant::now();
+
+    let output = printed(
+        "    var bag = Bag { items: [] }\n    let before = bag\n    for i in 0..150000 {\n        bag.add(i)\n    }\n    println(\"${before.items.len()} ${bag.items.len()}\")",
+    );
+
+    assert_eq!(
+        (output.as_str(), started.elapsed() < Duration::from_secs(15)),
+        ("0 150000", true)
     );
 }

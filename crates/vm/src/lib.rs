@@ -791,7 +791,21 @@ pub fn compile_program(ir: &IrProgram) -> CompiledProgram {
         }
     }
 
-    let chunks = ir.functions.iter().map(compile_function).collect();
+    let changing_methods: HashSet<String> = BUILTIN_CHANGING_METHODS
+        .iter()
+        .map(|name| (*name).to_string())
+        .chain(
+            method_lookup
+                .iter()
+                .filter(|(_, (_, mutates))| *mutates)
+                .map(|((_, name), _)| name.clone()),
+        )
+        .collect();
+    let chunks = ir
+        .functions
+        .iter()
+        .map(|func| compile_function(func, &changing_methods))
+        .collect();
     let tests = ir
         .tests
         .iter()
@@ -814,7 +828,10 @@ struct LoopPatch {
     continue_jumps: Vec<usize>,
 }
 
-struct FnCompiler {
+struct FnCompiler<'a> {
+    /// The names of the methods that may change their receiver: the
+    /// built-in ones of a list and a map, and every `mut self` method.
+    changing_methods: &'a HashSet<String>,
     next_reg: Reg,
     scopes: Vec<HashMap<String, Reg>>,
     code: Vec<Instr>,
@@ -823,8 +840,9 @@ struct FnCompiler {
     loops: Vec<LoopPatch>,
 }
 
-fn compile_function(func: &IrFunction) -> BytecodeChunk {
+fn compile_function(func: &IrFunction, changing_methods: &HashSet<String>) -> BytecodeChunk {
     let mut c = FnCompiler {
+        changing_methods,
         next_reg: 0,
         scopes: vec![HashMap::new()],
         code: Vec::new(),
@@ -858,7 +876,7 @@ fn compile_function(func: &IrFunction) -> BytecodeChunk {
     }
 }
 
-impl FnCompiler {
+impl FnCompiler<'_> {
     fn alloc_reg(&mut self) -> Reg {
         let r = self.next_reg;
         self.next_reg += 1;
@@ -1291,9 +1309,10 @@ impl FnCompiler {
             } => {
                 let wb = writeback.as_ref().and_then(|lv| self.compile_lvalue(lv));
                 let in_place = wb.is_some()
+                    && self.changing_methods.contains(method)
                     && writeback
                         .as_ref()
-                        .is_some_and(|place| changes_place_in_place(place, method, args));
+                        .is_some_and(|place| no_argument_assigns_the_place(place, args));
                 let recv_reg = self.alloc_reg();
                 if !in_place {
                     self.compile_expr(receiver, recv_reg);
@@ -2041,15 +2060,17 @@ impl Vm {
         args: &[Value],
         captures: &[Value],
     ) -> Result<Value, String> {
-        let (_, ret) = self.call_func_with_self(func_id, args, captures)?;
+        let (_, ret) = self.call_func_with_self(func_id, args.to_vec(), captures)?;
         Ok(ret)
     }
 
     /// Executes `func_id`, returning `(final_r0_for_mut_self, return_value)`.
+    /// The arguments are moved into the frame, so a `mut self` receiver
+    /// handed over alone can be changed there without copying it.
     fn call_func_with_self(
         &mut self,
         func_id: FuncId,
-        args: &[Value],
+        args: Vec<Value>,
         captures: &[Value],
     ) -> Result<(Option<Value>, Value), String> {
         if self.call_depth >= MAX_CALL_DEPTH {
@@ -2064,7 +2085,7 @@ impl Vm {
     fn run_chunk(
         &mut self,
         func_id: FuncId,
-        args: &[Value],
+        args: Vec<Value>,
         captures: &[Value],
     ) -> Result<(Option<Value>, Value), String> {
         self.run_frame(func_id, args, captures, Vec::new())
@@ -2076,15 +2097,15 @@ impl Vm {
     fn run_frame(
         &mut self,
         func_id: FuncId,
-        args: &[Value],
+        args: Vec<Value>,
         captures: &[Value],
         bound: Vec<(Reg, SharedVarId)>,
     ) -> Result<(Option<Value>, Value), String> {
         let chunk = self.program.chunks[func_id].clone();
         let cap_offset = chunk.param_count;
         let mut regs = vec![Value::Unit; chunk.num_regs.max(cap_offset + captures.len() + 1)];
-        for (i, v) in args.iter().take(cap_offset).enumerate() {
-            regs[i] = v.clone();
+        for (i, v) in args.into_iter().take(cap_offset).enumerate() {
+            regs[i] = v;
         }
         for (i, c) in captures.iter().enumerate() {
             regs[cap_offset + i] = c.clone();
@@ -2896,7 +2917,7 @@ impl Vm {
             .then(|| lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
         let was_in_shared_handler = std::mem::replace(&mut self.in_shared_handler, true);
         self.call_depth += 1;
-        let result = self.run_frame(handler.func_id, args, &handler.captures, bound);
+        let result = self.run_frame(handler.func_id, args.to_vec(), &handler.captures, bound);
         self.call_depth -= 1;
         self.in_shared_handler = was_in_shared_handler;
         drop(guard);
@@ -3211,9 +3232,13 @@ impl Vm {
                 .get(&(ty_name.clone(), method.to_string()))
         {
             let mut full_args = Vec::with_capacity(1 + args.len());
-            full_args.push(recv.clone());
+            full_args.push(if mutates {
+                std::mem::replace(recv, Value::Unit)
+            } else {
+                recv.clone()
+            });
             full_args.extend_from_slice(args);
-            let (new_self, ret) = self.call_func_with_self(fid, &full_args, &[])?;
+            let (new_self, ret) = self.call_func_with_self(fid, full_args, &[])?;
             if mutates {
                 if let Some(updated) = new_self {
                     *recv = updated;
@@ -3557,11 +3582,13 @@ fn resolve_steps(steps: &[LValueStep], regs: &[Value]) -> Vec<ResolvedStep> {
         .collect()
 }
 
+/// The built-in methods that change the list or the map they are called on.
+const BUILTIN_CHANGING_METHODS: &[&str] = &["pop", "push", "remove"];
+
 /// Whether `place.method(args)` can take the receiver out of its place for
-/// the call: the method is one that changes a list or a map, and no
-/// argument assigns to the place's variable, which would otherwise see the
-/// receiver as it was before the arguments ran.
-fn changes_place_in_place(place: &IrLValue, method: &str, args: &[IrExpr]) -> bool {
+/// the call: no argument assigns to the place's variable, which would
+/// otherwise see the receiver as it was before the arguments ran.
+fn no_argument_assigns_the_place(place: &IrLValue, args: &[IrExpr]) -> bool {
     let mut root = place;
     while let IrLValue::Field { base, .. } | IrLValue::Index { base, .. } = root {
         root = base;
@@ -3569,10 +3596,8 @@ fn changes_place_in_place(place: &IrLValue, method: &str, args: &[IrExpr]) -> bo
     let IrLValue::Var(name) = root else {
         return false;
     };
-    matches!(method, "push" | "pop" | "remove")
-        && args
-            .iter()
-            .all(|arg| !collect_written_vars(arg).contains(name))
+    args.iter()
+        .all(|arg| !collect_written_vars(arg).contains(name))
 }
 
 /// The value at a place, taken out of it (`Unit` is left behind), copying
