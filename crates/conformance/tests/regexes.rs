@@ -1,7 +1,7 @@
 //! `std/regex`: a pattern read once into a `Regex`, then matched, found,
 //! replaced and split by, with positions in characters.
 
-use rsc_conformance::run_source;
+use rsc_conformance::{check_source, run_source};
 
 fn printed(body: &str) -> String {
     run_source(&format!(
@@ -12,7 +12,10 @@ fn printed(body: &str) -> String {
 
 #[test]
 fn a_bad_pattern_is_an_invalid_error_that_says_where() {
-    let output = printed(r#"    let re = regex::parse("ab(c")?"#);
+    let output = printed(
+        r#"    let pattern = "ab(c"
+    let re = regex::parse(pattern)?"#,
+    );
 
     assert_eq!(
         output,
@@ -112,5 +115,19 @@ fn a_regex_not_made_by_parse_with_a_bad_pattern_stops_the_program() {
     assert!(
         output.contains("make a `Regex` with `regex::parse`"),
         "{output}"
+    );
+}
+
+#[test]
+fn a_bad_literal_pattern_is_a_compile_error() {
+    let diagnostics = check_source(
+        "use std/regex::{Regex, Error}\n\nfn digits() -> Result<Regex, Error> {\n    regex::parse(\"[0-9\")\n}\n",
+    );
+
+    let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+
+    assert_eq!(
+        messages,
+        ["pattern `[0-9` is not a regular expression: unclosed character class at character 0"]
     );
 }

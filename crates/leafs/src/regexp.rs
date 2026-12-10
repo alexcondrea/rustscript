@@ -99,6 +99,11 @@ fn compiled(pattern: &str) -> Result<Arc<regex::Regex>, String> {
     Ok(regex)
 }
 
+/// What is wrong with `pattern`, or `None` for a regular expression.
+pub(crate) fn pattern_error(pattern: &str) -> Option<String> {
+    compiled(pattern).err()
+}
+
 /// The error of a pattern that does not compile, in one line: what is
 /// wrong and at which character.
 fn syntax_error(pattern: &str) -> String {

@@ -387,6 +387,18 @@ impl Pass<'_> {
                     return;
                 };
                 let (name, span) = (name.clone(), *span);
+                if module.qualifier == "regex"
+                    && name == "parse"
+                    && let Some(Expr::String(pattern, pattern_span)) =
+                        args.first().map(|arg| &arg.value)
+                    && let Some(message) = crate::regexp::pattern_error(pattern)
+                {
+                    self.diagnostics.push(
+                        Diagnostic::error("modules", message, *pattern_span).with_help(
+                            "a `\\` in a pattern is written `\\\\` in a string literal, as in `\"\\\\d+\"`; `regex::escape(text)` makes text a pattern that matches itself",
+                        ),
+                    );
+                }
                 let (type_args, args) = (std::mem::take(type_args), std::mem::take(args));
                 *expr = self.module_call(module, &name, type_args, args, span);
             }

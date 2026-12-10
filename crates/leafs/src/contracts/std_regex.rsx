@@ -39,7 +39,7 @@ pub struct Match {
 
 // The pattern read once, to match with the other functions. `Invalid`,
 // with what is wrong and where, for a pattern that is not a regular
-// expression.
+// expression; a string literal that is none is a compile error.
 pub fn parse(pattern: String) -> Result<Regex, Error>
 // The pattern with every character that has a meaning in a pattern taken
 // as it is: `regex::escape("1+1")` is `"1\\+1"`.
