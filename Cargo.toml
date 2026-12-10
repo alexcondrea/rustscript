@@ -64,6 +64,7 @@ x509-cert = "0.2"
 regex = "1.12"
 regex-syntax = "0.8"
 html-escape = "0.2"
+quick-xml = "0.38"
 
 [profile.release]
 lto = "thin"

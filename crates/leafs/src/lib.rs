@@ -33,6 +33,7 @@ pub mod sql;
 pub mod std_contracts;
 pub mod std_modules;
 pub mod url;
+pub mod xml;
 
 pub use dts::emit_typescript_dts;
 pub use server::{serve_http, serve_http_async, serve_http_on};
@@ -69,6 +70,7 @@ pub fn attach_std_leafs(vm: &mut Vm, sql_state: SqlState) {
     vm.register_capability(std_functions_name("path"), path::make_path_handler());
     vm.register_capability(std_functions_name("regex"), regexp::make_regex_handler());
     vm.register_capability(std_functions_name("html"), html::make_html_handler());
+    vm.register_capability(std_functions_name("xml"), xml::make_xml_handler());
     vm.register_capability(
         std_functions_name("archive"),
         archive::make_archive_handler(),
@@ -191,6 +193,7 @@ mod tests {
                 "std/archive",
                 "std/regex",
                 "std/html",
+                "std/xml",
             ]
         );
         for path in list_std_leafs() {

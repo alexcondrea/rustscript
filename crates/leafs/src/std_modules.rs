@@ -899,6 +899,7 @@ mod tests {
                     ]
                 ),
                 ("std/html", vec!["escape", "unescape"]),
+                ("std/xml", vec!["build", "decode", "encode", "parse"]),
             ]
         );
     }
