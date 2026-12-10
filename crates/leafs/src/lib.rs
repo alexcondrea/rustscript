@@ -34,6 +34,7 @@ pub mod server;
 pub mod sql;
 pub mod std_contracts;
 pub mod std_modules;
+mod tls;
 pub mod url;
 pub mod xml;
 

@@ -840,3 +840,238 @@ async fn failed_program_passed_on_from_routes_names_no_program_or_folder() {
         "{answer}"
     );
 }
+
+const SEND_ROUTES: &str = r#"
+use std/http::{Method, Request, Response, Error}
+use std/list
+
+pub fn routes(req: Request) -> Result<Response, Error> {
+    match (req.method, req.segments) {
+        (Method::Post, ["upload"]) => {
+            var names: List<String> = []
+            for part in http::parse_multipart(req)? {
+                names.push("${part.name}=${part.filename ?? "-"}:${part.data.len()}")
+            }
+            Ok(http::text(names.join(",")))
+        }
+        (Method::Options, ["items"]) => Ok(http::text("options ${req.headers["x-a"] ?? "-"}")),
+        (Method::Get, ["moved"]) => Ok(http::redirect("/landing")),
+        (Method::Get, ["landing"]) => Ok(http::text("landed")),
+        (Method::Get, ["binary"]) => Ok(http::bytes(Bytes.from_hex("ff00fe") ?? Bytes.from_utf8(""))),
+        _ => Ok(http::not_found()),
+    }
+}
+"#;
+
+#[tokio::test]
+async fn send_posts_the_body_build_multipart_built() {
+    let addr = serve(SEND_ROUTES).await;
+    let src = r#"
+use std/http::{Http, ClientRequest, Method, MultipartPart}
+
+pub fn main() !Http {
+    let (content_type, body) = http::build_multipart([
+        MultipartPart { name: "title", data: Bytes.from_utf8("Q1") },
+        MultipartPart { name: "file", filename: Some("q1.bin"), content_type: "application/octet-stream", data: Bytes.from_hex("0102") ?? Bytes.from_utf8("") },
+    ])
+    match Http.send(ClientRequest { method: Method::Post, url: "http://ADDR/upload", body: body, headers: { "content-type": content_type } }) {
+        Ok(res) => println("${res.status} ${res.body}"),
+        Err(e) => println("error ${e.message}"),
+    }
+}
+"#;
+
+    assert_eq!(client(src, &addr).await, "200 title=-:2,file=q1.bin:2");
+}
+
+#[tokio::test]
+async fn send_uses_any_method_with_its_headers() {
+    let addr = serve(SEND_ROUTES).await;
+    let src = r#"
+use std/http::{Http, ClientRequest, Method}
+
+pub fn main() !Http {
+    match Http.send(ClientRequest { method: Method::Options, url: "http://ADDR/items", headers: { "x-a": "1" } }) {
+        Ok(res) => println("${res.status} ${res.body}"),
+        Err(e) => println("error ${e.message}"),
+    }
+}
+"#;
+
+    assert_eq!(client(src, &addr).await, "200 options 1");
+}
+
+#[tokio::test]
+async fn send_follows_a_redirect_unless_told_not_to() {
+    let addr = serve(SEND_ROUTES).await;
+    let src = r#"
+use std/http::{Http, ClientRequest}
+
+pub fn main() !Http {
+    let followed = Http.send(ClientRequest { url: "http://ADDR/moved" })
+    let kept = Http.send(ClientRequest { url: "http://ADDR/moved", redirects: 0 })
+    match (followed, kept) {
+        (Ok(a), Ok(b)) => println("${a.status} ${a.body} ${b.status} ${b.headers["location"] ?? "-"}"),
+        _ => println("error"),
+    }
+}
+"#;
+
+    assert_eq!(client(src, &addr).await, "200 landed 302 /landing");
+}
+
+#[tokio::test]
+async fn send_answers_a_body_that_is_not_utf8_in_raw_body() {
+    let addr = serve(SEND_ROUTES).await;
+    let src = r#"
+use std/http::{Http, ClientRequest}
+
+pub fn main() !Http {
+    match Http.send(ClientRequest { url: "http://ADDR/binary" }) {
+        Ok(res) => println("${(res.raw_body ?? Bytes.from_utf8("")).to_hex()}"),
+        Err(e) => println("error ${e.message}"),
+    }
+}
+"#;
+
+    assert_eq!(client(src, &addr).await, "ff00fe");
+}
+
+fn testdata(name: &str) -> String {
+    format!("{}/testdata/tls/{name}", env!("CARGO_MANIFEST_DIR"))
+}
+
+fn certificates(name: &str) -> Vec<rustls::pki_types::CertificateDer<'static>> {
+    use rustls::pki_types::pem::PemObject;
+    rustls::pki_types::CertificateDer::pem_file_iter(testdata(name))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+/// A TLS server on a free port that answers every request with `ok`,
+/// asking for a client certificate of the test root when `client_auth`.
+fn tls_server(client_auth: bool) -> String {
+    use rustls::pki_types::PrivateKeyDer;
+    use rustls::pki_types::pem::PemObject;
+
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let builder = rustls::ServerConfig::builder_with_provider(Arc::clone(&provider))
+        .with_safe_default_protocol_versions()
+        .unwrap();
+    let builder = if client_auth {
+        let mut roots = rustls::RootCertStore::empty();
+        for root in certificates("ca.pem") {
+            roots.add(root).unwrap();
+        }
+        builder.with_client_cert_verifier(
+            rustls::server::WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider)
+                .build()
+                .unwrap(),
+        )
+    } else {
+        builder.with_no_client_auth()
+    };
+    let key = PrivateKeyDer::from_pem_file(testdata("server.key")).unwrap();
+    let config = Arc::new(
+        builder
+            .with_single_cert(certificates("server.pem"), key)
+            .unwrap(),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let config = Arc::clone(&config);
+            std::thread::spawn(move || {
+                let Ok(connection) = rustls::ServerConnection::new(config) else {
+                    return;
+                };
+                let mut tls = rustls::StreamOwned::new(connection, stream);
+                let mut seen = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !seen.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match tls.read(&mut buf) {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => seen.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let _ = tls.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                );
+                tls.conn.send_close_notify();
+                let _ = tls.flush();
+            });
+        }
+    });
+    addr
+}
+
+/// What `Http.send` to the TLS server at `addr` prints with `tls`.
+async fn send_over_tls(addr: &str, tls: &str) -> String {
+    let src = format!(
+        r#"
+use std/http::{{Http, ClientRequest, Tls, Error}}
+use std/fs::{{Fs}}
+
+fn chosen(root: String, certificate: String, key: String) -> Tls {{
+    {tls}
+}}
+
+pub fn main() -> Result<(), Error> !Http, !Fs {{
+    let tls = chosen(Fs.read_text("{ca}")?, Fs.read_text("{client}")?, Fs.read_text("{client_key}")?)
+    match Http.send(ClientRequest {{ url: "https://localhost:{port}/", tls: tls, timeout_ms: 5000 }}) {{
+        Ok(res) => println("${{res.status}} ${{res.body}}"),
+        Err(_) => println("error"),
+    }}
+    Ok(())
+}}
+"#,
+        ca = testdata("ca.pem"),
+        client = testdata("client.pem"),
+        client_key = testdata("client.key"),
+        port = addr.rsplit(':').next().unwrap(),
+    );
+    client(&src, addr).await
+}
+
+#[tokio::test]
+async fn send_refuses_a_server_whose_root_is_not_trusted() {
+    let addr = tls_server(false);
+
+    assert_eq!(send_over_tls(&addr, "Tls {}").await, "error");
+}
+
+#[tokio::test]
+async fn send_trusts_a_server_signed_by_a_given_root_certificate() {
+    let addr = tls_server(false);
+
+    assert_eq!(
+        send_over_tls(&addr, "Tls { root_certificates: root }").await,
+        "200 ok"
+    );
+}
+
+#[tokio::test]
+async fn send_accepts_any_certificate_only_when_told_to() {
+    let addr = tls_server(false);
+
+    assert_eq!(
+        send_over_tls(&addr, "Tls { insecure_accept_any_certificate: true }").await,
+        "200 ok"
+    );
+}
+
+#[tokio::test]
+async fn send_proves_the_client_with_its_certificate() {
+    let addr = tls_server(true);
+
+    let without = send_over_tls(&addr, "Tls { root_certificates: root }").await;
+    let with = send_over_tls(
+        &addr,
+        "Tls { root_certificates: root, client_certificate: certificate, client_key: key }",
+    )
+    .await;
+
+    assert_eq!((without.as_str(), with.as_str()), ("error", "200 ok"));
+}

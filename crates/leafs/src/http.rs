@@ -8,6 +8,7 @@ use rsc_ir::Ty;
 use rsc_vm::{CapabilityCallCtx, HostCapabilityHandler, StructVal, Value};
 
 use crate::json::{json_to_dynamic_value, json_value_to_rsc};
+use crate::tls::TlsOptions;
 
 /// Builds the host capability handler for `Http`.
 pub fn make_http_handler() -> HostCapabilityHandler {
@@ -228,6 +229,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
                 }
             }
         }
+        "send" => send(args),
         "post_json" | "put_json" | "patch_json" => {
             let Some(Value::String(url)) = args.first() else {
                 return Err(format!("`Http.{}` expects `url: String`", ctx.method));
@@ -249,6 +251,73 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
         }
         other => Err(format!("unknown method `Http.{other}`")),
     }
+}
+
+/// `Http.send` of a `ClientRequest`: any method, a body of bytes, how many
+/// redirects to follow and how to check the server over TLS.
+fn send(args: &[Value]) -> Result<Value, String> {
+    let Some(Value::Struct(request)) = args.first() else {
+        return Err("`Http.send` expects `request: ClientRequest`".into());
+    };
+    let field = |name: &str| {
+        request
+            .fields
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v)
+    };
+    let Some(Value::Enum(method)) = field("method") else {
+        return Err("`Http.send` expects `method: Method`".into());
+    };
+    let Some(Value::String(url)) = field("url") else {
+        return Err("`Http.send` expects `url: String`".into());
+    };
+    let body: &[u8] = match field("body") {
+        Some(Value::Bytes(body)) => body.as_slice(),
+        _ => &[],
+    };
+    let timeout_ms = timeout_arg(field("timeout_ms"));
+    let redirects = match field("redirects") {
+        Some(Value::Int(n)) => u32::try_from(*n).unwrap_or(u32::MAX),
+        _ => DEFAULT_REDIRECTS,
+    };
+    let tls = TlsOptions::from_value(field("tls"));
+    let mut builder = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_millis(timeout_ms))
+        .redirects(redirects);
+    if !tls.is_default() {
+        match tls.client_config() {
+            Ok(config) => builder = builder.tls_config(config),
+            Err(message) => {
+                return Ok(crate::std_error_result_of_kind(
+                    message,
+                    rsc_vm::ERROR_KIND_INVALID,
+                ));
+            }
+        }
+    }
+    let mut req = builder
+        .build()
+        .request(&method.variant.to_ascii_uppercase(), url);
+    if let Some(Value::Map(headers)) = field("headers") {
+        for (name, value) in headers.iter() {
+            if let (Value::String(name), Value::String(value)) = (name, value) {
+                req = req.set(name, value);
+            }
+        }
+    }
+    let sent = if body.is_empty() {
+        req.call()
+    } else {
+        req.send_bytes(body)
+    };
+    Ok(match sent {
+        Ok(resp) | Err(ureq::Error::Status(_, resp)) => match ureq_resp_to_value(resp) {
+            Ok(value) => make_http_ok(value),
+            Err(e) => make_http_err(transport_message(&e, timeout_ms)),
+        },
+        Err(ureq::Error::Transport(t)) => make_http_err(transport_message(&t, timeout_ms)),
+    })
 }
 
 /// A request of `verb` to `url` with `headers`; one with a JSON body sends
@@ -380,6 +449,9 @@ fn percent_decode(raw: &str, plus_is_space: bool) -> String {
 
 /// The default of `timeout_ms` when the argument is missing.
 const DEFAULT_TIMEOUT_MS: u64 = 30_000;
+
+/// How many redirects `Http.send` follows when the call does not say.
+const DEFAULT_REDIRECTS: u32 = 5;
 
 fn timeout_arg(arg: Option<&Value>) -> u64 {
     match arg {

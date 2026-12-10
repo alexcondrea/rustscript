@@ -58,6 +58,9 @@ p256 = { version = "0.13", features = ["ecdsa", "ecdh", "pkcs8"] }
 p384 = { version = "0.13", features = ["ecdsa", "ecdh", "pkcs8"] }
 pkcs8 = { version = "0.10", features = ["std"] }
 spki = "0.7"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-pki-types = { version = "1", features = ["std"] }
+webpki-roots = "1"
 der = "0.7"
 rsa = { version = "0.9", features = ["sha2"] }
 x509-cert = "0.2"

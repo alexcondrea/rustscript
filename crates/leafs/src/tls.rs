@@ -1,0 +1,171 @@
+//! The client side of TLS for `Http.send`: which servers are trusted and how
+//! the client proves itself, read from the `Tls` value of the call.
+
+use std::sync::Arc;
+
+use rsc_vm::{StructVal, Value};
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
+use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme};
+
+/// What a `Tls` asks for; every field at its default is the built-in roots
+/// and no client certificate.
+pub(crate) struct TlsOptions {
+    root_certificates: String,
+    client_certificate: String,
+    client_key: String,
+    accept_any_certificate: bool,
+}
+
+impl TlsOptions {
+    pub(crate) fn from_value(value: Option<&Value>) -> TlsOptions {
+        let fields = match value {
+            Some(Value::Struct(tls)) => Some(tls.as_ref()),
+            _ => None,
+        };
+        let text = |name: &str| match fields.and_then(|tls| field(tls, name)) {
+            Some(Value::String(text)) => text.to_string(),
+            _ => String::new(),
+        };
+        TlsOptions {
+            root_certificates: text("root_certificates"),
+            client_certificate: text("client_certificate"),
+            client_key: text("client_key"),
+            accept_any_certificate: matches!(
+                fields.and_then(|tls| field(tls, "insecure_accept_any_certificate")),
+                Some(Value::Bool(true))
+            ),
+        }
+    }
+
+    /// Whether the defaults are asked for, which the agent has without a
+    /// configuration of its own.
+    pub(crate) fn is_default(&self) -> bool {
+        self.root_certificates.is_empty()
+            && self.client_certificate.is_empty()
+            && self.client_key.is_empty()
+            && !self.accept_any_certificate
+    }
+
+    /// The configuration, or what is wrong with the PEM text it was given.
+    pub(crate) fn client_config(&self) -> Result<Arc<ClientConfig>, String> {
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let builder = ClientConfig::builder_with_provider(Arc::clone(&provider))
+            .with_safe_default_protocol_versions()
+            .map_err(|e| format!("TLS cannot be set up: {e}"))?;
+        let builder = if self.accept_any_certificate {
+            builder
+                .dangerous()
+                .with_custom_certificate_verifier(Arc::new(AcceptAny(provider)))
+        } else {
+            builder.with_root_certificates(self.roots()?)
+        };
+        let config = match (
+            self.client_certificate.is_empty(),
+            self.client_key.is_empty(),
+        ) {
+            (true, true) => builder.with_no_client_auth(),
+            (false, false) => {
+                let chain = certificates(&self.client_certificate, "client_certificate")?;
+                let key =
+                    PrivateKeyDer::from_pem_slice(self.client_key.as_bytes()).map_err(|_| {
+                        "`client_key` holds no PEM private key (`-----BEGIN PRIVATE KEY-----`)"
+                            .to_string()
+                    })?;
+                builder
+                    .with_client_auth_cert(chain, key)
+                    .map_err(|e| format!("`client_certificate` and `client_key` do not fit: {e}"))?
+            }
+            _ => {
+                return Err(
+                    "`client_certificate` and `client_key` are given together or not at all"
+                        .to_string(),
+                );
+            }
+        };
+        Ok(Arc::new(config))
+    }
+
+    fn roots(&self) -> Result<RootCertStore, String> {
+        let mut roots = RootCertStore::empty();
+        if self.root_certificates.is_empty() {
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            return Ok(roots);
+        }
+        for certificate in certificates(&self.root_certificates, "root_certificates")? {
+            roots.add(certificate).map_err(|e| {
+                format!("a certificate of `root_certificates` cannot be trusted: {e}")
+            })?;
+        }
+        Ok(roots)
+    }
+}
+
+fn certificates(pem: &str, name: &str) -> Result<Vec<CertificateDer<'static>>, String> {
+    let found: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(pem.as_bytes())
+        .collect::<Result<_, _>>()
+        .map_err(|_| format!("`{name}` is not PEM text"))?;
+    if found.is_empty() {
+        return Err(format!(
+            "`{name}` holds no PEM certificate (`-----BEGIN CERTIFICATE-----`)"
+        ));
+    }
+    Ok(found)
+}
+
+fn field<'a>(s: &'a StructVal, name: &str) -> Option<&'a Value> {
+    s.fields.iter().find(|(k, _)| k == name).map(|(_, v)| v)
+}
+
+/// Takes any certificate: `insecure_accept_any_certificate`. The signatures
+/// of the handshake are still checked, so the server holds the key of the
+/// certificate it sent.
+#[derive(Debug)]
+struct AcceptAny(Arc<CryptoProvider>);
+
+impl ServerCertVerifier for AcceptAny {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.0.signature_verification_algorithms.supported_schemes()
+    }
+}

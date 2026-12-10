@@ -127,6 +127,31 @@ pub struct MultipartPart {
     pub data: Bytes,
 }
 
+// What `Http.send` sends: any method, a body of bytes, such as the one
+// `http::build_multipart` builds, and headers. Up to `redirects` redirects
+// are followed, so `redirects: 0` answers with the redirect itself.
+pub struct ClientRequest {
+    pub method: Method = Method::Get,
+    pub url: String,
+    pub body: Bytes = Bytes.from_utf8(""),
+    pub headers: Map<String, String> = {},
+    pub timeout_ms: Int = 30000,
+    pub redirects: Int = 5,
+    pub tls: Tls = Tls {},
+}
+
+// How `Http.send` checks the server it connects to over TLS. Certificates
+// and the key are PEM text. `root_certificates` are trusted in place of the
+// built-in roots when given; `client_certificate` with `client_key` proves
+// the client to a server that asks; `insecure_accept_any_certificate` checks
+// nothing, for a test server only.
+pub struct Tls {
+    pub root_certificates: String = "",
+    pub client_certificate: String = "",
+    pub client_key: String = "",
+    pub insecure_accept_any_certificate: Bool = false,
+}
+
 pub fn json<T>(data: T, status: Int = 200) -> Response
 pub fn html(markup: Html, status: Int = 200) -> Response
 pub fn text(body: String, status: Int = 200) -> Response
@@ -165,6 +190,11 @@ pub capability Http {
     // Like `post_json`, sent as a PATCH.
     fn patch_json<T, R>(url: String, body: T, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<R, Error>
         requires timeout_ms > 0 else "a timeout is a positive number of milliseconds"
+    // Sends `request`. Any status is an `Ok(Response)`; a body that is not
+    // UTF-8 is in `raw_body`.
+    fn send(request: ClientRequest) -> Result<Response, Error>
+        requires request.timeout_ms > 0 else "a timeout is a positive number of milliseconds"
+        requires request.redirects >= 0 else "redirects is how many redirects are followed, 0 or more"
     // Like `get`: any status is an `Ok(Response)`.
     fn delete(url: String, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<Response, Error>
         requires timeout_ms > 0 else "a timeout is a positive number of milliseconds"

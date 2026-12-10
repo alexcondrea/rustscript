@@ -201,7 +201,7 @@ test "refused" {
 fn under_mock(arms: &str, call: &str) -> Result<String, String> {
     run_test_source(&format!(
         r#"
-use std/http::{{Http, Response, Error}}
+use std/http::{{Http, ClientRequest, Method, Response, Error}}
 use std/json::{{Patch}}
 
 pub struct Change {{ pub title: Patch<String> }}
@@ -300,5 +300,68 @@ fn delete_left_out_of_a_mock_of_http_fails_the_test() {
             r#"Http.delete("http://x/")"#
         ),
         Err("`Http.delete` is not mocked in this `mock Http`; add an arm `delete(...) => ...` to it".into())
+    );
+}
+
+#[test]
+fn send_is_answered_by_its_mock_arm() {
+    assert_eq!(
+        under_mock(
+            r#"send(request) => Ok(http::text("${request.method} ${request.url} ${request.body.len()}"))"#,
+            r#"match Http.send(ClientRequest { method: Method::Options, url: "http://x/", body: Bytes.from_utf8("abc") }) { Ok(res) => res.body, Err(e) => e.message }"#
+        ),
+        Ok("Method::Options http://x/ 3".into())
+    );
+}
+
+#[test]
+fn send_with_redirects_below_zero_is_refused() {
+    assert_eq!(
+        under_mock(
+            r#"send(_request) => Ok(http::text("x"))"#,
+            r#"Http.send(ClientRequest { url: "http://x/", redirects: -1 })"#
+        ),
+        Err("`Http.send` requires `request.redirects >= 0`".into())
+    );
+}
+
+#[test]
+fn send_with_a_root_certificate_that_is_no_pem_is_invalid() {
+    let source = r#"
+use std/http::{Http, ClientRequest, Tls, Error, ErrorKind}
+
+fn main() !Http {
+    match Http.send(ClientRequest { url: "https://127.0.0.1:9/", tls: Tls { root_certificates: "not a certificate" } }) {
+        Ok(_) => println("sent"),
+        Err(e) => println("${e.kind == ErrorKind::Invalid} ${e.message}"),
+    }
+}
+"#;
+
+    assert_eq!(
+        rsc_conformance::run_source(source),
+        Ok(
+            "true `root_certificates` holds no PEM certificate (`-----BEGIN CERTIFICATE-----`)"
+                .into()
+        )
+    );
+}
+
+#[test]
+fn send_with_a_client_certificate_but_no_key_is_invalid() {
+    let source = r#"
+use std/http::{Http, ClientRequest, Tls, Error, ErrorKind}
+
+fn main() !Http {
+    match Http.send(ClientRequest { url: "https://127.0.0.1:9/", tls: Tls { client_certificate: "x" } }) {
+        Ok(_) => println("sent"),
+        Err(e) => println("${e.kind == ErrorKind::Invalid} ${e.message}"),
+    }
+}
+"#;
+
+    assert_eq!(
+        rsc_conformance::run_source(source),
+        Ok("true `client_certificate` and `client_key` are given together or not at all".into())
     );
 }

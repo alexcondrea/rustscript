@@ -57,6 +57,25 @@ pub struct MultipartPart {
     pub data: Bytes,
 }
 
+// What `Http.send` sends; every field but `url` has a default.
+pub struct ClientRequest {
+    pub method: Method = Method::Get,
+    pub url: String,
+    pub body: Bytes = Bytes.from_utf8(""),
+    pub headers: Map<String, String> = {},
+    pub timeout_ms: Int = 30000,
+    pub redirects: Int = 5,
+    pub tls: Tls = Tls {},
+}
+
+// How `Http.send` checks the server over TLS; PEM text.
+pub struct Tls {
+    pub root_certificates: String = "",
+    pub client_certificate: String = "",
+    pub client_key: String = "",
+    pub insecure_accept_any_certificate: Bool = false,
+}
+
 // Functions of the module: no effect, called as `http::json(...)`
 pub fn json<T>(data: T, status: Int = 200) -> Response
 pub fn html(markup: Html, status: Int = 200) -> Response
@@ -83,6 +102,7 @@ pub capability Http {
     fn put_json<T, R>(url: String, body: T, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<R, Error>
     fn patch_json<T, R>(url: String, body: T, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<R, Error>
     fn delete(url: String, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<Response, Error>
+    fn send(request: ClientRequest) -> Result<Response, Error>
 }
 ```
 
@@ -95,9 +115,13 @@ pub capability Http {
 - **All take `headers`**, sent as given (`{ "authorization": "Bearer ${token}" }`); the `_json` methods send `content-type: application/json` unless `headers` names another.
 - **All give up after `timeout_ms`** (30 seconds unless given) for connecting, sending and reading each: `Err` with the message `timeout after 30000 ms`. A timeout of `0` or less is refused.
 - **A body that is not UTF-8** is in `raw_body` as it came; `body` has it with the bad bytes replaced.
+- **`Http.send(ClientRequest { ... })` sends anything else:** any `Method`, a body of `Bytes` (such as the one `http::build_multipart` builds, with its content type in `headers`), any headers. Like `get`, any status is an `Ok(Response)`. The bytes of an answer are `res.raw_body ?? Bytes.from_utf8(res.body)`.
+- **Redirects:** `send` follows up to `redirects` of them (5 unless given), `get` and the others follow 5; `redirects: 0` answers with the `3xx` itself and its `location` header. A value below 0 is refused.
+- **TLS:** `send` trusts the built-in roots unless `tls.root_certificates` names its own, proves the client with `tls.client_certificate` and `tls.client_key` when a server asks for one, and with `tls.insecure_accept_any_certificate: true` takes any certificate, for a test server only. PEM text that holds no certificate or key, or a certificate given without its key, is `Invalid`.
+- **Not built in:** a cookie jar (read `res.set_cookies`, send a `cookie` header), basic auth (a header: `"Basic ${Bytes.from_utf8("${user}:${password}").to_base64()}"`), a proxy from `HTTP_PROXY`.
 
 ```rust
-use std/http::{Http, Error}
+use std/http::{Http, ClientRequest, Method, MultipartPart, Error}
 use std/json::{Patch}
 
 pub struct DegreeChange { pub title: Patch<String>, pub note: Patch<String> }
@@ -112,6 +136,15 @@ pub fn rename(base: String, code: String, title: String) -> Result<Degree, Error
 // The server answers `204 No Content`.
 pub fn archive(base: String, code: String) -> Result<(), Error> !Http {
     Http.put_json<Map<String, Bool>, ()>("${base}/degrees/${code}/archived", { "archived": true })
+}
+
+// An upload: the multipart body is sent as it was built.
+pub fn upload(base: String, report: Bytes) -> Result<Int, Error> !Http {
+    let (content_type, body) = http::build_multipart([
+        MultipartPart { name: "report", filename: Some("q1.pdf"), content_type: "application/pdf", data: report },
+    ])
+    let res = Http.send(ClientRequest { method: Method::Post, url: "${base}/reports", body: body, headers: { "content-type": content_type } })?
+    Ok(res.status)
 }
 
 pub fn remove(base: String, code: String) -> Result<Bool, Error> !Http {
