@@ -777,7 +777,7 @@ mod tests {
             vec![
                 ("std/list", "List", 13),
                 ("std/map", "Map", 4),
-                ("std/text", "String", 25)
+                ("std/text", "String", 32)
             ]
         );
     }

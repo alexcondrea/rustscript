@@ -163,8 +163,10 @@ static:Decimal.from_int | `Decimal.from_int(n)` | a whole number as a decimal
 
 # ---- String ----
 method:String.len | `text.len()` | the number of characters
+static:String.from_code_points | `String.from_code_points(points)` | the text of a list of Unicode code points, `None` when one is not a Unicode scalar value
 
 # ---- Bytes, DateTime, Html ----
+method:Bytes.is_utf8 | `data.is_utf8()` | whether the bytes are valid UTF-8, which `to_utf8` reads without replacing anything
 method:Bytes.len | `data.len()` | the number of bytes
 method:Bytes.to_utf8 | `data.to_utf8()` | the bytes as a text
 static:Bytes.from_utf8 | `Bytes.from_utf8(text)` | a text as bytes

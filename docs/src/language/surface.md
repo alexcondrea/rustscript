@@ -192,11 +192,13 @@ Everything a program can write without an import, with what each entry is for. T
 | Written | What it is for |
 | :--- | :--- |
 | `text.len()` | the number of characters |
+| `String.from_code_points(points)` | the text of a list of Unicode code points, `None` when one is not a Unicode scalar value |
 
 ## Bytes, DateTime, Html
 
 | Written | What it is for |
 | :--- | :--- |
+| `data.is_utf8()` | whether the bytes are valid UTF-8, which `to_utf8` reads without replacing anything |
 | `data.len()` | the number of bytes |
 | `data.to_utf8()` | the bytes as a text |
 | `Bytes.from_utf8(text)` | a text as bytes |

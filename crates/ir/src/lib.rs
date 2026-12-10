@@ -2075,8 +2075,8 @@ impl<'a> Lowerer<'a> {
         {
             // The functions of `std/json` are the built-in group `Json`.
             let builtin_group = match target.as_str() {
-                "Int" | "Float" | "Decimal" | "Bytes" | "DateTime" | "Date" | "Duration"
-                | "Zone" => Some(target.as_str()),
+                "Bool" | "Int" | "Float" | "Decimal" | "String" | "Bytes" | "DateTime" | "Date"
+                | "Duration" | "Zone" => Some(target.as_str()),
                 JSON_FUNCTIONS => Some("Json"),
                 _ => None,
             };

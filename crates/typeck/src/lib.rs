@@ -554,7 +554,7 @@ const FLOAT_METHODS: &[&str] = &["abs", "ceil", "floor", "round"];
 const DECIMAL_METHODS: &[&str] = &["abs", "ceil", "floor", "round"];
 const BOOL_METHODS: &[&str] = &[];
 const STRING_METHODS: &[&str] = &["len"];
-const BYTES_METHODS: &[&str] = &["len", "to_utf8"];
+const BYTES_METHODS: &[&str] = &["is_utf8", "len", "to_utf8"];
 const DATE_TIME_METHODS: &[&str] = &[
     "add_days",
     "add_months",
@@ -616,7 +616,7 @@ const BUILTIN_STATIC_METHODS: &[(&str, &[&str])] = &[
     ("Json", &[]),
     ("List", &[]),
     ("Map", &[]),
-    ("String", &[]),
+    ("String", &["from_code_points"]),
     ("Zone", &["named", "utc"]),
 ];
 
@@ -7718,6 +7718,15 @@ impl TypeChecker {
                 self.expect_arg_types("Bytes.from_utf8", args, &[Ty::String], span);
                 Some(Ty::Bytes)
             }
+            ("String", "from_code_points") => {
+                self.expect_arg_types(
+                    "String.from_code_points",
+                    args,
+                    &[Ty::List(Box::new(Ty::Int))],
+                    span,
+                );
+                Some(Ty::Option(Box::new(Ty::String)))
+            }
             ("DateTime", "parse") => {
                 self.expect_optional_arg_types(
                     "DateTime.parse",
@@ -7902,6 +7911,10 @@ impl TypeChecker {
             (Ty::Bytes, "to_utf8") => {
                 self.expect_arg_types("to_utf8", args, &[], span);
                 Ty::String
+            }
+            (Ty::Bytes, "is_utf8") => {
+                self.expect_arg_types("is_utf8", args, &[], span);
+                Ty::Bool
             }
             (Ty::DateTime, "to_iso") => {
                 self.expect_arg_types("to_iso", args, &[], span);

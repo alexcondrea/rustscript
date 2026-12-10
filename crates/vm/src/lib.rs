@@ -3066,6 +3066,14 @@ impl Vm {
                 };
                 Ok(Value::Decimal(Decimal::from_int(n)))
             }
+            ("String", "from_code_points") => {
+                let Value::List(points) = &args[0] else {
+                    return Err("String.from_code_points expects List<Int>".into());
+                };
+                Ok(Value::Option(
+                    text::from_code_points(points).map(|s| Box::new(Value::String(Arc::new(s)))),
+                ))
+            }
             ("Bytes", "from_utf8") => {
                 let Value::String(s) = &args[0] else {
                     return Err("Bytes.from_utf8 expects String".into());
@@ -3237,6 +3245,9 @@ impl Vm {
             }
 
             // Bytes, DateTime, Html
+            (Value::Bytes(b), "is_utf8") => {
+                Ok((false, Value::Bool(std::str::from_utf8(b).is_ok())))
+            }
             (Value::Bytes(b), "len") => Ok((false, Value::Int(b.len() as i64))),
             (Value::Bytes(b), "to_utf8") => Ok((
                 false,

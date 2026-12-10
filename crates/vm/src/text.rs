@@ -3,18 +3,27 @@
 
 use std::sync::Arc;
 
+use unicode_properties::{GeneralCategory, GeneralCategoryGroup, UnicodeGeneralCategory};
+
 use crate::Value;
 
 /// The `std/text` methods the VM provides; `len` belongs to the base.
 const TEXT_METHODS: &[&str] = &[
     "capitalize",
     "chars",
+    "code_points",
     "contains",
     "count",
     "ends_with",
     "equals_ignore_case",
     "index_of",
+    "is_digit",
     "is_empty",
+    "is_letter",
+    "is_lower",
+    "is_punctuation",
+    "is_upper",
+    "is_whitespace",
     "last_index_of",
     "pad_end",
     "pad_start",
@@ -100,6 +109,31 @@ fn trimmed<'a>(s: &'a str, method: &str, chars: &str) -> &'a str {
     }
 }
 
+/// Whether a character is of the class a `std/text` `is_*` method asks
+/// about, by its Unicode general category where Rust has no test of its own.
+fn is_of_class(c: char, method: &str) -> bool {
+    match method {
+        "is_digit" => c.general_category() == GeneralCategory::DecimalNumber,
+        "is_letter" => c.general_category_group() == GeneralCategoryGroup::Letter,
+        "is_lower" => c.is_lowercase(),
+        "is_punctuation" => c.general_category_group() == GeneralCategoryGroup::Punctuation,
+        "is_upper" => c.is_uppercase(),
+        _ => c.is_whitespace(),
+    }
+}
+
+/// The text of a list of code points, `None` when one is not a Unicode
+/// scalar value.
+pub(crate) fn from_code_points(points: &[Value]) -> Option<String> {
+    points
+        .iter()
+        .map(|point| match point {
+            Value::Int(n) => u32::try_from(*n).ok().and_then(char::from_u32),
+            _ => None,
+        })
+        .collect()
+}
+
 pub(crate) fn text_method(s: &str, method: &str, args: &[Value]) -> Result<Value, String> {
     Ok(match method {
         "capitalize" => {
@@ -110,6 +144,14 @@ pub(crate) fn text_method(s: &str, method: &str, args: &[Value]) -> Result<Value
             })
         }
         "chars" => Value::List(Arc::new(s.chars().map(|c| text(c.to_string())).collect())),
+        "code_points" => Value::List(Arc::new(
+            s.chars()
+                .map(|c| Value::Int(i64::from(u32::from(c))))
+                .collect(),
+        )),
+        "is_digit" | "is_letter" | "is_lower" | "is_punctuation" | "is_upper" | "is_whitespace" => {
+            Value::Bool(!s.is_empty() && s.chars().all(|c| is_of_class(c, method)))
+        }
         "contains" => Value::Bool(s.contains(str_arg(args, 0, method)?)),
         "count" => Value::Int(s.matches(str_arg(args, 0, method)?).count() as i64),
         "ends_with" => Value::Bool(s.ends_with(str_arg(args, 0, method)?)),

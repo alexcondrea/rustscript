@@ -1,13 +1,20 @@
 impl String {
     pub fn capitalize(self) -> String
     pub fn chars(self) -> List<String>
+    pub fn code_points(self) -> List<Int>
     pub fn contains(self, part: String) -> Bool
     pub fn count(self, part: String) -> Int
         requires part != "" else "the number of characters is `text.len()`"
     pub fn ends_with(self, end: String) -> Bool
     pub fn equals_ignore_case(self, other: String) -> Bool
     pub fn index_of(self, part: String) -> Int?
+    pub fn is_digit(self) -> Bool
     pub fn is_empty(self) -> Bool
+    pub fn is_letter(self) -> Bool
+    pub fn is_lower(self) -> Bool
+    pub fn is_punctuation(self) -> Bool
+    pub fn is_upper(self) -> Bool
+    pub fn is_whitespace(self) -> Bool
     pub fn last_index_of(self, part: String) -> Int?
     pub fn pad_end(self, width: Int, fill: String = " ") -> String
         requires fill.len() == 1 else "the text is padded with one character, such as `\" \"` or `\"0\"`"

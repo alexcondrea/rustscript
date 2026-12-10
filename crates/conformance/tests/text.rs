@@ -171,3 +171,48 @@ fn count_of_an_empty_part_is_an_error() {
         )
     );
 }
+
+#[test]
+fn a_text_is_of_a_class_when_every_character_is() {
+    assert_eq!(
+        printed(
+            "    println(\"${\"Ab\".is_letter()} ${\"Ab1\".is_letter()} ${\"\".is_letter()} ${\"٣7\".is_digit()} ${\"½\".is_digit()} ${\" \\t\\u{3000}\".is_whitespace()}\")\n    println(\"${\"ÄB\".is_upper()} ${\"Äb\".is_upper()} ${\"äb\".is_lower()} ${\"«!»\".is_punctuation()} ${\"+\".is_punctuation()}\")"
+        ),
+        "true false false true false true\ntrue false true true false"
+    );
+}
+
+#[test]
+fn code_points_go_to_a_text_and_back() {
+    assert_eq!(
+        printed(
+            "    let points = \"Aé😀\".code_points()\n    println(\"${points} ${String.from_code_points(points) ?? \"\"}\")"
+        ),
+        "[65, 233, 128512] Aé😀"
+    );
+}
+
+#[test]
+fn a_code_point_that_is_no_character_gives_none() {
+    assert_eq!(
+        printed(
+            "    println(\"${String.from_code_points([55296])} ${String.from_code_points([-1])} ${String.from_code_points([1114112])}\")"
+        ),
+        "None None None"
+    );
+}
+
+#[test]
+fn bytes_tell_whether_they_are_utf8() {
+    let path = std::env::temp_dir().join(format!("rsc-text-invalid-{}.bin", std::process::id()));
+    std::fs::write(&path, [0x61, 0xff, 0x62]).expect("the file is written");
+    let source = format!(
+        "use std/fs::{{Fs, Error}}\n\nfn main() -> Result<(), Error> !Fs {{\n    let bad = Fs.read_bytes(\"{}\")?\n    println(\"${{bad.is_utf8()}} ${{Bytes.from_utf8(\"é\").is_utf8()}}\")\n    Ok(())\n}}\n",
+        path.display()
+    );
+
+    let output = run_source(&source);
+
+    std::fs::remove_file(&path).expect("the file is removed");
+    assert_eq!(output, Ok("false true".to_string()));
+}

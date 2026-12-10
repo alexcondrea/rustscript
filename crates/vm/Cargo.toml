@@ -12,6 +12,7 @@ categories.workspace = true
 rsc-diagnostics.workspace = true
 rsc-ir.workspace = true
 jiff.workspace = true
+unicode-properties.workspace = true
 
 [dev-dependencies]
 rsc-parser.workspace = true

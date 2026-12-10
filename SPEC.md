@@ -412,6 +412,7 @@ fn main() {
 
 - `for c in text` is a compile error that names `for c in text.chars()`.
 - `text.split(separator)` `requires sep != ""` (see Conditions on Arguments). `text.split("")` is a compile error and an empty separator that only shows up at run time is a runtime error; both point to `text.chars()`.
+- `text.is_letter()`, `is_digit()`, `is_whitespace()`, `is_upper()`, `is_lower()` and `is_punctuation()` are `true` when the text has at least one character and every character is of that Unicode class (`is_digit` is the decimal digits of any script, `is_punctuation` the general category P); `""` is of no class. `text.code_points()` and `String.from_code_points(points) -> String?` go between a text and its Unicode code points; a number that is not a Unicode scalar value gives `None`.
 - Every position, length and width of `std/text` counts characters, as `len` does: `index_of`, `last_index_of`, `slice`, `pad_start`, `pad_end`. A character is a Unicode scalar value, not what a reader sees as one letter: `"e\u{301}"` (an `e` and a combining accent) has two.
 - `text.slice(start, end)` is the part from character `start` up to, not including, `end`; `end` defaults to the end of the text, and an `end` past it stops there. A negative `start` or an `end` before `start` breaks its `requires`.
 - A limit that defaults to "all" (`split(sep, limit)`, `replace(from, to, limit)`) and the end of `slice` default to the largest `Int`; `trim(chars)`, `trim_start(chars)` and `trim_end(chars)` default to the characters Unicode calls white space.
@@ -572,7 +573,7 @@ RustScript ships with 12 standard modules covering core data, networking, file I
 | **`std/log`** | — | `!Log`: structured logging (`info`, `warn`, `error`, `debug` with `Map<String, String>` fields). |
 | **`std/list`** | Methods of `List<T>` (`prices.sum()`): `all`, `any`, `contains`, `find`, `fold`, `group_by`, `is_empty`, `join` (`List<String>`), `sort_by`, `sort_by_key`, `sum` (`List<Int>`, `List<Float>`, `List<Decimal>`). A file has them after `use std/list`. | — |
 | **`std/map`** | Methods of `Map<K, V>`: `contains_key`, `is_empty`, `keys`, `values`. | — |
-| **`std/text`** | Methods of `String`: `capitalize`, `chars`, `contains`, `count`, `ends_with`, `equals_ignore_case`, `index_of`, `is_empty`, `last_index_of`, `pad_end`, `pad_start`, `repeat`, `replace`, `slice`, `split`, `split_once`, `starts_with`, `to_lower`, `to_upper`, `trim`, `trim_end`, `trim_prefix`, `trim_start`, `trim_suffix`, `words`. | — |
+| **`std/text`** | Methods of `String`: `capitalize`, `chars`, `code_points`, `contains`, `count`, `ends_with`, `equals_ignore_case`, `index_of`, `is_digit`, `is_empty`, `is_letter`, `is_lower`, `is_punctuation`, `is_upper`, `is_whitespace`, `last_index_of`, `pad_end`, `pad_start`, `repeat`, `replace`, `slice`, `split`, `split_once`, `starts_with`, `to_lower`, `to_upper`, `trim`, `trim_end`, `trim_prefix`, `trim_start`, `trim_suffix`, `words`. | — |
 
 ### Colorless Concurrency + `concurrent(...)`
 

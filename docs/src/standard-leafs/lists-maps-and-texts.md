@@ -46,18 +46,20 @@ The modules hold no types and no capability, so nothing goes into the braces of 
 
 ## `std/text`
 
-Positions, lengths and widths count characters (Unicode scalar values), as `text.len()` does.
+Positions, lengths and widths count characters (Unicode scalar values), as `text.len()` does. The number of bytes of a text in UTF-8 is `Bytes.from_utf8(text).len()`, and `data.is_utf8()` says whether bytes from outside are UTF-8 that `data.to_utf8()` reads without replacing anything.
 
 | Method | Result |
 | :--- | :--- |
 | `text.capitalize()` | the text with its first character in upper case |
 | `text.chars()` | `List<String>`: one one-character text per character |
+| `text.code_points()` | `List<Int>`: the Unicode code point of each character; `String.from_code_points(points)` makes the text again |
 | `text.contains(part)` | `Bool` |
 | `text.count(part)` | `Int`: how often `part` occurs, without overlaps; it `requires part != ""` |
 | `text.ends_with(end)` | `Bool` |
 | `text.equals_ignore_case(other)` | `Bool`: the texts are equal once both are in lower case |
 | `text.index_of(part)` | `Int?`: the position of the first occurrence, `None` when there is none |
 | `text.is_empty()` | `Bool` |
+| `text.is_letter()`, `text.is_digit()`, `text.is_whitespace()`, `text.is_upper()`, `text.is_lower()`, `text.is_punctuation()` | `Bool`: the text has characters and each is a letter, a decimal digit of any script, white space, an upper case or a lower case letter, or punctuation, as Unicode classifies it; ask one character with `c.is_digit()` inside `for c in text.chars()` |
 | `text.last_index_of(part)` | `Int?`: the position of the last occurrence |
 | `text.pad_start(width, fill)`, `text.pad_end(width, fill)` | the text filled up to `width` characters at the start or the end with `fill` (default `" "`, one character); a text already that wide is returned as it is |
 | `text.repeat(count)` | the text `count` times; it `requires count >= 0` |
