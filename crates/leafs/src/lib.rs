@@ -20,6 +20,7 @@ pub mod json;
 mod live_tests;
 pub mod log;
 pub mod math;
+pub mod path;
 pub mod proc;
 pub mod random;
 pub mod server;
@@ -60,6 +61,7 @@ pub fn attach_std_leafs(vm: &mut Vm, sql_state: SqlState) {
         encoding::make_encoding_handler(),
     );
     vm.register_capability(std_functions_name("math"), math::make_math_handler());
+    vm.register_capability(std_functions_name("path"), path::make_path_handler());
     vm.set_builtin_extension(Arc::new(json::handle_json_builtin));
 }
 
@@ -174,6 +176,7 @@ mod tests {
                 "std/encoding",
                 "std/math",
                 "std/random",
+                "std/path",
             ]
         );
         for path in list_std_leafs() {

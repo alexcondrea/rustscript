@@ -27,6 +27,7 @@
 - [Lists, Maps & Texts (`std/list`, `std/map`, `std/text`)](./standard-leafs/lists-maps-and-texts.md)
 - [Encodings & URLs (`Bytes`, `std/url`, `std/encoding`)](./standard-leafs/encodings-and-urls.md)
 - [Numbers & Randomness (`std/math`, `std/random`)](./standard-leafs/numbers.md)
+- [Paths & Archives (`std/path`)](./standard-leafs/paths-and-archives.md)
 
 # Ecosystem & Production
 

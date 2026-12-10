@@ -823,6 +823,12 @@ mod tests {
                     vec!["build_csv", "build_pem", "parse_csv", "parse_pem"]
                 ),
                 ("std/math", vec!["float_from_bits"]),
+                (
+                    "std/path",
+                    vec![
+                        "base", "clean", "dir", "ext", "is_abs", "join", "matches", "relative"
+                    ]
+                ),
             ]
         );
     }
