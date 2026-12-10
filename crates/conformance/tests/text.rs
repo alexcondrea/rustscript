@@ -357,3 +357,10 @@ fn fractional_digits_only_known_when_it_runs_are_checked_then() {
         Err("`to_fixed` needs a number of fractional digits from 0 to 100, found -1".to_string())
     );
 }
+
+#[test]
+fn lines_drop_their_breaks_and_a_break_at_the_end_starts_no_line() {
+    let output = printed(r#"    println("${"a\r\nb\n\nc\n".lines()} ${"".lines()}")"#);
+
+    assert_eq!(output, r#"["a", "b", "", "c"] []"#);
+}

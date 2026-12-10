@@ -845,7 +845,7 @@ mod tests {
             vec![
                 ("std/list", "List", 24),
                 ("std/map", "Map", 5),
-                ("std/text", "String", 34)
+                ("std/text", "String", 35)
             ]
         );
     }

@@ -94,6 +94,7 @@ Positions, lengths and widths count characters (Unicode scalar values), as `text
 | `text.is_empty()` | `Bool` |
 | `text.is_letter()`, `text.is_digit()`, `text.is_whitespace()`, `text.is_upper()`, `text.is_lower()`, `text.is_punctuation()` | `Bool`: the text has characters and each is a letter, a decimal digit of any script, white space, an upper case or a lower case letter, or punctuation, as Unicode classifies it; ask one character with `c.is_digit()` inside `for c in text.chars()` |
 | `text.last_index_of(part)` | `Int?`: the position of the last occurrence |
+| `text.lines()` | `List<String>`: the lines, each without its `\n` or `\r\n`; a line break at the end starts no empty line, so a file read whole is taken line by line with `for line in text.lines()` |
 | `text.pad_start(width, fill)`, `text.pad_end(width, fill)` | the text filled up to `width` characters at the start or the end with `fill` (default `" "`, one character); a text already that wide is returned as it is |
 | `text.quote()` | the text as a string literal, in quotes and with escapes, as interpolation shows a text inside a list |
 | `text.repeat(count)` | the text `count` times; it `requires count >= 0` |

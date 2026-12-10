@@ -16,6 +16,9 @@ impl String {
     pub fn is_upper(self) -> Bool
     pub fn is_whitespace(self) -> Bool
     pub fn last_index_of(self, part: String) -> Int?
+    // The lines of the text without their `\n` or `\r\n`; a line break at
+    // the end starts no empty line.
+    pub fn lines(self) -> List<String>
     pub fn pad_end(self, width: Int, fill: String = " ") -> String
         requires fill.len() == 1 else "the text is padded with one character, such as `\" \"` or `\"0\"`"
     pub fn pad_start(self, width: Int, fill: String = " ") -> String

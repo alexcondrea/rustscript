@@ -25,6 +25,7 @@ const TEXT_METHODS: &[&str] = &[
     "is_upper",
     "is_whitespace",
     "last_index_of",
+    "lines",
     "pad_end",
     "pad_start",
     "quote",
@@ -250,6 +251,7 @@ pub(crate) fn text_method(s: &str, method: &str, args: &[Value]) -> Result<Value
                 .map(|byte| Box::new(char_position(s, byte))),
         ),
         "is_empty" => Value::Bool(s.is_empty()),
+        "lines" => texts(s.lines()),
         "pad_start" | "pad_end" => {
             let fill = padding(s, int_arg(args, 0, method)?, str_arg(args, 1, method)?)?;
             text(if method == "pad_start" {
