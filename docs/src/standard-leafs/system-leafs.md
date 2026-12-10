@@ -141,7 +141,36 @@ pub struct ProcOutput {
 }
 
 pub capability Proc {
-    fn run(program: String, args: List<String> = []) -> Result<ProcOutput, Error>
+    // Runs `program` with `args`, each handed over as it is (no shell), and
+    // waits for it. `stdin` is what it reads, `dir` the folder it runs in,
+    // `env` variables added to the ones this program has, and after
+    // `timeout_ms` it is stopped and the call is an `Err`. A status other
+    // than 0 is still `Ok`: the caller reads `status`.
+    fn run(program: String, args: List<String> = [], stdin: String = "", dir: String = ".", env: Map<String, String> = {}, timeout_ms: Int? = None) -> Result<ProcOutput, Error>
+}
+```
+
+- **No shell:** `Proc.run("git", ["commit", "-m", message])` hands `message` over as one argument, whatever it holds; a pipe or a `*` is written as `Proc.run("sh", ["-c", script])` where a shell is meant.
+- **The status is the caller's:** a program that ends with status 3 gives `Ok` with `status: 3`. A program that cannot be found (or a `dir` that does not exist) is `NotFound`, one that may not be run `Invalid`.
+- **Output is read whole**, as a text (bytes that are not UTF-8 are replaced). A program that runs on, a server, a watcher, is started with a `timeout_ms` or by the system's service manager.
+- **A mock names every parameter**, `run(_program, _args, _, _, _, _) => ...`.
+
+```rust
+use std/proc::{Proc, Error}
+use std/text
+
+fn changed_files(dir: String) -> Result<List<String>, Error> !Proc {
+    let out = Proc.run("git", ["status", "--porcelain"], "", dir, {}, Some(10000))?
+    if out.status != 0 {
+        return Err(Error { message: out.stderr.trim() })
+    }
+    let files = for line in out.stdout.lines() { line.slice(3) }
+    Ok(files)
+}
+
+fn main() -> Result<(), Error> !Proc {
+    println("${changed_files(".")?.len()}")
+    Ok(())
 }
 ```
 
