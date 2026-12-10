@@ -1,4 +1,4 @@
-//! The methods `std/math` gives a `Float`. Each follows IEEE 754: a value
+//! The methods `std/math` gives a `Float` and an `Int`. Each follows IEEE 754: a value
 //! outside a function's domain is `NaN` (`(-1.0).sqrt()`), one too large is
 //! an infinity, and neither stops the program.
 
@@ -84,4 +84,71 @@ fn log(x: f64, base: f64) -> f64 {
     } else {
         x.ln() / base.ln()
     }
+}
+
+const INT_METHODS: &[&str] = &[
+    "bit_and",
+    "bit_length",
+    "bit_not",
+    "bit_or",
+    "bit_xor",
+    "count_ones",
+    "leading_zeros",
+    "reverse_bits",
+    "reverse_bytes",
+    "rotate_left",
+    "shift_left",
+    "shift_right",
+    "trailing_zeros",
+];
+
+pub(crate) fn is_int_method(method: &str) -> bool {
+    INT_METHODS.contains(&method)
+}
+
+/// The methods `std/math` gives an `Int`, on its 64-bit two's complement
+/// pattern: they never overflow.
+pub(crate) fn int_method(n: i64, method: &str, args: &[Value]) -> Result<Value, String> {
+    let other = || match args.first() {
+        Some(Value::Int(other)) => Ok(*other),
+        _ => Err(format!("`{method}` expects an `Int`")),
+    };
+    let bits = n as u64;
+    let count = |n: u32| Value::Int(i64::from(n));
+    Ok(match method {
+        "bit_and" => Value::Int(n & other()?),
+        "bit_length" => count(u64::BITS - bits.leading_zeros()),
+        "bit_not" => Value::Int(!n),
+        "bit_or" => Value::Int(n | other()?),
+        "bit_xor" => Value::Int(n ^ other()?),
+        "count_ones" => count(bits.count_ones()),
+        "leading_zeros" => count(bits.leading_zeros()),
+        "reverse_bits" => Value::Int(n.reverse_bits()),
+        "reverse_bytes" => Value::Int(n.swap_bytes()),
+        "rotate_left" => {
+            let places = other()?.rem_euclid(64) as u32;
+            Value::Int(n.rotate_left(places))
+        }
+        "shift_left" => {
+            let places = shift_count(other()?, method)?;
+            Value::Int(if places >= 64 { 0 } else { n << places })
+        }
+        "shift_right" => {
+            let places = shift_count(other()?, method)?;
+            let unsigned = matches!(args.get(1), Some(Value::Bool(true)));
+            Value::Int(match (unsigned, places >= 64) {
+                (true, true) => 0,
+                (true, false) => (bits >> places) as i64,
+                (false, true) => n >> 63,
+                (false, false) => n >> places,
+            })
+        }
+        "trailing_zeros" => count(bits.trailing_zeros()),
+        _ => return Err(format!("unknown method `Int.{method}`")),
+    })
+}
+
+fn shift_count(places: i64, method: &str) -> Result<u32, String> {
+    u32::try_from(places.min(64))
+        .map_err(|_| format!("`{method}` needs a count of zero or more, found {places}"))
 }

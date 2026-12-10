@@ -1,8 +1,8 @@
 # Numbers (`std/math`)
 
 `Int`, `Float` and `Decimal` have their arithmetic, `abs`, `min`, `max` and rounding
-without an import. `use std/math` adds constants and the functions of analysis
-and trigonometry. None of it touches the outside world, so nothing here needs a `mock`.
+without an import. `use std/math` adds constants, the functions of analysis
+and trigonometry, and the bits of an `Int`. None of it touches the outside world, so nothing here needs a `mock`.
 
 ## Constants
 
@@ -45,5 +45,39 @@ fn distance(x: Float, y: Float) -> Float {
 fn main() {
     let area = math::PI * 2.0.pow(2.0)
     println("${area.to_fixed(2)} ${distance(3.0, 4.0)} ${1000.0.log(10.0)}")
+}
+```
+
+## Bits of `Int`
+
+RustScript has no bit operators: `&`, `|`, `^`, `<<` and `>>` are not in the language, and these
+methods are the one way. They work on the 64-bit two's complement pattern of the number (`-1` has
+all 64 bits set) and never overflow, unlike `+` and `*`, which stop the program when the result
+does not fit.
+
+| Method | What it gives |
+| :--- | :--- |
+| `a.bit_and(b)`, `a.bit_or(b)`, `a.bit_xor(b)`, `a.bit_not()` | and, or, exclusive or, every bit flipped |
+| `a.shift_left(n)` | the bits moved `n` places to the left, zeros coming in; `n` of 64 or more gives `0` |
+| `a.shift_right(n, unsigned = false)` | the bits moved `n` places to the right; the sign bit comes in, or zeros with `unsigned` set to `true` |
+| `a.rotate_left(n)` | the bits rotated, those that leave on the left coming back on the right; a negative `n` rotates to the right |
+| `a.count_ones()`, `a.leading_zeros()`, `a.trailing_zeros()` | how many bits are set, how many zeros lead or trail |
+| `a.bit_length()` | how many bits the number needs: `0` for `0`, `64` for a negative number |
+| `a.reverse_bits()`, `a.reverse_bytes()` | the bits, or the 8 bytes, in reverse order |
+
+- **A shift count is zero or more.** A negative one is a compile error when it is written in the source and stops the program otherwise; `rotate_left` takes either direction.
+
+```rust
+use std/math
+
+fn has_flag(flags: Int, flag: Int) -> Bool {
+    flags.bit_and(flag) != 0
+}
+
+fn main() {
+    let read = 1
+    let write = 1.shift_left(1)
+    let flags = read.bit_or(write)
+    println("${has_flag(flags, write)} ${flags.count_ones()} ${flags.to_base(2)}")
 }
 ```

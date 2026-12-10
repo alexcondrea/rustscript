@@ -3638,6 +3638,9 @@ impl Vm {
                 Ok((false, Value::String(Arc::new(written))))
             }
             (Value::Float(v), "abs") => Ok((false, Value::Float(v.abs()))),
+            (Value::Int(n), _) if math::is_int_method(method) => {
+                math::int_method(*n, method, args).map(|value| (false, value))
+            }
             (Value::Float(v), _) if math::is_float_method(method) => {
                 math::float_method(*v, method, args).map(|value| (false, value))
             }

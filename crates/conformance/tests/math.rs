@@ -143,3 +143,73 @@ fn pow_takes_a_float_exponent() {
         "type mismatch: expected `Float`, found `Int`"
     );
 }
+
+#[test]
+fn bitwise_operations_work_on_the_two_s_complement_bits() {
+    assert_eq!(
+        printed(
+            "    println(\"${12.bit_and(10)} ${12.bit_or(3)} ${12.bit_xor(10)} ${0.bit_not()} ${(-8).bit_and(255)}\")"
+        ),
+        "8 15 6 -1 248"
+    );
+}
+
+#[test]
+fn bits_are_counted_on_all_64_bits() {
+    assert_eq!(
+        printed(
+            "    println(\"${255.count_ones()} ${(-1).count_ones()} ${1.leading_zeros()} ${8.trailing_zeros()} ${0.trailing_zeros()} ${255.bit_length()} ${0.bit_length()} ${(-1).bit_length()}\")"
+        ),
+        "8 64 63 3 64 8 0 64"
+    );
+}
+
+#[test]
+fn a_shift_by_64_or_more_leaves_only_the_fill() {
+    assert_eq!(
+        printed(
+            "    println(\"${1.shift_left(62)} ${1.shift_left(63)} ${1.shift_left(64)} ${(-1).shift_right(64)} ${(-1).shift_right(64, true)} ${5.shift_right(0)}\")"
+        ),
+        "4611686018427387904 -9223372036854775808 0 -1 0 5"
+    );
+}
+
+#[test]
+fn shift_right_keeps_the_sign_unless_unsigned() {
+    assert_eq!(
+        printed("    println(\"${(-16).shift_right(2)} ${(-16).shift_right(2, true)}\")"),
+        "-4 4611686018427387900"
+    );
+}
+
+#[test]
+fn rotations_and_reversals_keep_every_bit() {
+    assert_eq!(
+        printed(
+            "    println(\"${1.rotate_left(-1)} ${math::MIN_INT.rotate_left(1)} ${1.rotate_left(65)} ${1.reverse_bits()} ${1.reverse_bytes().to_base(16)} ${258.reverse_bytes().reverse_bytes()}\")"
+        ),
+        "-9223372036854775808 1 2 -9223372036854775808 100000000000000 258"
+    );
+}
+
+#[test]
+fn a_negative_shift_written_in_the_source_is_a_compile_error() {
+    assert_eq!(
+        first_error(&in_main("    println(\"${1.shift_left(-1)}\")")),
+        (
+            "`shift_left` requires `count >= 0`".to_string(),
+            "a shift moves the bits by zero places or more; `rotate_left` takes a negative count"
+                .to_string()
+        )
+    );
+}
+
+#[test]
+fn a_negative_shift_known_when_it_runs_stops_the_program() {
+    assert_eq!(
+        run_source(&in_main(
+            "    let count = Int.parse(\"-3\") ?? 0\n    println(\"${8.shift_right(count)}\")"
+        )),
+        Err("`shift_right` requires `count >= 0`: a shift moves the bits by zero places or more; `rotate_left` takes a negative count".to_string())
+    );
+}
