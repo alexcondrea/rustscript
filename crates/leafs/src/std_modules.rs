@@ -886,6 +886,12 @@ mod tests {
                         "write_zip"
                     ]
                 ),
+                (
+                    "std/regex",
+                    vec![
+                        "escape", "find", "find_all", "is_match", "parse", "replace", "split"
+                    ]
+                ),
             ]
         );
     }

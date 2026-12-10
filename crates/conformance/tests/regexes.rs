@@ -1,0 +1,116 @@
+//! `std/regex`: a pattern read once into a `Regex`, then matched, found,
+//! replaced and split by, with positions in characters.
+
+use rsc_conformance::run_source;
+
+fn printed(body: &str) -> String {
+    run_source(&format!(
+        "use std/regex::{{Regex, Error}}\n\nfn run() -> Result<(), Error> {{\n{body}\n    Ok(())\n}}\n\nfn main() {{\n    match run() {{\n        Ok(_) => (),\n        Err(e) => println(\"error: ${{e.message}} ${{e.kind}}\"),\n    }}\n}}\n"
+    ))
+    .unwrap_or_else(|error| error)
+}
+
+#[test]
+fn a_bad_pattern_is_an_invalid_error_that_says_where() {
+    let output = printed(r#"    let re = regex::parse("ab(c")?"#);
+
+    assert_eq!(
+        output,
+        "error: pattern `ab(c` is not a regular expression: unclosed group at character 2 ErrorKind::Invalid"
+    );
+}
+
+#[test]
+fn is_match_finds_the_pattern_anywhere() {
+    let output = printed(
+        r#"    let re = regex::parse("\\d+")?
+    println("${regex::is_match(re, "room 12")} ${regex::is_match(re, "room")}")"#,
+    );
+
+    assert_eq!(output, "true false");
+}
+
+#[test]
+fn find_gives_positions_in_characters_and_groups_by_number_and_name() {
+    let output = printed(
+        r#"    let re = regex::parse("(?<year>\\d{4})-(\\d{2})(x)?")?
+    match regex::find(re, "été 2026-12") {
+        Some(found) => println("${found.text} ${found.start} ${found.end} ${found.groups[2]} ${found.named["year"]} ${found.groups[3]}"),
+        None => println("none"),
+    }"#,
+    );
+
+    assert_eq!(
+        output,
+        r#"2026-12 4 11 Some(Group { text: "12", start: 9, end: 11 }) Some(Group { text: "2026", start: 4, end: 8 }) None"#
+    );
+}
+
+#[test]
+fn find_without_a_match_is_none() {
+    let output = printed(
+        r#"    let re = regex::parse("z")?
+    println("${regex::find(re, "abc")}")"#,
+    );
+
+    assert_eq!(output, "None");
+}
+
+#[test]
+fn find_all_takes_every_match_up_to_the_limit() {
+    let output = printed(
+        r#"    let re = regex::parse("[a-z]+")?
+    let all = regex::find_all(re, "ab 1 cd ef")
+    var texts: List<String> = []
+    for found in all {
+        texts.push("${found.text}@${found.start}")
+    }
+    println("${texts} ${regex::find_all(re, "ab cd", 1).len()} ${regex::find_all(re, "ab", 0).len()}")"#,
+    );
+
+    assert_eq!(output, r#"["ab@0", "cd@5", "ef@8"] 1 0"#);
+}
+
+#[test]
+fn replace_expands_groups_by_number_and_name() {
+    let output = printed(
+        r#"    let re = regex::parse("(?<y>\\d{4})-(\\d{2})")?
+    let text = "1999-01 and 2000-02"
+    println("${regex::replace(re, text, "$2/\${y}")} | ${regex::replace(re, text, "$$", 1)}")"#,
+    );
+
+    assert_eq!(output, "01/1999 and 02/2000 | $ and 2000-02");
+}
+
+#[test]
+fn split_cuts_at_every_match_up_to_the_limit() {
+    let output = printed(
+        r#"    let re = regex::parse("\\s*,\\s*")?
+    println("${regex::split(re, "a , b,c")} ${regex::split(re, "a,b,c", 2)}")"#,
+    );
+
+    assert_eq!(output, r#"["a", "b", "c"] ["a", "b,c"]"#);
+}
+
+#[test]
+fn escape_takes_every_character_as_it_is() {
+    let output = printed(
+        r#"    let re = regex::parse(regex::escape("1+1=2?"))?
+    println("${regex::escape("1+1=2?")} ${regex::is_match(re, "1+1=2?")} ${regex::is_match(re, "11=2")}")"#,
+    );
+
+    assert_eq!(output, r#"1\+1=2\? true false"#);
+}
+
+#[test]
+fn a_regex_not_made_by_parse_with_a_bad_pattern_stops_the_program() {
+    let output = printed(
+        r#"    let forged = Regex { pattern: "(" }
+    println("${regex::is_match(forged, "x")}")"#,
+    );
+
+    assert!(
+        output.contains("make a `Regex` with `regex::parse`"),
+        "{output}"
+    );
+}

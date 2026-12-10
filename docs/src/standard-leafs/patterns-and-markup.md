@@ -1,0 +1,82 @@
+# Patterns & Markup
+
+Text searched by pattern, and text read and written as markup. Everything here computes and touches nothing outside, so nothing here needs a `mock`.
+
+## `std/regex`
+
+<!-- ignore: the contract of std/regex, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
+use std/regex::{Regex, Group, Match, Error}
+
+// A regular expression that `regex::parse` read. Matching takes time in
+// proportion to the length of the text, whatever the pattern: there are
+// no back references and no look-around.
+pub struct Regex {
+    pub pattern: String,
+}
+
+// A part of the text a group of the pattern matched. Positions count
+// characters from 0, as `index_of` and `slice` do; `end` is the position
+// after the last character.
+pub struct Group {
+    pub text: String,
+    pub start: Int,
+    pub end: Int,
+}
+
+// Where the pattern matched: the whole match, and each group that took
+// part in it by its number (`groups[1]` is the first `(...)`) and, for a
+// group written `(?P<name>...)` or `(?<name>...)`, by its name.
+pub struct Match {
+    pub text: String,
+    pub start: Int,
+    pub end: Int,
+    pub groups: Map<Int, Group> = {},
+    pub named: Map<String, Group> = {},
+}
+
+// The pattern read once, to match with the other functions. `Invalid`,
+// with what is wrong and where, for a pattern that is not a regular
+// expression.
+pub fn parse(pattern: String) -> Result<Regex, Error>
+// The pattern with every character that has a meaning in a pattern taken
+// as it is: `regex::escape("1+1")` is `"1\\+1"`.
+pub fn escape(text: String) -> String
+// Whether the pattern matches anywhere in `text`.
+pub fn is_match(regex: Regex, text: String) -> Bool
+// The first match, leftmost first.
+pub fn find(regex: Regex, text: String) -> Match?
+// The matches that do not overlap, from the left, at most `limit` of them.
+pub fn find_all(regex: Regex, text: String, limit: Int = 9223372036854775807) -> List<Match>
+    requires limit >= 0 else "`limit` is the most matches to return, zero or more"
+// The text with the first `limit` matches replaced by `with`, in which
+// `$1` and `${name}` stand for a group and `$$` for a `$`; a group that
+// did not take part is empty.
+pub fn replace(regex: Regex, text: String, with: String, limit: Int = 9223372036854775807) -> String
+    requires limit >= 0 else "`limit` is how many matches to replace, zero or more"
+// The pieces of `text` between the matches, at most `limit` of them; the
+// last piece holds the rest.
+pub fn split(regex: Regex, text: String, limit: Int = 9223372036854775807) -> List<String>
+    requires limit >= 1 else "`limit` is the most pieces to return, one or more"
+```
+
+- **A pattern is read once.** `regex::parse(pattern)?` gives a `Regex`; the other functions take it and cannot fail. A pattern from a user's input is checked where it comes in: a bad one is an `Invalid` error that says what is wrong and at which character (`` pattern `ab(c` is not a regular expression: unclosed group at character 2 ``). A `Regex` written as a struct literal with a bad pattern stops the program at its first use.
+- **Time grows with the text, never with the pattern's tries.** The syntax is that of RE2: classes (`\d`, `\w`, `\s`, `[a-z]`, `\p{L}`), repeats (`*`, `+`, `?`, `{2,4}` and their lazy forms with `?`), anchors (`^`, `$`, `\b`), flags (`(?i)`, `(?m)`, `(?s)`) and groups (`(...)`, `(?:...)`, `(?<name>...)`). There are no back references and no look-around, so no pattern takes exponential time on a hostile text.
+- **A backslash in a string literal is written `\\`**: the pattern `\d+` is the literal `"\\d+"`. In a replacement, `$1` is a group by number and `\${name}` by name: `${` starts an interpolation in a string literal, so it is escaped.
+- **Positions count characters**, as `index_of` and `slice` do, so `text.slice(found.start, found.end)` is `found.text`.
+- **`limit` is the most matches** `find_all` returns and `replace` replaces, and the most pieces `split` returns; without it, all.
+
+```rust
+use std/regex::{Error}
+
+fn main() -> Result<(), Error> {
+    let date = regex::parse("(?<year>\\d{4})-(\\d{2})-(\\d{2})")?
+    let text = "from 2026-12-01 to 2027-01-15"
+    for found in regex::find_all(date, text) {
+        println("${found.text} at ${found.start}, year ${found.named["year"]}")
+    }
+    println(regex::replace(date, text, "$3.$2.\${year}"))
+    println("${regex::split(regex::parse("\\s*;\\s*")?, "a ; b;c")}")
+    Ok(())
+}
+```

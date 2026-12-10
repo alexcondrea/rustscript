@@ -47,3 +47,5 @@ spki.workspace = true
 der.workspace = true
 rsa.workspace = true
 x509-cert.workspace = true
+regex.workspace = true
+regex-syntax.workspace = true

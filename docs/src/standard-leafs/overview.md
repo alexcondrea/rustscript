@@ -1,6 +1,6 @@
 # Standard Leafs
 
-RustScript ships with **18 standard modules** compiled directly into the `rsc` binary and backed by battle-tested Rust crates (`rusqlite`, `axum`/`tokio`, `ureq`, `argon2`, `sha2`, `serde_json`).
+RustScript ships with **19 standard modules** compiled directly into the `rsc` binary and backed by battle-tested Rust crates (`rusqlite`, `axum`/`tokio`, `ureq`, `argon2`, `sha2`, `serde_json`).
 
 | Module | Functions (no effect) | Capability (effect) | Purpose |
 | :--- | :--- | :--- | :--- |
@@ -22,6 +22,7 @@ RustScript ships with **18 standard modules** compiled directly into the `rsc` b
 | `std/random` | — | `!Random`: `int(start, end)`, `float`, `choice`, `shuffle` | Random numbers and orders from the system's secure generator, fixed in tests with `mock` |
 | `std/path` | `path::join`, `clean`, `dir`, `base`, `ext`, `is_abs`, `relative`, `matches` | — | Paths taken apart, joined, made relative and matched against a pattern, as text |
 | `std/archive` | `archive::compress`, `decompress`, `read_zip`, `write_zip`, `read_tar`, `write_tar` | — | gzip, zlib and deflate; zip and tar archives as lists of entries |
+| `std/regex` | `regex::parse`, `is_match`, `find`, `find_all`, `replace`, `split`, `escape` | — | Regular expressions read once and matched in linear time, positions in characters |
 
 ## Functions and Capabilities
 
@@ -36,7 +37,7 @@ A file imports a module once: `use std/http` makes `http::` usable, and the brac
 
 ## Shared `Error` Type
 
-`std/sql`, `std/http`, `std/json`, `std/crypto`, `std/fs`, `std/env`, `std/proc`, `std/url`, `std/encoding`, `std/path` and `std/archive` share the same unified error struct so `?` works seamlessly across Leafs without boilerplate error-wrapping:
+`std/sql`, `std/http`, `std/json`, `std/crypto`, `std/fs`, `std/env`, `std/proc`, `std/url`, `std/encoding`, `std/path`, `std/archive` and `std/regex` share the same unified error struct so `?` works seamlessly across Leafs without boilerplate error-wrapping:
 
 ```rust
 pub enum ErrorKind {

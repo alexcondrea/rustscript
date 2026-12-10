@@ -61,6 +61,8 @@ spki = "0.7"
 der = "0.7"
 rsa = { version = "0.9", features = ["sha2"] }
 x509-cert = "0.2"
+regex = "1.12"
+regex-syntax = "0.8"
 
 [profile.release]
 lto = "thin"

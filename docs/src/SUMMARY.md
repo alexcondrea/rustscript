@@ -29,6 +29,7 @@
 - [Encodings & URLs (`Bytes`, `std/url`, `std/encoding`)](./standard-leafs/encodings-and-urls.md)
 - [Numbers & Randomness (`std/math`, `std/random`)](./standard-leafs/numbers.md)
 - [Paths & Archives (`std/path`, `std/archive`)](./standard-leafs/paths-and-archives.md)
+- [Patterns & Markup (`std/regex`)](./standard-leafs/patterns-and-markup.md)
 
 # Ecosystem & Production
 
