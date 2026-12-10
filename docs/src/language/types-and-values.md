@@ -6,7 +6,7 @@ RustScript is **statically typed** with local type inference, **no implicit coer
 
 | Type | Literals & Constructors | Notes |
 | :--- | :--- | :--- |
-| `Int` | `42`, `-7`, `Int.parse("42") -> Int?`, `Int.from_decimal(d)`, `Int.from_float(f)` | 64-bit signed integer; both conversions cut off the fraction |
+| `Int` | `42`, `-7`, `Int.parse("42") -> Int?`, `Int.from_decimal(d)`, `Int.from_float(f)` | 64-bit signed integer; both conversions cut off the fraction; `+ - *` stop on overflow, `a.wrapping_add(b)`, `wrapping_sub`, `wrapping_mul` wrap around; bit operators `&` `\|` `^` `<<` `>>` `!` (see [Operators](#operators)) |
 | `Float` | `3.14`, `0.0`, `Float.parse(s) -> Float?`, `Float.from_int(n)`, `Float.from_decimal(d)` | 64-bit IEEE-754 float; `f.round()` is the nearest `Int` (halves away from zero), `f.floor()` the next `Int` down, `f.ceil()` the next `Int` up; a value that does not fit an `Int` is a runtime error |
 | `Decimal` | `19.99d`, `0d`, `Decimal.from_int(n)`, `Decimal.parse(s) -> Decimal?` | Exact base-10 arithmetic (never drifts on money/billing); division truncates to 6 fractional digits (`10d / 3d == 3.333333d`); `d.round(2)` rounds half away from zero **and keeps 2 fractional digits** (`19.9d.round(2)` is `19.90`); `d.floor()` is the next `Int` down and `d.ceil()` the next `Int` up (a value that does not fit an `Int` is a runtime error) |
 | `Bool` | `true`, `false` | Logical `&&`, `||`, `!` |
@@ -47,6 +47,26 @@ The base `String` has one method, `.len()` (characters). With `use std/text` a f
 - `text.chars()` is a `List<String>` with one one-character `String` per character (`"héllo".chars().len() == 5`). It is the one way through the characters: `for c in text.chars() { ... }`. `for c in text` is a compile error.
 - `text.split(sep)` needs a non-empty separator; `split("")` is an error that points to `.chars()`.
 - A part of a string is `text.slice(start, end)`: positions count characters, and an `end` past the end of the text stops there.
+
+## Operators
+
+From the tightest to the loosest, as in Rust: prefix `-` and `!`; `*` `/` `%`; `+` `-`; `<<` `>>`; `&`; `^`; `|`; the range `start..end`; the comparisons `==` `!=` `<` `<=` `>` `>=`; `&&`; `||`; `??`. So `flags & mask != 0` is `(flags & mask) != 0` and `1 + 2 << 3` is `24`.
+
+The bit operators work on the 64-bit two's complement pattern of an `Int` and on nothing else: `a & b`, `a | b`, `a ^ b` (exclusive or; a power is `x.pow(y)` of `std/math`), `n << k` (zeros come in), `n >> k` (the sign bit comes in), and `!n` flips every bit (on a `Bool`, `!` stays the logical not). A count of 64 or more leaves only the incoming bits; a negative count is a compile error when it is a literal and stops the program otherwise. `x &= m`, `x |= m`, `x ^= m`, `x <<= k` and `x >>= k` assign the result back. `std/math` adds what has no operator, such as `n.shift_right_unsigned(k)` and `n.count_ones()`.
+
+`+`, `-` and `*` on an `Int` stop the program when the result does not fit. `a.wrapping_add(b)`, `a.wrapping_sub(b)` and `a.wrapping_mul(b)` wrap around on the 64 bits instead, for hashes and checksums:
+
+```rust
+fn fnv_1a(text: String) -> Int {
+    let data = Bytes.from_utf8(text)
+    var hash = -3750763034362895579
+    for i in 0..data.len() {
+        hash ^= data.read_uint(i, 1) ?? 0
+        hash = hash.wrapping_mul(1099511628211)
+    }
+    hash
+}
+```
 
 ## Times
 

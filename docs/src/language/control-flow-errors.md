@@ -138,7 +138,7 @@ pub fn page(items: List<Int>, size: Int) -> Int
 }
 ```
 
-A condition is a `Bool` made only of the parameters of the function (`self` included), `const`s (`requires size <= MAX_PAGE`, folded like a literal), literals, `==` `!=` `<` `<=` `>` `>=` `&&` `||` `!` `+` `-` `*` `/` `%`, parentheses, fields of parameters and `len()`. It calls nothing else, has no effect and no closure, and the message is a plain string literal. Anything else is an error at the declaration.
+A condition is a `Bool` made only of the parameters of the function (`self` included), `const`s (`requires size <= MAX_PAGE`, folded like a literal), literals, `==` `!=` `<` `<=` `>` `>=` `&&` `||` `!` `+` `-` `*` `/` `%` `&` `|` `^` `<<` `>>`, parentheses, fields of parameters and `len()`. It calls nothing else, has no effect and no closure, and the message is a plain string literal. Anything else is an error at the declaration.
 
 A call whose arguments are all constants, that is a literal, a negative number literal, an operator on constants, a list, map or struct literal of constants, or a name bound by a `let` whose value is a constant (`let n = 0`, then `divide(10, n)`; never a `var`), is checked when the program is checked. A call that breaks a condition is an error at the call, and the message of the declaration is its help:
 
