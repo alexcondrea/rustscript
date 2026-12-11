@@ -20,14 +20,14 @@ pub struct Template {
 // The text read as a template. `{{name}}` and `{{a.b}}` write a value of
 // the data, `{{.}}` the value in scope; `{{#name}}...{{/name}}` writes
 // its part once for every element of a `List`, with the element in scope,
-// and once for a `true` or a present optional, with the value in scope;
+// once for `true`, and once for a present optional with its value in scope;
 // `{{^name}}...{{/name}}` writes its part for `false`, `None` and an empty
 // `List`; `{{! comment }}` writes nothing. A section tag or a comment
 // alone on its line takes the line with it. `Invalid`, with the line and
 // the column, for a section not closed, closed by another name or closed
-// without being opened, for a tag not closed, and for `{{{name}}}`,
-// `{{&name}}`, `{{>partial}}` and `{{=<% %>=}}`, which this module does
-// not have.
+// without being opened, for sections nested more than 512 deep, for a
+// tag not closed, and for `{{{name}}}`, `{{&name}}`, `{{>partial}}` and
+// `{{=<% %>=}}`, which this module does not have.
 pub fn parse(text: String) -> Result<Template, Error>
 // The template written with the values of `data`, a struct or a `Map`
 // with `String` keys, as they are. A name is looked up in the value in

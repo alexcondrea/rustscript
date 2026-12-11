@@ -14,6 +14,10 @@ use rsc_vm::{
 
 use crate::{make_ok_result, std_error_result_of_kind};
 
+/// How deep sections may nest, so a template from outside the program
+/// cannot exhaust the stack of what renders it.
+const MAX_DEPTH: usize = 512;
+
 pub fn make_template_handler() -> HostCapabilityHandler {
     Arc::new(handle_template)
 }
@@ -204,8 +208,10 @@ fn parse(source: &str) -> Result<Template, String> {
             }
             TagKind::Open | TagKind::Inverted => {
                 let name = read_name(&tag.content, at)?;
-                if name.parts.is_empty() {
-                    return Err(at.says("a section needs a name, not `.`"));
+                if open.len() == MAX_DEPTH {
+                    return Err(at.says(format_args!(
+                        "sections are nested more than {MAX_DEPTH} deep"
+                    )));
                 }
                 let outer = std::mem::take(&mut nodes);
                 open.push((name, tag.kind == TagKind::Inverted, at, outer));
@@ -478,9 +484,14 @@ fn write_value(
             name.written
         ))),
         Value::Struct(_) | Value::Map(_) => Err(at.says(format_args!(
-            "`{0}` is {1}; write one of its values with `{{{{{0}.name}}}}`",
+            "`{}` is {}; write one of its values with `{{{{{}}}}}`",
             name.written,
-            kind_of(value)
+            kind_of(value),
+            if name.parts.is_empty() {
+                "name".to_string()
+            } else {
+                format!("{}.name", name.written)
+            }
         ))),
         Value::Enum(variant) if !matches!(variant.data, EnumData::Unit) => {
             Err(cannot_write(value, name, at))

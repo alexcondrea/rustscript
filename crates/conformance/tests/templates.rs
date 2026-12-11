@@ -40,7 +40,7 @@ fn html(source: String) -> Result<String, Error> {
 
 fn printed(body: &str) -> String {
     run_source(&format!(
-        "use std/template::{{Template, Error}}\n{TYPES}\nfn run() -> Result<(), Error> {{\n{body}\n    Ok(())\n}}\n\nfn main() {{\n    match run() {{\n        Ok(_) => (),\n        Err(e) => println(\"error: ${{e.message}} ${{e.kind}}\"),\n    }}\n}}\n"
+        "use std/template::{{Template, Error}}\nuse std/text\n{TYPES}\nfn run() -> Result<(), Error> {{\n{body}\n    Ok(())\n}}\n\nfn main() {{\n    match run() {{\n        Ok(_) => (),\n        Err(e) => println(\"error: ${{e.message}} ${{e.kind}}\"),\n    }}\n}}\n"
     ))
     .unwrap_or_else(|error| error)
 }
@@ -375,5 +375,61 @@ fn render_text_takes_any_markup_as_it_is() {
     assert_eq!(
         text_of("<script>var x = \"{{link}}\"</script>"),
         "<script>var x = \"javascript:alert(1)\"</script>"
+    );
+}
+
+#[test]
+fn a_url_at_the_start_of_href_or_src_keeps_http_https_mailto_and_relative() {
+    let output = printed(
+        r#"    let t = template::parse("<a href=\"{{.}}\"></a><img src='{{.}}'>")?
+    for url in ["https://a.example/x?q=1", "http://a.example", "mailto:ada@example.com", "/items/1", "items/1", "data:text/html,x", " JaVaScRiPt:alert(1)"] {
+        println(template::render_html(t, url)?.render())
+    }"#,
+    );
+
+    assert_eq!(
+        output,
+        [
+            "<a href=\"https://a.example/x?q=1\"></a><img src='https://a.example/x?q=1'>",
+            "<a href=\"http://a.example\"></a><img src='http://a.example'>",
+            "<a href=\"mailto:ada@example.com\"></a><img src='mailto:ada@example.com'>",
+            "<a href=\"/items/1\"></a><img src='/items/1'>",
+            "<a href=\"items/1\"></a><img src='items/1'>",
+            "<a href=\"#\"></a><img src='#'>",
+            "<a href=\"#\"></a><img src='#'>",
+        ]
+        .join("\n")
+    );
+}
+
+#[test]
+fn a_list_of_lists_is_written_with_a_section_over_dot() {
+    let output = printed(
+        r#"    let t = template::parse("{{#rows}}[{{#.}}{{.}};{{/.}}]{{/rows}}")?
+    println(template::render_text(t, {"rows": [["a", "b"], ["c"]]})?)"#,
+    );
+
+    assert_eq!(output, "[a;b;][c;]");
+}
+
+#[test]
+fn a_template_built_by_hand_is_read_when_it_is_rendered() {
+    let output = printed(
+        r#"    let _ = template::render_text(Template { source: "{{#items}}" }, order())?"#,
+    );
+
+    assert_eq!(
+        output,
+        "error: line 1, column 1: `{{#items}}` is not closed; close it with `{{/items}}` ErrorKind::Invalid"
+    );
+}
+
+#[test]
+fn sections_nested_more_than_512_deep_are_invalid() {
+    let output = printed(r#"    let _ = template::parse("{{#a}}".repeat(100000))?"#);
+
+    assert_eq!(
+        output,
+        "error: line 1, column 3073: sections are nested more than 512 deep ErrorKind::Invalid"
     );
 }
