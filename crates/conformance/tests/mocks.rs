@@ -398,3 +398,28 @@ test "status" {
 
     assert_eq!(run_test_source(source), Ok("2".to_string()));
 }
+
+#[test]
+fn a_mocked_env_answers_who_runs_the_program_and_where() {
+    let source = r#"use std/env::{Env, Error, ErrorKind}
+
+fn greeting() -> Result<String, Error> !Env {
+    Ok("${Env.user_name()?}@${Env.hostname()?}:${Env.home_dir()?}")
+}
+
+test "who" {
+    mock Env {
+        user_name() => Ok("ada"),
+        hostname() => Ok("build-1"),
+        home_dir() => Err(Error { message: "no home", kind: ErrorKind::NotFound }),
+    } in {
+        println("${greeting()}")
+    }
+}
+"#;
+
+    assert_eq!(
+        run_test_source(source),
+        Ok("Err(Error { message: \"no home\", kind: ErrorKind::NotFound })".to_string())
+    );
+}

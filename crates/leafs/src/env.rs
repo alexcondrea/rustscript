@@ -57,6 +57,30 @@ fn handle_env(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Stri
             )))),
             Err(e) => Ok(make_error_result(e.to_string())),
         },
+        "home_dir" => Ok(
+            match std::env::home_dir().filter(|dir| !dir.as_os_str().is_empty()) {
+                Some(dir) => {
+                    make_ok_result(Value::String(Arc::new(dir.to_string_lossy().into_owned())))
+                }
+                None => crate::std_error_result_of_kind(
+                    "the user running the program has no home folder".into(),
+                    rsc_vm::ERROR_KIND_NOT_FOUND,
+                ),
+            },
+        ),
+        "user_name" => Ok(match user_name() {
+            Some(name) => make_ok_result(Value::String(Arc::new(name))),
+            None => crate::std_error_result_of_kind(
+                "the system knows no name for the user running the program".into(),
+                rsc_vm::ERROR_KIND_NOT_FOUND,
+            ),
+        }),
+        "hostname" => Ok(match hostname::get() {
+            Ok(name) => {
+                make_ok_result(Value::String(Arc::new(name.to_string_lossy().into_owned())))
+            }
+            Err(e) => make_error_result(format!("reading the name of the machine failed: {e}")),
+        }),
         "read_line" => {
             let mut line = String::new();
             match std::io::stdin().lock().read_line(&mut line) {
@@ -97,6 +121,47 @@ fn handle_env(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Stri
             _ => Err("`Env.exit` expects `status: Int`".into()),
         },
         other => Err(format!("unknown method `Env.{other}`")),
+    }
+}
+
+/// The login name of the effective user from the user database, else
+/// `$USER`, `$LOGNAME` or `%USERNAME%`.
+fn user_name() -> Option<String> {
+    #[cfg(unix)]
+    if let Some(name) = user_name_from_database() {
+        return Some(name);
+    }
+    ["USER", "LOGNAME", "USERNAME"]
+        .iter()
+        .find_map(|key| std::env::var(key).ok().filter(|name| !name.is_empty()))
+}
+
+#[cfg(unix)]
+fn user_name_from_database() -> Option<String> {
+    let mut buffer = vec![0 as libc::c_char; 4096];
+    loop {
+        // SAFETY: `entry` and `buffer` outlive the call, `buffer.len()` is
+        // its size, and `pw_name` is read only when `found` points at `entry`.
+        let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
+        let mut found: *mut libc::passwd = std::ptr::null_mut();
+        let status = unsafe {
+            libc::getpwuid_r(
+                libc::geteuid(),
+                &mut entry,
+                buffer.as_mut_ptr(),
+                buffer.len(),
+                &mut found,
+            )
+        };
+        if status == libc::ERANGE && buffer.len() < 1 << 20 {
+            buffer.resize(buffer.len() * 2, 0);
+            continue;
+        }
+        if status != 0 || found.is_null() || entry.pw_name.is_null() {
+            return None;
+        }
+        let name = unsafe { std::ffi::CStr::from_ptr(entry.pw_name) };
+        return Some(name.to_string_lossy().into_owned()).filter(|name| !name.is_empty());
     }
 }
 

@@ -30,6 +30,14 @@ pub capability Env {
     fn require(key: String) -> Result<String, Error>
     fn args() -> List<String>
     fn cwd() -> Result<String, Error>
+    // The home folder of the user running the program (`$HOME`, else the
+    // user database); `NotFound` when there is none.
+    fn home_dir() -> Result<String, Error>
+    // The login name of the user running the program; `NotFound` when the
+    // system knows none.
+    fn user_name() -> Result<String, Error>
+    // The name of the machine, as the system reports it.
+    fn hostname() -> Result<String, Error>
     // The next line of the standard input, without its `\n` or `\r\n`, for
     // a program that asks and waits for an answer; `None` once the input
     // has ended.

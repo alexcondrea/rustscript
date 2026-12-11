@@ -94,7 +94,7 @@ pub fn CartView(items: List<Item>) -> Html {
 - `std/env`: `env::parse_args(Env.args())?` -> `Args { flags: Map<String, String>, positional: List<String> }`; flags are `--name=value` or `--name` (`"true"`), NO `--name value`, NO `-v`; after `--` all positional.
 - `std/list`, `std/map`, `std/text` add methods to `List`, `Map`, `String` (see section 1); a file says `use std/text` to call `s.trim()`; a `String` has only `.len()`, `.min`, `.max` and `.compare` without it.
 - `Fs` (`!Fs`): `read_text(p)`, `write_text(p, s)`, `exists(p) -> Bool`, `list_dir(p)`, `create_dir_all(p)`, `remove(p)`, `temp_dir() -> String`.
-- `Env` (`!Env`): `Env.get(k) -> String?`, `Env.require(k) -> Result<String, Error>`, `Env.args() -> List<String>` (the program's own arguments: `rsc run app.rsx a b` gives `["a", "b"]`), `Env.exit(status)` (0..255, ends the program at once; no `std::process::exit`).
+- `Env` (`!Env`): `Env.get(k) -> String?`, `Env.require(k) -> Result<String, Error>`, `Env.args() -> List<String>` (the program's own arguments: `rsc run app.rsx a b` gives `["a", "b"]`), `Env.home_dir()?`, `Env.user_name()?`, `Env.hostname()?`, `Env.exit(status)` (0..255, ends the program at once; no `std::process::exit`).
 - `Clock` (`!Clock`): `Clock.now() -> DateTime`, `Clock.unix_ms() -> Int`, `Clock.sleep_ms(ms)`, `Clock.monotonic() -> Duration` (elapsed: `Clock.monotonic() - start`), `Clock.local_zone() -> Zone`.
 - `Proc` (`!Proc`): `Proc.run(prog, args = []) -> Result<ProcOutput, Error>`. `Log` (`!Log`): `Log.info(msg, fields = {})`.
 

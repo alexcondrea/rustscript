@@ -70,6 +70,8 @@ regex = "1.12"
 regex-syntax = "0.8"
 html-escape = "0.2"
 quick-xml = "0.38"
+hostname = "0.4"
+libc = "0.2"
 
 [profile.release]
 lto = "thin"

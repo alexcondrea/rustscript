@@ -141,3 +141,33 @@ fn parse_args_refuses_a_flag_given_twice() {
 
     assert!(stderr.contains("`--port` is given twice"), "{stderr}");
 }
+
+#[test]
+fn env_names_the_user_their_home_and_the_machine() {
+    let dir: PathBuf = std::env::temp_dir().join(format!("rsc_env_user_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("main.rsx");
+    fs::write(
+        &file,
+        r#"use std/env::{Env, Error}
+
+pub fn main() -> Result<(), Error> !Env {
+    println("${Env.home_dir()?.len() > 0} ${Env.user_name()?.len() > 0} ${Env.hostname()?.len() > 0}")
+    Ok(())
+}
+"#,
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_rsc"))
+        .arg("run")
+        .arg(&file)
+        .output()
+        .unwrap();
+    let _ = fs::remove_dir_all(&dir);
+
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "true true true"
+    );
+}
