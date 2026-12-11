@@ -61,6 +61,19 @@ fn received_headers_are_unfolded_and_keep_every_value() {
 }
 
 #[test]
+fn header_block_without_a_body_is_read_under_lowercase_names() {
+    let output = printed(
+        r#"    let m = mail::parse_message("Content-Type: text/plain;\r\n\tcharset=utf-8\r\nX-Tag: a\r\nx-tag: b\r\n")?
+    println("${m.headers} ${m.body.quote()}")"#,
+    );
+
+    assert_eq!(
+        output,
+        r#"{"content-type": ["text/plain; charset=utf-8"], "x-tag": ["a", "b"]} """#
+    );
+}
+
+#[test]
 fn header_line_without_a_colon_is_invalid() {
     let output = printed(r#"    let _ = mail::parse_message("Subject Quarterly\r\n\r\nHello")?"#);
 
