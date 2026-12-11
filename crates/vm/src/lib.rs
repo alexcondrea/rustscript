@@ -2017,12 +2017,19 @@ pub struct Vm {
     /// The defaults of fields that a decoder has needed so far, computed
     /// once per VM by the functions the IR made for them.
     field_defaults: FieldDefaults,
+    /// When the request this VM answers has run out of time: from then on
+    /// every capability call stops the program instead of doing its work.
+    deadline: Option<std::time::Instant>,
     pub stdout: Vec<String>,
 }
 
 /// The default value of a field by type and field: `("Account", "status")`
 /// for a struct, `("Event", "Moved.status")` for a struct variant.
 pub type FieldDefaults = HashMap<(String, String), Value>;
+
+/// The runtime error of a capability call, or of the commit of a
+/// transaction, after the time limit of the request.
+pub const TIMED_OUT: &str = "the request ran past its time limit";
 
 /// How deep RustScript calls may nest before the VM stops with a runtime
 /// error instead of overflowing the native stack.
@@ -2200,8 +2207,21 @@ impl Vm {
             state_claimed: None,
             error_span: Arc::default(),
             field_defaults: HashMap::new(),
+            deadline: None,
             stdout: Vec::new(),
         }
+    }
+
+    fn past_deadline(&self) -> bool {
+        self.deadline
+            .is_some_and(|deadline| std::time::Instant::now() >= deadline)
+    }
+
+    /// Stops the program at the first capability call after `at`, also in
+    /// the tasks of `concurrent` it starts: what the server sets for a
+    /// request with a time limit.
+    pub fn set_deadline(&mut self, at: std::time::Instant) {
+        self.deadline = Some(at);
     }
 
     /// The place in the source of the run-time error that stopped the program.
@@ -2964,6 +2984,9 @@ impl Vm {
         ret_ty: Option<&Ty>,
         args: &[Value],
     ) -> Result<Value, String> {
+        if self.past_deadline() {
+            return Err(format!("{TIMED_OUT}; `{cap}.{method}` was not called"));
+        }
         if cap == "Sql"
             && method == "transaction"
             && let [Value::Closure(body)] = args
@@ -3198,6 +3221,10 @@ impl Vm {
             return outcome;
         };
         match outcome {
+            Ok(Value::Result { is_ok: true, .. }) if self.past_deadline() => {
+                let _ = open.end("transaction.rollback");
+                Err(TIMED_OUT.to_string())
+            }
             Ok(answer @ Value::Result { is_ok: true, .. }) => {
                 let committed = open.end("transaction.commit")?;
                 if matches!(committed, Value::Result { is_ok: true, .. }) {
@@ -3825,6 +3852,7 @@ impl Vm {
             state_claimed: self.state_claimed.clone(),
             error_span: self.error_span.clone(),
             field_defaults: HashMap::new(),
+            deadline: self.deadline,
             stdout: Vec::new(),
         }
     }

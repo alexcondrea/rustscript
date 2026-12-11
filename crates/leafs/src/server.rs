@@ -59,6 +59,7 @@ struct ServerState {
     static_dir: Option<PathBuf>,
     make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>,
     body_limit: usize,
+    request_timeout: Option<std::time::Duration>,
 }
 
 /// The largest request body a server takes unless told otherwise: 10 MiB.
@@ -73,6 +74,10 @@ pub struct ServerSettings {
     pub tls: Option<ServerTls>,
     /// The largest request body in bytes; a larger one is answered `400`.
     pub body_limit: usize,
+    /// How long a request may run; one that runs longer is answered `503`
+    /// and its program stops at its next capability call. `None` is no
+    /// limit.
+    pub request_timeout: Option<std::time::Duration>,
 }
 
 impl Default for ServerSettings {
@@ -80,6 +85,7 @@ impl Default for ServerSettings {
         Self {
             tls: None,
             body_limit: DEFAULT_BODY_LIMIT,
+            request_timeout: None,
         }
     }
 }
@@ -91,10 +97,12 @@ pub struct ServerTls {
 }
 
 impl ServerSettings {
-    /// Reads `--tls-cert <file>`, `--tls-key <file>` and `--body-limit
-    /// <bytes>` from `args`, each falling back to `RSC_TLS_CERT`,
-    /// `RSC_TLS_KEY` and `RSC_BODY_LIMIT`. A certificate without a key, or
-    /// the other way round, and a limit that is not a number are errors.
+    /// Reads `--tls-cert <file>`, `--tls-key <file>`, `--body-limit
+    /// <bytes>` and `--request-timeout <ms>` from `args`, each falling back
+    /// to `RSC_TLS_CERT`, `RSC_TLS_KEY`, `RSC_BODY_LIMIT` and
+    /// `RSC_REQUEST_TIMEOUT`. A certificate without a key, or the other way
+    /// round, a limit that is not a number and a time limit of zero are
+    /// errors.
     pub fn from_args_and_env(args: &[String]) -> Result<Self, String> {
         let flag = |name: &str, variable: &str| -> Result<Option<String>, String> {
             match args.iter().position(|arg| arg == name) {
@@ -129,7 +137,22 @@ impl ServerSettings {
             })?,
             None => DEFAULT_BODY_LIMIT,
         };
-        Ok(Self { tls, body_limit })
+        let request_timeout = match flag("--request-timeout", "RSC_REQUEST_TIMEOUT")? {
+            Some(text) => match text.parse::<u64>() {
+                Ok(ms) if ms > 0 => Some(std::time::Duration::from_millis(ms)),
+                _ => {
+                    return Err(format!(
+                        "`--request-timeout` is a number of milliseconds above zero, as in `--request-timeout 30000`; leave it out for no limit; found `{text}`"
+                    ));
+                }
+            },
+            None => None,
+        };
+        Ok(Self {
+            tls,
+            body_limit,
+            request_timeout,
+        })
     }
 }
 
@@ -161,6 +184,7 @@ pub fn serve_http(
             static_dir,
             make_vm,
             body_limit: settings.body_limit,
+            request_timeout: settings.request_timeout,
         });
         serve(listener, state, tls, stop_signal()).await
     })
@@ -185,6 +209,7 @@ pub(crate) async fn serve_http_on_with(
         static_dir: None,
         make_vm,
         body_limit: settings.body_limit,
+        request_timeout: settings.request_timeout,
     });
     serve(listener, state, tls, std::future::pending()).await
 }
@@ -248,6 +273,7 @@ pub async fn serve_http_until(
         static_dir,
         make_vm,
         body_limit: DEFAULT_BODY_LIMIT,
+        request_timeout: None,
     });
     serve(listener, state, None, stop).await
 }
@@ -335,7 +361,40 @@ impl axum::serve::Listener for TlsListener {
     }
 }
 
+/// What the client gets for a request that ran past the time limit.
+const TIMED_OUT_BODY: &str = "the request took too long";
+
 async fn handle_request(State(state): State<Arc<ServerState>>, req: AxumRequest) -> AxumResponse {
+    let Some(limit) = state.request_timeout else {
+        return answer_request(state, req, None).await;
+    };
+    let method = req.method().as_str().to_string();
+    let path = req.uri().path().to_string();
+    let deadline = std::time::Instant::now() + limit;
+    match tokio::time::timeout(limit, answer_request(state, req, Some(deadline))).await {
+        Ok(response) => response,
+        Err(_) => timed_out_response(&method, &path),
+    }
+}
+
+/// The `503` of a request that ran past its time limit, and its line in the
+/// log, whether the timer or the program at a capability call saw it first.
+fn timed_out_response(method: &str, path: &str) -> AxumResponse {
+    let mut fields = request_fields(method, path, None);
+    fields.push(("status".to_string(), "503".to_string()));
+    crate::log::emit(
+        crate::log::Level::Warn,
+        "request ran past its time limit",
+        &fields,
+    );
+    json_error_response(StatusCode::SERVICE_UNAVAILABLE, TIMED_OUT_BODY.to_string())
+}
+
+async fn answer_request(
+    state: Arc<ServerState>,
+    req: AxumRequest,
+    deadline: Option<std::time::Instant>,
+) -> AxumResponse {
     let (parts, body) = req.into_parts();
     let req_path = parts.uri.path().to_string();
     let Some(method_variant) = method_variant(&parts.method) else {
@@ -386,6 +445,9 @@ async fn handle_request(State(state): State<Arc<ServerState>>, req: AxumRequest)
             Ok(vm) => vm,
             Err(e) => return (Err(e), None),
         };
+        if let Some(deadline) = deadline {
+            vm.set_deadline(deadline);
+        }
         let result = vm.call_named("routes", &[rsc_req]);
         (result, vm.error_span())
     })
@@ -406,6 +468,9 @@ async fn handle_request(State(state): State<Arc<ServerState>>, req: AxumRequest)
             }
             None => rsc_result_to_axum_with_vm(val, Some(state.make_vm.clone())),
         },
+        Ok((Err(vm_err), _)) if vm_err.starts_with(rsc_vm::TIMED_OUT) => {
+            return timed_out_response(&method, &req_path);
+        }
         Ok((Err(vm_err), at)) => Err((vm_err, at)),
         Err(join_err) => Err((format!("VM worker panicked: {join_err}"), None)),
     };

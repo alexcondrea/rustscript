@@ -1340,9 +1340,23 @@ pub fn routes(req: Request) -> Result<Response, Error> {
 
 /// Serves `ECHO_LENGTH` with `settings` on a free port; the address.
 async fn serve_with(settings: crate::ServerSettings) -> String {
-    let program = compile(ECHO_LENGTH);
+    serve_program_with(ECHO_LENGTH, settings).await
+}
+
+/// Serves `routes` of `src` with `settings` on a free port; the address.
+async fn serve_program_with(src: &str, settings: crate::ServerSettings) -> String {
+    let program = compile(src);
     let make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync> =
         Arc::new(move || new_vm(&program));
+    serve_vms_with(make_vm, settings).await
+}
+
+/// Serves the VMs `make_vm` gives with `settings` on a free port; the
+/// address.
+async fn serve_vms_with(
+    make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>,
+    settings: crate::ServerSettings,
+) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap().to_string();
     tokio::spawn(
@@ -1423,4 +1437,187 @@ fn a_certificate_without_a_key_is_refused() {
     let args = ["--tls-cert".to_string(), "cert.pem".to_string()];
 
     assert!(crate::ServerSettings::from_args_and_env(&args).is_err());
+}
+
+/// Sleeps for the milliseconds of the path, then writes the file named in
+/// the query: the write shows whether the program went on.
+const SLOW_THEN_WRITE: &str = r#"
+use std/http::{Request, Response, Error}
+use std/clock::{Clock}
+use std/fs::{Fs}
+
+pub fn routes(req: Request) -> Result<Response, Error> !Clock, !Fs {
+    let ms = Int.parse(req.segments[0] ?? "0") ?? 0
+    Clock.sleep_ms(ms)
+    Fs.write_text(req.query["file"] ?? "", "done")?
+    Ok(Response { status: 200, body: "finished" })
+}
+"#;
+
+fn timeout_settings(ms: u64) -> crate::ServerSettings {
+    crate::ServerSettings {
+        request_timeout: Some(Duration::from_millis(ms)),
+        ..crate::ServerSettings::default()
+    }
+}
+
+fn marker_file(name: &str) -> std::path::PathBuf {
+    let path =
+        std::env::temp_dir().join(format!("rsc_request_timeout_{name}_{}", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    path
+}
+
+#[tokio::test]
+async fn request_within_its_time_limit_is_answered() {
+    let addr = serve_program_with(SLOW_THEN_WRITE, timeout_settings(2000)).await;
+    let file = marker_file("within");
+    let answer = raw(
+        &addr,
+        &format!(
+            "GET /0?file={} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+            file.display()
+        ),
+    )
+    .await;
+    let written = std::fs::remove_file(&file).is_ok();
+
+    assert!(answer.starts_with("HTTP/1.1 200") && written, "{answer}");
+}
+
+#[tokio::test]
+async fn request_past_its_time_limit_is_answered_503() {
+    let addr = serve_program_with(SLOW_THEN_WRITE, timeout_settings(100)).await;
+    let file = marker_file("past");
+    let answer = raw(
+        &addr,
+        &format!(
+            "GET /400?file={} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+            file.display()
+        ),
+    )
+    .await;
+
+    assert!(
+        answer.starts_with("HTTP/1.1 503")
+            && answer.ends_with("{\"error\":\"the request took too long\"}"),
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn request_past_its_time_limit_stops_at_its_next_capability_call() {
+    let addr = serve_program_with(SLOW_THEN_WRITE, timeout_settings(100)).await;
+    let file = marker_file("stopped");
+    raw(
+        &addr,
+        &format!(
+            "GET /300?file={} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+            file.display()
+        ),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+
+    assert!(!file.exists());
+}
+
+#[test]
+fn request_timeout_is_read_in_milliseconds() {
+    let args = ["--request-timeout".to_string(), "250".to_string()];
+
+    assert_eq!(
+        crate::ServerSettings::from_args_and_env(&args)
+            .unwrap()
+            .request_timeout,
+        Some(Duration::from_millis(250))
+    );
+}
+
+#[test]
+fn request_timeout_of_zero_is_refused() {
+    let args = ["--request-timeout".to_string(), "0".to_string()];
+
+    assert!(crate::ServerSettings::from_args_and_env(&args).is_err());
+}
+
+#[test]
+fn request_timeout_that_is_not_a_number_is_refused() {
+    let args = ["--request-timeout".to_string(), "30s".to_string()];
+
+    assert!(crate::ServerSettings::from_args_and_env(&args).is_err());
+}
+
+#[tokio::test]
+async fn request_that_keeps_calling_capabilities_past_its_time_limit_is_answered_503() {
+    let src = r#"
+use std/http::{Request, Response, Error}
+use std/clock::{Clock}
+
+pub fn routes(req: Request) -> Result<Response, Error> !Clock {
+    var total = 0
+    for _ in 0..1000000000 {
+        total = total + Clock.unix_ms() % 2
+    }
+    Ok(Response { status: 200, body: "${total}" })
+}
+"#;
+    let addr = serve_program_with(src, timeout_settings(50)).await;
+    let answer = raw(
+        &addr,
+        "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+
+    assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
+}
+
+#[tokio::test]
+async fn transaction_of_a_request_past_its_time_limit_is_not_committed() {
+    let database = std::env::temp_dir().join(format!(
+        "rsc_request_timeout_transaction_{}.db",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&database);
+    rusqlite::Connection::open(&database)
+        .unwrap()
+        .execute("CREATE TABLE t (n INTEGER)", [])
+        .unwrap();
+    let src = r#"
+use std/http::{Request, Response, Error}
+use std/clock::{Clock}
+use std/sql::{Sql}
+
+fn insert_slowly() -> Result<Int, Error> !Sql, !Clock {
+    Sql.execute("INSERT INTO t (n) VALUES (1)")?
+    Clock.sleep_ms(300)
+    Ok(1)
+}
+
+pub fn routes(req: Request) -> Result<Response, Error> !Sql, !Clock {
+    let n = Sql.transaction(insert_slowly)?
+    Ok(Response { status: 200, body: "${n}" })
+}
+"#;
+    let program = compile(src);
+    let path = database.clone();
+    let make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync> = Arc::new(move || {
+        let mut vm = Vm::from_arc(Arc::clone(&program));
+        attach_std_leafs(&mut vm, SqlState::open_file(&path)?);
+        Ok(vm)
+    });
+    let addr = serve_vms_with(make_vm, timeout_settings(100)).await;
+    raw(
+        &addr,
+        "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let rows: i64 = rusqlite::Connection::open(&database)
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM t", [], |row| row.get(0))
+        .unwrap();
+    let _ = std::fs::remove_file(&database);
+
+    assert_eq!(rows, 0);
 }
