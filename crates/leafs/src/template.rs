@@ -526,6 +526,7 @@ fn kind_of(value: &Value) -> String {
         Value::Int(_) => "an `Int`".into(),
         Value::Float(_) => "a `Float`".into(),
         Value::Decimal(_) => "a `Decimal`".into(),
+        Value::BigInt(_) => "a `BigInt`".into(),
         Value::String(_) => "a `String`".into(),
         Value::Bytes(_) => "`Bytes`".into(),
         Value::DateTime(_) => "a `DateTime`".into(),

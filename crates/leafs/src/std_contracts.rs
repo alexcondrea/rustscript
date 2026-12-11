@@ -575,7 +575,7 @@ mod tests {
             .map(|body| body.starts_with("use ") || body.contains("pub struct Error"))
             .collect::<Vec<_>>();
 
-        assert_eq!(bodies, [false; 17]);
+        assert_eq!(bodies, [false; 18]);
     }
 
     #[test]
