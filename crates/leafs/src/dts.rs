@@ -196,7 +196,7 @@ mod tests {
 
         pub enum Channel { Email, Post }
 
-        pub struct Shift { pub day: Date, pub length: Duration, pub zone: Zone }
+        pub struct Shift { pub day: Date, pub length: Duration, pub zone: Zone, pub count: BigInt }
 
         pub enum OrderStatus {
             Pending,
@@ -234,6 +234,7 @@ mod tests {
         assert!(dts.contains("day: string;"));
         assert!(dts.contains("length: string;"));
         assert!(dts.contains("zone: string;"));
+        assert!(dts.contains("count: string;"));
         assert!(dts.contains("export type OrderStatus ="));
         assert!(dts.contains("{ type: \"Pending\" }"));
         assert!(dts.contains("export type Channel =\n  | \"Email\"\n  | \"Post\"\n;"));

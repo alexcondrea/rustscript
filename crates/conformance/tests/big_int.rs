@@ -201,3 +201,22 @@ fn sql_stores_a_big_int_as_text() {
         Ok("123456789012345678901234567891".to_string())
     );
 }
+
+#[test]
+fn xml_writes_and_reads_the_digits() {
+    assert_eq!(
+        run_source(
+            r#"use std/xml
+
+pub struct Account { pub balance: BigInt }
+
+fn main() {
+    let a = Account { balance: BigInt.parse("99999999999999999999999") ?? BigInt.from_int(0) }
+    let text = xml::encode(a, "account")
+    println("${text} ${xml::decode<Account>(text)}")
+}
+"#
+        ),
+        Ok("<account><balance>99999999999999999999999</balance></account> Ok(Account { balance: 99999999999999999999999 })".to_string())
+    );
+}
