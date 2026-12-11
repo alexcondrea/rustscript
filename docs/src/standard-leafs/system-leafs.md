@@ -97,6 +97,12 @@ pub capability Env {
     // The rest of the standard input, whole, for a program that reads its
     // input piped in: `Env.read_input()?.lines()`.
     fn read_input() -> Result<String, Error>
+    // Ends the program at once with `status` (0 success, else failure)
+    // for the shell or the program that started it; nothing after the call
+    // runs. A program that just ends, or whose `main` returns `Err`, ends
+    // with 0 or 1 without it.
+    fn exit(status: Int)
+        requires status >= 0 && status <= 255 else "an exit status runs from 0 to 255"
 }
 ```
 
@@ -132,6 +138,36 @@ fn main() -> Result<(), Error> !Env {
     }
     println("${words}")
     Ok(())
+}
+```
+
+A program tells the shell more than success or failure with `Env.exit(status)`, from any function that declares `!Env`; a test mocks `Env` and records the status instead. A request of `rsc dev` that calls it fails as any runtime error does (status 500), and the server keeps running.
+
+```rust
+use std/env::{Env}
+
+fn check(problems: Int) !Env {
+    if problems > 0 {
+        println("${problems} problems")
+        Env.exit(2)
+    }
+}
+
+fn main() !Env {
+    check(0)
+    println("clean")
+}
+
+test "problems end the program with status 2" {
+    var status = 0
+    mock Env {
+        exit(code) => {
+            status = code
+        }
+    } in {
+        check(3)
+    }
+    assert_eq(status, 2)
 }
 ```
 

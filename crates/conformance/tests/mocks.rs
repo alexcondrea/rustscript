@@ -372,3 +372,29 @@ test "a struct for a struct query" {
 
     assert_eq!(run_test_source(source), Ok("Ok(\"x\")".into()));
 }
+
+#[test]
+fn a_mocked_env_exit_hands_its_status_to_the_test() {
+    let source = r#"use std/env::{Env}
+
+fn finish(ok: Bool) !Env {
+    if !ok {
+        Env.exit(2)
+    }
+}
+
+test "status" {
+    var status = 0
+    mock Env {
+        exit(code) => {
+            status = code
+        }
+    } in {
+        finish(false)
+    }
+    println("${status}")
+}
+"#;
+
+    assert_eq!(run_test_source(source), Ok("2".to_string()));
+}

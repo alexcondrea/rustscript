@@ -287,6 +287,23 @@ impl Diagnostic {
 /// The message of a failed `assert`; the place of the call completes it.
 pub const ASSERT_FAILED: &str = "assertion failed";
 
+const EXIT_REQUESTED: &str = "`Env.exit(";
+const EXIT_REQUESTED_END: &str = ")` ended the program; a test mocks `Env` to check the status, and a request cannot end a server";
+
+/// The run-time error that carries `Env.exit(status)` up to the command
+/// that ran `main`, which ends the process with `status`.
+pub fn exit_requested(status: u8) -> String {
+    format!("{EXIT_REQUESTED}{status}{EXIT_REQUESTED_END}")
+}
+
+/// The status of an error made by [`exit_requested`].
+pub fn exit_status(err: &str) -> Option<u8> {
+    err.strip_prefix(EXIT_REQUESTED)?
+        .strip_suffix(EXIT_REQUESTED_END)?
+        .parse()
+        .ok()
+}
+
 #[derive(Debug, Clone)]
 pub struct SourceFile {
     pub id: u32,
@@ -445,6 +462,11 @@ impl SourceMap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exit_status_comes_back_from_its_error() {
+        assert_eq!(exit_status(&exit_requested(3)), Some(3));
+    }
 
     #[test]
     fn internal_names_are_shown_as_written() {

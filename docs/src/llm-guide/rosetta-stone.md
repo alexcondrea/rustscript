@@ -76,7 +76,7 @@ pub fn CartView(items: List<Item>) -> Html {
 - `std/env`: `env::parse_args(Env.args())?` -> `Args { flags: Map<String, String>, positional: List<String> }`; flags are `--name=value` or `--name` (`"true"`), NO `--name value`, NO `-v`; after `--` all positional.
 - `std/list`, `std/map`, `std/text` add methods to `List`, `Map`, `String` (see section 1); a file says `use std/text` to call `s.trim()`; a `String` has only `.len()`, `.min`, `.max` and `.compare` without it.
 - `Fs` (`!Fs`): `read_text`, `read_bytes`, `write_text`, `write_bytes`, `exists`, `list_dir`, `create_dir_all`, `remove`, `temp_dir`.
-- `Env` (`!Env`): `get`, `require`, `args`, `cwd`. `Clock` (`!Clock`): `now`, `unix_ms`, `sleep_ms`, `monotonic` (`Clock.monotonic() - start` is the elapsed `Duration`), `local_zone`.
+- `Env` (`!Env`): `get`, `require`, `args`, `cwd`, `exit(status)` (0..255, ends the program at once). `Clock` (`!Clock`): `now`, `unix_ms`, `sleep_ms`, `monotonic` (`Clock.monotonic() - start` is the elapsed `Duration`), `local_zone`.
 - `Proc` (`!Proc`): `run(prog, args = [])`. `Log` (`!Log`): `info`, `warn`, `error`, `debug`.
 
 ## 5. Routing & Deterministic `test` + `mock` (`?` Allowed Inside `test`!)

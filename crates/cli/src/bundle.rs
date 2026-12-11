@@ -576,6 +576,9 @@ fn execute_extracted_bundle(bundle_root: &Path) -> ExitCode {
                 ExitCode::FAILURE
             }
             Ok(_) => ExitCode::SUCCESS,
+            Err(err) if let Some(status) = rsc_diagnostics::exit_status(&err) => {
+                ExitCode::from(status)
+            }
             Err(err) => {
                 eprintln!("runtime error: {err}");
                 ExitCode::FAILURE

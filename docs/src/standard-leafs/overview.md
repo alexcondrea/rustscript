@@ -9,7 +9,7 @@ RustScript ships with **23 standard modules** compiled directly into the `rsc` b
 | `std/json` | `json::encode`, `decode<T>`, `parse` | — | Zero-boilerplate struct/enum JSON codecs + dynamic `Json` |
 | `std/crypto` | `crypto::hash`, `hmac`, `shake`, `checksum`, `constant_time_equal`, `hkdf`, `pbkdf2`, `open`, `parse_private_key`, `public_key`, `verify`, `decrypt`, `shared_secret`, `parse_certificate`, `issued_by`, `verify_password` | `Crypto` (`!Crypto` CSPRNG/Argon2, `seal`, `generate_key`, `sign`, `encrypt`) | SHA-2, SHA-3, SHA-1 and MD5 hashes, HMAC, CRC/Adler/FNV checksums, key derivation, AES-GCM and ChaCha20-Poly1305, Ed25519/ECDSA/RSA signatures, X25519/ECDH, RSA-OAEP, X.509 certificates, Argon2 password hashing, CSPRNG tokens |
 | `std/fs` | — | `Fs` (`!Fs`) | Files and folders: read, write or append text and bytes, metadata, list and walk folders, rename, copy, remove, temporary paths |
-| `std/env` | `env::parse_args` | `Env` (`!Env`) | Environment variables, CLI args (and `--name=value` flags taken apart), current working directory, standard input |
+| `std/env` | `env::parse_args` | `Env` (`!Env`) | Environment variables, CLI args (and `--name=value` flags taken apart), current working directory, exit status, standard input |
 | `std/clock` | — | `Clock` (`!Clock`) | Wall clock (`DateTime`), Unix ms timestamps, sleeping, a monotonic reading for elapsed time, the machine's time zone |
 | `std/proc` | — | `Proc` (`!Proc`) | External subprocess execution |
 | `std/log` | — | `Log` (`!Log`) | Structured logging (`info`, `warn`, `error`, `debug`) |

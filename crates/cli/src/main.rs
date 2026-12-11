@@ -844,6 +844,7 @@ fn cmd_run(target: &Path) -> ExitCode {
             ExitCode::FAILURE
         }
         Ok(_) => ExitCode::SUCCESS,
+        Err(err) if let Some(status) = rsc_diagnostics::exit_status(&err) => ExitCode::from(status),
         Err(err) => {
             let err = exec.source_map.runtime_message(&err, at);
             match at.and_then(|span| exec.source_map.location(span)) {

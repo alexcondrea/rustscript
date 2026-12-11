@@ -87,6 +87,15 @@ fn handle_env(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Stri
                 ),
             })
         }
+        "exit" => match args.first() {
+            Some(Value::Int(status)) => match u8::try_from(*status) {
+                Ok(status) => Err(rsc_diagnostics::exit_requested(status)),
+                Err(_) => Err(format!(
+                    "`Env.exit` requires `status >= 0 && status <= 255`: an exit status runs from 0 to 255, found {status}"
+                )),
+            },
+            _ => Err("`Env.exit` expects `status: Int`".into()),
+        },
         other => Err(format!("unknown method `Env.{other}`")),
     }
 }

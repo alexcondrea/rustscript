@@ -37,4 +37,10 @@ pub capability Env {
     // The rest of the standard input, whole, for a program that reads its
     // input piped in: `Env.read_input()?.lines()`.
     fn read_input() -> Result<String, Error>
+    // Ends the program at once with `status` (0 success, else failure)
+    // for the shell or the program that started it; nothing after the call
+    // runs. A program that just ends, or whose `main` returns `Err`, ends
+    // with 0 or 1 without it.
+    fn exit(status: Int)
+        requires status >= 0 && status <= 255 else "an exit status runs from 0 to 255"
 }
