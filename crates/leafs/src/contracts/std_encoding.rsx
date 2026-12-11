@@ -21,7 +21,8 @@ pub struct PemBlock {
 // One ASN.1 value in DER, as `parse_der` reads it and `build_der` writes
 // it. A number that fits an `Int` is `Integer`, a larger one (a serial
 // number, an RSA modulus) `BigInteger` with its big-endian two's
-// complement bytes. `BitString` counts its `length` in bits.
+// complement bytes, with no needless leading byte (an unsigned number
+// whose first byte is 80 or more gets a `00` in front). `BitString` counts its `length` in bits.
 // `Tagged`/`TaggedBytes` are a context-specific `[number]`, constructed
 // with values inside or primitive with its bytes. `Raw` is the whole
 // encoding of an element of any other type (an `ENUMERATED`, a
@@ -73,6 +74,7 @@ pub fn parse_der(data: Bytes) -> Result<DerValue, Error>
 // cannot hold: an object identifier that is not dotted numbers, a
 // `UtcTime` outside 1950 to 2049 or with a fraction of a second, a
 // character a `PrintableString` or an `Ia5String` does not allow, a
-// `BigInteger` whose number fits an `Int`, a `Raw` of a type that has
+// `BigInteger` whose number fits an `Int` or that has a needless leading
+// byte, a `Raw` of a type that has
 // its own variant.
 pub fn build_der(value: DerValue) -> Result<Bytes, Error>

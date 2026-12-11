@@ -520,6 +520,12 @@ fn write_value(value: &Value, depth: usize, out: &mut Vec<u8>) -> Result<(), Str
                 return Err("a `BigInteger` holds at least one byte".to_string());
             }
             let content = minimal(data);
+            if content.len() != data.len() {
+                return Err(
+                    "a `BigInteger` has no needless leading `00` or `ff` byte; a `00` comes first only when the next byte is 80 or more"
+                        .to_string(),
+                );
+            }
             if content.len() <= 8 {
                 return Err(
                     "the number of this `BigInteger` fits an `Int`; write it as `DerValue::Integer(n)`"
@@ -656,7 +662,10 @@ fn oid_bytes(text: &str) -> Result<Vec<u8>, String> {
     let arcs: Vec<u64> = text
         .split('.')
         .map(|arc| {
-            if arc.is_empty() || (arc.len() > 1 && arc.starts_with('0')) {
+            if arc.is_empty()
+                || !arc.bytes().all(|c| c.is_ascii_digit())
+                || (arc.len() > 1 && arc.starts_with('0'))
+            {
                 None
             } else {
                 arc.parse().ok()

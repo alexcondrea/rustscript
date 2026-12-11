@@ -131,7 +131,7 @@ fn values_nested_too_deep_are_invalid() {
 
 #[test]
 fn big_integer_that_fits_an_int_is_invalid() {
-    let output = printed(r#"    let _ = encoding::build_der(DerValue::BigInteger(hex("0005")))?"#);
+    let output = printed(r#"    let _ = encoding::build_der(DerValue::BigInteger(hex("05")))?"#);
 
     assert_eq!(
         output,
@@ -158,5 +158,17 @@ fn utc_time_after_2049_is_invalid() {
     assert_eq!(
         output,
         "error: a `UtcTime` is in the years 1950 to 2049, not 2100; use `DerValue::GeneralizedTime` ErrorKind::Invalid"
+    );
+}
+
+#[test]
+fn big_integer_with_a_needless_leading_byte_is_invalid() {
+    let output = printed(
+        r#"    let _ = encoding::build_der(DerValue::BigInteger(hex("00000102030405060708090a")))?"#,
+    );
+
+    assert_eq!(
+        output,
+        "error: a `BigInteger` has no needless leading `00` or `ff` byte; a `00` comes first only when the next byte is 80 or more ErrorKind::Invalid"
     );
 }
