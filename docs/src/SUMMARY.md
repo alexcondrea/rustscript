@@ -33,6 +33,7 @@
 - [Network & Mail (`std/net`, `std/mail`)](./standard-leafs/network-and-mail.md)
 - [Images (`std/image`)](./standard-leafs/images.md)
 - [Templates (`std/template`)](./standard-leafs/templates.md)
+- [Errors (`std/errors`)](./standard-leafs/errors.md)
 
 # Ecosystem & Production
 

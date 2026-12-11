@@ -30,6 +30,7 @@ RustScript ships with **23 standard modules** compiled directly into the `rsc` b
 | `std/state` | — | `State` (`!State`: `get`, `set`, `update`, `get_or_init`) | Values shared by every request and task, changed one at a time; counters, caches, things loaded once |
 | `std/template` | `template::parse`, `render_text`, `render_html` | — | Logic-less templates read when the program runs, written as text or as HTML escaped for where each value stands |
 | `std/image` | `image::format_of`, `decode`, `encode`, `new`, `pixel`, `set_pixel`, `crop`, `resize`, `draw` | — | PNG, JPEG and GIF read into RGBA `Image` values and written back; thumbnails and image checks |
+| `std/errors` | `errors::has_kind`, `root` | — | The chain of causes of an `Error`: whether any error in it has a kind, and the one that started it |
 
 ## Functions and Capabilities
 
@@ -57,10 +58,13 @@ pub enum ErrorKind {
 pub struct Error {
     pub message: String,
     pub kind: ErrorKind = ErrorKind::Internal,
+    pub cause: Error? = None,
 }
 ```
 
 `kind` says whose error it is. An `Error { message }` that names no kind is `Internal`, and so is every error of a standard module except two: a `json::decode` error is `Invalid`, and a `Sql` call that would duplicate a unique key is `Conflict`. `rsc dev` answers an `Err` of `routes` by its kind: `Invalid` is a `400`, `NotFound` a `404`, `Conflict` a `409`, `Internal` a `500` (see [HTTP & JSON](http-and-json.md)). `ErrorKind` is imported by name like `Error` (`use std/json::{Error, ErrorKind}`), from any of these modules.
+
+`cause` is the error this one was caused by: a function that adds what it was doing wraps the error it got with `Error { message: "load config", kind: error.kind, cause: Some(error) }`. `"${error}"` writes the messages of the whole chain from the outside in (``load config: field `port`: expected Int, got "x"``), and [`std/errors`](errors.md) asks the chain for a kind or its last error.
 
 It stays one type: a module that imports one of these modules and declares its own `Error` does not compile, and the error says to rename the own type (`AppError`). The same holds for the root module of a project next to any module that imports one, because every module sees the names of the root module.
 
