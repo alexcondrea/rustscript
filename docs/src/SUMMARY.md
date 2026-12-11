@@ -23,7 +23,7 @@
 - [Overview](./standard-leafs/overview.md)
 - [SQL (`std/sql`)](./standard-leafs/sql.md)
 - [HTTP & JSON (`std/http`, `std/json`)](./standard-leafs/http-and-json.md)
-- [System Leafs (`crypto`, `fs`, `env`, `clock`, `proc`, `log`)](./standard-leafs/system-leafs.md)
+- [System Leafs (`crypto`, `fs`, `env`, `clock`, `proc`, `log`, `state`)](./standard-leafs/system-leafs.md)
 - [Cryptography (`std/crypto`)](./standard-leafs/crypto.md)
 - [Lists, Maps & Texts (`std/list`, `std/map`, `std/text`)](./standard-leafs/lists-maps-and-texts.md)
 - [Encodings & URLs (`Bytes`, `std/url`, `std/encoding`)](./standard-leafs/encodings-and-urls.md)
@@ -31,6 +31,7 @@
 - [Paths & Archives (`std/path`, `std/archive`)](./standard-leafs/paths-and-archives.md)
 - [Patterns & Markup (`std/regex`, `std/html`, `std/xml`)](./standard-leafs/patterns-and-markup.md)
 - [Network & Mail (`std/net`, `std/mail`)](./standard-leafs/network-and-mail.md)
+- [Images (`std/image`)](./standard-leafs/images.md)
 
 # Ecosystem & Production
 

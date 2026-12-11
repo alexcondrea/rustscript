@@ -922,6 +922,20 @@ mod tests {
                         "parse_message"
                     ]
                 ),
+                (
+                    "std/image",
+                    vec![
+                        "crop",
+                        "decode",
+                        "draw",
+                        "encode",
+                        "format_of",
+                        "new",
+                        "pixel",
+                        "resize",
+                        "set_pixel"
+                    ]
+                ),
             ]
         );
     }

@@ -20,6 +20,7 @@ pub mod fs;
 mod host_errors;
 pub mod html;
 pub mod http;
+pub mod image;
 pub mod json;
 #[cfg(test)]
 mod live_tests;
@@ -75,6 +76,7 @@ pub fn attach_std_leafs(vm: &mut Vm, sql_state: SqlState) {
     );
     vm.register_capability("Mail", mail::make_mail_handler());
     vm.register_capability("State", state::make_state_handler());
+    vm.register_capability(std_functions_name("image"), image::make_image_handler());
     vm.register_capability(
         std_functions_name("encoding"),
         encoding::make_encoding_handler(),
@@ -210,6 +212,7 @@ mod tests {
                 "std/net",
                 "std/mail",
                 "std/state",
+                "std/image",
             ]
         );
         for path in list_std_leafs() {

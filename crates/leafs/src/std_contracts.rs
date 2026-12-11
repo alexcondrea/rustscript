@@ -62,6 +62,7 @@ pub const STD_MODULES_WITH_ERROR: &[&str] = &[
     "std/xml",
     "std/net",
     "std/mail",
+    "std/image",
 ];
 
 const SQL_CONTRACT: &str = include_str!("contracts/std_sql.rsx");
@@ -103,6 +104,8 @@ const NET_CONTRACT: &str = include_str!("contracts/std_net.rsx");
 const MAIL_CONTRACT: &str = include_str!("contracts/std_mail.rsx");
 
 const STATE_CONTRACT: &str = include_str!("contracts/std_state.rsx");
+
+const IMAGE_CONTRACT: &str = include_str!("contracts/std_image.rsx");
 
 /// The constants, `Float` methods and functions `std/math` adds.
 const MATH_CONTRACT: &str = include_str!("contracts/std_math.rsx");
@@ -146,6 +149,7 @@ const STD_LEAFS: &[&str] = &[
     "std/net",
     "std/mail",
     "std/state",
+    "std/image",
 ];
 
 /// Returns the list of standard Capability Leaf module paths.
@@ -180,6 +184,7 @@ pub fn leaf_contract(module_path: &str) -> Option<&'static str> {
         "std/net" => Some(NET_CONTRACT),
         "std/mail" => Some(MAIL_CONTRACT),
         "std/state" => Some(STATE_CONTRACT),
+        "std/image" => Some(IMAGE_CONTRACT),
         _ => None,
     }
 }
@@ -237,7 +242,7 @@ pub fn check_imports(module: &Module, packages: &[String]) -> Vec<Diagnostic> {
             } else if import.path.first().is_some_and(|first| first == "std") {
                 (
                     format!("`{path}` is not a standard module"),
-                    "the standard modules are `std/sql`, `std/http`, `std/json`, `std/crypto`, `std/fs`, `std/env`, `std/clock`, `std/proc`, `std/log`, `std/list`, `std/map`, `std/text`, `std/url`, `std/encoding`, `std/math`, `std/random`, `std/path`, `std/archive`, `std/regex`, `std/html`, `std/xml`, `std/net`, `std/mail` and `std/state`; built-in types and functions need no import".to_string(),
+                    "the standard modules are `std/sql`, `std/http`, `std/json`, `std/crypto`, `std/fs`, `std/env`, `std/clock`, `std/proc`, `std/log`, `std/list`, `std/map`, `std/text`, `std/url`, `std/encoding`, `std/math`, `std/random`, `std/path`, `std/archive`, `std/regex`, `std/html`, `std/xml`, `std/net`, `std/mail`, `std/state` and `std/image`; built-in types and functions need no import".to_string(),
                 )
             } else {
                 (
@@ -419,6 +424,7 @@ pub fn preamble_for_imports(module: &Module) -> String {
     let mut need_net = false;
     let mut need_mail = false;
     let mut need_state = false;
+    let mut need_image = false;
     let mut need_error = false;
 
     let user_declares_error = module.items.iter().any(|item| match item {
@@ -458,6 +464,7 @@ pub fn preamble_for_imports(module: &Module) -> String {
                 "std/net" => need_net = true,
                 "std/mail" => need_mail = true,
                 "std/state" => need_state = true,
+                "std/image" => need_image = true,
                 // `json::encode`, `json::decode` and `json::parse` are built directly into
                 // the typechecker, IR, and VM: only the types are declared.
                 "std/json" => need_json = true,
@@ -519,6 +526,7 @@ pub fn preamble_for_imports(module: &Module) -> String {
         (need_net, "std/net", body_of(NET_CONTRACT)),
         (need_mail, "std/mail", body_of(MAIL_CONTRACT)),
         (need_state, "std/state", body_of(STATE_CONTRACT)),
+        (need_image, "std/image", body_of(IMAGE_CONTRACT)),
     ] {
         if needed {
             marked.push(format!("{SECTION_MARKER}{}\n{contract}", &path[4..]));
@@ -551,7 +559,7 @@ mod tests {
             .map(|body| body.starts_with("use ") || body.contains("pub struct Error"))
             .collect::<Vec<_>>();
 
-        assert_eq!(bodies, [false; 15]);
+        assert_eq!(bodies, [false; 16]);
     }
 
     #[test]
