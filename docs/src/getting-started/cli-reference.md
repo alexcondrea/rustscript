@@ -27,7 +27,7 @@ A **warning** (phase `lint`) is advice about a program that is valid: `check`, `
 | :--- | :--- | :--- |
 | `-o, --out <PATH>` | `./<app>` or stdout | Output executable path (`rsc build`) or `.d.ts` path (`rsc types`). |
 | `--port <PORT>` | `3000` | Port for the `rsc dev` HTTP server. |
-| `--static <DIR>` | *(none)* | Static frontend asset directory to serve (e.g. `./web/dist`). |
+| `--static <DIR>` | *(none)* | Static asset directory to serve (e.g. `./web/dist`); `rsc build` bundles it into the executable. The program reads its files with `Fs.read_static(path)`. |
 | `--db <PATH>` | `RSC_DATABASE_URL` or `./app.db` | SQLite database file path, or `:memory:` for ephemeral runs. |
 | `--dts <PATH>` | `./.rsc/types.d.ts` | Output path for automatically synced TypeScript definitions during `rsc dev`. |
 

@@ -443,3 +443,53 @@ fn rsc_symbols_lists_a_name_that_two_modules_have_with_each_module() {
         "{printed}"
     );
 }
+
+const READ_STATIC: &str = r#"use std/fs::{Fs, Error, ErrorKind}
+
+pub fn main() -> Result<(), Error> !Fs {
+    let text = Fs.read_static("mail/welcome.txt")?.to_utf8()
+    let missing = match Fs.read_static("mail/gone.txt") {
+        Ok(_) => "found",
+        Err(e) => if e.kind == ErrorKind::NotFound { "missing" } else { "other" },
+    }
+    let outside = match Fs.read_static("../rsc.toml") {
+        Ok(_) => "read",
+        Err(e) => if e.kind == ErrorKind::Invalid { "refused" } else { "other" },
+    }
+    println("${text} ${missing} ${outside}")
+    Ok(())
+}
+"#;
+
+#[test]
+fn binary_built_with_a_static_folder_reads_its_files() {
+    let project = Project::with_files(
+        "read_static",
+        &[
+            ("rsc.toml", MANIFEST),
+            ("src/main.rsx", READ_STATIC),
+            ("assets/mail/welcome.txt", "hello"),
+        ],
+    );
+
+    let built = output_of(project.rsc(&["build", ".", "-o", "static-bin", "--static", "assets"]));
+    let printed = project.run_binary("static-bin");
+
+    assert_eq!(
+        printed.trim(),
+        "hello missing refused",
+        "build said: {built}"
+    );
+}
+
+#[test]
+fn a_program_without_a_static_folder_finds_no_static_file() {
+    let project = Project::with_files(
+        "no_static",
+        &[("rsc.toml", MANIFEST), ("src/main.rsx", READ_STATIC)],
+    );
+
+    let printed = output_of(project.rsc(&["run", "."]));
+
+    assert!(printed.contains("has no static folder"), "{printed}");
+}

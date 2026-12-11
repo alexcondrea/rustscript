@@ -569,6 +569,10 @@ fn execute_extracted_bundle(bundle_root: &Path) -> ExitCode {
         };
 
         rsc_leafs::env::set_program_args(env::args().skip(1).collect());
+        let bundled_static = bundle_root.join("static");
+        if bundled_static.is_dir() {
+            rsc_leafs::fs::set_static_dir(bundled_static);
+        }
         let mut vm = proj.new_vm(sql_state);
         return match rsc_vm::on_vm_stack(move || vm.run_main()) {
             Ok(Value::Result { is_ok: false, val }) => {
@@ -620,6 +624,10 @@ fn execute_extracted_bundle(bundle_root: &Path) -> ExitCode {
                 }
                 _ => i += 1,
             }
+        }
+
+        if let Some(dir) = &static_dir {
+            rsc_leafs::fs::set_static_dir(dir.clone());
         }
 
         let resolved_db = db_path

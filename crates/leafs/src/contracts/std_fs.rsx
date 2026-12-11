@@ -60,4 +60,10 @@ pub capability Fs {
     // A new, empty file inside `temp_dir()` with a name no other has,
     // which only the user running the program may read.
     fn create_temp_file() -> Result<String, Error>
+    // A file of the folder given to `rsc dev --static <dir>`, or bundled
+    // into the executable by `rsc build --static <dir>`, by its path inside
+    // that folder (`"emails/welcome.html"`). A path that leaves the folder
+    // is `Invalid`; a missing file, or a program run without such a folder,
+    // `NotFound`.
+    fn read_static(path: String) -> Result<Bytes, Error>
 }

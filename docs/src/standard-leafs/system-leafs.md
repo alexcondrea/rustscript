@@ -62,13 +62,20 @@ pub capability Fs {
     // A new, empty file inside `temp_dir()` with a name no other has,
     // which only the user running the program may read.
     fn create_temp_file() -> Result<String, Error>
+    // A file of the folder given to `rsc dev --static <dir>`, or bundled
+    // into the executable by `rsc build --static <dir>`, by its path inside
+    // that folder (`"emails/welcome.html"`). A path that leaves the folder
+    // is `Invalid`; a missing file, or a program run without such a folder,
+    // `NotFound`.
+    fn read_static(path: String) -> Result<Bytes, Error>
 }
 ```
 
 - **An error names the path and has a kind:** a missing file or folder is `NotFound`, one that is already there (`create_temp_*` aside, which pick another name) is `Conflict`, `read_text` of bytes that are not UTF-8, `copy` of a folder and `read_link` of a path that is not a link are `Invalid`, anything else is `Internal`. `rsc dev` keeps the path from the client: passed on from `routes` with `?`, such an error is answered with the text of its status (`{"error":"not found"}`) and its message goes to the log.
 - **A file is a value:** it is read and written whole. A file too large to hold is read in parts by a program that splits it before, as a log is rotated; a text read whole is taken line by line with `text.lines()` (`std/text`).
+- **Files that ship with the program** (mail templates, seed data) go in the `--static` folder: `rsc dev --static assets` reads them from the folder, `rsc build --static assets` bundles them into the executable, and `Fs.read_static("mail/welcome.html")?.to_utf8()` reads them in both. `rsc run` and `rsc test` have no such folder: a test mocks `Fs`.
 - **Paths are joined and taken apart by [`std/path`](paths-and-archives.md)**, which touches no disk: `Fs.read_text(path::join([dir, name]))`.
-- **Nothing is fenced in:** `Fs` reaches every path the user running the program may reach, `..` included. `Http.static_file` is the call that refuses a path outside its folder.
+- **Nothing is fenced in:** `Fs` reaches every path the user running the program may reach, `..` included. `Http.static_file` and `Fs.read_static` are the calls that refuse a path outside their folder.
 
 ```rust
 use std/fs::{Fs, Error}

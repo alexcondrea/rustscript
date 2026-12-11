@@ -1064,6 +1064,10 @@ fn cmd_dev(args: &[String]) -> ExitCode {
         }
     }
 
+    if let Some(dir) = &static_dir {
+        rsc_leafs::fs::set_static_dir(dir.clone());
+    }
+
     let t0 = Instant::now();
     let exec = match load_executable(&target) {
         Ok(ok) => ok,

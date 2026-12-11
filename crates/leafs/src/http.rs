@@ -980,7 +980,7 @@ fn serve_static_file_response(dir: &Path, req_path: &str, spa_fallback: bool) ->
     ))
 }
 
-fn sanitize_rel_path(req_path: &str) -> Option<PathBuf> {
+pub(crate) fn sanitize_rel_path(req_path: &str) -> Option<PathBuf> {
     if req_path.contains('\0') {
         return None;
     }

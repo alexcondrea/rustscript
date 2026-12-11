@@ -24,6 +24,14 @@ use crate::make_ok_result;
 /// give up.
 const TEMP_NAME_ATTEMPTS: usize = 100;
 
+static STATIC_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// Sets the folder `Fs.read_static` reads from: the `--static` folder of
+/// `rsc dev` or the one bundled into a built executable.
+pub fn set_static_dir(dir: std::path::PathBuf) {
+    let _ = STATIC_DIR.set(dir);
+}
+
 /// Builds the host capability handler for `Fs`.
 pub fn make_fs_handler() -> HostCapabilityHandler {
     Arc::new(handle_fs)
@@ -103,6 +111,7 @@ fn handle_fs(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Strin
                 }),
             })
         }
+        "read_static" => Ok(read_static(path(0)?)),
         "list_dir" => {
             let path = path(0)?;
             Ok(answer(path, read_sorted_dir(path), texts))
@@ -212,6 +221,40 @@ fn write(path: &str, data: &[u8], append: bool) -> std::io::Result<()> {
         .create(true)
         .open(path)?
         .write_all(data)
+}
+
+fn read_static(path: &str) -> Value {
+    let Some(dir) = STATIC_DIR.get() else {
+        return host_error_result_of_kind(
+            format!(
+                "`{path}`: the program has no static folder; serve it with `rsc dev --static <dir>` or bundle it with `rsc build --static <dir>`"
+            ),
+            ERROR_KIND_NOT_FOUND,
+        );
+    };
+    let relative = match crate::http::sanitize_rel_path(path) {
+        Some(relative) if !relative.as_os_str().is_empty() && !path.starts_with('/') => relative,
+        _ => {
+            return host_error_result_of_kind(
+                format!("`{path}` is not a path inside the static folder"),
+                ERROR_KIND_INVALID,
+            );
+        }
+    };
+    let inside = std::fs::canonicalize(dir).and_then(|dir| {
+        let target = std::fs::canonicalize(dir.join(&relative))?;
+        if target.starts_with(&dir) {
+            Ok(target)
+        } else {
+            Err(std::io::Error::new(
+                ErrorKind::NotFound,
+                "the path leaves the static folder",
+            ))
+        }
+    });
+    answer(path, inside.and_then(std::fs::read), |data| {
+        Value::Bytes(Arc::new(data))
+    })
 }
 
 #[cfg(unix)]
