@@ -908,8 +908,12 @@ fn cmd_test(target: &Path, filter: &str) -> ExitCode {
 
     let mut passed = 0usize;
     let mut failed = 0usize;
+    let mut skipped = 0usize;
     for o in &outcomes {
-        if o.passed {
+        if let Some(reason) = &o.skipped {
+            skipped += 1;
+            println!("  SKIP  {} ({reason})", o.name);
+        } else if o.passed {
             passed += 1;
             println!("  PASS  {}", o.name);
         } else {
@@ -933,8 +937,13 @@ fn cmd_test(target: &Path, filter: &str) -> ExitCode {
     } else {
         format!("; {filtered_out} filtered out")
     };
+    let skipped = if skipped == 0 {
+        String::new()
+    } else {
+        format!("; {skipped} skipped")
+    };
     println!(
-        "\ntest result: {}. {passed} passed; {failed} failed{filtered} ({elapsed_ms:.2}ms)",
+        "\ntest result: {}. {passed} passed; {failed} failed{skipped}{filtered} ({elapsed_ms:.2}ms)",
         if failed == 0 { "ok" } else { "FAILED" }
     );
 

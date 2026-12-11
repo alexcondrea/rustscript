@@ -170,6 +170,21 @@ test "the arm counts the calls the capability accepts" {
 
 An arm cannot have a `requires` line of its own: what the capability refuses is refused in every test too.
 
+A test that cannot run where it is run ends with `skip("reason")`: `rsc test` lists it as `SKIP` with the reason and counts it as skipped, not failed. `skip` is written only inside a `test`; nothing after it runs.
+
+```rust
+fn has_gpu() -> Bool {
+    false
+}
+
+test "renders on the GPU" {
+    if !has_gpu() {
+        skip("no GPU on this machine")
+    }
+    assert(has_gpu())
+}
+```
+
 ### Why This Matters
 
 - Zero global monkey-patching (safe for parallel test execution).

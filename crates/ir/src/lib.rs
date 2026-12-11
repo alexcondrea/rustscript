@@ -1987,7 +1987,7 @@ impl<'a> Lowerer<'a> {
                         writeback: None,
                     };
                 }
-                "print" | "println" | "assert" | "assert_eq" | "concurrent_each" => {
+                "print" | "println" | "assert" | "assert_eq" | "skip" | "concurrent_each" => {
                     let ir_args = args.iter().map(|a| self.lower_expr(&a.value)).collect();
                     return IrExpr::CallBuiltin {
                         group: "Core".into(),

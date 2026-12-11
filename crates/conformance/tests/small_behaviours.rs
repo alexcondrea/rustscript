@@ -202,3 +202,13 @@ fn sort_by_key_puts_a_nan_key_after_every_number() {
 
     assert_eq!(run_source(source), Ok("[-1, 1, 3, NaN]".to_string()));
 }
+
+#[test]
+fn skip_outside_a_test_is_a_compile_error() {
+    let errors = rsc_conformance::check_source("fn f() {\n    skip(\"later\")\n}\n");
+
+    assert_eq!(
+        errors.first().map(|error| error.message.as_str()),
+        Some("`skip` is written inside a `test`")
+    );
+}

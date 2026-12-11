@@ -148,6 +148,7 @@ fn:print | `print(text)` | write a `String` to standard output
 fn:println | `println(text)` | write a `String` to standard output, followed by a line break
 fn:assert | `assert(done)` | fail the test or the program when a condition is false
 fn:assert_eq | `assert_eq(found, expected)` | fail, showing both values, when two values differ
+fn:skip | `skip("needs a network")` | end a test that cannot run here; it is reported as skipped, not failed
 fn:concurrent | `concurrent(a(), b())` | run several calls at the same time and get all their results
 fn:concurrent_each | `concurrent_each(items, 4, fn(item) { ... })` | call a function for every element, at most that many calls at a time, and get the results in the order of the elements
 

@@ -168,6 +168,7 @@ Everything a program can write without an import, with what each entry is for. T
 | `println(text)` | write a `String` to standard output, followed by a line break |
 | `assert(done)` | fail the test or the program when a condition is false |
 | `assert_eq(found, expected)` | fail, showing both values, when two values differ |
+| `skip("needs a network")` | end a test that cannot run here; it is reported as skipped, not failed |
 | `concurrent(a(), b())` | run several calls at the same time and get all their results |
 | `concurrent_each(items, 4, fn(item) { ... })` | call a function for every element, at most that many calls at a time, and get the results in the order of the elements |
 

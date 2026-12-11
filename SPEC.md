@@ -642,7 +642,7 @@ fn load() !Sql {
 
 ### Built-in `test` & Deterministic `mock`
 
-`rsc test` runs every `test` block of a file or folder; `rsc test --filter login` runs only those whose name contains `login` and counts the rest as filtered out. Tests live right alongside application code and swap capabilities deterministically in memory without dependency-injection boilerplate:
+`rsc test` runs every `test` block of a file or folder; `rsc test --filter login` runs only those whose name contains `login` and counts the rest as filtered out. `skip("reason")`, written only inside a `test`, ends a test that cannot run here: it is listed as `SKIP` with its reason, counted as skipped, and does not fail the run. Tests live right alongside application code and swap capabilities deterministically in memory without dependency-injection boilerplate:
 
 ```rust
 use std/sql::{Sql, Error}

@@ -2152,7 +2152,10 @@ fn call_depth_error(function: &str) -> String {
 #[derive(Debug, Clone)]
 pub struct TestOutcome {
     pub name: String,
+    /// `true` for a test that ran to its end or was skipped.
     pub passed: bool,
+    /// The reason a test gave to `skip`.
+    pub skipped: Option<String>,
     pub error: Option<String>,
     /// Where the run-time error that failed the test stood, if known.
     pub error_span: Option<rsc_diagnostics::Span>,
@@ -2275,12 +2278,23 @@ impl Vm {
                 Ok(_) => results.push(TestOutcome {
                     name,
                     passed: true,
+                    skipped: None,
                     error: None,
                     error_span: None,
                 }),
+                Err(ref err) if let Some(reason) = rsc_diagnostics::skip_reason(err) => {
+                    results.push(TestOutcome {
+                        name,
+                        passed: true,
+                        skipped: Some(reason.to_string()),
+                        error: None,
+                        error_span: None,
+                    });
+                }
                 Err(err) => results.push(TestOutcome {
                     name,
                     passed: false,
+                    skipped: None,
                     error: Some(err),
                     error_span: self.error_span(),
                 }),
@@ -3314,6 +3328,12 @@ impl Vm {
                     Err(rsc_diagnostics::ASSERT_FAILED.into())
                 }
             }
+            ("Core", "skip") => Err(rsc_diagnostics::test_skipped(
+                &args
+                    .first()
+                    .map(|reason| reason.to_string())
+                    .unwrap_or_default(),
+            )),
             ("Core", "requires_failed") => Err(args
                 .first()
                 .map(|message| message.to_string())

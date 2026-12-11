@@ -693,6 +693,7 @@ const BUILTIN_FUNCTIONS: &[&str] = &[
     "concurrent_each",
     "print",
     "println",
+    "skip",
 ];
 const BUILTIN_CONSTRUCTORS: &[&str] = &["Err", "Ok", "Some"];
 /// The values that are part of the language (`true` and `false` are keywords).
@@ -6547,6 +6548,30 @@ impl TypeChecker {
                     let c = self.check_expr(&args[0].value, Some(&Ty::Bool));
                     self.unify(&Ty::Bool, &c, args[0].span);
                     return Ty::Unit;
+                }
+                "skip" => {
+                    if args.len() != 1 {
+                        self.diagnostics.push(
+                            Diagnostic::error(
+                                "typeck",
+                                "`skip(reason)` expects 1 argument, the reason as a `String`",
+                                span,
+                            )
+                            .with_help("write `skip(\"needs a network\")`"),
+                        );
+                        return Ty::Never;
+                    }
+                    let reason = self.check_expr(&args[0].value, Some(&Ty::String));
+                    self.unify(&Ty::String, &reason, args[0].span);
+                    if !self.in_test {
+                        self.diagnostics.push(
+                            Diagnostic::error("typeck", "`skip` is written inside a `test`", span)
+                                .with_help(
+                                    "a test that cannot run here calls `skip(\"reason\")`; a function decides with an `if` and returns",
+                                ),
+                        );
+                    }
+                    return Ty::Never;
                 }
                 "assert_eq" => {
                     if args.len() != 2 {

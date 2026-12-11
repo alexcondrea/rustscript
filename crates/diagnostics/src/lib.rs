@@ -287,6 +287,18 @@ impl Diagnostic {
 /// The message of a failed `assert`; the place of the call completes it.
 pub const ASSERT_FAILED: &str = "assertion failed";
 
+const TEST_SKIPPED: &str = "test skipped: ";
+
+/// The run-time error that ends a test through `skip(reason)`.
+pub fn test_skipped(reason: &str) -> String {
+    format!("{TEST_SKIPPED}{reason}")
+}
+
+/// The reason of an error made by [`test_skipped`].
+pub fn skip_reason(err: &str) -> Option<&str> {
+    err.strip_prefix(TEST_SKIPPED)
+}
+
 const EXIT_REQUESTED: &str = "`Env.exit(";
 const EXIT_REQUESTED_END: &str = ")` ended the program; a test mocks `Env` to check the status, and a request cannot end a server";
 
