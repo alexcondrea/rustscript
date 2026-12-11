@@ -96,3 +96,23 @@ fn a_mock_fixes_what_random_gives() {
         Ok("[6, 5] ([\"ace\", \"king\"], Some(\"king\"))".to_string())
     );
 }
+
+#[test]
+fn bytes_gives_as_many_bytes_as_asked_and_differs_each_time() {
+    let source = format!(
+        "{HEADER}fn main() !Random {{\n    let a = Random.bytes(32)\n    let b = Random.bytes(32)\n    println(\"${{a.len()}} ${{Random.bytes(0).len()}} ${{a != b}}\")\n}}\n"
+    );
+
+    assert_eq!(run_source(&source), Ok("32 0 true".to_string()));
+}
+
+#[test]
+fn a_negative_byte_count_written_in_the_source_is_a_compile_error() {
+    assert_eq!(
+        first_error(&format!(
+            "{HEADER}fn main() !Random {{\n    println(\"${{Random.bytes(-1).len()}}\")\n}}\n"
+        ))
+        .0,
+        "`Random.bytes` requires `count >= 0 && count <= 1073741824`".to_string()
+    );
+}

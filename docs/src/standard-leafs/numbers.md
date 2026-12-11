@@ -117,8 +117,9 @@ cryptographically secure generator (ChaCha, seeded from the operating system): t
 | `Random.float()` | a float from `0.0` up to, but not including, `1.0` |
 | `Random.choice(items)` | one element of a list, each as likely, as an optional: `None` for an empty list |
 | `Random.shuffle(items)` | the elements of a list in a random order, every order as likely |
+| `Random.bytes(count)` | `count` random bytes (0 up to 1 GiB), for a key, a nonce or a secret |
 
-- **Random bytes and tokens** come from `Crypto.random_token(bytes)` in `std/crypto`, as hex text; `Bytes.from_hex` turns it into `Bytes`.
+- **A token as text** is `Crypto.random_token(bytes)` in `std/crypto`, hex; `Random.bytes` gives the bytes themselves.
 - **There is no seed.** A test fixes what `Random` gives with `mock`, as for every capability.
 
 ```rust

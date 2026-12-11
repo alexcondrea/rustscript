@@ -139,7 +139,7 @@ pub fn read_note(key: Bytes, owner: String, stored: String) -> Result<String, Er
 }
 ```
 
-A key is 32 random bytes: `Bytes.from_hex(Crypto.random_token(32))`, or `crypto::hkdf` of a longer secret.
+A key is 32 random bytes: `Random.bytes(32)` (`std/random`), or `crypto::hkdf` of a longer secret.
 
 ## Signing and agreeing on secrets
 

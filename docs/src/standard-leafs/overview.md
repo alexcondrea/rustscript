@@ -19,7 +19,7 @@ RustScript ships with **23 standard modules** compiled directly into the `rsc` b
 | `std/url` | `url::parse`, `build`, `parse_query`, `build_query`, `escape`, `unescape`, `escape_path`, `unescape_path` | — | URLs taken apart and built, query strings with every value of a key, escapes |
 | `std/encoding` | `encoding::parse_csv`, `build_csv`, `build_table`, `parse_pem`, `build_pem` | — | CSV tables (RFC 4180), aligned text tables and PEM blocks |
 | `std/math` | constants `math::PI`, `MAX_INT`, `INFINITY`, …; methods of `Float`: `sqrt`, `pow`, `log`, `sin`, `atan2`, `hypot`, `is_nan`, …; `math::float_from_bits`; methods of `Int` on its bits: `shift_right_unsigned`, `rotate_left`, `count_ones`, … | — | Analysis and trigonometry on floats, number limits, what the bit operators leave out |
-| `std/random` | — | `!Random`: `int(start, end)`, `float`, `choice`, `shuffle` | Random numbers and orders from the system's secure generator, fixed in tests with `mock` |
+| `std/random` | — | `!Random`: `int(start, end)`, `float`, `choice`, `shuffle`, `bytes` | Random numbers and orders from the system's secure generator, fixed in tests with `mock` |
 | `std/path` | `path::join`, `clean`, `dir`, `base`, `ext`, `is_abs`, `relative`, `matches` | — | Paths taken apart, joined, made relative and matched against a pattern, as text |
 | `std/archive` | `archive::compress`, `decompress`, `read_zip`, `write_zip`, `read_tar`, `write_tar` | — | gzip, zlib and deflate; zip and tar archives as lists of entries |
 | `std/regex` | `regex::parse`, `is_match`, `find`, `find_all`, `replace`, `split`, `escape` | — | Regular expressions read once and matched in linear time, positions in characters |

@@ -33,6 +33,16 @@ fn handle_random(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, S
             shuffled.shuffle(&mut rand::thread_rng());
             Ok(Value::List(Arc::new(shuffled)))
         }
+        ("bytes", [Value::Int(count)]) => {
+            let Some(count) = usize::try_from(*count).ok().filter(|n| *n <= 1 << 30) else {
+                return Err(format!(
+                    "`Random.bytes` requires `count >= 0 && count <= 1073741824`: `count` is the number of bytes to make, from 0 up to 1073741824 (1 GiB), found {count}"
+                ));
+            };
+            let mut data = vec![0u8; count];
+            rand::thread_rng().fill(data.as_mut_slice());
+            Ok(Value::Bytes(Arc::new(data)))
+        }
         (other, _) => Err(format!(
             "unknown method `Random.{other}` or wrong arguments"
         )),
