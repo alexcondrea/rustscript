@@ -181,3 +181,66 @@ fn temporary_paths_are_for_the_running_user_only() {
 
     assert_eq!(modes, (0o600, 0o700));
 }
+
+#[cfg(unix)]
+#[test]
+fn set_mode_changes_the_permission_bits_metadata_reads() {
+    let output = printed(
+        r#"    Fs.write_text("${dir}/run.sh", "echo")?
+    Fs.set_mode("${dir}/run.sh", Int.parse("750", 8) ?? 0)?
+    println(Fs.metadata("${dir}/run.sh")?.mode.to_base(8))"#,
+    );
+
+    assert_eq!(output, "750");
+}
+
+#[test]
+fn set_mode_of_a_missing_path_is_not_found() {
+    let output = printed(
+        r#"    match Fs.set_mode("${dir}/gone", 420) {
+        Ok(_) => println("set"),
+        Err(e) => println("${e.kind == ErrorKind::NotFound}"),
+    }"#,
+    );
+
+    assert_eq!(output, "true");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_reads_back_its_target_and_reads_through_to_the_file() {
+    let output = printed(
+        r#"    Fs.write_text("${dir}/real.txt", "data")?
+    Fs.link("real.txt", "${dir}/alias.txt")?
+    println("${Fs.read_link("${dir}/alias.txt")?} ${Fs.read_text("${dir}/alias.txt")?}")"#,
+    );
+
+    assert_eq!(output, "real.txt data");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_over_an_existing_path_is_a_conflict() {
+    let output = printed(
+        r#"    Fs.write_text("${dir}/a.txt", "a")?
+    match Fs.link("b.txt", "${dir}/a.txt") {
+        Ok(_) => println("linked"),
+        Err(e) => println("${e.kind == ErrorKind::Conflict}"),
+    }"#,
+    );
+
+    assert_eq!(output, "true");
+}
+
+#[test]
+fn read_link_of_a_plain_file_is_invalid() {
+    let output = printed(
+        r#"    Fs.write_text("${dir}/a.txt", "a")?
+    match Fs.read_link("${dir}/a.txt") {
+        Ok(_) => println("link"),
+        Err(e) => println("${e.kind == ErrorKind::Invalid}"),
+    }"#,
+    );
+
+    assert_eq!(output, "true");
+}

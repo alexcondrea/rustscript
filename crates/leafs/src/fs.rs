@@ -72,6 +72,37 @@ fn handle_fs(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Strin
                 file_info(&meta)
             }))
         }
+        "set_mode" => {
+            let path = path(0)?;
+            let Some(Value::Int(mode)) = args.get(1) else {
+                return Err("`Fs.set_mode` expects `mode: Int`".into());
+            };
+            let Ok(mode) = u32::try_from(*mode)
+                .map_err(|_| ())
+                .and_then(|mode| if mode <= 0o7777 { Ok(mode) } else { Err(()) })
+            else {
+                return Err(format!(
+                    "`Fs.set_mode` requires `mode >= 0 && mode <= 4095`: a mode is permission bits from 0 to 4095 (octal 7777), found {mode}"
+                ));
+            };
+            Ok(answer(path, set_mode(path, mode), |()| Value::Unit))
+        }
+        "link" => {
+            let (target, link) = (path(0)?, path(1)?);
+            Ok(answer(link, symlink(target, link), |()| Value::Unit))
+        }
+        "read_link" => {
+            let path = path(0)?;
+            Ok(match std::fs::symlink_metadata(path) {
+                Ok(meta) if !meta.file_type().is_symlink() => host_error_result_of_kind(
+                    format!("`{path}` is not a symbolic link"),
+                    ERROR_KIND_INVALID,
+                ),
+                _ => answer(path, std::fs::read_link(path), |target| {
+                    text(target.to_string_lossy().into_owned())
+                }),
+            })
+        }
         "list_dir" => {
             let path = path(0)?;
             Ok(answer(path, read_sorted_dir(path), texts))
@@ -183,6 +214,48 @@ fn write(path: &str, data: &[u8], append: bool) -> std::io::Result<()> {
         .write_all(data)
 }
 
+#[cfg(unix)]
+fn set_mode(path: &str, mode: u32) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+}
+
+#[cfg(not(unix))]
+fn set_mode(_path: &str, _mode: u32) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        ErrorKind::Unsupported,
+        "permission bits are set on Unix only",
+    ))
+}
+
+#[cfg(unix)]
+fn symlink(target: &str, link: &str) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+#[cfg(not(unix))]
+fn symlink(_target: &str, _link: &str) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        ErrorKind::Unsupported,
+        "symbolic links are made on Unix only",
+    ))
+}
+
+#[cfg(unix)]
+fn mode_of(meta: &std::fs::Metadata) -> i64 {
+    use std::os::unix::fs::PermissionsExt;
+    i64::from(meta.permissions().mode() & 0o7777)
+}
+
+#[cfg(not(unix))]
+fn mode_of(meta: &std::fs::Metadata) -> i64 {
+    if meta.permissions().readonly() {
+        0o444
+    } else {
+        0o666
+    }
+}
+
 fn file_info(meta: &std::fs::Metadata) -> Value {
     let modified = meta
         .modified()
@@ -201,6 +274,7 @@ fn file_info(meta: &std::fs::Metadata) -> Value {
             ),
             ("modified".to_string(), Value::DateTime(modified)),
             ("is_dir".to_string(), Value::Bool(meta.is_dir())),
+            ("mode".to_string(), Value::Int(mode_of(meta))),
         ],
     }))
 }

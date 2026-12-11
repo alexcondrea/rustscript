@@ -18,6 +18,9 @@ pub struct FileInfo {
     pub size: Int,
     pub modified: DateTime,
     pub is_dir: Bool,
+    // The permission bits, as `chmod` reads them in octal: octal `644` is
+    // `Int.parse("644", 8)`, 420; `mode.to_base(8)` shows them.
+    pub mode: Int = 0,
 }
 
 pub capability Fs {
@@ -28,7 +31,17 @@ pub capability Fs {
     fn write_text(path: String, content: String, append: Bool = false) -> Result<(), Error>
     fn write_bytes(path: String, data: Bytes, append: Bool = false) -> Result<(), Error>
     fn exists(path: String) -> Bool
+    // What a path is; a link answers for what it points to.
     fn metadata(path: String) -> Result<FileInfo, Error>
+    // Sets the permission bits of a file or a folder, as `chmod` does.
+    fn set_mode(path: String, mode: Int) -> Result<(), Error>
+        requires mode >= 0 && mode <= 4095 else "a mode is permission bits from 0 to 4095 (octal 7777)"
+    // Makes `path` a symbolic link to `target`, which need not exist; a
+    // relative `target` is read from the folder of `path`.
+    fn link(target: String, path: String) -> Result<(), Error>
+    // The target a symbolic link points to, as it was written; a path
+    // that is not a link is `Invalid`.
+    fn read_link(path: String) -> Result<String, Error>
     // The names in a folder, sorted.
     fn list_dir(path: String) -> Result<List<String>, Error>
     // Every file and folder below a folder, as paths relative to it joined
@@ -52,7 +65,7 @@ pub capability Fs {
 }
 ```
 
-- **An error names the path and has a kind:** a missing file or folder is `NotFound`, one that is already there (`create_temp_*` aside, which pick another name) is `Conflict`, `read_text` of bytes that are not UTF-8 and `copy` of a folder are `Invalid`, anything else is `Internal`. `rsc dev` keeps the path from the client: passed on from `routes` with `?`, such an error is answered with the text of its status (`{"error":"not found"}`) and its message goes to the log.
+- **An error names the path and has a kind:** a missing file or folder is `NotFound`, one that is already there (`create_temp_*` aside, which pick another name) is `Conflict`, `read_text` of bytes that are not UTF-8, `copy` of a folder and `read_link` of a path that is not a link are `Invalid`, anything else is `Internal`. `rsc dev` keeps the path from the client: passed on from `routes` with `?`, such an error is answered with the text of its status (`{"error":"not found"}`) and its message goes to the log.
 - **A file is a value:** it is read and written whole. A file too large to hold is read in parts by a program that splits it before, as a log is rotated; a text read whole is taken line by line with `text.lines()` (`std/text`).
 - **Paths are joined and taken apart by [`std/path`](paths-and-archives.md)**, which touches no disk: `Fs.read_text(path::join([dir, name]))`.
 - **Nothing is fenced in:** `Fs` reaches every path the user running the program may reach, `..` included. `Http.static_file` is the call that refuses a path outside its folder.
