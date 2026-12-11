@@ -88,6 +88,7 @@ pub fn parse_multipart(req: Request) -> Result<List<MultipartPart>, Error>
 pub fn build_multipart(parts: List<MultipartPart>) -> (String, Bytes)
 pub fn content_type_of(file_name: String) -> String?
 pub fn extension_of(content_type: String) -> String?
+pub fn forward(req: Request, base_url: String) -> ClientRequest
 pub fn bad_request(message: String) -> Response
 pub fn not_found(message: String = "Not found") -> Response
 pub fn redirect(location: String, status: Int = 302) -> Response
@@ -117,6 +118,20 @@ pub capability Http {
 - **A body that is not UTF-8** is in `raw_body` as it came; `body` has it with the bad bytes replaced.
 - **`Http.send(ClientRequest { ... })` sends anything else:** any `Method`, a body of `Bytes` (such as the one `http::build_multipart` builds, with its content type in `headers`), any headers. Like `get`, any status is an `Ok(Response)`. The bytes of an answer are `res.raw_body ?? Bytes.from_utf8(res.body)`.
 - **Redirects:** `send` follows up to `redirects` of them (5 unless given), `get` and the others follow 5; `redirects: 0` answers with the `3xx` itself and its `location` header. A value below 0 is refused.
+- **A response has no headers of the connection it came over** (`connection`, `keep-alive`, `transfer-encoding`, …), since its body is read whole; a route can answer with it as it is.
+- **A proxy is a route that sends the request on:** `http::forward(req, base_url)` is the `ClientRequest` for it, with the method, the query, the body and the headers of `req` and the path added to the path of `base_url`. `host`, `content-length` and the headers of the connection stay behind, and `redirects` is `0`, so a redirect goes back to the caller. Change what it sends with a spread, `ClientRequest { ...http::forward(req, base), timeout_ms: 5000 }`.
+
+```rust
+use std/http::{Http, Request, Response, Error}
+
+pub fn routes(req: Request) -> Result<Response, Error> !Http {
+    match req.segments {
+        ["api", ..] => Http.send(http::forward(req, "http://127.0.0.1:8081")),
+        _ => Ok(http::not_found()),
+    }
+}
+```
+
 - **TLS:** `send` trusts the built-in roots unless `tls.root_certificates` names its own, proves the client with `tls.client_certificate` and `tls.client_key` when a server asks for one, and with `tls.insecure_accept_any_certificate: true` takes any certificate, for a test server only. PEM text that holds no certificate or key, or a certificate given without its key, is `Invalid`.
 - **Not built in:** a cookie jar (read `res.set_cookies`, send a `cookie` header), basic auth (a header: `"Basic ${Bytes.from_utf8("${user}:${password}").to_base64()}"`), a proxy from `HTTP_PROXY`.
 

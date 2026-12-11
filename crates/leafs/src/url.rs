@@ -160,7 +160,7 @@ pub(crate) fn query_lists(raw: &str) -> MapEntries {
     entries
 }
 
-fn build_query(query: &MapEntries) -> String {
+pub(crate) fn build_query(query: &MapEntries) -> String {
     let mut pairs: Vec<String> = Vec::new();
     for (key, values) in query {
         let (Value::String(key), Value::List(values)) = (key, values) else {

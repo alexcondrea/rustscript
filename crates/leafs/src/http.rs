@@ -137,6 +137,14 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
                 Value::Bytes(Arc::new(body)),
             ])))
         }
+        "forward" => {
+            let (Some(Value::Struct(request)), Some(Value::String(base_url))) =
+                (args.first(), args.get(1))
+            else {
+                return Err("`http::forward` expects `req: Request, base_url: String`".into());
+            };
+            forward(request, base_url)
+        }
         "content_type_of" | "extension_of" => {
             let Some(Value::String(text)) = args.first() else {
                 return Err(format!("`http::{}` expects a `String`", ctx.method));
@@ -318,6 +326,122 @@ fn send(args: &[Value]) -> Result<Value, String> {
         },
         Err(ureq::Error::Transport(t)) => make_http_err(transport_message(&t, timeout_ms)),
     })
+}
+
+/// Headers that describe one connection, not the message, and do not
+/// travel past it (RFC 9110, section 7.6.1), with `host`, which names the
+/// server the request was sent to, and `content-length`, which the client
+/// sets for the body it sends.
+const HOP_BY_HOP: [&str; 10] = [
+    "connection",
+    "keep-alive",
+    "proxy-connection",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+    "host",
+];
+
+/// Whether a header of a message passed on is left out: a hop-by-hop one,
+/// or one the `connection` header names.
+fn stays_behind(name: &str, connection: &str) -> bool {
+    HOP_BY_HOP.contains(&name)
+        || connection
+            .split(',')
+            .any(|listed| listed.trim().eq_ignore_ascii_case(name))
+}
+
+/// The `ClientRequest` that sends `request` on to `base_url`: its method,
+/// path below the path of `base_url`, query, body and end-to-end headers,
+/// without following redirects, which go back to the caller.
+fn forward(request: &StructVal, base_url: &str) -> Result<Value, String> {
+    let field = |name: &str| {
+        request
+            .fields
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.clone())
+    };
+    let path = match field("path") {
+        Some(Value::String(path)) => path.to_string(),
+        _ => "/".to_string(),
+    };
+    let query = match field("query_all") {
+        Some(Value::Map(query)) => crate::url::build_query(&query),
+        _ => String::new(),
+    };
+    let mut url = format!("{}{path}", base_url.trim_end_matches('/'));
+    if !query.is_empty() {
+        url.push('?');
+        url.push_str(&query);
+    }
+    let headers = match field("headers") {
+        Some(Value::Map(headers)) => {
+            let connection = headers
+                .iter()
+                .find_map(|(name, value)| match (name, value) {
+                    (Value::String(name), Value::String(value))
+                        if name.as_str() == "connection" =>
+                    {
+                        Some(value.to_string())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_default();
+            headers
+                .iter()
+                .filter(|(name, _)| match name {
+                    Value::String(name) => {
+                        let name = name.to_ascii_lowercase();
+                        name != "content-length" && !stays_behind(&name, &connection)
+                    }
+                    _ => false,
+                })
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+    let method = field("method").ok_or("`http::forward` expects a `Request` with a `method`")?;
+    let text = |text: &str| Value::String(Arc::new(text.to_string()));
+    Ok(Value::Struct(Arc::new(StructVal {
+        name: "ClientRequest".to_string(),
+        fields: vec![
+            ("method".to_string(), method),
+            ("url".to_string(), Value::String(Arc::new(url))),
+            (
+                "body".to_string(),
+                field("raw_body").unwrap_or_else(|| Value::Bytes(Arc::new(Vec::new()))),
+            ),
+            (
+                "headers".to_string(),
+                Value::Map(Arc::new(rsc_vm::map_keeping_first(headers))),
+            ),
+            (
+                "timeout_ms".to_string(),
+                Value::Int(DEFAULT_TIMEOUT_MS as i64),
+            ),
+            ("redirects".to_string(), Value::Int(0)),
+            (
+                "tls".to_string(),
+                Value::Struct(Arc::new(StructVal {
+                    name: "Tls".to_string(),
+                    fields: vec![
+                        ("root_certificates".to_string(), text("")),
+                        ("client_certificate".to_string(), text("")),
+                        ("client_key".to_string(), text("")),
+                        (
+                            "insecure_accept_any_certificate".to_string(),
+                            Value::Bool(false),
+                        ),
+                    ],
+                })),
+            ),
+        ],
+    })))
 }
 
 /// A request of `verb` to `url` with `headers`; one with a JSON body sends
@@ -506,10 +630,15 @@ fn ureq_resp_to_value(resp: ureq::Response) -> Result<Value, std::io::Error> {
             names.push(name);
         }
     }
+    let connection = resp.header("connection").unwrap_or_default().to_string();
+    let connection = connection.as_str();
     let mut headers: Vec<(Value, Value)> = Vec::new();
     let mut cookies: Vec<Value> = Vec::new();
     for name in names {
         let values = resp.all(&name);
+        if stays_behind(&name, connection) {
+            continue;
+        }
         if name == "set-cookie" {
             cookies.extend(
                 values

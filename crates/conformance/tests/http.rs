@@ -365,3 +365,21 @@ fn main() !Http {
         Ok("true `client_certificate` and `client_key` are given together or not at all".into())
     );
 }
+
+#[test]
+fn forward_puts_the_path_below_the_base_url_and_keeps_end_to_end_headers() {
+    assert_eq!(
+        run_source(
+            r#"
+use std/http::{Request, Method}
+
+pub fn main() {
+    let req = Request.post("/items?q=a+b&q=c", "hi").with_header("host", "proxy.test").with_header("x-a", "1").with_header("connection", "keep-alive")
+    let sent = http::forward(req, "http://api:8080/v1/")
+    println("${sent.method == Method::Post} ${sent.url} ${sent.headers} ${sent.body.to_utf8()} ${sent.redirects}")
+}
+"#
+        ),
+        Ok(r#"true http://api:8080/v1/items?q=a+b&q=c {"x-a": "1"} hi 0"#.into())
+    );
+}

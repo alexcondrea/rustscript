@@ -829,6 +829,7 @@ mod tests {
                         "bytes",
                         "content_type_of",
                         "extension_of",
+                        "forward",
                         "html",
                         "json",
                         "not_found",

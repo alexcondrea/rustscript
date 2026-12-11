@@ -170,6 +170,15 @@ pub fn content_type_of(file_name: String) -> String?
 // The usual extension of a content type, without the dot and whatever
 // parameters follow `;`: `image/jpeg` gives `jpg`.
 pub fn extension_of(content_type: String) -> String?
+// The request `req` sent on to `base_url`, for a route that passes
+// requests to another server: the same method, query, body and headers,
+// with the path added to the path of `base_url` (`"http://api:8080/v1"` and
+// `/items` give `http://api:8080/v1/items`). The headers of the connection
+// (`host`, `connection`, `transfer-encoding`, `content-length`, and those
+// `connection` names) stay behind, and a redirect is not followed but comes
+// back as the answer. A route answering `Http.send(http::forward(req,
+// base_url))` is the whole proxy; change the fields with `{ ...request, timeout_ms: 5000 }`.
+pub fn forward(req: Request, base_url: String) -> ClientRequest
 pub fn bad_request(message: String) -> Response
 pub fn not_found(message: String = "Not found") -> Response
 pub fn redirect(location: String, status: Int = 302) -> Response

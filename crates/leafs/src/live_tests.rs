@@ -1637,3 +1637,89 @@ pub fn routes(req: Request) -> Result<Response, Error> !Sql, !Clock {
 
     assert_eq!(rows, 0);
 }
+
+const UPSTREAM_ROUTES: &str = r#"
+use std/http::{Method, Request, Response, Error, SseEvent}
+
+pub fn routes(req: Request) -> Result<Response, Error> {
+    match req.segments {
+        ["v1", "echo"] => Ok(http::text("${req.method} ${req.path} ${req.query_all} host=${req.headers["host"] ?? "-"} x=${req.headers["x-a"] ?? "-"} body=${req.body}")),
+        ["v1", "moved"] => Ok(http::redirect("/v1/landing")),
+        ["v1", "stream"] => Ok(http::sse_stream(tick)),
+        _ => Ok(http::not_found()),
+    }
+}
+
+fn tick(t: Int) -> SseEvent? {
+    if t < 2 { Some(SseEvent { data: "t${t}" }) } else { None }
+}
+"#;
+
+/// A server whose every request goes on to `upstream` below `/v1`.
+async fn proxy_to(upstream: &str) -> String {
+    serve(
+        &r#"
+use std/http::{Http, Request, Response, Error}
+
+pub fn routes(req: Request) -> Result<Response, Error> !Http {
+    Http.send(http::forward(req, "http://UPSTREAM/v1/"))
+}
+"#
+        .replace("UPSTREAM", upstream),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn forward_sends_method_path_query_body_and_headers_on_without_the_host() {
+    let upstream = serve(UPSTREAM_ROUTES).await;
+    let proxy = proxy_to(&upstream).await;
+
+    let answer = raw(
+        &proxy,
+        "POST /echo?a=1&a=2 HTTP/1.1\r\nHost: proxy.test\r\nX-A: 7\r\nConnection: close, x-a\r\nContent-Length: 5\r\n\r\nhello",
+    )
+    .await;
+
+    assert!(
+        answer.ends_with(&format!(
+            r#"Method::Post /v1/echo {{"a": ["1", "2"]}} host={upstream} x=- body=hello"#
+        )),
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn forward_passes_a_redirect_back_instead_of_following_it() {
+    let proxy = proxy_to(&serve(UPSTREAM_ROUTES).await).await;
+
+    let answer = get(&proxy, "/moved").await;
+
+    assert!(
+        answer.starts_with("HTTP/1.1 302") && answer.contains("location: /v1/landing"),
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn a_streamed_answer_passes_through_a_proxy_whole() {
+    let proxy = proxy_to(&serve(UPSTREAM_ROUTES).await).await;
+
+    let answer = get(&proxy, "/stream").await;
+
+    assert!(
+        answer.ends_with("data: t0\n\nevent: message\ndata: t1\n\n"),
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn a_proxy_whose_server_is_down_answers_500() {
+    let (down, listener) = silent_server();
+    drop(listener);
+    let proxy = proxy_to(&down).await;
+
+    let answer = get(&proxy, "/echo").await;
+
+    assert!(answer.starts_with("HTTP/1.1 500"), "{answer}");
+}
