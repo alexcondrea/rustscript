@@ -107,6 +107,7 @@ Everything a program can write without an import, with what each entry is for. T
 | `Int` | a whole number (64 bit) |
 | `Float` | a floating-point number |
 | `Decimal` | an exact decimal number, for money |
+| `BigInt` | a whole number of any size, beyond the 64 bits of an `Int` |
 | `String` | a text |
 | `Bytes` | raw bytes |
 | `DateTime` | a point in time (UTC, to the nanosecond) |
@@ -177,7 +178,7 @@ Everything a program can write without an import, with what each entry is for. T
 | Written | What it is for |
 | :--- | :--- |
 
-## Int, Float, Decimal, Bool
+## Int, Float, Decimal, BigInt, Bool
 
 | Written | What it is for |
 | :--- | :--- |
@@ -213,6 +214,11 @@ Everything a program can write without an import, with what each entry is for. T
 | `d.round(2)` | the decimal with exactly that many fractional digits |
 | `Decimal.parse(text)` | read a decimal from a text, as an optional |
 | `Decimal.from_int(n)` | a whole number as a decimal |
+| `b.min(c)` | the smaller of two big whole numbers |
+| `b.max(c)` | the greater of two big whole numbers |
+| `b.compare(c)` | `-1`, `0` or `1` as the first number is smaller, equal or greater |
+| `BigInt.parse(text, base)` | read a whole number of any size from a text, in a base from 2 to 36 (default 10), as an optional |
+| `BigInt.from_int(n)` | an `Int` as a `BigInt` |
 | `Bool.parse(text)` | read `true` or `false` from a text, as an optional |
 
 ## String

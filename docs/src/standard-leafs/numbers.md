@@ -1,7 +1,7 @@
 # Numbers & Randomness (`std/math`, `std/random`)
 
 `Int`, `Float` and `Decimal` have their arithmetic, `abs`, `min`, `max` and rounding
-without an import, and an `Int` has the bit operators `&`, `|`, `^`, `<<`, `>>`, `!` and
+without an import, and so does a `BigInt` its arithmetic, `min`, `max` and `compare`, and an `Int` has the bit operators `&`, `|`, `^`, `<<`, `>>`, `!` and
 wrapping arithmetic. `use std/math` adds constants, the functions of analysis
 and trigonometry, and more on the bits of an `Int`; none of it touches the outside world.
 `std/random` draws random numbers, an effect, through the capability `Random`.
@@ -102,6 +102,42 @@ fn fnv_1a(text: String) -> Int {
 fn main() {
     let flags = READ | WRITE
     println("${has_flag(flags, WRITE)} ${flags.count_ones()} ${flags.to_base(2)} ${fnv_1a("hello")}")
+}
+```
+
+## Whole numbers of any size: `BigInt`
+
+A `BigInt` is a whole number without a limit on its size, for what does not fit into the 64
+bits of an `Int`: big factorials and powers, keys and identifiers of 128 bits or more, exact
+counting. It is a value type of its own; an `Int` stays 64 bits with checked overflow.
+
+| Written | What it gives |
+| :--- | :--- |
+| `BigInt.parse(text, base = 10)` | a `BigInt?`, `None` unless the text is an optional `-` and digits of the base (2 to 36), as for `Int.parse` |
+| `BigInt.from_int(n)` | the `Int` as a `BigInt`, exactly; the one way, since `b + 1` does not mix the types |
+| `a + b`, `a - b`, `a * b` | exact, never an overflow |
+| `a / b`, `a % b` | cut toward zero as for an `Int` (`-7 / 2` is `-3`, `-7 % 2` is `-1`); by zero a runtime error |
+| `a == b`, `a < b`, `a.compare(b)`, `a.min(b)`, `a.max(b)` | order by value; a `BigInt` meets `T: Ordered` |
+| `"${b}"` | the decimal digits; JSON writes them as a string |
+| `b.pow(exponent)` (`use std/math`) | `b` to the power, an exponent of 0 or more; a result of more than 67108864 bits stops the program |
+| `b.to_base(base)` (`use std/math`) | the digits in a base from 2 to 36, letters in lower case |
+| `b.to_int()` (`use std/math`) | an `Int?`, `None` when the number does not fit into 64 bits |
+
+```rust
+use std/math
+
+fn factorial(n: Int) -> BigInt {
+    var product = BigInt.from_int(1)
+    for i in 1..n + 1 {
+        product = product * BigInt.from_int(i)
+    }
+    product
+}
+
+fn main() {
+    let big = factorial(30)
+    let key = BigInt.parse("ffffffffffffffffffffffffffffffff", 16) ?? BigInt.from_int(0)
+    println("${big} ${big.to_int()} ${key + BigInt.from_int(1)} ${BigInt.from_int(2).pow(64).to_base(16)}")
 }
 ```
 

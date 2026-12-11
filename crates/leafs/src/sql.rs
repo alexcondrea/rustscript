@@ -6,8 +6,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use rsc_diagnostics::display_name;
 use rsc_ir::{Decimal, IrEnumDef, Ty};
 use rsc_vm::{
-    CapabilityCallCtx, CompiledProgram, FieldDefaults, HostCapabilityHandler, StructVal,
-    TransactionId, Value,
+    BigInt, CapabilityCallCtx, CompiledProgram, FieldDefaults, HostCapabilityHandler, StructVal,
+    TransactionId, Value, parse_big_int,
 };
 use rusqlite::fallible_iterator::FallibleIterator;
 use rusqlite::types::{Value as SqlVal, ValueRef};
@@ -313,6 +313,7 @@ fn value_to_sql(v: &Value, program: &CompiledProgram) -> Result<SqlVal, String> 
         Value::Int(n) => Ok(SqlVal::Integer(*n)),
         Value::Float(f) => Ok(SqlVal::Real(*f)),
         Value::Decimal(d) => Ok(SqlVal::Text(d.to_string())),
+        Value::BigInt(n) => Ok(SqlVal::Text(n.to_string())),
         Value::Bool(b) => Ok(SqlVal::Integer(if *b { 1 } else { 0 })),
         Value::String(s) => Ok(SqlVal::Text((**s).clone())),
         Value::Bytes(b) => Ok(SqlVal::Blob((**b).clone())),
@@ -515,6 +516,16 @@ fn cell_to_rsc(
                 shown_cell(cell)
             )),
             other => Err(format!("expected Decimal SQL cell, got {other:?}")),
+        },
+        Ty::BigInt => match cell {
+            ValueRef::Text(b) => {
+                let s = std::str::from_utf8(b).map_err(|e| e.to_string())?;
+                parse_big_int(s)
+                    .map(|n| Value::BigInt(Arc::new(n)))
+                    .ok_or_else(|| format!("cannot parse `{s}` as BigInt"))
+            }
+            ValueRef::Integer(i) => Ok(Value::BigInt(Arc::new(BigInt::from(i)))),
+            other => Err(format!("expected BigInt SQL cell, got {other:?}")),
         },
         Ty::Bool => match cell {
             ValueRef::Integer(0) => Ok(Value::Bool(false)),

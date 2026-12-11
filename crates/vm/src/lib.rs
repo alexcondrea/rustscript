@@ -4,6 +4,7 @@
 //! and executes them with `Arc::make_mut` Copy-on-Write value semantics, XSS-safe
 //! `<Html>` rendering, zero-boilerplate JSON codecs, and deterministic `mock` dispatch.
 
+mod big_int;
 mod binary;
 mod bytes;
 mod encoding;
@@ -17,6 +18,14 @@ use std::hash::{Hash, Hasher};
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+
+pub use num_bigint::BigInt;
+use num_traits::Zero;
+
+/// A `BigInt` in decimal digits, read the way `BigInt.parse(text)` reads it.
+pub fn parse_big_int(text: &str) -> Option<BigInt> {
+    big_int::parse(text, 10)
+}
 use text::{is_text_method, text_method};
 use time::{duration_unit, is_time_method, parse_date, parse_date_time, time_method};
 
@@ -218,6 +227,8 @@ pub enum Value {
     Int(i64),
     Float(f64),
     Decimal(Decimal),
+    /// A whole number of any size.
+    BigInt(Arc<BigInt>),
     String(Arc<String>),
     Bytes(Arc<Vec<u8>>),
     /// Nanoseconds since 1970-01-01T00:00:00Z
@@ -250,6 +261,7 @@ impl PartialEq for Value {
             (Value::Int(a), Value::Int(b)) => a == b,
             (Value::Float(a), Value::Float(b)) => a == b,
             (Value::Decimal(a), Value::Decimal(b)) => a == b,
+            (Value::BigInt(a), Value::BigInt(b)) => a == b,
             (Value::String(a), Value::String(b)) => a == b,
             (Value::Bytes(a), Value::Bytes(b)) => a == b,
             (Value::DateTime(a), Value::DateTime(b)) => a == b,
@@ -297,6 +309,7 @@ impl Hash for Value {
                 v.to_bits().hash(state);
             }
             Value::Decimal(d) => d.normalized_parts().hash(state),
+            Value::BigInt(n) => n.hash(state),
             Value::String(s) => s.hash(state),
             Value::Bytes(b) => b.hash(state),
             Value::DateTime(ts) => ts.hash(state),
@@ -354,6 +367,7 @@ impl fmt::Display for Value {
             Value::Int(n) => write!(f, "{n}"),
             Value::Float(v) => write!(f, "{v}"),
             Value::Decimal(d) => write!(f, "{d}"),
+            Value::BigInt(n) => write!(f, "{n}"),
             Value::String(s) => write!(f, "{s}"),
             Value::Bytes(b) => write!(f, "<Bytes len={}>", b.len()),
             Value::DateTime(ts) => write!(f, "{}", time::format_iso(*ts)),
@@ -511,6 +525,7 @@ impl Value {
             }
             Value::Float(n) => out.push_str(&n.to_string()),
             Value::Decimal(d) => out.push_str(&format!("\"{d}\"")),
+            Value::BigInt(n) => out.push_str(&format!("\"{n}\"")),
             Value::String(s) => json_quote_into(s, out),
             Value::DateTime(ts) => json_quote_into(&time::format_iso(*ts), out),
             Value::Duration(d) => json_quote_into(&time::format_duration(*d), out),
@@ -632,6 +647,7 @@ fn value_has_type(value: &Value, ty: &Ty) -> bool {
         | (Ty::Int, Value::Int(_))
         | (Ty::Float, Value::Float(_))
         | (Ty::Decimal, Value::Decimal(_))
+        | (Ty::BigInt, Value::BigInt(_))
         | (Ty::String, Value::String(_))
         | (Ty::Bytes, Value::Bytes(_))
         | (Ty::DateTime, Value::DateTime(_))
@@ -2486,6 +2502,7 @@ impl Vm {
                             d.checked_neg()
                                 .ok_or_else(|| "Decimal overflow in unary `-`".to_string())?,
                         ),
+                        Value::BigInt(n) => Value::BigInt(Arc::new(-n.as_ref())),
                         other => return Err(format!("cannot negate `{other}`")),
                     };
                 }
@@ -3508,6 +3525,24 @@ impl Vm {
                 let number = is_plain_number(s).then(|| s.parse::<f64>().ok()).flatten();
                 Ok(Value::Option(number.map(|n| Box::new(Value::Float(n)))))
             }
+            ("BigInt", "parse") => {
+                let Value::String(s) = &args[0] else {
+                    return Ok(Value::Option(None));
+                };
+                let base = match args.get(1) {
+                    Some(Value::Int(base)) => text::checked_base(*base, "BigInt.parse")?,
+                    _ => 10,
+                };
+                Ok(Value::Option(
+                    big_int::parse(s, base).map(|n| Box::new(Value::BigInt(Arc::new(n)))),
+                ))
+            }
+            ("BigInt", "from_int") => {
+                let Value::Int(n) = args[0] else {
+                    return Err("BigInt.from_int expects Int".into());
+                };
+                Ok(Value::BigInt(Arc::new(BigInt::from(n))))
+            }
             ("Decimal", "parse") => {
                 let Value::String(s) = &args[0] else {
                     return Ok(Value::Option(None));
@@ -3838,6 +3873,7 @@ impl Vm {
                 receiver @ (Value::Int(_)
                 | Value::Float(_)
                 | Value::Decimal(_)
+                | Value::BigInt(_)
                 | Value::Duration(_)
                 | Value::String(_)
                 | Value::Date(_)
@@ -3852,6 +3888,7 @@ impl Vm {
                 receiver @ (Value::Int(_)
                 | Value::Float(_)
                 | Value::Decimal(_)
+                | Value::BigInt(_)
                 | Value::Duration(_)
                 | Value::String(_)
                 | Value::Date(_)
@@ -3881,6 +3918,9 @@ impl Vm {
                     _ => n.wrapping_mul(*other),
                 };
                 Ok((false, Value::Int(result)))
+            }
+            (Value::BigInt(n), _) if big_int::is_method(method) => {
+                big_int::method(n, method, args).map(|value| (false, value))
             }
             (Value::Int(n), "to_base") => {
                 let Some(Value::Int(base)) = args.first() else {
@@ -4448,6 +4488,7 @@ fn compare_values_ord(a: &Value, b: &Value) -> std::cmp::Ordering {
             (false, false) => x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal),
         },
         (Value::Decimal(x), Value::Decimal(y)) => x.cmp(y),
+        (Value::BigInt(x), Value::BigInt(y)) => x.cmp(y),
         (Value::String(x), Value::String(y)) => x.cmp(y),
         (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
         (Value::DateTime(x), Value::DateTime(y)) => x.cmp(y),
@@ -4656,6 +4697,7 @@ fn eval_binary(op: IrBinOp, lhs: &Value, rhs: &Value) -> Result<Value, String> {
             (Value::DateTime(a), Value::Duration(b)) => Ok(Value::DateTime(
                 a.checked_add(i128::from(*b)).ok_or("DateTime overflow in `+`")?,
             )),
+            (Value::BigInt(a), Value::BigInt(b)) => Ok(Value::BigInt(Arc::new(a.as_ref() + b.as_ref()))),
             _ => Err(format!("invalid `+` between `{lhs}` and `{rhs}`")),
         },
         IrBinOp::Sub => match (lhs, rhs) {
@@ -4680,6 +4722,7 @@ fn eval_binary(op: IrBinOp, lhs: &Value, rhs: &Value) -> Result<Value, String> {
                     "the time between the two DateTimes is longer than a Duration holds (about 292 years)"
                         .to_string()
                 }),
+            (Value::BigInt(a), Value::BigInt(b)) => Ok(Value::BigInt(Arc::new(a.as_ref() - b.as_ref()))),
             _ => Err(format!("invalid `-` between `{lhs}` and `{rhs}`")),
         },
         IrBinOp::Mul => match (lhs, rhs) {
@@ -4693,6 +4736,7 @@ fn eval_binary(op: IrBinOp, lhs: &Value, rhs: &Value) -> Result<Value, String> {
             (Value::Duration(a), Value::Int(b)) => Ok(Value::Duration(
                 a.checked_mul(*b).ok_or("Duration overflow in `*`")?,
             )),
+            (Value::BigInt(a), Value::BigInt(b)) => Ok(Value::BigInt(Arc::new(a.as_ref() * b.as_ref()))),
             _ => Err(format!("invalid `*` between `{lhs}` and `{rhs}`")),
         },
         IrBinOp::Div => match (lhs, rhs) {
@@ -4711,6 +4755,10 @@ fn eval_binary(op: IrBinOp, lhs: &Value, rhs: &Value) -> Result<Value, String> {
             (Value::Duration(a), Value::Int(b)) => Ok(Value::Duration(
                 a.checked_div(*b).ok_or("Duration overflow in `/`")?,
             )),
+            (Value::BigInt(_), Value::BigInt(b)) if b.is_zero() => Err("division by zero".into()),
+            (Value::BigInt(a), Value::BigInt(b)) => {
+                Ok(Value::BigInt(Arc::new(a.as_ref() / b.as_ref())))
+            }
             _ => Err(format!("invalid `/` between `{lhs}` and `{rhs}`")),
         },
         IrBinOp::Rem => match (lhs, rhs) {
@@ -4725,6 +4773,10 @@ fn eval_binary(op: IrBinOp, lhs: &Value, rhs: &Value) -> Result<Value, String> {
             (Value::Decimal(a), Value::Decimal(b)) => Ok(Value::Decimal(
                 a.checked_rem(*b).ok_or("Decimal overflow in `%`")?,
             )),
+            (Value::BigInt(_), Value::BigInt(b)) if b.is_zero() => Err("remainder by zero".into()),
+            (Value::BigInt(a), Value::BigInt(b)) => {
+                Ok(Value::BigInt(Arc::new(a.as_ref() % b.as_ref())))
+            }
             _ => Err(format!("invalid `%` between `{lhs}` and `{rhs}`")),
         },
         IrBinOp::Lt | IrBinOp::LtEq | IrBinOp::Gt | IrBinOp::GtEq => {
@@ -4732,6 +4784,7 @@ fn eval_binary(op: IrBinOp, lhs: &Value, rhs: &Value) -> Result<Value, String> {
                 (Value::Int(a), Value::Int(b)) => a.partial_cmp(b),
                 (Value::Float(a), Value::Float(b)) => a.partial_cmp(b),
                 (Value::Decimal(a), Value::Decimal(b)) => a.partial_cmp(b),
+                (Value::BigInt(a), Value::BigInt(b)) => a.partial_cmp(b),
                 (Value::String(a), Value::String(b)) => a.partial_cmp(b),
                 (Value::DateTime(a), Value::DateTime(b)) => a.partial_cmp(b),
                 (Value::Duration(a), Value::Duration(b)) => a.partial_cmp(b),

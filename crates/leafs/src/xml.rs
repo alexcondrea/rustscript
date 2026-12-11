@@ -491,7 +491,7 @@ fn shape_text(text: &str, ty: &Ty) -> serde_json::Value {
             "false" | "0" => serde_json::Value::Bool(false),
             _ => serde_json::Value::String(text.to_string()),
         },
-        Ty::Decimal | Ty::DateTime | Ty::Date | Ty::Duration | Ty::Zone => {
+        Ty::Decimal | Ty::BigInt | Ty::DateTime | Ty::Date | Ty::Duration | Ty::Zone => {
             serde_json::Value::String(trimmed.to_string())
         }
         Ty::Enum { .. } => serde_json::Value::String(trimmed.to_string()),

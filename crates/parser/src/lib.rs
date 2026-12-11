@@ -118,9 +118,9 @@ pub fn type_text(ty: &TypeExpr) -> Option<String> {
 
 const QUIET_TOKENS_AFTER_ERROR: usize = 3;
 
-const BUILT_IN_TYPE_NAMES: [&str; 13] = [
-    "Int", "Float", "Decimal", "Bool", "String", "Bytes", "DateTime", "Date", "Duration", "Zone",
-    "Html", "List", "Map",
+const BUILT_IN_TYPE_NAMES: [&str; 14] = [
+    "Int", "Float", "Decimal", "BigInt", "Bool", "String", "Bytes", "DateTime", "Date", "Duration",
+    "Zone", "Html", "List", "Map",
 ];
 
 /// The help of every `use` line that imports nothing RustScript has.
@@ -154,6 +154,9 @@ fn cast_help(value: &Expr, target: &str) -> String {
         ),
         "Decimal" => format!(
             "convert with a function of the target type: `Decimal.from_int({value})` for an `Int`"
+        ),
+        "BigInt" => format!(
+            "convert with a function of the target type: `BigInt.from_int({value})` for an `Int`"
         ),
         "String" => format!("put the value into text with string interpolation: `\"${{{value}}}\"`"),
         _ => "only numbers are converted, with a function of the target type: `Float.from_int(n)`, `Int.from_decimal(d)`, `Decimal.from_int(n)`"

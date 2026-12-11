@@ -1,6 +1,6 @@
 # SQL (`std/sql`)
 
-Backed by bundled SQLite (`rusqlite`). Rows automatically decode into any `struct` by column name (with default values filled for omitted columns), and `params` accepts mixed scalar values (`Int`, `Float`, `Decimal`, `Bool`, `String`, `Bytes`, `DateTime`, `Date`, `Duration`, `Zone`, an enum whose variants carry no data, `None`).
+Backed by bundled SQLite (`rusqlite`). Rows automatically decode into any `struct` by column name (with default values filled for omitted columns), and `params` accepts mixed scalar values (`Int`, `Float`, `Decimal`, `BigInt`, `Bool`, `String`, `Bytes`, `DateTime`, `Date`, `Duration`, `Zone`, an enum whose variants carry no data, `None`).
 
 ## Contract
 
@@ -34,6 +34,7 @@ How a parameter is stored and what a cell may hold for a field of each type:
 | `Int` | INTEGER | INTEGER; TEXT of a whole number; REAL only when it is a whole number in range |
 | `Float` | REAL | REAL, INTEGER, TEXT of a number |
 | `Decimal` | TEXT (`"10.50"`) | TEXT or INTEGER, exactly; a REAL is an `Err` |
+| `BigInt` | TEXT of the decimal digits (`"123456789012345678901234567890"`) | TEXT of a whole number or INTEGER; a REAL is an `Err` |
 | `Bool` | INTEGER 0 or 1 | INTEGER 0 or 1; TEXT `"0"`, `"1"`, `"true"`, `"false"` in any case |
 | `String` | TEXT | TEXT, INTEGER, REAL, BLOB |
 | `Bytes` | BLOB | BLOB, TEXT |
@@ -69,7 +70,7 @@ pub fn projects_with(status: Status) -> Result<List<Project>, Error> !Sql {
 }
 ```
 
-**A `Decimal` is TEXT in the database.** SQLite compares and sorts it as text, so `WHERE price > ?` and `ORDER BY price` are wrong as soon as the numbers differ in length (`"9.00" > "10.00"`). For amounts that SQL compares, sums or sorts, store whole cents as an `Int` instead (`price_cents INTEGER`) and build the `Decimal` in RustScript.
+**A `Decimal` and a `BigInt` are TEXT in the database.** SQLite compares and sorts it as text, so `WHERE price > ?` and `ORDER BY price` are wrong as soon as the numbers differ in length (`"9.00" > "10.00"`). For amounts that SQL compares, sums or sorts, store whole cents as an `Int` instead (`price_cents INTEGER`) and build the `Decimal` in RustScript.
 
 ## Transactions
 

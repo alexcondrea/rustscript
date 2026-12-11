@@ -123,9 +123,8 @@ fn type_expr_to_ts(ty: &TypeExpr) -> String {
         }
         TypeExpr::Named { name, args, .. } => match name.as_str() {
             "Int" | "Float" => "number".into(),
-            "Decimal" | "String" | "DateTime" | "Date" | "Duration" | "Zone" | "Html" => {
-                "string".into()
-            }
+            "Decimal" | "BigInt" | "String" | "DateTime" | "Date" | "Duration" | "Zone"
+            | "Html" => "string".into(),
             "Bool" => "boolean".into(),
             "Bytes" => "number[]".into(),
             "Json" => "unknown".into(),

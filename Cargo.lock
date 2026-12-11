@@ -1180,6 +1180,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "num-bigint"
+version = "0.4.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c89e69e7e0f03bea5ef08013795c25018e101932225a656383bd384495ecc367"
+dependencies = [
+ "num-integer",
+ "num-traits",
+]
+
+[[package]]
 name = "num-bigint-dig"
 version = "0.8.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1697,6 +1707,8 @@ version = "0.3.0"
 dependencies = [
  "indexmap",
  "jiff",
+ "num-bigint",
+ "num-traits",
  "rsc-diagnostics",
  "rsc-ir",
  "rsc-parser",

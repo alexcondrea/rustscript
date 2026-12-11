@@ -93,6 +93,7 @@ type:Bool | `Bool` | true or false
 type:Int | `Int` | a whole number (64 bit)
 type:Float | `Float` | a floating-point number
 type:Decimal | `Decimal` | an exact decimal number, for money
+type:BigInt | `BigInt` | a whole number of any size, beyond the 64 bits of an `Int`
 type:String | `String` | a text
 type:Bytes | `Bytes` | raw bytes
 type:DateTime | `DateTime` | a point in time (UTC, to the nanosecond)
@@ -154,7 +155,7 @@ fn:concurrent_each | `concurrent_each(items, 4, fn(item) { ... })` | call a func
 
 # ---- methods of every value ----
 
-# ---- Int, Float, Decimal, Bool ----
+# ---- Int, Float, Decimal, BigInt, Bool ----
 method:Int.abs | `n.abs()` | the number without its sign
 method:Int.min | `n.min(m)` | the smaller of two numbers
 method:Int.max | `n.max(m)` | the greater of two numbers
@@ -187,6 +188,11 @@ method:Decimal.floor | `d.floor()` | the next whole number downwards, as an `Int
 method:Decimal.round | `d.round(2)` | the decimal with exactly that many fractional digits
 static:Decimal.parse | `Decimal.parse(text)` | read a decimal from a text, as an optional
 static:Decimal.from_int | `Decimal.from_int(n)` | a whole number as a decimal
+method:BigInt.min | `b.min(c)` | the smaller of two big whole numbers
+method:BigInt.max | `b.max(c)` | the greater of two big whole numbers
+method:BigInt.compare | `b.compare(c)` | `-1`, `0` or `1` as the first number is smaller, equal or greater
+static:BigInt.parse | `BigInt.parse(text, base)` | read a whole number of any size from a text, in a base from 2 to 36 (default 10), as an optional
+static:BigInt.from_int | `BigInt.from_int(n)` | an `Int` as a `BigInt`
 static:Bool.parse | `Bool.parse(text)` | read `true` or `false` from a text, as an optional
 
 # ---- String ----

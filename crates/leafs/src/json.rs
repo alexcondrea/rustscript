@@ -8,7 +8,8 @@ use rsc_diagnostics::{
 use rsc_ir::{Decimal, Ty};
 use rsc_typeck::VariantInfo;
 use rsc_vm::{
-    CapabilityCallCtx, CompiledProgram, EnumData, EnumVal, FieldDefaults, StructVal, Value,
+    BigInt, CapabilityCallCtx, CompiledProgram, EnumData, EnumVal, FieldDefaults, StructVal, Value,
+    parse_big_int,
 };
 
 /// Handles `json::decode<T>` and `json::parse` VM builtin extension calls.
@@ -270,6 +271,20 @@ fn decode_scalar(val: &serde_json::Value, ty: &Ty) -> Result<Value, String> {
                 .ok_or_else(|| format!("invalid Decimal number `{n}`")),
             other => Err(format!("expected Decimal string or number, got {other}")),
         },
+        Ty::BigInt => match val {
+            serde_json::Value::String(s) => parse_big_int(s)
+                .map(|n| Value::BigInt(Arc::new(n)))
+                .ok_or_else(|| format!("invalid BigInt string `{s}`")),
+            serde_json::Value::Number(n) => n
+                .as_i64()
+                .map(BigInt::from)
+                .or_else(|| n.as_u64().map(BigInt::from))
+                .map(|n| Value::BigInt(Arc::new(n)))
+                .ok_or_else(|| {
+                    format!("expected a whole number for BigInt, got {n}; a number beyond 64 bits is written as a JSON string")
+                }),
+            other => Err(format!("expected BigInt string or number, got {other}")),
+        },
         Ty::String => match val {
             serde_json::Value::String(s) => Ok(Value::String(Arc::new(s.clone()))),
             other => Err(format!("expected String, got {other}")),
@@ -443,6 +458,9 @@ fn parse_map_key(raw: &str, k_ty: &Ty) -> Result<Value, String> {
         Ty::Decimal => Decimal::parse(raw)
             .map(Value::Decimal)
             .ok_or_else(|| format!("invalid Decimal map key `{raw}`")),
+        Ty::BigInt => parse_big_int(raw)
+            .map(|n| Value::BigInt(Arc::new(n)))
+            .ok_or_else(|| format!("invalid BigInt map key `{raw}`")),
         Ty::Bool => raw
             .parse::<bool>()
             .map(Value::Bool)

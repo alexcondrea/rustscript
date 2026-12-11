@@ -61,4 +61,19 @@ impl Int {
     pub fn trailing_zeros(self) -> Int
 }
 
+// A whole number of any size; `BigInt.parse` and `BigInt.from_int` make
+// one, and `+ - * / %`, `==` and `<` work on two of them as on `Int`.
+impl BigInt {
+    // `self` raised to `exponent`; a result of more than 67108864 bits
+    // stops the program.
+    pub fn pow(self, exponent: Int) -> BigInt
+        requires exponent >= 0 else "the exponent of `pow` is zero or more; a negative power of a whole number is a fraction"
+    // The digits in a base from 2 to 36, letters in lower case and a `-` in
+    // front of a negative number.
+    pub fn to_base(self, base: Int) -> String
+        requires base >= 2 && base <= 36 else "16 is hexadecimal, 8 octal and 2 binary"
+    // `None` when the number does not fit into the 64 bits of an `Int`.
+    pub fn to_int(self) -> Int?
+}
+
 pub fn float_from_bits(bits: Int) -> Float

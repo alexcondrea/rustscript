@@ -17,6 +17,7 @@ pub enum Ty {
     Int,
     Float,
     Decimal,
+    BigInt,
     String,
     Bytes,
     DateTime,
@@ -63,6 +64,7 @@ impl Ty {
             Ty::Int => "Int".into(),
             Ty::Float => "Float".into(),
             Ty::Decimal => "Decimal".into(),
+            Ty::BigInt => "BigInt".into(),
             Ty::String => "String".into(),
             Ty::Bytes => "Bytes".into(),
             Ty::DateTime => "DateTime".into(),
@@ -299,6 +301,7 @@ pub struct ExtensionScopes {
 /// The built-in types that modules can add methods to, with the number of
 /// type arguments each has.
 const EXTENDABLE_TYPES: &[(&str, usize)] = &[
+    ("BigInt", 0),
     ("Bool", 0),
     ("Bytes", 0),
     ("Date", 0),
@@ -316,6 +319,7 @@ const EXTENDABLE_TYPES: &[(&str, usize)] = &[
 /// The name under which extension methods of `ty` are kept.
 pub fn extendable_type_name(ty: &Ty) -> Option<&'static str> {
     Some(match ty {
+        Ty::BigInt => "BigInt",
         Ty::Bool => "Bool",
         Ty::Bytes => "Bytes",
         Ty::Date => "Date",
@@ -396,6 +400,7 @@ pub fn is_extendable_type(name: &str) -> bool {
 fn extendable_self_type(name: &str, args: &[Ty]) -> Option<Ty> {
     let arg = |index: usize| args.get(index).cloned().unwrap_or(Ty::Error);
     Some(match name {
+        "BigInt" => Ty::BigInt,
         "Bool" => Ty::Bool,
         "Bytes" => Ty::Bytes,
         "Date" => Ty::Date,
@@ -574,6 +579,7 @@ const FLOAT_METHODS: &[&str] = &[
 /// `f.to_exponential(places)` write.
 const MAX_FLOAT_DIGITS: i64 = 100;
 const DECIMAL_METHODS: &[&str] = &["abs", "ceil", "compare", "floor", "max", "min", "round"];
+const BIG_INT_METHODS: &[&str] = &["compare", "max", "min"];
 const BOOL_METHODS: &[&str] = &[];
 const STRING_METHODS: &[&str] = &["compare", "len", "max", "min"];
 const BYTES_METHODS: &[&str] = &[
@@ -649,6 +655,7 @@ const RESULT_METHODS: &[&str] = &[];
 /// The static methods of the built-in types (`Int.parse(text)`), sorted by
 /// name. `try_check_builtin_static` resolves only what is listed here.
 const BUILTIN_STATIC_METHODS: &[(&str, &[&str])] = &[
+    ("BigInt", &["from_int", "parse"]),
     ("Bool", &["parse"]),
     (
         "Bytes",
@@ -702,8 +709,8 @@ const BUILTIN_VALUES: &[&str] = &["None"];
 /// The names of the built-in types. A type name is read as one of them only
 /// when it is listed.
 const BUILTIN_TYPE_NAMES: &[&str] = &[
-    "Bool", "Bytes", "Date", "DateTime", "Decimal", "Duration", "Float", "Html", "Int", "Json",
-    "List", "Map", "Result", "SqlParam", "String", "Zone",
+    "BigInt", "Bool", "Bytes", "Date", "DateTime", "Decimal", "Duration", "Float", "Html", "Int",
+    "Json", "List", "Map", "Result", "SqlParam", "String", "Zone",
 ];
 
 /// The names the type checker knows without a declaration, as it enforces
@@ -727,6 +734,7 @@ pub fn builtin_surface() -> BuiltinSurface {
             ("Date", DATE_METHODS),
             ("DateTime", DATE_TIME_METHODS),
             ("Decimal", DECIMAL_METHODS),
+            ("BigInt", BIG_INT_METHODS),
             ("Duration", DURATION_METHODS),
             ("Float", FLOAT_METHODS),
             ("Html", HTML_METHODS),
@@ -768,6 +776,7 @@ fn builtin_methods(ty: &Ty) -> Option<&'static [&'static str]> {
         Ty::Int => Some(INT_METHODS),
         Ty::Float => Some(FLOAT_METHODS),
         Ty::Decimal => Some(DECIMAL_METHODS),
+        Ty::BigInt => Some(BIG_INT_METHODS),
         Ty::Bool => Some(BOOL_METHODS),
         Ty::String => Some(STRING_METHODS),
         Ty::Bytes => Some(BYTES_METHODS),
@@ -979,7 +988,14 @@ fn is_to_text_method(method: &str) -> bool {
 /// as a `String`.
 fn to_text_help(recv_ty: &Ty, receiver: Option<&str>) -> Option<String> {
     match recv_ty {
-        Ty::Int | Ty::Float | Ty::Decimal | Ty::Bool | Ty::Date | Ty::Duration | Ty::Zone => {
+        Ty::Int
+        | Ty::Float
+        | Ty::Decimal
+        | Ty::BigInt
+        | Ty::Bool
+        | Ty::Date
+        | Ty::Duration
+        | Ty::Zone => {
             let value = receiver.unwrap_or("value");
             Some(format!(
                 "a value becomes text by interpolation: `\"${{{value}}}\"`"
@@ -1456,6 +1472,7 @@ impl TypeChecker {
             Ty::Int
             | Ty::Float
             | Ty::Decimal
+            | Ty::BigInt
             | Ty::Bool
             | Ty::String
             | Ty::Bytes
@@ -1891,6 +1908,12 @@ impl TypeChecker {
             diag = diag.with_help(
                 "a `Decimal` becomes an `Int` only on purpose: `Int.from_decimal(...)` cuts off the fraction (round first with `.round(0)` for the nearest `Int`), or make the target a `Decimal`",
             );
+        } else if exp == Ty::BigInt && act == Ty::Int {
+            diag = diag.with_help("convert the `Int` with `BigInt.from_int(...)`");
+        } else if exp == Ty::Int && act == Ty::BigInt {
+            diag = diag.with_help(
+                "a `BigInt` becomes an `Int` only when it fits: `b.to_int()` (after `use std/math`) returns an `Int?`, or make the target a `BigInt`",
+            );
         } else if exp == Ty::Float && act == Ty::Int {
             diag = diag.with_help(
                 "convert the `Int` with `Float.from_int(...)`, or write a number as a `Float` literal (`2.0`)",
@@ -1938,6 +1961,14 @@ impl TypeChecker {
         let int_operand = match (self.resolve(lhs_ty), self.resolve(rhs_ty)) {
             (Ty::Int, Ty::Decimal) => lhs,
             (Ty::Decimal, Ty::Int) => rhs,
+            (Ty::Int, Ty::BigInt) => {
+                self.report_int_mixed_with_big_int(lhs);
+                return true;
+            }
+            (Ty::BigInt, Ty::Int) => {
+                self.report_int_mixed_with_big_int(rhs);
+                return true;
+            }
             _ => return false,
         };
         self.diagnostics.push(
@@ -1953,6 +1984,22 @@ impl TypeChecker {
             )),
         );
         true
+    }
+
+    /// `Int` and `BigInt` in one operation, reported at the `Int` operand.
+    fn report_int_mixed_with_big_int(&mut self, int_operand: &Expr) {
+        let converted = expr_text(int_operand).unwrap_or_else(|| "...".to_string());
+        self.diagnostics.push(
+            Diagnostic::error(
+                "typeck",
+                "type mismatch: expected `BigInt`, found `Int`",
+                int_operand.span(),
+            )
+            .with_expected_found("BigInt", "Int")
+            .with_help(format!(
+                "`Int` and `BigInt` do not mix: convert the `Int` with `BigInt.from_int({converted})`"
+            )),
+        );
     }
 
     fn instantiate(&mut self, ty: &Ty, mapping: &HashMap<String, Ty>) -> Ty {
@@ -2425,6 +2472,7 @@ impl TypeChecker {
             Ty::Int
             | Ty::Float
             | Ty::Decimal
+            | Ty::BigInt
             | Ty::String
             | Ty::DateTime
             | Ty::Date
@@ -2507,10 +2555,10 @@ impl TypeChecker {
                             ty.display()
                         ),
                         match pending.site {
-                            BoundSite::MethodCall => "use a key that can be ordered: an `Int`, `Float`, `Decimal`, `String`, `DateTime`, `Date` or `Duration`, such as a field".to_string(),
+                            BoundSite::MethodCall => "use a key that can be ordered: an `Int`, `Float`, `Decimal`, `BigInt`, `String`, `DateTime`, `Date` or `Duration`, such as a field".to_string(),
                             BoundSite::Call => format!("compare a field instead, e.g. `{callee}(a.x, b.x)`"),
                             BoundSite::Value => format!(
-                                "use `{callee}` where `{}` is an `Int`, `Float`, `Decimal`, `String`, `DateTime`, `Date` or `Duration`",
+                                "use `{callee}` where `{}` is an `Int`, `Float`, `Decimal`, `BigInt`, `String`, `DateTime`, `Date` or `Duration`",
                                 pending.param
                             ),
                         },
@@ -2561,6 +2609,7 @@ impl TypeChecker {
                     (true, "Int") => Ty::Int,
                     (true, "Float") => Ty::Float,
                     (true, "Decimal") => Ty::Decimal,
+                    (true, "BigInt") => Ty::BigInt,
                     (true, "String") => Ty::String,
                     (true, "Bytes") => Ty::Bytes,
                     (true, "DateTime") => Ty::DateTime,
@@ -4473,8 +4522,10 @@ impl TypeChecker {
                         let resolved = self.resolve(&target_ty);
                         if *op == AssignOp::AddAssign && resolved == Ty::String {
                             self.report_plus_assign_on_text(target, value, *span);
-                        } else if !matches!(resolved, Ty::Int | Ty::Float | Ty::Decimal | Ty::Error)
-                        {
+                        } else if !matches!(
+                            resolved,
+                            Ty::Int | Ty::Float | Ty::Decimal | Ty::BigInt | Ty::Error
+                        ) {
                             self.diagnostics.push(Diagnostic::error(
                                 "typeck",
                                 format!(
@@ -4907,7 +4958,12 @@ impl TypeChecker {
                     UnaryOp::Neg => {
                         if !matches!(
                             resolved,
-                            Ty::Int | Ty::Float | Ty::Decimal | Ty::Duration | Ty::Error
+                            Ty::Int
+                                | Ty::Float
+                                | Ty::Decimal
+                                | Ty::BigInt
+                                | Ty::Duration
+                                | Ty::Error
                         ) {
                             self.diagnostics.push(Diagnostic::error(
                                 "typeck",
@@ -5602,7 +5658,13 @@ impl TypeChecker {
                     let t = self.check_expr(e, None);
                     let resolved = self.resolve(&t);
                     match resolved {
-                        Ty::Html | Ty::String | Ty::Int | Ty::Decimal | Ty::Unit | Ty::Error => {}
+                        Ty::Html
+                        | Ty::String
+                        | Ty::Int
+                        | Ty::Decimal
+                        | Ty::BigInt
+                        | Ty::Unit
+                        | Ty::Error => {}
                         Ty::List(inner)
                             if matches!(self.resolve(&inner), Ty::Html | Ty::String) => {}
                         Ty::Option(inner)
@@ -5902,6 +5964,7 @@ impl TypeChecker {
                     Ty::Int
                         | Ty::Float
                         | Ty::Decimal
+                        | Ty::BigInt
                         | Ty::String
                         | Ty::DateTime
                         | Ty::Date
@@ -5923,7 +5986,11 @@ impl TypeChecker {
                 }
                 let r = self.check_expr(rhs, Some(&l));
                 if self.report_int_mixed_with_decimal(lhs, &l, rhs, &r) {
-                    return Ty::Decimal;
+                    return if self.resolve(&l) == Ty::BigInt || self.resolve(&r) == Ty::BigInt {
+                        Ty::BigInt
+                    } else {
+                        Ty::Decimal
+                    };
                 }
                 if !self.unify(&l, &r, span) {
                     return Ty::Error;
@@ -5936,7 +6003,10 @@ impl TypeChecker {
                 if op == BinOp::Add && matches!(resolved, Ty::List(_) | Ty::Bytes) {
                     return resolved;
                 }
-                if !matches!(resolved, Ty::Int | Ty::Float | Ty::Decimal | Ty::Error) {
+                if !matches!(
+                    resolved,
+                    Ty::Int | Ty::Float | Ty::Decimal | Ty::BigInt | Ty::Error
+                ) {
                     self.diagnostics.push(Diagnostic::error(
                         "typeck",
                         format!(
@@ -8000,6 +8070,21 @@ impl TypeChecker {
                 }
                 Some(Ty::Decimal)
             }
+            ("BigInt", "parse") => {
+                self.expect_optional_arg_types(
+                    "BigInt.parse",
+                    args,
+                    &[Ty::String],
+                    &[Ty::Int],
+                    span,
+                );
+                self.check_base_literal("BigInt.parse", args.get(1));
+                Some(Ty::Option(Box::new(Ty::BigInt)))
+            }
+            ("BigInt", "from_int") => {
+                self.expect_arg_types("BigInt.from_int", args, &[Ty::Int], span);
+                Some(Ty::BigInt)
+            }
             ("Int", "from_decimal") => {
                 self.expect_arg_types("Int.from_decimal", args, &[Ty::Decimal], span);
                 Some(Ty::Int)
@@ -8183,6 +8268,7 @@ impl TypeChecker {
                 ordered @ (Ty::Int
                 | Ty::Float
                 | Ty::Decimal
+                | Ty::BigInt
                 | Ty::Duration
                 | Ty::String
                 | Ty::Date
@@ -10044,10 +10130,11 @@ mod tests {
     /// arguments of this probe call).
     #[test]
     fn every_listed_method_of_a_built_in_type_resolves() {
-        let receivers: [(&str, &[&str]); 12] = [
+        let receivers: [(&str, &[&str]); 13] = [
             ("Int", INT_METHODS),
             ("Float", FLOAT_METHODS),
             ("Decimal", DECIMAL_METHODS),
+            ("BigInt", BIG_INT_METHODS),
             ("Bool", BOOL_METHODS),
             ("String", STRING_METHODS),
             ("Bytes", BYTES_METHODS),
@@ -10091,6 +10178,7 @@ mod tests {
             INT_METHODS,
             FLOAT_METHODS,
             DECIMAL_METHODS,
+            BIG_INT_METHODS,
             BOOL_METHODS,
             STRING_METHODS,
             BYTES_METHODS,

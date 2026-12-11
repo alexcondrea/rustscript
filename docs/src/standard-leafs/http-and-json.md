@@ -225,7 +225,7 @@ fn upload(name: String, data: Bytes) -> (String, Bytes) {
 
 ## `std/json`
 
-Zero-boilerplate JSON serialization for any `struct`, `enum` (flat `{ "type": "Variant", ... }`; an enum whose variants all carry no data is the text of the variant name), `List`, `Map`, and `Decimal`:
+Zero-boilerplate JSON serialization for any `struct`, `enum` (flat `{ "type": "Variant", ... }`; an enum whose variants all carry no data is the text of the variant name), `List`, `Map`, `Decimal` and `BigInt` (a string of its digits; a JSON number is read into a `BigInt` when it fits 64 bits):
 
 JSON keys are the field names exactly as written. For a camelCase API, name the field in camelCase (`pub isActive: Bool`); it is encoded and decoded as `isActive`, `rsc types` exports it as `isActive`, and SQL rows fill it from a column alias (`SELECT is_active AS isActive ...`).
 
