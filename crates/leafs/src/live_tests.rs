@@ -1329,3 +1329,91 @@ pub fn routes(req: Request) -> Result<Response, Error> !Clock {
         "{answer} {refused}"
     );
 }
+
+const ECHO_LENGTH: &str = r#"
+use std/http::{Request, Response, Error}
+
+pub fn routes(req: Request) -> Result<Response, Error> {
+    Ok(Response { status: 200, body: "got ${req.body.len()}" })
+}
+"#;
+
+/// Serves `ECHO_LENGTH` with `settings` on a free port; the address.
+async fn serve_with(settings: crate::ServerSettings) -> String {
+    let program = compile(ECHO_LENGTH);
+    let make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync> =
+        Arc::new(move || new_vm(&program));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    tokio::spawn(
+        async move { crate::server::serve_http_on_with(listener, make_vm, settings).await },
+    );
+    addr
+}
+
+fn https_settings() -> crate::ServerSettings {
+    crate::ServerSettings {
+        tls: Some(crate::ServerTls {
+            certificate: testdata("server.pem").into(),
+            key: testdata("server.key").into(),
+        }),
+        ..crate::ServerSettings::default()
+    }
+}
+
+#[tokio::test]
+async fn server_with_a_certificate_answers_https() {
+    let addr = serve_with(https_settings()).await;
+
+    assert_eq!(
+        send_over_tls(&addr, "Tls { root_certificates: root }").await,
+        "200 got 0"
+    );
+}
+
+#[tokio::test]
+async fn server_with_a_certificate_answers_no_plain_http() {
+    let addr = serve_with(https_settings()).await;
+    let src = r#"
+use std/http::{Http, ClientRequest}
+
+pub fn main() !Http {
+    match Http.send(ClientRequest { url: "http://ADDR/", timeout_ms: 2000 }) {
+        Ok(res) => println("${res.status}"),
+        Err(_) => println("error"),
+    }
+}
+"#;
+
+    assert_eq!(client(src, &addr).await, "error");
+}
+
+#[tokio::test]
+async fn server_refuses_a_body_over_its_limit() {
+    let addr = serve_with(crate::ServerSettings {
+        body_limit: 4,
+        ..crate::ServerSettings::default()
+    })
+    .await;
+    let src = r#"
+use std/http::{Http, ClientRequest, Method}
+
+pub fn main() !Http {
+    let small = Http.send(ClientRequest { method: Method::Post, url: "http://ADDR/", body: Bytes.from_utf8("abcd") })
+    let large = Http.send(ClientRequest { method: Method::Post, url: "http://ADDR/", body: Bytes.from_utf8("abcde") })
+    match (small, large) {
+        (Ok(a), Ok(b)) => println("${a.status} ${a.body} ${b.status}"),
+        _ => println("error"),
+    }
+}
+"#;
+
+    assert_eq!(client(src, &addr).await, "200 got 4 400");
+}
+
+#[test]
+fn a_certificate_without_a_key_is_refused() {
+    let args = ["--tls-cert".to_string(), "cert.pem".to_string()];
+
+    assert!(crate::ServerSettings::from_args_and_env(&args).is_err());
+}

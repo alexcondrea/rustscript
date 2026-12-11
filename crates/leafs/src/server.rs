@@ -58,6 +58,76 @@ fn request_fields(method: &str, path: &str, at: Option<String>) -> Vec<(String, 
 struct ServerState {
     static_dir: Option<PathBuf>,
     make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>,
+    body_limit: usize,
+}
+
+/// The largest request body a server takes unless told otherwise: 10 MiB.
+pub const DEFAULT_BODY_LIMIT: usize = 10 * 1024 * 1024;
+
+/// How the server of `rsc dev` and of a built executable is set up beyond
+/// its address and folder: plain HTTP with a 10 MiB body limit by default.
+#[derive(Debug, Clone)]
+pub struct ServerSettings {
+    /// PEM files of the certificate chain and the private key; with them
+    /// the server answers HTTPS only.
+    pub tls: Option<ServerTls>,
+    /// The largest request body in bytes; a larger one is answered `400`.
+    pub body_limit: usize,
+}
+
+impl Default for ServerSettings {
+    fn default() -> Self {
+        Self {
+            tls: None,
+            body_limit: DEFAULT_BODY_LIMIT,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ServerTls {
+    pub certificate: PathBuf,
+    pub key: PathBuf,
+}
+
+impl ServerSettings {
+    /// Reads `--tls-cert <file>`, `--tls-key <file>` and `--body-limit
+    /// <bytes>` from `args`, each falling back to `RSC_TLS_CERT`,
+    /// `RSC_TLS_KEY` and `RSC_BODY_LIMIT`. A certificate without a key, or
+    /// the other way round, and a limit that is not a number are errors.
+    pub fn from_args_and_env(args: &[String]) -> Result<Self, String> {
+        let flag = |name: &str, variable: &str| {
+            args.iter()
+                .position(|arg| arg == name)
+                .and_then(|at| args.get(at + 1).cloned())
+                .or_else(|| std::env::var(variable).ok().filter(|v| !v.is_empty()))
+        };
+        let tls = match (
+            flag("--tls-cert", "RSC_TLS_CERT"),
+            flag("--tls-key", "RSC_TLS_KEY"),
+        ) {
+            (Some(certificate), Some(key)) => Some(ServerTls {
+                certificate: PathBuf::from(certificate),
+                key: PathBuf::from(key),
+            }),
+            (None, None) => None,
+            (Some(_), None) => {
+                return Err(
+                    "`--tls-cert` needs `--tls-key`, the private key of the certificate".into(),
+                );
+            }
+            (None, Some(_)) => {
+                return Err("`--tls-key` needs `--tls-cert`, the certificate of the key".into());
+            }
+        };
+        let body_limit = match flag("--body-limit", "RSC_BODY_LIMIT") {
+            Some(text) => text.parse::<usize>().map_err(|_| {
+                format!("`--body-limit` is a number of bytes, as in `--body-limit 52428800`; found `{text}`")
+            })?,
+            None => DEFAULT_BODY_LIMIT,
+        };
+        Ok(Self { tls, body_limit })
+    }
 }
 
 /// Starts a blocking Tokio + Axum HTTP server on `addr`, forwarding requests to `routes(req)`
@@ -67,8 +137,10 @@ pub fn serve_http(
     addr: &str,
     static_dir: Option<PathBuf>,
     make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>,
+    settings: ServerSettings,
     announce: impl FnOnce(std::net::SocketAddr),
 ) -> Result<(), String> {
+    let tls = tls_config(&settings)?;
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_stack_size(rsc_vm::VM_STACK_SIZE)
@@ -82,8 +154,36 @@ pub fn serve_http(
             .local_addr()
             .map_err(|e| format!("failed to read the address of the HTTP listener: {e}"))?;
         announce(bound);
-        serve_http_on(listener, static_dir, make_vm).await
+        let state = Arc::new(ServerState {
+            static_dir,
+            make_vm,
+            body_limit: settings.body_limit,
+        });
+        serve(listener, state, tls, stop_signal()).await
     })
+}
+
+fn tls_config(settings: &ServerSettings) -> Result<Option<Arc<rustls::ServerConfig>>, String> {
+    match &settings.tls {
+        Some(files) => crate::tls::server_config(&files.certificate, &files.key).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// [`serve_http_on`] with `settings`, for tests of TLS and the body limit.
+#[cfg(test)]
+pub(crate) async fn serve_http_on_with(
+    listener: tokio::net::TcpListener,
+    make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>,
+    settings: ServerSettings,
+) -> Result<(), String> {
+    let tls = tls_config(&settings)?;
+    let state = Arc::new(ServerState {
+        static_dir: None,
+        make_vm,
+        body_limit: settings.body_limit,
+    });
+    serve(listener, state, tls, std::future::pending()).await
 }
 
 /// Async version of [`serve_http`] for callers already running inside a Tokio runtime.
@@ -144,13 +244,92 @@ pub async fn serve_http_until(
     let state = Arc::new(ServerState {
         static_dir,
         make_vm,
+        body_limit: DEFAULT_BODY_LIMIT,
     });
-    let app = Router::new().fallback(handle_request).with_state(state);
+    serve(listener, state, None, stop).await
+}
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(stop)
-        .await
-        .map_err(|e| format!("HTTP server error: {e}"))
+async fn serve(
+    listener: tokio::net::TcpListener,
+    state: Arc<ServerState>,
+    tls: Option<Arc<rustls::ServerConfig>>,
+    stop: impl std::future::Future<Output = ()> + Send + 'static,
+) -> Result<(), String> {
+    let app = Router::new().fallback(handle_request).with_state(state);
+    match tls {
+        None => axum::serve(listener, app)
+            .with_graceful_shutdown(stop)
+            .await
+            .map_err(|e| format!("HTTP server error: {e}")),
+        Some(config) => axum::serve(TlsListener::new(listener, config), app)
+            .with_graceful_shutdown(stop)
+            .await
+            .map_err(|e| format!("HTTPS server error: {e}")),
+    }
+}
+
+/// How long a client has to finish the TLS handshake.
+const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Connections whose TLS handshake is done. Each handshake runs in a task
+/// of its own, so a client that stalls holds up no other.
+struct TlsListener {
+    done: tokio::sync::mpsc::Receiver<(
+        tokio_rustls::server::TlsStream<tokio::net::TcpStream>,
+        std::net::SocketAddr,
+    )>,
+    local: std::io::Result<std::net::SocketAddr>,
+}
+
+impl TlsListener {
+    fn new(listener: tokio::net::TcpListener, config: Arc<rustls::ServerConfig>) -> Self {
+        let local = listener.local_addr();
+        let (sender, done) = tokio::sync::mpsc::channel(64);
+        let acceptor = tokio_rustls::TlsAcceptor::from(config);
+        tokio::spawn(async move {
+            loop {
+                let accepted = tokio::select! {
+                    accepted = listener.accept() => accepted,
+                    () = sender.closed() => return,
+                };
+                let (stream, peer) = match accepted {
+                    Ok(connection) => connection,
+                    Err(_) => {
+                        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                        continue;
+                    }
+                };
+                let (acceptor, sender) = (acceptor.clone(), sender.clone());
+                tokio::spawn(async move {
+                    if let Ok(Ok(tls)) =
+                        tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await
+                    {
+                        let _ = sender.send((tls, peer)).await;
+                    }
+                });
+            }
+        });
+        Self { done, local }
+    }
+}
+
+impl axum::serve::Listener for TlsListener {
+    type Io = tokio_rustls::server::TlsStream<tokio::net::TcpStream>;
+    type Addr = std::net::SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        match self.done.recv().await {
+            Some(connection) => connection,
+            None => std::future::pending().await,
+        }
+    }
+
+    fn local_addr(&self) -> std::io::Result<Self::Addr> {
+        match &self.local {
+            Ok(address) => Ok(*address),
+            Err(e) => Err(std::io::Error::new(e.kind(), e.to_string())),
+        }
+    }
 }
 
 async fn handle_request(State(state): State<Arc<ServerState>>, req: AxumRequest) -> AxumResponse {
@@ -179,7 +358,7 @@ async fn handle_request(State(state): State<Arc<ServerState>>, req: AxumRequest)
         }
     }
 
-    let body_bytes = match axum::body::to_bytes(body, 10 * 1024 * 1024).await {
+    let body_bytes = match axum::body::to_bytes(body, state.body_limit).await {
         Ok(b) => b,
         Err(e) => {
             return json_error_response(

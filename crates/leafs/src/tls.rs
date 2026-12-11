@@ -103,6 +103,34 @@ impl TlsOptions {
     }
 }
 
+/// The configuration of a server that answers HTTPS with the certificate
+/// chain and private key in the PEM files `certificate` and `key`.
+pub(crate) fn server_config(
+    certificate: &std::path::Path,
+    key: &std::path::Path,
+) -> Result<Arc<rustls::ServerConfig>, String> {
+    let read = |path: &std::path::Path| {
+        std::fs::read_to_string(path)
+            .map_err(|e| format!("cannot read the TLS file `{}`: {e}", path.display()))
+    };
+    let chain = certificates(&read(certificate)?, &certificate.display().to_string())?;
+    let key = PrivateKeyDer::from_pem_slice(read(key)?.as_bytes()).map_err(|_| {
+        format!(
+            "`{}` holds no PEM private key (`-----BEGIN PRIVATE KEY-----`)",
+            key.display()
+        )
+    })?;
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let mut config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| format!("TLS cannot be set up: {e}"))?
+        .with_no_client_auth()
+        .with_single_cert(chain, key)
+        .map_err(|e| format!("the TLS certificate and key do not fit: {e}"))?;
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok(Arc::new(config))
+}
+
 fn certificates(pem: &str, name: &str) -> Result<Vec<CertificateDer<'static>>, String> {
     let found: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(pem.as_bytes())
         .collect::<Result<_, _>>()

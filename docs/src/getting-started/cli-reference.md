@@ -29,8 +29,11 @@ A **warning** (phase `lint`) is advice about a program that is valid: `check`, `
 | `--port <PORT>` | `3000` | Port for the `rsc dev` HTTP server. |
 | `--static <DIR>` | *(none)* | Static asset directory to serve (e.g. `./web/dist`); `rsc build` bundles it into the executable. The program reads its files with `Fs.read_static(path)`. |
 | `--db <PATH>` | `RSC_DATABASE_URL` or `./app.db` | SQLite database file path, or `:memory:` for ephemeral runs. |
+| `--tls-cert <FILE>` | `RSC_TLS_CERT` or *(none)* | PEM certificate chain; with `--tls-key` the server answers HTTPS only (TLS 1.2 and 1.3, HTTP/1.1). Without both it answers plain HTTP. |
+| `--tls-key <FILE>` | `RSC_TLS_KEY` or *(none)* | PEM private key of the certificate (PKCS#8, PKCS#1 or SEC1). |
+| `--body-limit <BYTES>` | `RSC_BODY_LIMIT` or `10485760` (10 MiB) | The largest request body the server takes; a larger one is a `400`. |
 | `--dts <PATH>` | `./.rsc/types.d.ts` | Output path for automatically synced TypeScript definitions during `rsc dev`. |
 
-The server of `rsc dev` and of a built executable stops on Ctrl-C or `SIGTERM` gracefully: it takes no new connection and answers the requests already running before it exits. A request body larger than 10 MiB is a `400`.
+The server of `rsc dev` and of a built executable stops on Ctrl-C or `SIGTERM` gracefully: it takes no new connection and answers the requests already running before it exits. A request body larger than the body limit (10 MiB unless `--body-limit` says otherwise) is a `400`. The TLS and body-limit flags are given to a built executable when it starts, as `--port` and `--db` are: `./app --tls-cert cert.pem --tls-key key.pem`.
 
 The environment variables `RSC_LOG_LEVEL` (`debug`, `info`, `warn`, `error`; default `info`) and `RSC_LOG_FORMAT` (`text` or `json`) set what `Log` and the server write to standard error; see `std/log`.

@@ -16,7 +16,8 @@ use rsc_diagnostics::{Diagnostic, SourceMap, Span};
 use rsc_fmt::format_source;
 use rsc_ir::lower_module;
 use rsc_leafs::{
-    SqlState, attach_std_leafs, emit_typescript_dts, leaf_contract, list_std_leafs, serve_http,
+    ServerSettings, SqlState, attach_std_leafs, emit_typescript_dts, leaf_contract, list_std_leafs,
+    serve_http,
 };
 use rsc_parser::Module;
 use rsc_pkg::{
@@ -103,6 +104,9 @@ fn print_usage() {
            --port <PORT>       Port to listen on (default: 3000)\n  \
            --static <DIR>      Optional static frontend asset directory (e.g. ./web/dist)\n  \
            --db <PATH>         SQLite database path or `:memory:` (default: RSC_DATABASE_URL or ./app.db)\n  \
+           --tls-cert <FILE>   PEM certificate chain: serve HTTPS (default: RSC_TLS_CERT; plain HTTP without)\n  \
+           --tls-key <FILE>    PEM private key of the certificate (default: RSC_TLS_KEY)\n  \
+           --body-limit <N>    Largest request body in bytes (default: RSC_BODY_LIMIT or 10485760)\n  \
            --dts <PATH>        Output path for synced TypeScript definitions (default: ./.rsc/types.d.ts)",
         env!("CARGO_PKG_VERSION")
     );
@@ -1056,6 +1060,7 @@ fn cmd_dev(args: &[String]) -> ExitCode {
                 }
                 i += 2;
             }
+            "--tls-cert" | "--tls-key" | "--body-limit" => i += 2,
             other if !other.starts_with('-') => {
                 target = PathBuf::from(other);
                 i += 1;
@@ -1064,6 +1069,13 @@ fn cmd_dev(args: &[String]) -> ExitCode {
         }
     }
 
+    let settings = match ServerSettings::from_args_and_env(args) {
+        Ok(settings) => settings,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     if let Some(dir) = &static_dir {
         rsc_leafs::fs::set_static_dir(dir.clone());
     }
@@ -1179,10 +1191,15 @@ fn cmd_dev(args: &[String]) -> ExitCode {
         Ok(vm)
     });
 
-    let announce = move |bound: std::net::SocketAddr| {
-        println!("rsc dev ready in {startup_ms:.2}ms -> http://{bound}\n  {ready}");
+    let scheme = if settings.tls.is_some() {
+        "https"
+    } else {
+        "http"
     };
-    if let Err(e) = serve_http(&addr, static_dir, make_vm, announce) {
+    let announce = move |bound: std::net::SocketAddr| {
+        println!("rsc dev ready in {startup_ms:.2}ms -> {scheme}://{bound}\n  {ready}");
+    };
+    if let Err(e) = serve_http(&addr, static_dir, make_vm, settings, announce) {
         eprintln!("server error: {e}");
         return ExitCode::FAILURE;
     }

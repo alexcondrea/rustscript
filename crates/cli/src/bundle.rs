@@ -622,6 +622,7 @@ fn execute_extracted_bundle(bundle_root: &Path) -> ExitCode {
                     }
                     i += 2;
                 }
+                "--tls-cert" | "--tls-key" | "--body-limit" => i += 2,
                 _ => i += 1,
             }
         }
@@ -629,6 +630,18 @@ fn execute_extracted_bundle(bundle_root: &Path) -> ExitCode {
         if let Some(dir) = &static_dir {
             rsc_leafs::fs::set_static_dir(dir.clone());
         }
+        let settings = match rsc_leafs::ServerSettings::from_args_and_env(&args) {
+            Ok(settings) => settings,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let scheme = if settings.tls.is_some() {
+            "https"
+        } else {
+            "http"
+        };
 
         let resolved_db = db_path
             .or_else(|| env::var("RSC_DATABASE_URL").ok())
@@ -680,9 +693,9 @@ fn execute_extracted_bundle(bundle_root: &Path) -> ExitCode {
         });
 
         let announce = move |bound: std::net::SocketAddr| {
-            println!("{name} listening on http://{bound} (sqlite: `{resolved_db}`)");
+            println!("{name} listening on {scheme}://{bound} (sqlite: `{resolved_db}`)");
         };
-        if let Err(e) = serve_http(&addr, static_dir, make_vm, announce) {
+        if let Err(e) = serve_http(&addr, static_dir, make_vm, settings, announce) {
             eprintln!("server error: {e}");
             return ExitCode::FAILURE;
         }

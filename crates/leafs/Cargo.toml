@@ -25,6 +25,7 @@ rand = "0.8"
 ureq = { version = "2.12", features = ["json"] }
 rustls.workspace = true
 rustls-pki-types.workspace = true
+tokio-rustls.workspace = true
 webpki-roots.workspace = true
 lettre.workspace = true
 flate2.workspace = true
