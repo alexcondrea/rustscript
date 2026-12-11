@@ -27,6 +27,7 @@ RustScript ships with **23 standard modules** compiled directly into the `rsc` b
 | `std/xml` | `xml::decode`, `encode`, `parse`, `build` | — | XML read into a type or a tree and written back; DOCTYPEs refused |
 | `std/net` | `net::parse_ip`, `parse_prefix`, `contains` | `Net` (`!Net`: `lookup`, `connect`, `write`, `read`, `close`, `exchange_datagram`) | IP addresses and networks, name lookups, TCP connections, UDP exchanges |
 | `std/mail` | `mail::parse_address`, `parse_address_list`, `format_address`, `parse_message` | `Mail` (`!Mail`: `send` over SMTP with STARTTLS or TLS and login) | Email addresses and received headers read from text; mail with text, HTML and attachments sent |
+| `std/state` | — | `State` (`!State`: `get`, `set`, `update`, `get_or_init`) | Values shared by every request and task, changed one at a time; counters, caches, things loaded once |
 
 ## Functions and Capabilities
 

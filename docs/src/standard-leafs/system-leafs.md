@@ -214,3 +214,57 @@ about failed requests:
 
 In a test, `mock Log { ... }` records or drops the lines like any other
 capability.
+
+## `std/state` (`!State`)
+
+Values kept by name for as long as the program runs, shared by every
+request of `rsc dev` or a built server and by every `concurrent` task.
+There is no lock and no channel: a change goes through `State.update`, whose
+function sees the newest value and runs while no other `update` or `set` of
+that name does.
+
+```rust
+use std/http::{Request, Response, Error}
+use std/state::{State}
+
+fn count_visit() -> Int !State {
+    State.update("visits", 0, fn(n) { n + 1 })
+}
+
+fn load_greeting() -> String {
+    "hello"
+}
+
+fn greeting() -> String !State {
+    // `load_greeting` runs for the first caller only, as `sync.Once` would.
+    State.get_or_init("greeting", load_greeting)
+}
+
+pub fn routes(req: Request) -> Result<Response, Error> !State {
+    match req.path {
+        "/debug/visits" => {
+            let visits: Int? = State.get("visits")
+            Ok(http::json({ "visits": visits ?? 0 }))
+        }
+        _ => Ok(http::text("${greeting()}, visitor ${count_visit()}")),
+    }
+}
+
+test "the tenth visitor" {
+    let n = mock State {
+        update(_name, _initial, change) => change(9),
+    } in { count_visit() }
+    assert_eq(n, 10)
+}
+```
+
+- `State.get<T>(name) -> T?`, `State.set(name, value)`: the type comes from
+  the call (`let visits: Int? = State.get("visits")`).
+- `State.update(name, initial, change) -> T` and `State.get_or_init(name,
+  init) -> T` keep the name claimed while their function runs. Calling one
+  of them inside such a function, or `set` of the claimed name, stops the
+  program with a message instead of waiting forever.
+- Each name holds one type; reading it as another stops the program.
+- A test reaches `State` only through `mock State`, so tests never share
+  values.
+

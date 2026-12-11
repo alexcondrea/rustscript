@@ -1988,6 +1988,9 @@ pub struct Vm {
     call_depth: usize,
     /// The `transaction` whose body runs, if one does.
     transaction: Option<TransactionId>,
+    /// The name whose `State.update` or `State.get_or_init` function runs,
+    /// if one does: the name stays claimed until the function returns.
+    state_claimed: Option<String>,
     /// Where the first run-time error stood in the source: `None` until one
     /// happened, then `Some` of the place, if it is known.
     error_span: Arc<Mutex<Option<Option<rsc_diagnostics::Span>>>>,
@@ -2171,6 +2174,7 @@ impl Vm {
             builtin_ext: None,
             call_depth: 0,
             transaction: None,
+            state_claimed: None,
             error_span: Arc::default(),
             field_defaults: HashMap::new(),
             stdout: Vec::new(),
@@ -2923,6 +2927,12 @@ impl Vm {
         {
             return self.run_transaction(cap, body);
         }
+        if cap == "State"
+            && !self.mock_stack.iter().any(|(mock_cap, _)| mock_cap == cap)
+            && let Some(answer) = self.run_state(method, ret_ty, args)?
+        {
+            return Ok(answer);
+        }
         let mut mocked = false;
         for (mock_cap, handlers) in self.mock_stack.iter().rev() {
             if mock_cap == cap {
@@ -2973,6 +2983,126 @@ impl Vm {
         Err(format!(
             "capability `{cap}.{method}` called without an active `mock {cap}` or host provider"
         ))
+    }
+
+    /// The parts of `State` that run here, not in the leaf: `update` and
+    /// `get_or_init` run their function while the leaf keeps the name
+    /// claimed, so no other request or task changes it in between. `None`
+    /// passes the call on to the leaf as it is.
+    fn run_state(
+        &mut self,
+        method: &str,
+        ret_ty: Option<&Ty>,
+        args: &[Value],
+    ) -> Result<Option<Value>, String> {
+        let Some(Value::String(name)) = args.first() else {
+            return Ok(None);
+        };
+        let name = name.as_str().to_string();
+        if matches!(method, "update" | "get_or_init")
+            && let Some(claimed) = &self.state_claimed
+        {
+            return Err(format!(
+                "`State.{method}(\"{name}\")` runs inside the function of `State` for `\"{claimed}\"`; read with `State.get` there, or change the two names one after the other"
+            ));
+        }
+        if method == "set" && self.state_claimed.as_deref() == Some(name.as_str()) {
+            return Err(format!(
+                "`State.set(\"{name}\")` runs inside the function that changes `\"{name}\"`; return the new value from that function instead"
+            ));
+        }
+        let Some(host) = self.host_caps.get("State").cloned() else {
+            return Ok(None);
+        };
+        let step = |vm: &Vm, step: &str, step_args: &[Value]| {
+            let ctx = CapabilityCallCtx {
+                cap: "State",
+                method: step,
+                type_arg: None,
+                program: &vm.program,
+                field_defaults: &vm.field_defaults,
+                transaction: vm.transaction,
+            };
+            host(&ctx, step_args)
+        };
+        let name_value = Value::String(Arc::new(name.clone()));
+        let check = |value: &Value, ret_ty: Option<&Ty>| -> Result<(), String> {
+            match ret_ty {
+                Some(expected) if !value_has_type(value, expected) => Err(format!(
+                    "`State` holds `{}` under `\"{name}\"`, but this call expects `{}`; use one type for each name",
+                    value.debug_str(),
+                    display_name(&expected.display())
+                )),
+                _ => Ok(()),
+            }
+        };
+        match (method, args) {
+            ("get", _) => {
+                let answer = step(self, "get", &[name_value])?;
+                if let (Value::Option(Some(value)), Some(Ty::Option(inner))) = (&answer, ret_ty) {
+                    check(value, Some(inner))?;
+                }
+                Ok(Some(answer))
+            }
+            ("update", [_, _, Value::Closure(change)])
+            | ("get_or_init", [_, Value::Closure(change)]) => {
+                let held = step(self, "claim", std::slice::from_ref(&name_value))?;
+                let release = |vm: &Vm, value: Option<Value>| {
+                    step(
+                        vm,
+                        "release",
+                        &[name_value.clone(), Value::Option(value.map(Box::new))],
+                    )
+                };
+                let current = match held {
+                    Value::Option(current) => current.map(|value| *value),
+                    _ => None,
+                };
+                if let Some(value) = &current
+                    && let Err(error) = check(value, ret_ty)
+                {
+                    release(self, None)?;
+                    return Err(error);
+                }
+                let outcome = match (method, current) {
+                    ("get_or_init", Some(value)) => {
+                        release(self, None)?;
+                        return Ok(Some(value));
+                    }
+                    ("get_or_init", None) => self.with_state_claimed(&name, |vm| {
+                        vm.call_func(change.func_id, &[], &change.captures)
+                    }),
+                    (_, current) => {
+                        let old = current.unwrap_or_else(|| args[1].clone());
+                        self.with_state_claimed(&name, |vm| {
+                            vm.call_func(change.func_id, &[old], &change.captures)
+                        })
+                    }
+                };
+                match outcome {
+                    Ok(new) => {
+                        release(self, Some(new.clone()))?;
+                        Ok(Some(new))
+                    }
+                    Err(error) => {
+                        let _ = release(self, None);
+                        Err(error)
+                    }
+                }
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn with_state_claimed(
+        &mut self,
+        name: &str,
+        run: impl FnOnce(&mut Vm) -> Result<Value, String>,
+    ) -> Result<Value, String> {
+        self.state_claimed = Some(name.to_string());
+        let outcome = run(self);
+        self.state_claimed = None;
+        outcome
     }
 
     /// `cap.transaction(body)`: the leaf begins a transaction, the body runs
@@ -3625,6 +3755,7 @@ impl Vm {
             builtin_ext: self.builtin_ext.clone(),
             call_depth: self.call_depth,
             transaction: self.transaction,
+            state_claimed: self.state_claimed.clone(),
             error_span: self.error_span.clone(),
             field_defaults: HashMap::new(),
             stdout: Vec::new(),

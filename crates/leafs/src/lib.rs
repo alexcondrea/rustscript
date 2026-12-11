@@ -33,6 +33,7 @@ pub mod random;
 pub mod regexp;
 pub mod server;
 pub mod sql;
+pub mod state;
 pub mod std_contracts;
 pub mod std_modules;
 mod tls;
@@ -73,6 +74,7 @@ pub fn attach_std_leafs(vm: &mut Vm, sql_state: SqlState) {
         mail::make_mail_functions_handler(),
     );
     vm.register_capability("Mail", mail::make_mail_handler());
+    vm.register_capability("State", state::make_state_handler());
     vm.register_capability(
         std_functions_name("encoding"),
         encoding::make_encoding_handler(),
@@ -207,6 +209,7 @@ mod tests {
                 "std/xml",
                 "std/net",
                 "std/mail",
+                "std/state",
             ]
         );
         for path in list_std_leafs() {

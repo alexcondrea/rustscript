@@ -102,6 +102,8 @@ const NET_CONTRACT: &str = include_str!("contracts/std_net.rsx");
 
 const MAIL_CONTRACT: &str = include_str!("contracts/std_mail.rsx");
 
+const STATE_CONTRACT: &str = include_str!("contracts/std_state.rsx");
+
 /// The constants, `Float` methods and functions `std/math` adds.
 const MATH_CONTRACT: &str = include_str!("contracts/std_math.rsx");
 
@@ -143,6 +145,7 @@ const STD_LEAFS: &[&str] = &[
     "std/xml",
     "std/net",
     "std/mail",
+    "std/state",
 ];
 
 /// Returns the list of standard Capability Leaf module paths.
@@ -176,6 +179,7 @@ pub fn leaf_contract(module_path: &str) -> Option<&'static str> {
         "std/xml" => Some(XML_CONTRACT),
         "std/net" => Some(NET_CONTRACT),
         "std/mail" => Some(MAIL_CONTRACT),
+        "std/state" => Some(STATE_CONTRACT),
         _ => None,
     }
 }
@@ -233,7 +237,7 @@ pub fn check_imports(module: &Module, packages: &[String]) -> Vec<Diagnostic> {
             } else if import.path.first().is_some_and(|first| first == "std") {
                 (
                     format!("`{path}` is not a standard module"),
-                    "the standard modules are `std/sql`, `std/http`, `std/json`, `std/crypto`, `std/fs`, `std/env`, `std/clock`, `std/proc`, `std/log`, `std/list`, `std/map`, `std/text`, `std/url`, `std/encoding`, `std/math`, `std/random`, `std/path`, `std/archive`, `std/regex`, `std/html`, `std/xml`, `std/net` and `std/mail`; built-in types and functions need no import".to_string(),
+                    "the standard modules are `std/sql`, `std/http`, `std/json`, `std/crypto`, `std/fs`, `std/env`, `std/clock`, `std/proc`, `std/log`, `std/list`, `std/map`, `std/text`, `std/url`, `std/encoding`, `std/math`, `std/random`, `std/path`, `std/archive`, `std/regex`, `std/html`, `std/xml`, `std/net`, `std/mail` and `std/state`; built-in types and functions need no import".to_string(),
                 )
             } else {
                 (
@@ -414,6 +418,7 @@ pub fn preamble_for_imports(module: &Module) -> String {
     let mut need_xml = false;
     let mut need_net = false;
     let mut need_mail = false;
+    let mut need_state = false;
     let mut need_error = false;
 
     let user_declares_error = module.items.iter().any(|item| match item {
@@ -452,6 +457,7 @@ pub fn preamble_for_imports(module: &Module) -> String {
                 "std/xml" => need_xml = true,
                 "std/net" => need_net = true,
                 "std/mail" => need_mail = true,
+                "std/state" => need_state = true,
                 // `json::encode`, `json::decode` and `json::parse` are built directly into
                 // the typechecker, IR, and VM: only the types are declared.
                 "std/json" => need_json = true,
@@ -512,6 +518,7 @@ pub fn preamble_for_imports(module: &Module) -> String {
         (need_xml, "std/xml", body_of(XML_CONTRACT)),
         (need_net, "std/net", body_of(NET_CONTRACT)),
         (need_mail, "std/mail", body_of(MAIL_CONTRACT)),
+        (need_state, "std/state", body_of(STATE_CONTRACT)),
     ] {
         if needed {
             marked.push(format!("{SECTION_MARKER}{}\n{contract}", &path[4..]));
