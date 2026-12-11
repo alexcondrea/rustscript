@@ -1412,6 +1412,13 @@ pub fn main() !Http {
 }
 
 #[test]
+fn a_flag_without_its_value_is_refused() {
+    let args = ["--body-limit".to_string()];
+
+    assert!(crate::ServerSettings::from_args_and_env(&args).is_err());
+}
+
+#[test]
 fn a_certificate_without_a_key_is_refused() {
     let args = ["--tls-cert".to_string(), "cert.pem".to_string()];
 

@@ -194,6 +194,7 @@ fn set_mode_changes_the_permission_bits_metadata_reads() {
     assert_eq!(output, "750");
 }
 
+#[cfg(unix)]
 #[test]
 fn set_mode_of_a_missing_path_is_not_found() {
     let output = printed(

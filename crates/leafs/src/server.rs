@@ -96,15 +96,18 @@ impl ServerSettings {
     /// `RSC_TLS_KEY` and `RSC_BODY_LIMIT`. A certificate without a key, or
     /// the other way round, and a limit that is not a number are errors.
     pub fn from_args_and_env(args: &[String]) -> Result<Self, String> {
-        let flag = |name: &str, variable: &str| {
-            args.iter()
-                .position(|arg| arg == name)
-                .and_then(|at| args.get(at + 1).cloned())
-                .or_else(|| std::env::var(variable).ok().filter(|v| !v.is_empty()))
+        let flag = |name: &str, variable: &str| -> Result<Option<String>, String> {
+            match args.iter().position(|arg| arg == name) {
+                Some(at) => match args.get(at + 1).filter(|value| !value.starts_with("--")) {
+                    Some(value) => Ok(Some(value.clone())),
+                    None => Err(format!("`{name}` needs a value after it")),
+                },
+                None => Ok(std::env::var(variable).ok().filter(|v| !v.is_empty())),
+            }
         };
         let tls = match (
-            flag("--tls-cert", "RSC_TLS_CERT"),
-            flag("--tls-key", "RSC_TLS_KEY"),
+            flag("--tls-cert", "RSC_TLS_CERT")?,
+            flag("--tls-key", "RSC_TLS_KEY")?,
         ) {
             (Some(certificate), Some(key)) => Some(ServerTls {
                 certificate: PathBuf::from(certificate),
@@ -120,7 +123,7 @@ impl ServerSettings {
                 return Err("`--tls-key` needs `--tls-cert`, the certificate of the key".into());
             }
         };
-        let body_limit = match flag("--body-limit", "RSC_BODY_LIMIT") {
+        let body_limit = match flag("--body-limit", "RSC_BODY_LIMIT")? {
             Some(text) => text.parse::<usize>().map_err(|_| {
                 format!("`--body-limit` is a number of bytes, as in `--body-limit 52428800`; found `{text}`")
             })?,
