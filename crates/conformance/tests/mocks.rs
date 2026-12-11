@@ -3,7 +3,7 @@
 //! after `in`, and after the `mock`. Counting and recording calls is what a
 //! test needs a handler for.
 
-use rsc_conformance::{check_source, run_test_source};
+use rsc_conformance::{check_source, run_source, run_test_source};
 
 fn run(body: &str) -> Result<String, String> {
     let source = format!(
@@ -425,4 +425,49 @@ test "who" {
                 .to_string()
         )
     );
+}
+
+#[test]
+fn a_mocked_env_answers_the_numeric_ids_of_the_user() {
+    let source = r#"use std/env::{Env, Error, ErrorKind}
+
+fn owner() -> Result<String, Error> !Env {
+    Ok("${Env.user_id()?}:${Env.group_id()?}")
+}
+
+test "ids" {
+    mock Env {
+        user_id() => Ok(501),
+        group_id() => Err(Error { message: "no groups here", kind: ErrorKind::NotFound }),
+    } in {
+        println("${owner()}")
+    }
+}
+"#;
+
+    assert_eq!(
+        run_test_source(source),
+        Ok(
+            "Err(Error { message: \"no groups here\", kind: ErrorKind::NotFound, cause: None })"
+                .to_string()
+        )
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn env_answers_the_ids_id_gives() {
+    let id = |flag: &str| {
+        let out = std::process::Command::new("id").arg(flag).output().unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    let source = r#"use std/env::{Env, Error}
+
+fn main() -> Result<(), Error> !Env {
+    println("${Env.user_id()?} ${Env.group_id()?}")
+    Ok(())
+}
+"#;
+
+    assert_eq!(run_source(source), Ok(format!("{} {}", id("-u"), id("-g"))));
 }

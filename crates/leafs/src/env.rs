@@ -75,6 +75,13 @@ fn handle_env(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Stri
                 rsc_vm::ERROR_KIND_NOT_FOUND,
             ),
         }),
+        "user_id" | "group_id" => Ok(match numeric_id(ctx.method == "user_id") {
+            Some(id) => make_ok_result(Value::Int(id)),
+            None => crate::std_error_result_of_kind(
+                "this system has no numeric user and group ids".into(),
+                rsc_vm::ERROR_KIND_NOT_FOUND,
+            ),
+        }),
         "hostname" => Ok(match hostname::get() {
             Ok(name) => {
                 make_ok_result(Value::String(Arc::new(name.to_string_lossy().into_owned())))
@@ -121,6 +128,27 @@ fn handle_env(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Stri
             _ => Err("`Env.exit` expects `status: Int`".into()),
         },
         other => Err(format!("unknown method `Env.{other}`")),
+    }
+}
+
+/// The effective user id, or with `user` false the effective group id.
+fn numeric_id(user: bool) -> Option<i64> {
+    #[cfg(unix)]
+    {
+        // SAFETY: `geteuid` and `getegid` take nothing and cannot fail.
+        let id = unsafe {
+            if user {
+                libc::geteuid()
+            } else {
+                libc::getegid()
+            }
+        };
+        Some(i64::from(id))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = user;
+        None
     }
 }
 

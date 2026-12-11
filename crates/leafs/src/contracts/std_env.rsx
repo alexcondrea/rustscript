@@ -37,6 +37,11 @@ pub capability Env {
     // The login name of the user running the program; `NotFound` when the
     // system knows none.
     fn user_name() -> Result<String, Error>
+    // The numeric ids of the user and the group running the program, as
+    // file owners and `id -u`/`id -g` give them; `NotFound` on a system
+    // without them (Windows).
+    fn user_id() -> Result<Int, Error>
+    fn group_id() -> Result<Int, Error>
     // The name of the machine, as the system reports it.
     fn hostname() -> Result<String, Error>
     // The next line of the standard input, without its `\n` or `\r\n`, for
