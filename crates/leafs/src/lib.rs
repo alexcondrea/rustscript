@@ -38,6 +38,7 @@ pub mod sql;
 pub mod state;
 pub mod std_contracts;
 pub mod std_modules;
+pub mod template;
 mod tls;
 pub mod url;
 pub mod xml;
@@ -90,6 +91,10 @@ pub fn attach_std_leafs(vm: &mut Vm, sql_state: SqlState) {
     vm.register_capability(std_functions_name("regex"), regexp::make_regex_handler());
     vm.register_capability(std_functions_name("html"), html::make_html_handler());
     vm.register_capability(std_functions_name("xml"), xml::make_xml_handler());
+    vm.register_capability(
+        std_functions_name("template"),
+        template::make_template_handler(),
+    );
     vm.register_capability(
         std_functions_name("archive"),
         archive::make_archive_handler(),
@@ -217,6 +222,7 @@ mod tests {
                 "std/mail",
                 "std/state",
                 "std/image",
+                "std/template",
             ]
         );
         for path in list_std_leafs() {

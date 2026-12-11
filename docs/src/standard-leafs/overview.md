@@ -28,6 +28,7 @@ RustScript ships with **23 standard modules** compiled directly into the `rsc` b
 | `std/net` | `net::parse_ip`, `parse_prefix`, `contains` | `Net` (`!Net`: `lookup`, `connect`, `write`, `read`, `close`, `exchange_datagram`) | IP addresses and networks, name lookups, TCP connections, UDP exchanges |
 | `std/mail` | `mail::parse_address`, `parse_address_list`, `format_address`, `parse_message` | `Mail` (`!Mail`: `send` over SMTP with STARTTLS or TLS and login) | Email addresses and received headers read from text; mail with text, HTML and attachments sent |
 | `std/state` | — | `State` (`!State`: `get`, `set`, `update`, `get_or_init`) | Values shared by every request and task, changed one at a time; counters, caches, things loaded once |
+| `std/template` | `template::parse`, `render_text`, `render_html` | — | Logic-less templates read when the program runs, written as text or as HTML escaped for where each value stands |
 | `std/image` | `image::format_of`, `decode`, `encode`, `new`, `pixel`, `set_pixel`, `crop`, `resize`, `draw` | — | PNG, JPEG and GIF read into RGBA `Image` values and written back; thumbnails and image checks |
 
 ## Functions and Capabilities
@@ -43,7 +44,7 @@ A file imports a module once: `use std/http` makes `http::` usable, and the brac
 
 ## Shared `Error` Type
 
-`std/sql`, `std/http`, `std/json`, `std/crypto`, `std/fs`, `std/env`, `std/proc`, `std/url`, `std/encoding`, `std/path`, `std/archive`, `std/regex` and `std/xml` share the same unified error struct so `?` works seamlessly across Leafs without boilerplate error-wrapping:
+`std/sql`, `std/http`, `std/json`, `std/crypto`, `std/fs`, `std/env`, `std/proc`, `std/url`, `std/encoding`, `std/path`, `std/archive`, `std/regex`, `std/xml` and `std/template` share the same unified error struct so `?` works seamlessly across Leafs without boilerplate error-wrapping:
 
 ```rust
 pub enum ErrorKind {

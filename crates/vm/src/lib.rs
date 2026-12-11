@@ -83,6 +83,9 @@ pub struct EnumVal {
 #[derive(Debug, Clone, PartialEq)]
 pub enum HtmlNode {
     EscapedText(String),
+    /// Markup written as it is: what `template::render_html` wrote, every
+    /// value in it already escaped for where it stands.
+    Raw(String),
     Element {
         tag: String,
         attrs: Vec<(String, String)>,
@@ -101,6 +104,7 @@ impl HtmlNode {
     fn write_into(&self, out: &mut String) {
         match self {
             HtmlNode::EscapedText(s) => out.push_str(&escape_html(s)),
+            HtmlNode::Raw(markup) => out.push_str(markup),
             HtmlNode::Fragment(nodes) => {
                 for n in nodes {
                     n.write_into(out);
@@ -160,7 +164,7 @@ fn is_void_tag(tag: &str) -> bool {
 /// scheme (`javascript:`, `data:`, ...) becomes `#`. The scheme is read as a
 /// browser reads it: control characters and spaces around and inside are
 /// dropped and the case does not matter. Of a `srcset` the first URL decides.
-fn safe_url(raw: String) -> String {
+pub fn safe_url(raw: String) -> String {
     let cleaned: String = raw.chars().filter(|c| !c.is_control()).collect();
     let first = cleaned
         .split(|c: char| c.is_whitespace() || c == ',')

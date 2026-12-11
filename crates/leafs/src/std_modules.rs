@@ -939,6 +939,7 @@ mod tests {
                         "set_pixel"
                     ]
                 ),
+                ("std/template", vec!["parse", "render_html", "render_text"]),
             ]
         );
     }

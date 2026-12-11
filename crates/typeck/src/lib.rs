@@ -796,7 +796,7 @@ fn builtin_methods(ty: &Ty) -> Option<&'static [&'static str]> {
 /// `crypto::hash(...)`, `json::encode(...)`.
 const STD_FUNCTION_MODULES: &[&str] = &[
     "archive", "crypto", "encoding", "env", "html", "http", "image", "json", "mail", "math", "net",
-    "path", "regex", "url", "xml",
+    "path", "regex", "template", "url", "xml",
 ];
 
 /// The functions of `std/json`, which the compiler has built in.
