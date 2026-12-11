@@ -166,10 +166,16 @@ pub struct Certificate {
 pub fn parse_certificate(der: Bytes) -> Result<Certificate, Error>
 // Whether `issuer` issued `certificate`: `certificate` names it as its
 // issuer, `issuer` is a CA, and its key made the signature (RSA PKCS #1
-// v1.5, ECDSA or Ed25519; `false` for RSA-PSS). It checks no dates, host
-// names or revocation; a chain is checked link by link, with the dates of
-// each, up to a certificate the program trusts.
+// v1.5, ECDSA or Ed25519; `false` for RSA-PSS). One link only, with no
+// dates or host names: `verify_chain` checks a whole chain.
 pub fn issued_by(certificate: Certificate, issuer: Certificate) -> Bool
+// `Ok` when a chain runs from `leaf` through some of `intermediates` (in
+// any order) up to one of `roots`, every certificate in it valid at `at`,
+// the CAs allowed to issue and `leaf` meant for a server, and `leaf` names
+// `host` in its subject alternative names when `host` is given. `Invalid`
+// with what failed: no chain to a root, a date, a signature, the host.
+// There is no revocation check.
+pub fn verify_chain(leaf: Certificate, intermediates: List<Certificate>, roots: List<Certificate>, at: DateTime, host: String? = None) -> Result<(), Error>
 // Whether `password` is the one an Argon2id `hash` was made from.
 pub fn verify_password(password: String, hash: String) -> Bool
 

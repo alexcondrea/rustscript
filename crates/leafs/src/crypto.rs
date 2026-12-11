@@ -235,6 +235,32 @@ fn handle_crypto(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, S
                 _ => false,
             }))
         }
+        "verify_chain" => {
+            let leaf = crypto_certificate::of_value(arg.value(0)?)?;
+            let intermediates = certificates(arg.value(1)?)?;
+            let roots = certificates(arg.value(2)?)?;
+            let Value::DateTime(at) = arg.value(3)? else {
+                return Err("`crypto::verify_chain` takes `at` as a `DateTime`".to_string());
+            };
+            let host = match arg.args.get(4) {
+                None | Some(Value::Option(None)) => None,
+                Some(Value::Option(Some(host))) => match host.as_ref() {
+                    Value::String(host) => Some(host.as_str()),
+                    other => return Err(format!("`host` is a `String?`, found {other}")),
+                },
+                Some(Value::String(host)) => Some(host.as_str()),
+                Some(other) => return Err(format!("`host` is a `String?`, found {other}")),
+            };
+            let outcome = leaf.and_then(|leaf| {
+                crypto_certificate::verify_chain(&leaf, &intermediates?, &roots?, *at, host)
+            });
+            Ok(match outcome {
+                Ok(()) => crate::make_ok_result(Value::Unit),
+                Err(message) => {
+                    crate::std_error_result_of_kind(message, rsc_vm::ERROR_KIND_INVALID)
+                }
+            })
+        }
         "hash_password" => {
             let password = arg.string(0)?;
             let salt = SaltString::generate(&mut ArgonOsRng);
@@ -598,6 +624,22 @@ impl<A: Aead + AeadCore<NonceSize = aes_gcm::aead::consts::U12>> NonceTwelveAead
     ) -> Result<Vec<u8>, aes_gcm::Error> {
         Aead::decrypt(self, nonce, payload)
     }
+}
+
+/// The certificates of a `List<Certificate>`; the inner `Err` names one
+/// whose `der` holds none.
+fn certificates(value: &Value) -> Result<Result<Vec<crypto_certificate::Parsed>, String>, String> {
+    let Value::List(items) = value else {
+        return Err(format!("expected a `List<Certificate>`, got {value}"));
+    };
+    let mut parsed = Vec::with_capacity(items.len());
+    for item in items.iter() {
+        match crypto_certificate::of_value(item)? {
+            Ok(certificate) => parsed.push(certificate),
+            Err(message) => return Ok(Err(message)),
+        }
+    }
+    Ok(Ok(parsed))
 }
 
 /// `Ok(value)`, or an `Invalid` error with the message.

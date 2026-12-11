@@ -649,6 +649,82 @@ fn bytes_that_hold_no_certificate_are_invalid() {
     );
 }
 
+/// OpenSSL made a P-256 root CA for a chain of three.
+const CHAIN_ROOT_PEM: &str = "-----BEGIN CERTIFICATE-----\nMIIBljCCAT2gAwIBAgIUHke+o4v9+T3rLBbP4z1ntXl3H7EwCgYIKoZIzj0EAwIw\nGDEWMBQGA1UEAwwNQ2hhaW4gUm9vdCBDQTAgFw0yNjEyMTExMzU2NDNaGA8yMTI2\nMTExNzEzNTY0M1owGDEWMBQGA1UEAwwNQ2hhaW4gUm9vdCBDQTBZMBMGByqGSM49\nAgEGCCqGSM49AwEHA0IABJqwadoivY1ef6XewNcCIusLWjDx2XYFRTuWFjne+UxB\nUOccs8EAyXyF96T8rmx//N9fn+xworj56c1mqn5oVyujYzBhMB0GA1UdDgQWBBSQ\nZJaL5pBhnCEZUvm60LYGGw0sZjAfBgNVHSMEGDAWgBSQZJaL5pBhnCEZUvm60LYG\nGw0sZjAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBBjAKBggqhkjOPQQD\nAgNHADBEAiBhPp8T3MUwE6RsYyH/MPXC0qIM3ysphMafV6t+YdG2bgIgEczJ7sKu\nXFh/lCbwGklFv1ErvMxZ4nCBBCLWgtRoLg8=\n-----END CERTIFICATE-----";
+/// OpenSSL made a P-256 intermediate CA the chain root issued.
+const CHAIN_INTERMEDIATE_PEM: &str = "-----BEGIN CERTIFICATE-----\nMIIBjjCCATOgAwIBAgICEAEwCgYIKoZIzj0EAwIwGDEWMBQGA1UEAwwNQ2hhaW4g\nUm9vdCBDQTAgFw0yNjEyMTExMzU2NDNaGA8yMTI2MTExNzEzNTY0M1owIDEeMBwG\nA1UEAwwVQ2hhaW4gSW50ZXJtZWRpYXRlIENBMFkwEwYHKoZIzj0CAQYIKoZIzj0D\nAQcDQgAEi4oLnhcyiLEJ4uATMHZH5G9+s4qzROsQm3jAdsbj9KCNLJTFEcxDlwxI\nhax8PW/NPLbn/YZp8z6ihD/B0V4UsqNjMGEwDwYDVR0TAQH/BAUwAwEB/zAOBgNV\nHQ8BAf8EBAMCAQYwHQYDVR0OBBYEFItiqYb0BX0UR/6x0Zjx5q+qK4AcMB8GA1Ud\nIwQYMBaAFJBklovmkGGcIRlS+brQtgYbDSxmMAoGCCqGSM49BAMCA0kAMEYCIQDw\ncGiCjHMKqZFSura+FkOUjbbFgbWVj9o83VrVzlKXRAIhAKk7VzZIsquzVFjvkcA2\n/6hmH4w2G/IHhycaKItaC44L\n-----END CERTIFICATE-----";
+/// OpenSSL made a server certificate for `api.example.com` the intermediate issued.
+const CHAIN_LEAF_PEM: &str = "-----BEGIN CERTIFICATE-----\nMIIBqzCCAVCgAwIBAgICIAIwCgYIKoZIzj0EAwIwIDEeMBwGA1UEAwwVQ2hhaW4g\nSW50ZXJtZWRpYXRlIENBMCAXDTI2MTIxMTEzNTY0M1oYDzIxMjYxMTE3MTM1NjQz\nWjAaMRgwFgYDVQQDDA9hcGkuZXhhbXBsZS5jb20wWTATBgcqhkjOPQIBBggqhkjO\nPQMBBwNCAATNDUWFx6U8CaRkb/7cqIdOXIywFZCrC+OQlTJLY7CouaSr8PjXHVV7\ni7Xz5SCzTXNuUiq93ElEKkW3o3DutC61o34wfDAJBgNVHRMEAjAAMBoGA1UdEQQT\nMBGCD2FwaS5leGFtcGxlLmNvbTATBgNVHSUEDDAKBggrBgEFBQcDATAdBgNVHQ4E\nFgQU3rCZU6N9BfdcYh8mONMiqSKp7JEwHwYDVR0jBBgwFoAUi2KphvQFfRRH/rHR\nmPHmr6orgBwwCgYIKoZIzj0EAwIDSQAwRgIhAKSw/4wcTgOAy1e6kfQe6w0YZysw\ncaCcOy76ouFxW/17AiEA97kRdP9cUJr3ZdxD5H91UCCXohwNR5c++/lPFuEsqkg=\n-----END CERTIFICATE-----";
+
+fn chains(body: &str) -> String {
+    certificates(&format!(
+        "    let chain_root = read(\"{}\")?\n    let intermediate = read(\"{}\")?\n    let server = read(\"{}\")?\n    let at = DateTime.parse(\"2030-01-01T00:00:00Z\") ?? server.not_before\n{body}",
+        CHAIN_ROOT_PEM.replace('\n', "\\n"),
+        CHAIN_INTERMEDIATE_PEM.replace('\n', "\\n"),
+        CHAIN_LEAF_PEM.replace('\n', "\\n"),
+    ))
+}
+
+fn verified(call: &str) -> String {
+    chains(&format!(
+        "    match {call} {{\n        Ok(_) => println(\"ok\"),\n        Err(e) => println(\"${{e.kind == ErrorKind::Invalid}} ${{e.message}}\"),\n    }}"
+    ))
+}
+
+#[test]
+fn a_chain_through_an_intermediate_to_a_root_holds_for_its_host() {
+    assert_eq!(
+        verified(
+            r#"crypto::verify_chain(server, [intermediate], [chain_root], at, Some("api.example.com"))"#
+        ),
+        "ok"
+    );
+}
+
+#[test]
+fn a_leaf_a_root_issued_holds_without_intermediates() {
+    assert_eq!(
+        verified(r#"crypto::verify_chain(leaf, [], [rsa_root, root], at)"#),
+        "ok"
+    );
+}
+
+#[test]
+fn a_chain_without_its_intermediate_reaches_no_root() {
+    assert_eq!(
+        verified("crypto::verify_chain(server, [], [chain_root], at)"),
+        "true no chain leads from the certificate to one of `roots`"
+    );
+}
+
+#[test]
+fn a_chain_is_not_valid_for_another_host() {
+    assert_eq!(
+        verified(
+            r#"crypto::verify_chain(server, [intermediate], [chain_root], at, Some("www.example.com"))"#
+        ),
+        "true the certificate is not valid for `www.example.com`"
+    );
+}
+
+#[test]
+fn a_chain_after_its_dates_has_expired() {
+    assert_eq!(
+        verified(
+            r#"crypto::verify_chain(server, [intermediate], [chain_root], DateTime.parse("2200-01-01T00:00:00Z") ?? at)"#
+        ),
+        "true a certificate of the chain has expired at `at`"
+    );
+}
+
+#[test]
+fn a_ca_is_no_leaf_of_a_chain() {
+    assert_eq!(
+        verified("crypto::verify_chain(intermediate, [], [chain_root], at)"),
+        "true `leaf` is a CA, not the certificate of a server"
+    );
+}
+
 #[test]
 fn hkdf_asked_for_any_length_answers_without_running_out_of_memory() {
     assert_eq!(

@@ -252,25 +252,27 @@ pub struct Certificate {
 pub fn parse_certificate(der: Bytes) -> Result<Certificate, Error>
 // Whether `issuer` issued `certificate`: `certificate` names it as its
 // issuer, `issuer` is a CA, and its key made the signature (RSA PKCS #1
-// v1.5, ECDSA or Ed25519; `false` for RSA-PSS).
+// v1.5, ECDSA or Ed25519; `false` for RSA-PSS). One link only.
 pub fn issued_by(certificate: Certificate, issuer: Certificate) -> Bool
+// `Ok` when a chain runs from `leaf` through some of `intermediates` up to
+// one of `roots`, each certificate valid at `at`, and `leaf` names `host`
+// when given; `Invalid` with what failed.
+pub fn verify_chain(leaf: Certificate, intermediates: List<Certificate>, roots: List<Certificate>, at: DateTime, host: String? = None) -> Result<(), Error>
 ```
 
-`issued_by` checks one link. A chain is checked link by link up to a certificate the program trusts, each within its dates; there is no store of system roots, no revocation and no host name matching here, which belong to TLS:
+`verify_chain` checks a whole chain the way a TLS client checks a server: the intermediates may come in any order, every CA must be allowed to issue, `leaf` must be a certificate for a server (not a CA, and with `serverAuth` among its extended key usages when it lists any), and `host` is matched against its DNS and IP subject alternative names, not its common name. The roots are the ones the program passes; there is no store of built-in roots and no revocation check. The time is an argument, so the check is a plain function and a test pins it:
 
 ```rust
-use std/crypto::{Certificate}
+use std/crypto::{Certificate, Error}
 use std/list
 
-// `chain` runs from the server's certificate up to the one `root` issued.
-pub fn chain_holds(chain: List<Certificate>, root: Certificate, now: DateTime) -> Bool {
-    var issuer = root
-    var holds = true
-    for certificate in chain.reverse() {
-        holds = holds && crypto::issued_by(certificate, issuer) && certificate.not_before <= now && now <= certificate.not_after
-        issuer = certificate
+// The server's chain as it sent it, checked against the one root this
+// program trusts.
+pub fn check_server(chain: List<Certificate>, root: Certificate, now: DateTime, host: String) -> Result<(), Error> {
+    match chain[0] {
+        Some(leaf) => crypto::verify_chain(leaf, chain.slice(1), [root], now, Some(host)),
+        None => Err(Error { message: "the server sent no certificate" }),
     }
-    holds
 }
 ```
 

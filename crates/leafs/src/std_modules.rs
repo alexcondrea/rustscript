@@ -860,6 +860,7 @@ mod tests {
                         "shake",
                         "shared_secret",
                         "verify",
+                        "verify_chain",
                         "verify_password"
                     ]
                 ),

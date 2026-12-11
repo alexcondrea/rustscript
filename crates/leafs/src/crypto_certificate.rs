@@ -179,3 +179,80 @@ fn hex(bytes: &[u8]) -> String {
         .unwrap_or(bytes.len().saturating_sub(1));
     bytes[start..].iter().map(|b| format!("{b:02x}")).collect()
 }
+
+/// Whether a chain runs from `leaf` through `intermediates` up to one of
+/// `roots`, each certificate valid at `at` (nanoseconds since 1970) and
+/// meant for a server, and `leaf` names `host` when one is given.
+pub(crate) fn verify_chain(
+    leaf: &Parsed,
+    intermediates: &[Parsed],
+    roots: &[Parsed],
+    at: i128,
+    host: Option<&str>,
+) -> Result<(), String> {
+    use rustls::CertificateError as Failure;
+    use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+
+    let seconds = u64::try_from(at.div_euclid(1_000_000_000))
+        .map_err(|_| "`at` lies before 1970, before any certificate".to_string())?;
+    let name = host
+        .map(|host| {
+            ServerName::try_from(host)
+                .map_err(|_| format!("`{host}` is no host name or IP address"))
+        })
+        .transpose()?;
+    let mut store = rustls::RootCertStore::empty();
+    for root in roots {
+        store
+            .add(CertificateDer::from(root.der.as_slice()))
+            .map_err(|e| format!("a certificate of `roots` cannot be trusted: {e}"))?;
+    }
+    let leaf_der = CertificateDer::from(leaf.der.as_slice());
+    let parsed = rustls::server::ParsedCertificate::try_from(&leaf_der)
+        .map_err(|e| format!("the certificate cannot be checked: {e}"))?;
+    let intermediates: Vec<CertificateDer> = intermediates
+        .iter()
+        .map(|certificate| CertificateDer::from(certificate.der.as_slice()))
+        .collect();
+    let algorithms = rustls::crypto::ring::default_provider()
+        .signature_verification_algorithms
+        .all;
+    let failure = |error: rustls::Error| match error {
+        rustls::Error::InvalidCertificate(failure) => match failure {
+            Failure::UnknownIssuer => {
+                "no chain leads from the certificate to one of `roots`".to_string()
+            }
+            Failure::Expired | Failure::ExpiredContext { .. } => {
+                "a certificate of the chain has expired at `at`".to_string()
+            }
+            Failure::NotValidYet | Failure::NotValidYetContext { .. } => {
+                "a certificate of the chain is not valid yet at `at`".to_string()
+            }
+            Failure::BadSignature => "a signature in the chain does not hold".to_string(),
+            Failure::NotValidForName | Failure::NotValidForNameContext { .. } => format!(
+                "the certificate is not valid for `{}`",
+                host.unwrap_or_default()
+            ),
+            Failure::InvalidPurpose | Failure::InvalidPurposeContext { .. } => {
+                "the certificate is not one for a server".to_string()
+            }
+            Failure::Other(other) if other.to_string().contains("CaUsedAsEndEntity") => {
+                "`leaf` is a CA, not the certificate of a server".to_string()
+            }
+            other => format!("the chain does not hold: {other:?}"),
+        },
+        other => format!("the chain does not hold: {other}"),
+    };
+    rustls::client::verify_server_cert_signed_by_trust_anchor(
+        &parsed,
+        &store,
+        &intermediates,
+        UnixTime::since_unix_epoch(std::time::Duration::from_secs(seconds)),
+        algorithms,
+    )
+    .map_err(failure)?;
+    if let Some(name) = name {
+        rustls::client::verify_server_name(&parsed, &name).map_err(failure)?;
+    }
+    Ok(())
+}
