@@ -56,10 +56,13 @@ fn main() -> ExitCode {
             rsc_leafs::env::set_program_args(args.iter().skip(2).cloned().collect());
             cmd_run(Path::new(target))
         }
-        "test" => {
-            let target = args.get(1).map(|s| s.as_str()).unwrap_or(".");
-            cmd_test(Path::new(target))
-        }
+        "test" => match test_args(&args[1..]) {
+            Ok((target, filter)) => cmd_test(Path::new(target), filter),
+            Err(message) => {
+                eprintln!("error: {message}");
+                ExitCode::FAILURE
+            }
+        },
         "dev" => cmd_dev(&args[1..]),
         "doc" => cmd_doc(args.get(1).map(|s| s.as_str())),
         "types" => cmd_types(&args[1..]),
@@ -87,7 +90,7 @@ fn print_usage() {
            rsc add <spec> [--path <dir>]           Add a pure `.rsx` or native Rust Leaf package\n  \
            rsc build [file.rsx|dir] [-o out_bin]   Bundle app + Leafs into a standalone native binary\n  \
            rsc run [file.rsx|dir]                  Parse, typecheck, and execute `main()` in memory\n  \
-           rsc test [file.rsx|dir]                 Run inline `test \"...\"` blocks with deterministic mocks\n  \
+           rsc test [file.rsx|dir] [--filter <t>]  Run inline `test \"...\"` blocks with deterministic mocks\n  \
            rsc check [--json] [file.rsx|dir]       Typecheck `.rsx` sources & packages without executing\n  \
            rsc fix [file.rsx|dir]                  Automatically apply compiler fixes (e.g. missing `!Capabilities`)\n  \
            rsc fmt [--check|--stdin] [file|dir]    Format `.rsx` sources in canonical zero-config style\n  \
@@ -852,7 +855,29 @@ fn cmd_run(target: &Path) -> ExitCode {
     }
 }
 
-fn cmd_test(target: &Path) -> ExitCode {
+/// `rsc test [file.rsx|dir] [--filter <text>]`: the target and the part of
+/// a test name that selects the tests to run.
+fn test_args(args: &[String]) -> Result<(&str, &str), String> {
+    let mut target = None;
+    let mut filter = "";
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        if arg == "--filter" {
+            filter = rest
+                .next()
+                .ok_or("`--filter` needs a part of a test name, as in `rsc test --filter login`")?;
+        } else if arg.starts_with("--") {
+            return Err(format!(
+                "`rsc test` has no option `{arg}`; it takes `--filter <text>`"
+            ));
+        } else if target.replace(arg.as_str()).is_some() {
+            return Err("`rsc test` runs one file or folder".to_string());
+        }
+    }
+    Ok((target.unwrap_or("."), filter))
+}
+
+fn cmd_test(target: &Path, filter: &str) -> ExitCode {
     let t0 = Instant::now();
     let exec = match load_executable(target) {
         Ok(ok) => ok,
@@ -871,7 +896,9 @@ fn cmd_test(target: &Path) -> ExitCode {
     };
 
     let mut vm = exec.make_vm(sql_state);
-    let outcomes = rsc_vm::on_vm_stack(move || vm.run_tests());
+    let part = filter.to_string();
+    let total = vm.program().tests.len();
+    let outcomes = rsc_vm::on_vm_stack(move || vm.run_tests_named(&part));
     let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
     let mut passed = 0usize;
@@ -895,8 +922,14 @@ fn cmd_test(target: &Path) -> ExitCode {
         }
     }
 
+    let filtered_out = total - outcomes.len();
+    let filtered = if filtered_out == 0 {
+        String::new()
+    } else {
+        format!("; {filtered_out} filtered out")
+    };
     println!(
-        "\ntest result: {}. {passed} passed; {failed} failed ({elapsed_ms:.2}ms)",
+        "\ntest result: {}. {passed} passed; {failed} failed{filtered} ({elapsed_ms:.2}ms)",
         if failed == 0 { "ok" } else { "FAILED" }
     );
 

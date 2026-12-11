@@ -2254,13 +2254,21 @@ impl Vm {
     }
 
     pub fn run_tests(&mut self) -> Vec<TestOutcome> {
-        self.on_a_stack_for_the_call_depth(Self::run_tests_here)
+        self.run_tests_named("")
     }
 
-    fn run_tests_here(&mut self) -> Vec<TestOutcome> {
+    /// Runs the tests whose name contains `part`; `""` runs every test.
+    pub fn run_tests_named(&mut self, part: &str) -> Vec<TestOutcome> {
+        self.on_a_stack_for_the_call_depth(|vm| vm.run_tests_here(part))
+    }
+
+    fn run_tests_here(&mut self, part: &str) -> Vec<TestOutcome> {
         let tests = self.program.tests.clone();
         let mut results = Vec::with_capacity(tests.len());
         for (name, fid) in tests {
+            if !name.contains(part) {
+                continue;
+            }
             self.mock_stack.clear();
             *self.error_span.lock().unwrap_or_else(|e| e.into_inner()) = None;
             match self.call_func(fid, &[], &[]) {
