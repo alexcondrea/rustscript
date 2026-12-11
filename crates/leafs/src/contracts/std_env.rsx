@@ -10,6 +10,21 @@ pub struct Error {
     pub kind: ErrorKind = ErrorKind::Internal,
 }
 
+// The arguments of a program taken apart by `env::parse_args`.
+pub struct Args {
+    // `--name=value` as `"name": "value"`, `--name` as `"name": "true"`.
+    pub flags: Map<String, String>,
+    // Every other argument, in order, and all of them after `--`.
+    pub positional: List<String>,
+}
+
+// The flags and the other arguments of `args`, usually `Env.args()`. A
+// flag is `--name=value` or `--name`; there is no `--name value`, which
+// could not be told from a flag followed by an argument. `-`, negative
+// numbers and everything after `--` are positional. A flag given twice,
+// `--` followed by `=` or `-`, and a short flag such as `-v` are `Invalid`.
+pub fn parse_args(args: List<String>) -> Result<Args, Error>
+
 pub capability Env {
     fn get(key: String) -> String?
     fn require(key: String) -> Result<String, Error>

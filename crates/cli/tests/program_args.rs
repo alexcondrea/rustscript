@@ -94,3 +94,50 @@ pub fn main() !Env {
 
     assert_eq!(run_with_input("invalid", source, &[0xff, 0xfe]), "true\n");
 }
+
+const PARSE_ARGS: &str = r#"use std/env::{Env, Error}
+
+pub fn main() -> Result<(), Error> !Env {
+    let args = env::parse_args(Env.args())?
+    let port = args.flags["port"] ?? "8080"
+    println("${port} ${args.flags["verbose"] ?? "false"} ${args.positional}")
+    Ok(())
+}
+"#;
+
+fn rsc_run_parse_args(name: &str, program_args: &[&str]) -> (String, String) {
+    let dir: PathBuf =
+        std::env::temp_dir().join(format!("rsc_parse_args_{}_{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("main.rsx");
+    fs::write(&file, PARSE_ARGS).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_rsc"))
+        .arg("run")
+        .arg(&file)
+        .args(program_args)
+        .output()
+        .unwrap();
+    let _ = fs::remove_dir_all(&dir);
+    (
+        String::from_utf8_lossy(&output.stdout).trim().to_string(),
+        String::from_utf8_lossy(&output.stderr).trim().to_string(),
+    )
+}
+
+#[test]
+fn parse_args_reads_flags_and_positional_arguments() {
+    let (stdout, _) = rsc_run_parse_args(
+        "flags",
+        &["in.txt", "--port=9000", "--verbose", "--", "--x"],
+    );
+
+    assert_eq!(stdout, r#"9000 true ["in.txt", "--x"]"#);
+}
+
+#[test]
+fn parse_args_refuses_a_flag_given_twice() {
+    let (_, stderr) = rsc_run_parse_args("twice", &["--port=1", "--port=2"]);
+
+    assert!(stderr.contains("`--port` is given twice"), "{stderr}");
+}

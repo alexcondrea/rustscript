@@ -63,6 +63,7 @@ pub fn attach_std_leafs(vm: &mut Vm, sql_state: SqlState) {
     vm.register_capability(std_functions_name("crypto"), crypto::make_crypto_handler());
     vm.register_capability("Fs", fs::make_fs_handler());
     vm.register_capability("Env", env::make_env_handler());
+    vm.register_capability(std_functions_name("env"), env::make_env_functions_handler());
     vm.register_capability("Clock", clock::make_clock_handler());
     vm.register_capability("Proc", proc::make_proc_handler());
     vm.register_capability("Log", log::make_log_handler());

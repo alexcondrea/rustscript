@@ -102,6 +102,23 @@ pub capability Env {
 
 `Env.args()` is the arguments of the program, without the command that started it: `rsc run app.rsx export --all` gives `["export", "--all"]`, and a binary built by `rsc build` run as `./app export --all` gives the same. A run without arguments, `rsc dev` and `rsc test` give `[]`.
 
+`env::parse_args(Env.args())` takes them apart into `Args { flags: Map<String, String>, positional: List<String> }`. A flag is written `--name=value` or `--name` (its value is then `"true"`); there is no `--name value`, which could not be told from a flag followed by an argument. Everything after `--`, a lone `-` and negative numbers are positional. A flag given twice and a short flag such as `-v` are `Invalid`:
+
+```rust
+use std/env::{Env, Error}
+
+fn main() -> Result<(), Error> !Env {
+    // ./app --port=9000 --verbose in.txt
+    let args = env::parse_args(Env.args())?
+    let port = args.flags["port"] ?? "8080"
+    let verbose = args.flags["verbose"] == Some("true")
+    for file in args.positional {
+        println("${file} on ${port}, verbose ${verbose}")
+    }
+    Ok(())
+}
+```
+
 A program that reads what is piped into it takes the input whole and goes through its lines; a program that asks reads one answer at a time with `Env.read_line()`:
 
 ```rust

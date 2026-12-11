@@ -863,6 +863,7 @@ mod tests {
                         "verify_password"
                     ]
                 ),
+                ("std/env", vec!["parse_args"]),
                 (
                     "std/url",
                     vec![

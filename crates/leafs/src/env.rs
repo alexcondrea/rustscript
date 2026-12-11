@@ -90,3 +90,130 @@ fn handle_env(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Stri
         other => Err(format!("unknown method `Env.{other}`")),
     }
 }
+
+/// Builds the handler of the functions of `std/env`: `env::parse_args`.
+pub fn make_env_functions_handler() -> HostCapabilityHandler {
+    Arc::new(handle_env_functions)
+}
+
+fn handle_env_functions(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, String> {
+    match (ctx.method, args) {
+        ("parse_args", [Value::List(items)]) => {
+            let words = items
+                .iter()
+                .map(|item| match item {
+                    Value::String(word) => Ok(word.as_str().to_string()),
+                    other => Err(format!(
+                        "`env::parse_args` expects `List<String>`, got {other}"
+                    )),
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(match parse_args(&words) {
+                Ok(parsed) => make_ok_result(parsed.into_value()),
+                Err(message) => {
+                    crate::std_error_result_of_kind(message, rsc_vm::ERROR_KIND_INVALID)
+                }
+            })
+        }
+        (other, _) => Err(format!("unknown function `env::{other}`")),
+    }
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct ParsedArgs {
+    flags: Vec<(String, String)>,
+    positional: Vec<String>,
+}
+
+impl ParsedArgs {
+    fn into_value(self) -> Value {
+        let text = |s: String| Value::String(Arc::new(s));
+        Value::Struct(Arc::new(rsc_vm::StructVal {
+            name: "Args".to_string(),
+            fields: vec![
+                (
+                    "flags".to_string(),
+                    Value::Map(Arc::new(rsc_vm::map_keeping_first(
+                        self.flags.into_iter().map(|(k, v)| (text(k), text(v))),
+                    ))),
+                ),
+                (
+                    "positional".to_string(),
+                    Value::List(Arc::new(self.positional.into_iter().map(text).collect())),
+                ),
+            ],
+        }))
+    }
+}
+
+/// `--name=value` and `--name` (`"true"`) are flags; after `--` every
+/// argument is positional, as are `-` and negative numbers.
+fn parse_args(words: &[String]) -> Result<ParsedArgs, String> {
+    let mut parsed = ParsedArgs::default();
+    let mut rest = words.iter();
+    while let Some(word) = rest.next() {
+        if word == "--" {
+            parsed.positional.extend(rest.cloned());
+            break;
+        }
+        if let Some(flag) = word.strip_prefix("--") {
+            let (name, value) = flag.split_once('=').unwrap_or((flag, "true"));
+            if name.is_empty() || name.starts_with('-') {
+                return Err(format!(
+                    "`{word}` names no flag; write a flag as `--name` or `--name=value`"
+                ));
+            }
+            if parsed.flags.iter().any(|(seen, _)| seen == name) {
+                return Err(format!("`--{name}` is given twice"));
+            }
+            parsed.flags.push((name.to_string(), value.to_string()));
+        } else if word.len() > 1 && word.starts_with('-') && word.parse::<f64>().is_err() {
+            return Err(format!(
+                "`{word}`: write a flag as `--name` or `--name=value`; put `--` before an argument that starts with `-`"
+            ));
+        } else {
+            parsed.positional.push(word.clone());
+        }
+    }
+    Ok(parsed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(items: &[&str]) -> Vec<String> {
+        items.iter().map(|item| (*item).to_string()).collect()
+    }
+
+    #[test]
+    fn flags_and_positional_arguments_are_told_apart() {
+        let parsed = parse_args(&words(&[
+            "in.txt",
+            "--port=80",
+            "--verbose",
+            "-5",
+            "--",
+            "--raw",
+        ]));
+
+        assert_eq!(
+            parsed,
+            Ok(ParsedArgs {
+                flags: vec![
+                    ("port".to_string(), "80".to_string()),
+                    ("verbose".to_string(), "true".to_string())
+                ],
+                positional: words(&["in.txt", "-5", "--raw"]),
+            })
+        );
+    }
+
+    #[test]
+    fn a_short_flag_is_refused() {
+        assert_eq!(
+            parse_args(&words(&["-v"])),
+            Err("`-v`: write a flag as `--name` or `--name=value`; put `--` before an argument that starts with `-`".to_string())
+        );
+    }
+}
