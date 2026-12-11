@@ -753,13 +753,10 @@ pub fn verify_os_leafs() -> Result<Bool, Error> !Fs, !Env, !Clock, !Proc, !Log {
             }
         );
 
-        let formatted = log::format_log_line(
-            "INFO",
+        let formatted = log::format_text_line(
+            log::Level::Info,
             "started",
-            &rsc_vm::map_keeping_first([(
-                Value::String(Arc::new("port".into())),
-                Value::String(Arc::new("8080".into())),
-            )]),
+            &[("port".to_string(), "8080".to_string())],
         );
         assert_eq!(formatted, "[INFO] started port=8080");
     }

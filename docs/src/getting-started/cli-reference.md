@@ -32,3 +32,5 @@ A **warning** (phase `lint`) is advice about a program that is valid: `check`, `
 | `--dts <PATH>` | `./.rsc/types.d.ts` | Output path for automatically synced TypeScript definitions during `rsc dev`. |
 
 The server of `rsc dev` and of a built executable stops on Ctrl-C or `SIGTERM` gracefully: it takes no new connection and answers the requests already running before it exits. A request body larger than 10 MiB is a `400`.
+
+The environment variables `RSC_LOG_LEVEL` (`debug`, `info`, `warn`, `error`; default `info`) and `RSC_LOG_FORMAT` (`text` or `json`) set what `Log` and the server write to standard error; see `std/log`.

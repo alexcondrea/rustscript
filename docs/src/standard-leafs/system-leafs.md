@@ -199,3 +199,18 @@ pub capability Log {
     fn debug(message: String, fields: Map<String, String> = {})
 }
 ```
+
+Every line goes to standard error. Two environment variables set how, for
+the program's own lines and for the ones `rsc dev` and built servers write
+about failed requests:
+
+- `RSC_LOG_LEVEL` = `debug`, `info` (default), `warn` or `error`: lines below
+  it are dropped, so `Log.debug` is silent until `RSC_LOG_LEVEL=debug`.
+- `RSC_LOG_FORMAT` = `text` (default) or `json`. Text is
+  `[INFO] user signed in id=42 name="Ana Pop"` (a value with a space, `=` or
+  `"` is quoted); JSON is one object per line,
+  `{"time":"2026-01-02T03:04:05.123Z","level":"INFO","msg":"user signed in","id":"42"}`,
+  for a log collector.
+
+In a test, `mock Log { ... }` records or drops the lines like any other
+capability.

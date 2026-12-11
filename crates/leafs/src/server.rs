@@ -31,9 +31,28 @@ const INTERNAL_ERROR_BODY: &str = "internal error";
 fn log_route_error(method: &str, path: &str, message: &str, at: Option<rsc_diagnostics::Span>) {
     let location = at.and_then(|span| ERROR_LOCATOR.get().and_then(|locate| locate(span)));
     match location {
-        Some(location) => eprintln!("{method} {path}: runtime error: {message} at {location}"),
-        None => eprintln!("{method} {path}: {message}"),
+        Some(location) => crate::log::emit(
+            crate::log::Level::Error,
+            &format!("runtime error: {message}"),
+            &request_fields(method, path, Some(location)),
+        ),
+        None => crate::log::emit(
+            crate::log::Level::Error,
+            message,
+            &request_fields(method, path, None),
+        ),
     }
+}
+
+fn request_fields(method: &str, path: &str, at: Option<String>) -> Vec<(String, String)> {
+    let mut fields = vec![
+        ("method".to_string(), method.to_string()),
+        ("path".to_string(), path.to_string()),
+    ];
+    if let Some(at) = at {
+        fields.push(("at".to_string(), at));
+    }
+    fields
 }
 
 struct ServerState {
@@ -198,7 +217,9 @@ async fn handle_request(State(state): State<Arc<ServerState>>, req: AxumRequest)
                 message,
                 sent,
             }) => {
-                eprintln!("{method} {req_path}: {status}: {message}");
+                let mut fields = request_fields(&method, &req_path, None);
+                fields.push(("status".to_string(), status.to_string()));
+                crate::log::emit(crate::log::Level::Warn, &message, &fields);
                 return json_error_response(status, sent);
             }
             None => rsc_result_to_axum_with_vm(val, Some(state.make_vm.clone())),
@@ -440,7 +461,11 @@ fn rsc_response_to_axum(
                             }
                         }
                         Err(e) => {
-                            eprintln!("SSE stream: {e}");
+                            crate::log::emit(
+                                crate::log::Level::Error,
+                                &format!("SSE stream: {e}"),
+                                &[],
+                            );
                             let frame = format!("event: error\ndata: {}\n\n", e.replace('\n', " "));
                             let _ = tx.blocking_send(Ok(frame.into_bytes()));
                             break;
@@ -454,7 +479,11 @@ fn rsc_response_to_axum(
                         break;
                     }
                     Err(e) => {
-                        eprintln!("SSE stream: {e}");
+                        crate::log::emit(
+                            crate::log::Level::Error,
+                            &format!("SSE stream: {e}"),
+                            &[],
+                        );
                         let frame = format!("event: error\ndata: {}\n\n", e.replace('\n', " "));
                         let _ = tx.blocking_send(Ok(frame.into_bytes()));
                         break;

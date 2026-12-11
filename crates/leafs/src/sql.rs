@@ -291,7 +291,7 @@ fn sql_error(error: &rusqlite::Error) -> Value {
     if is_unique_violation {
         // The SQLite text names the table and column; it goes to the log
         // only, so a `routes` that passes the error on does not send it.
-        eprintln!("sql: {error}");
+        crate::log::emit(crate::log::Level::Warn, &format!("sql: {error}"), &[]);
         return crate::std_error_result_of_kind(
             UNIQUE_CONFLICT_MESSAGE.to_string(),
             rsc_vm::ERROR_KIND_CONFLICT,
