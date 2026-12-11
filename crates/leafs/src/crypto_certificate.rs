@@ -239,7 +239,10 @@ pub(crate) fn verify_chain(
             Failure::Other(other) if other.to_string().contains("CaUsedAsEndEntity") => {
                 "`leaf` is a CA, not the certificate of a server".to_string()
             }
-            other => format!("the chain does not hold: {other:?}"),
+            other => format!(
+                "the chain does not hold: {}",
+                rustls::Error::InvalidCertificate(other)
+            ),
         },
         other => format!("the chain does not hold: {other}"),
     };

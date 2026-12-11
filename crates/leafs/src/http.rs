@@ -330,8 +330,7 @@ fn send(args: &[Value]) -> Result<Value, String> {
 
 /// Headers that describe one connection, not the message, and do not
 /// travel past it (RFC 9110, section 7.6.1), with `host`, which names the
-/// server the request was sent to, and `content-length`, which the client
-/// sets for the body it sends.
+/// server the request was sent to.
 const HOP_BY_HOP: [&str; 10] = [
     "connection",
     "keep-alive",

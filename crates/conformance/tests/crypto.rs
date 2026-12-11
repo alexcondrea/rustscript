@@ -690,6 +690,14 @@ fn a_leaf_a_root_issued_holds_without_intermediates() {
 }
 
 #[test]
+fn a_chain_holds_for_an_ip_address_among_its_alternative_names() {
+    assert_eq!(
+        verified(r#"crypto::verify_chain(leaf, [], [root], at, Some("192.0.2.7"))"#),
+        "ok"
+    );
+}
+
+#[test]
 fn a_chain_without_its_intermediate_reaches_no_root() {
     assert_eq!(
         verified("crypto::verify_chain(server, [], [chain_root], at)"),
