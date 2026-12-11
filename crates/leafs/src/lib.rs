@@ -13,6 +13,7 @@ pub mod clock;
 pub mod crypto;
 mod crypto_certificate;
 mod crypto_keys;
+pub mod der;
 pub mod dts;
 pub mod encoding;
 pub mod env;

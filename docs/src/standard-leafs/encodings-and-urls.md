@@ -141,7 +141,7 @@ fn main() {
 
 <!-- ignore: the contract of std/encoding, which the compiler already defines, so a copy is defined twice -->
 ```rust,ignore
-use std/encoding::{PemBlock, Error}
+use std/encoding::{PemBlock, DerValue, Error}
 
 pub struct PemBlock {
     pub label: String,
@@ -149,11 +149,33 @@ pub struct PemBlock {
     pub data: Bytes,
 }
 
+pub enum DerValue {
+    Boolean(Bool),
+    Integer(Int),
+    BigInteger(Bytes),
+    BitString { data: Bytes, length: Int },
+    OctetString(Bytes),
+    Null,
+    ObjectIdentifier(String),
+    Utf8String(String),
+    PrintableString(String),
+    Ia5String(String),
+    UtcTime(DateTime),
+    GeneralizedTime(DateTime),
+    Sequence(List<DerValue>),
+    Set(List<DerValue>),
+    Tagged { number: Int, children: List<DerValue> },
+    TaggedBytes { number: Int, data: Bytes },
+    Raw(Bytes),
+}
+
 pub fn parse_csv(text: String, separator: String = ",") -> Result<List<List<String>>, Error>
 pub fn build_csv(rows: List<List<String>>, separator: String = ",") -> String
 pub fn build_table(rows: List<List<String>>, gap: Int = 2, align_right: List<Int> = []) -> String
 pub fn parse_pem(text: String) -> Result<List<PemBlock>, Error>
 pub fn build_pem(blocks: List<PemBlock>) -> String
+pub fn parse_der(data: Bytes) -> Result<DerValue, Error>
+pub fn build_der(value: DerValue) -> Result<Bytes, Error>
 ```
 
 - **CSV follows RFC 4180.** A field in `"` may hold the separator, line breaks and `""` for a quote; a line ends with `\n` or `\r\n`; empty lines are skipped. Every row has as many fields as the first, and a row that does not, a quote inside an unquoted field or a quoted field never closed is an `Err` of kind `Invalid` that names the line.
@@ -162,6 +184,7 @@ pub fn build_pem(blocks: List<PemBlock>) -> String
 - **`encoding::build_table` writes rows in aligned columns** for a terminal or a log: each column as wide as its widest cell in characters, `gap` spaces between columns (2 unless given), `\n` after each row. A column listed in `align_right` (from 0) is padded on its left, as amounts are; the last cell of a row aligned left gets no spaces after it. `encoding::build_table([["name", "qty"], ["Kiwi", "3"]], 1, [1])` is `"name qty\nKiwi   3\n"`.
 - **A table with a header row** is the first row and the rest: `rows[0]` names the columns, `rows.slice(1)` holds the records (with `use std/list`).
 - **`encoding::parse_pem` reads every block** (`-----BEGIN CERTIFICATE-----` ... `-----END CERTIFICATE-----`) and skips the text around them; `Key: Value` lines at the start of a block are its `headers`. A block without its end line or with a body that is not base64 is an `Err` of kind `Invalid`. **`encoding::build_pem`** writes the bytes in lines of 64 characters.
+- **`encoding::parse_der` reads one ASN.1 value in DER** (X.690), such as a certificate, a key or a signature, into a `DerValue` tree; **`encoding::build_der`** writes one back, so `build_der(parse_der(der)?)?` gives the same bytes. A number that fits an `Int` is `Integer`, a larger one (a serial number, an RSA modulus) `BigInteger` with its big-endian two's complement bytes; `build_der` of a `BigInteger` whose number fits an `Int` is `Invalid`, so every number has one form. `BitString` counts its `length` in bits (a key usage leaves bits of its last byte unused). `UtcTime` and `GeneralizedTime` are `DateTime`s; a `UtcTime` holds whole seconds from 1950 to 2049. `Tagged { number, children }` is a constructed context-specific `[number]` (an explicit tag), `TaggedBytes { number, data }` a primitive one (an implicit tag, such as a DNS name `[2]` in a subjectAltName). `Raw` keeps the whole encoding of any other element (an `ENUMERATED`, a `BMPString`, an application tag). The bytes of an `OctetString` or a `BitString` stay bytes: an extension value is read with `parse_der` again. Data cut off, BER that DER does not allow (indefinite or needlessly long lengths, integers with a needless leading byte), nesting deeper than 64 and bytes after the value are `Invalid` with the byte where it went wrong; so is a value `build_der` cannot write (an object identifier that is not dotted numbers such as `1.2.840.113549`, a character a `PrintableString` or `Ia5String` does not allow). Children of a `Set` are written in the order given.
 
 ```rust
 use std/encoding::{Error}
@@ -178,6 +201,33 @@ fn totals(csv: String) -> Result<String, Error> {
 fn main() {
     match totals("a;1\nb;2\n") {
         Ok(text) => print(text),
+        Err(error) => println(error.message),
+    }
+}
+```
+
+```rust
+use std/encoding::{DerValue, Error}
+
+fn version(der: Bytes) -> Result<Int, Error> {
+    match encoding::parse_der(der)? {
+        DerValue::Sequence(fields) => {
+            match fields[0] {
+                Some(DerValue::Integer(n)) => Ok(n),
+                _ => Err(Error { message: "no version" }),
+            }
+        }
+        _ => Err(Error { message: "not a sequence" }),
+    }
+}
+
+fn main() {
+    let der = match encoding::build_der(DerValue::Sequence([DerValue::Integer(2), DerValue::ObjectIdentifier("2.5.4.3")])) {
+        Ok(der) => der,
+        Err(_) => Bytes.from_utf8(""),
+    }
+    match version(der) {
+        Ok(n) => println("${der.to_hex()} version ${n}"),
         Err(error) => println(error.message),
     }
 }

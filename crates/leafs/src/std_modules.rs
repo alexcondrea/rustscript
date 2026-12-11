@@ -881,9 +881,11 @@ mod tests {
                     "std/encoding",
                     vec![
                         "build_csv",
+                        "build_der",
                         "build_pem",
                         "build_table",
                         "parse_csv",
+                        "parse_der",
                         "parse_pem"
                     ]
                 ),

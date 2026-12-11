@@ -1,5 +1,5 @@
-//! `std/encoding`: CSV tables (RFC 4180) and PEM blocks (RFC 7468) read
-//! from text and written back.
+//! `std/encoding`: CSV tables (RFC 4180), PEM blocks (RFC 7468) and DER
+//! values (X.690) read and written back.
 
 use std::sync::Arc;
 
@@ -76,6 +76,20 @@ fn handle_encoding(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value,
                 return Err(wrong());
             };
             Ok(string(build_pem(blocks)))
+        }
+        "parse_der" => {
+            let Some(Value::Bytes(data)) = args.first() else {
+                return Err(wrong());
+            };
+            Ok(result(crate::der::parse_der(data)))
+        }
+        "build_der" => {
+            let Some(value) = args.first() else {
+                return Err(wrong());
+            };
+            Ok(result(
+                crate::der::build_der(value).map(|data| Value::Bytes(Arc::new(data))),
+            ))
         }
         other => Err(format!("unknown function `encoding::{other}`")),
     }
