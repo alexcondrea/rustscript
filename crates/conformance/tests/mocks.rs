@@ -420,6 +420,9 @@ test "who" {
 
     assert_eq!(
         run_test_source(source),
-        Ok("Err(Error { message: \"no home\", kind: ErrorKind::NotFound })".to_string())
+        Ok(
+            "Err(Error { message: \"no home\", kind: ErrorKind::NotFound, cause: None })"
+                .to_string()
+        )
     );
 }

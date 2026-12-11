@@ -8,6 +8,7 @@ pub enum ErrorKind {
 pub struct Error {
     pub message: String,
     pub kind: ErrorKind = ErrorKind::Internal,
+    pub cause: Error? = None,
 }
 
 // Pictures as values: read from PNG, JPEG or GIF, changed by pure

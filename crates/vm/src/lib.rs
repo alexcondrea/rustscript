@@ -356,6 +356,52 @@ impl Hash for Value {
     }
 }
 
+/// `Name { field: value, ... }`, every field as `debug_str` shows it.
+fn struct_text(s: &StructVal) -> String {
+    let fields: Vec<_> = s
+        .fields
+        .iter()
+        .map(|(k, v)| format!("{k}: {}", v.debug_str()))
+        .collect();
+    format!("{} {{ {} }}", display_name(&s.name), fields.join(", "))
+}
+
+/// The messages of a standard `Error` and of each of its causes, joined by
+/// `": "` from the outside in (`load config: file missing`); `None` for any
+/// other value. The standard `Error` is told by its fields, since a program
+/// without a standard import may name a type of its own `Error`.
+pub fn error_chain_text(value: &Value) -> Option<String> {
+    let mut messages = Vec::new();
+    let mut link = value;
+    loop {
+        let Value::Struct(error) = link else {
+            return None;
+        };
+        let [
+            (message_name, Value::String(message)),
+            (kind_name, Value::Enum(kind)),
+            (cause_name, cause),
+        ] = error.fields.as_slice()
+        else {
+            return None;
+        };
+        if display_name(&error.name) != "Error"
+            || message_name != "message"
+            || kind_name != "kind"
+            || display_name(&kind.enum_name) != "ErrorKind"
+            || cause_name != "cause"
+        {
+            return None;
+        }
+        messages.push(message.as_str());
+        match cause {
+            Value::Option(Some(cause)) => link = cause,
+            Value::Option(None) => return Some(messages.join(": ")),
+            _ => return None,
+        }
+    }
+}
+
 /// A NaN `Float` key is never found again, as it is not equal to itself.
 impl Eq for Value {}
 
@@ -394,14 +440,10 @@ impl fmt::Display for Value {
             Value::Option(None) => write!(f, "None"),
             Value::Result { is_ok: true, val } => write!(f, "Ok({})", val.debug_str()),
             Value::Result { is_ok: false, val } => write!(f, "Err({})", val.debug_str()),
-            Value::Struct(s) => {
-                let fs: Vec<_> = s
-                    .fields
-                    .iter()
-                    .map(|(k, v)| format!("{k}: {}", v.debug_str()))
-                    .collect();
-                write!(f, "{} {{ {} }}", display_name(&s.name), fs.join(", "))
-            }
+            Value::Struct(s) => match error_chain_text(self) {
+                Some(chain) => write!(f, "{chain}"),
+                None => write!(f, "{}", struct_text(s)),
+            },
             Value::Enum(e) => {
                 let enum_name = display_name(&e.enum_name);
                 match &e.data {
@@ -425,9 +467,12 @@ impl fmt::Display for Value {
 }
 
 impl Value {
+    /// The value as a list or a failed `assert_eq` shows it: a text in
+    /// quotes, and a standard `Error` with every field, its kind included.
     pub fn debug_str(&self) -> String {
         match self {
             Value::String(s) => quoted(s),
+            Value::Struct(s) => struct_text(s),
             other => other.to_string(),
         }
     }
@@ -2142,13 +2187,19 @@ pub const ERROR_KIND_NOT_FOUND: &str = "NotFound";
 pub const ERROR_KIND_CONFLICT: &str = "Conflict";
 pub const ERROR_KIND_INTERNAL: &str = "Internal";
 
-/// `Error { message, kind }`, the `Error` every standard module declares;
-/// `kind` is a variant of `ErrorKind`.
+/// `Error { message, kind }` without a cause, the `Error` every standard
+/// module declares; `kind` is a variant of `ErrorKind`.
 pub fn std_error_value(message: String, kind: &str) -> Value {
+    std_error_value_of(Value::String(Arc::new(message)), kind)
+}
+
+/// [`std_error_value`] with the message as a value already made, so that a
+/// leaf can keep the `String` it marked.
+pub fn std_error_value_of(message: Value, kind: &str) -> Value {
     Value::Struct(Arc::new(StructVal {
         name: "Error".to_string(),
         fields: vec![
-            ("message".to_string(), Value::String(Arc::new(message))),
+            ("message".to_string(), message),
             (
                 "kind".to_string(),
                 Value::Enum(Arc::new(EnumVal {
@@ -2157,6 +2208,7 @@ pub fn std_error_value(message: String, kind: &str) -> Value {
                     data: EnumData::Unit,
                 })),
             ),
+            ("cause".to_string(), Value::Option(None)),
         ],
     }))
 }

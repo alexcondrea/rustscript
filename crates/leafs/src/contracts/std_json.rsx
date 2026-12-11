@@ -8,6 +8,7 @@ pub enum ErrorKind {
 pub struct Error {
     pub message: String,
     pub kind: ErrorKind = ErrorKind::Internal,
+    pub cause: Error? = None,
 }
 
 // The JSON codec, built into the compiler. `Json` is the type of a JSON

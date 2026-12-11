@@ -8,6 +8,7 @@ pub enum ErrorKind {
 pub struct Error {
     pub message: String,
     pub kind: ErrorKind = ErrorKind::Internal,
+    pub cause: Error? = None,
 }
 
 // An IP address as `net::parse_ip` reads it: `version` is 4 or 6, `bytes`

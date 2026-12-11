@@ -245,7 +245,7 @@ fn unit_enum_from_an_unknown_string_is_an_err() {
     assert_eq!(
         printed,
         Ok(
-            "Err(Error { message: \"field `status`: `actv` is not a `Status` (Draft, Active)\", kind: ErrorKind::Invalid })"
+            "Err(Error { message: \"field `status`: `actv` is not a `Status` (Draft, Active)\", kind: ErrorKind::Invalid, cause: None })"
                 .into()
         )
     );
@@ -257,7 +257,7 @@ fn unit_enum_from_a_string_in_another_case_is_an_err() {
 
     assert_eq!(
         printed,
-        Ok("Err(Error { message: \"`active` is not a `Status` (Draft, Active)\", kind: ErrorKind::Invalid })".into())
+        Ok("Err(Error { message: \"`active` is not a `Status` (Draft, Active)\", kind: ErrorKind::Invalid, cause: None })".into())
     );
 }
 
@@ -269,7 +269,7 @@ fn unit_enum_from_a_number_is_an_err() {
     assert_eq!(
         printed,
         Ok(
-            "Err(Error { message: \"field `status`: `2` is not a `Status` (Draft, Active)\", kind: ErrorKind::Invalid })"
+            "Err(Error { message: \"field `status`: `2` is not a `Status` (Draft, Active)\", kind: ErrorKind::Invalid, cause: None })"
                 .into()
         )
     );
@@ -283,7 +283,7 @@ fn unit_enum_from_the_object_form_is_an_err() {
 
     assert_eq!(
         printed,
-        Ok("Err(Error { message: \"field `status`: `{\\\"type\\\":\\\"Active\\\"}` is not a `Status` (Draft, Active)\", kind: ErrorKind::Invalid })".into())
+        Ok("Err(Error { message: \"field `status`: `{\\\"type\\\":\\\"Active\\\"}` is not a `Status` (Draft, Active)\", kind: ErrorKind::Invalid, cause: None })".into())
     );
 }
 

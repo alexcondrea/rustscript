@@ -776,10 +776,11 @@ struct ClientError {
 }
 
 /// The `Err` of `routes` whose kind is the client's: `Invalid` is a 400,
-/// `NotFound` a 404 and `Conflict` a 409. The client is sent the message,
-/// unless a leaf made it naming a path or a program of this machine; then
-/// it is sent what the status says. `None` for any other kind, which stays
-/// a 500 with its message in the log.
+/// `NotFound` a 404 and `Conflict` a 409, by the kind of the outermost
+/// error. The client is sent its message, unless a leaf made it naming a
+/// path or a program of this machine; then it is sent what the status says.
+/// The causes are never sent: the log gets the whole chain. `None` for any
+/// other kind, which stays a 500 with its message in the log.
 fn client_error(val: &Value) -> Option<ClientError> {
     let Value::Result { is_ok: false, val } = val else {
         return None;
@@ -816,12 +817,15 @@ fn client_error(val: &Value) -> Option<ClientError> {
     };
     Some(ClientError {
         status,
-        message: (**message).clone(),
+        message: rsc_vm::error_chain_text(val).unwrap_or_else(|| (**message).clone()),
         sent,
     })
 }
 
 fn extract_error_message(val: &Value) -> String {
+    if let Some(chain) = rsc_vm::error_chain_text(val) {
+        return chain;
+    }
     match val {
         Value::String(s) => (**s).clone(),
         Value::Struct(s) => s

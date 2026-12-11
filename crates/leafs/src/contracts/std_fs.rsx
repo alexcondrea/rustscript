@@ -8,6 +8,7 @@ pub enum ErrorKind {
 pub struct Error {
     pub message: String,
     pub kind: ErrorKind = ErrorKind::Internal,
+    pub cause: Error? = None,
 }
 
 // What `Fs.metadata` tells about a file or a folder.

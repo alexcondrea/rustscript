@@ -8,6 +8,7 @@ pub enum ErrorKind {
 pub struct Error {
     pub message: String,
     pub kind: ErrorKind = ErrorKind::Internal,
+    pub cause: Error? = None,
 }
 
 // A block of a PEM text: `-----BEGIN <label>-----`, optional `Key: Value`

@@ -771,6 +771,10 @@ pub fn routes(req: Request) -> Result<Response, Error> !Fs, !Proc {
             Ok(text) => Ok(http::text(text)),
             Err(error) => Err(Error { ...error, message: "report ${name} not found" }),
         },
+        ["wrapped", name] => match load(name) {
+            Ok(text) => Ok(http::text(text)),
+            Err(error) => Err(Error { message: "report ${name}", kind: error.kind, cause: Some(error) }),
+        },
         ["program"] => {
             let out = Proc.run("rsc-no-such-program", [], "", "/rsc-no-such-folder")?
             Ok(http::text(out.stdout))
@@ -825,6 +829,18 @@ async fn file_error_reworded_by_the_program_is_sent_with_its_message() {
     assert!(
         answer.starts_with("HTTP/1.1 404")
             && answer.ends_with(r#"{"error":"report q1 not found"}"#),
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn file_error_wrapped_by_the_program_is_sent_with_the_outer_kind_and_message_only() {
+    let addr = serve(HOST_ERRORS).await;
+
+    let answer = get(&addr, "/wrapped/q1").await;
+
+    assert!(
+        answer.starts_with("HTTP/1.1 404") && answer.ends_with(r#"{"error":"report q1"}"#),
         "{answer}"
     );
 }

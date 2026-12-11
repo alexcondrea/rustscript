@@ -22,6 +22,7 @@ pub const ERROR_DECL: &str = r#"pub enum ErrorKind {
 pub struct Error {
     pub message: String,
     pub kind: ErrorKind = ErrorKind::Internal,
+    pub cause: Error? = None,
 }"#;
 
 /// What the compiler injects for a module: its contract without the `use`
@@ -64,6 +65,7 @@ pub const STD_MODULES_WITH_ERROR: &[&str] = &[
     "std/mail",
     "std/image",
     "std/template",
+    "std/errors",
 ];
 
 const SQL_CONTRACT: &str = include_str!("contracts/std_sql.rsx");
@@ -109,6 +111,7 @@ const STATE_CONTRACT: &str = include_str!("contracts/std_state.rsx");
 const IMAGE_CONTRACT: &str = include_str!("contracts/std_image.rsx");
 
 const TEMPLATE_CONTRACT: &str = include_str!("contracts/std_template.rsx");
+const ERRORS_CONTRACT: &str = include_str!("contracts/std_errors.rsx");
 
 /// The constants, `Float` methods and functions `std/math` adds.
 const MATH_CONTRACT: &str = include_str!("contracts/std_math.rsx");
@@ -154,6 +157,7 @@ const STD_LEAFS: &[&str] = &[
     "std/state",
     "std/image",
     "std/template",
+    "std/errors",
 ];
 
 /// Returns the list of standard Capability Leaf module paths.
@@ -190,6 +194,7 @@ pub fn leaf_contract(module_path: &str) -> Option<&'static str> {
         "std/state" => Some(STATE_CONTRACT),
         "std/image" => Some(IMAGE_CONTRACT),
         "std/template" => Some(TEMPLATE_CONTRACT),
+        "std/errors" => Some(ERRORS_CONTRACT),
         _ => None,
     }
 }
@@ -247,7 +252,7 @@ pub fn check_imports(module: &Module, packages: &[String]) -> Vec<Diagnostic> {
             } else if import.path.first().is_some_and(|first| first == "std") {
                 (
                     format!("`{path}` is not a standard module"),
-                    "the standard modules are `std/sql`, `std/http`, `std/json`, `std/crypto`, `std/fs`, `std/env`, `std/clock`, `std/proc`, `std/log`, `std/list`, `std/map`, `std/text`, `std/url`, `std/encoding`, `std/math`, `std/random`, `std/path`, `std/archive`, `std/regex`, `std/html`, `std/xml`, `std/net`, `std/mail`, `std/state`, `std/image` and `std/template`; built-in types and functions need no import".to_string(),
+                    "the standard modules are `std/sql`, `std/http`, `std/json`, `std/crypto`, `std/fs`, `std/env`, `std/clock`, `std/proc`, `std/log`, `std/list`, `std/map`, `std/text`, `std/url`, `std/encoding`, `std/math`, `std/random`, `std/path`, `std/archive`, `std/regex`, `std/html`, `std/xml`, `std/net`, `std/mail`, `std/state`, `std/image`, `std/template` and `std/errors`; built-in types and functions need no import".to_string(),
                 )
             } else {
                 (
@@ -431,6 +436,7 @@ pub fn preamble_for_imports(module: &Module) -> String {
     let mut need_state = false;
     let mut need_image = false;
     let mut need_template = false;
+    let mut need_errors = false;
     let mut need_error = false;
 
     let user_declares_error = module.items.iter().any(|item| match item {
@@ -472,6 +478,7 @@ pub fn preamble_for_imports(module: &Module) -> String {
                 "std/state" => need_state = true,
                 "std/image" => need_image = true,
                 "std/template" => need_template = true,
+                "std/errors" => need_errors = true,
                 // `json::encode`, `json::decode` and `json::parse` are built directly into
                 // the typechecker, IR, and VM: only the types are declared.
                 "std/json" => need_json = true,
@@ -535,6 +542,7 @@ pub fn preamble_for_imports(module: &Module) -> String {
         (need_state, "std/state", body_of(STATE_CONTRACT)),
         (need_image, "std/image", body_of(IMAGE_CONTRACT)),
         (need_template, "std/template", body_of(TEMPLATE_CONTRACT)),
+        (need_errors, "std/errors", body_of(ERRORS_CONTRACT)),
     ] {
         if needed {
             marked.push(format!("{SECTION_MARKER}{}\n{contract}", &path[4..]));

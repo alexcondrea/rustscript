@@ -940,6 +940,7 @@ mod tests {
                     ]
                 ),
                 ("std/template", vec!["parse", "render_html", "render_text"]),
+                ("std/errors", vec!["has_kind", "root"]),
             ]
         );
     }

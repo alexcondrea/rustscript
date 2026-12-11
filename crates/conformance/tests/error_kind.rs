@@ -134,7 +134,7 @@ pub fn main() {
     assert_eq!(
         run_source(source),
         Ok(
-            "{\"message\":\"no\",\"kind\":\"Conflict\"}\n{\"message\":\"x\",\"kind\":\"Internal\"}"
+            "{\"message\":\"no\",\"kind\":\"Conflict\",\"cause\":null}\n{\"message\":\"x\",\"kind\":\"Internal\",\"cause\":null}"
                 .into()
         )
     );

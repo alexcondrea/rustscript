@@ -8,6 +8,7 @@ pub enum ErrorKind {
 pub struct Error {
     pub message: String,
     pub kind: ErrorKind = ErrorKind::Internal,
+    pub cause: Error? = None,
 }
 
 // The hash functions `hash` and `hmac` compute: SHA-2 (FIPS 180-4), SHA-3

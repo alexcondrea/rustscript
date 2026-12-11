@@ -10,7 +10,7 @@
 
 use std::sync::{Arc, Mutex, Weak};
 
-use rsc_vm::{EnumData, EnumVal, StructVal, Value};
+use rsc_vm::Value;
 
 /// Past this many marks the dead ones are dropped.
 const PRUNE_AT: usize = 256;
@@ -31,20 +31,7 @@ pub(crate) fn host_error_result_of_kind(message: String, kind: &str) -> Value {
     drop(marked);
     Value::Result {
         is_ok: false,
-        val: Box::new(Value::Struct(Arc::new(StructVal {
-            name: "Error".to_string(),
-            fields: vec![
-                ("message".to_string(), Value::String(message)),
-                (
-                    "kind".to_string(),
-                    Value::Enum(Arc::new(EnumVal {
-                        enum_name: "ErrorKind".to_string(),
-                        variant: kind.to_string(),
-                        data: EnumData::Unit,
-                    })),
-                ),
-            ],
-        }))),
+        val: Box::new(rsc_vm::std_error_value_of(Value::String(message), kind)),
     }
 }
 

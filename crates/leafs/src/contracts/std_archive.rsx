@@ -8,6 +8,7 @@ pub enum ErrorKind {
 pub struct Error {
     pub message: String,
     pub kind: ErrorKind = ErrorKind::Internal,
+    pub cause: Error? = None,
 }
 
 // How `compress` packs bytes: gzip (`.gz`, RFC 1952), zlib (RFC 1950) or
