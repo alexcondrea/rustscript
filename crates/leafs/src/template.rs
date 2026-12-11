@@ -79,17 +79,46 @@ struct Position {
     column: usize,
 }
 
-impl Position {
-    fn of(source: &str, offset: usize) -> Self {
-        let before = &source[..offset];
-        let line = before.matches('\n').count() + 1;
-        let line_start = before.rfind('\n').map_or(0, |at| at + 1);
-        Position {
-            line,
-            column: before[line_start..].chars().count() + 1,
-        }
+/// Where each line of the source starts, so a long template is not read
+/// again for the line and column of every tag.
+struct Lines<'a> {
+    source: &'a str,
+    starts: Vec<usize>,
+}
+
+impl<'a> Lines<'a> {
+    fn of(source: &'a str) -> Self {
+        let starts = std::iter::once(0)
+            .chain(source.match_indices('\n').map(|(at, _)| at + 1))
+            .collect();
+        Lines { source, starts }
     }
 
+    fn index(&self, offset: usize) -> usize {
+        self.starts.partition_point(|start| *start <= offset) - 1
+    }
+
+    fn start(&self, offset: usize) -> usize {
+        self.starts[self.index(offset)]
+    }
+
+    /// Where the line holding `offset` ends, before its line break.
+    fn end(&self, offset: usize) -> usize {
+        self.starts
+            .get(self.index(offset) + 1)
+            .map_or(self.source.len(), |next| next - 1)
+    }
+
+    fn position(&self, offset: usize) -> Position {
+        let index = self.index(offset);
+        Position {
+            line: index + 1,
+            column: self.source[self.starts[index]..offset].chars().count() + 1,
+        }
+    }
+}
+
+impl Position {
     fn says(self, what: impl std::fmt::Display) -> String {
         format!("line {}, column {}: {what}", self.line, self.column)
     }
@@ -146,8 +175,9 @@ struct Tag {
 }
 
 fn parse(source: &str) -> Result<Template, String> {
-    let tags = scan_tags(source)?;
-    let cuts = standalone_cuts(source, &tags);
+    let lines = Lines::of(source);
+    let tags = scan_tags(source, &lines)?;
+    let cuts = standalone_cuts(source, &lines, &tags);
 
     let mut open: Vec<(Name, bool, Position, Vec<Node>)> = Vec::new();
     let mut nodes: Vec<Node> = Vec::new();
@@ -157,11 +187,11 @@ fn parse(source: &str) -> Result<Template, String> {
         if cut_start > written_to {
             nodes.push(Node::Text {
                 text: source[written_to..cut_start].to_string(),
-                at: Position::of(source, written_to),
+                at: lines.position(written_to),
             });
         }
         written_to = cut_end;
-        let at = Position::of(source, tag.start);
+        let at = lines.position(tag.start);
         match tag.kind {
             TagKind::Comment => {}
             TagKind::Value => {
@@ -220,18 +250,18 @@ fn parse(source: &str) -> Result<Template, String> {
     if written_to < source.len() {
         nodes.push(Node::Text {
             text: source[written_to..].to_string(),
-            at: Position::of(source, written_to),
+            at: lines.position(written_to),
         });
     }
     Ok(Template { nodes, values })
 }
 
-fn scan_tags(source: &str) -> Result<Vec<Tag>, String> {
+fn scan_tags(source: &str, lines: &Lines<'_>) -> Result<Vec<Tag>, String> {
     let mut tags = Vec::new();
     let mut from = 0;
     while let Some(found) = source[from..].find("{{") {
         let start = from + found;
-        let at = Position::of(source, start);
+        let at = lines.position(start);
         let inner_start = start + 2;
         let Some(close) = source[inner_start..].find("}}") else {
             return Err(at.says("`{{` is not closed with `}}`"));
@@ -269,15 +299,13 @@ fn scan_tags(source: &str) -> Result<Vec<Tag>, String> {
 
 /// What each tag takes out of the source: the tag itself, or, for a section
 /// tag or a comment alone on its line, the whole line with its line break.
-fn standalone_cuts(source: &str, tags: &[Tag]) -> Vec<(usize, usize)> {
+fn standalone_cuts(source: &str, lines: &Lines<'_>, tags: &[Tag]) -> Vec<(usize, usize)> {
     let blank = |text: &str| text.chars().all(|c| c == ' ' || c == '\t' || c == '\r');
     tags.iter()
         .enumerate()
         .map(|(index, tag)| {
-            let line_start = source[..tag.start].rfind('\n').map_or(0, |at| at + 1);
-            let line_end = source[tag.end..]
-                .find('\n')
-                .map_or(source.len(), |at| tag.end + at);
+            let line_start = lines.start(tag.start);
+            let line_end = lines.end(tag.end);
             let alone = tag.kind != TagKind::Value
                 && blank(&source[line_start..tag.start])
                 && blank(&source[tag.end..line_end])
