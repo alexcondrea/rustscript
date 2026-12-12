@@ -105,6 +105,24 @@ fn main() -> Result<(), Error> !Fs {
 ```rust,ignore
 use std/env::{Env, Error}
 
+// A user of the system, as `Env.lookup_user` finds it.
+pub struct UserInfo {
+    // The login name.
+    pub name: String,
+    pub id: Int,
+    // The id of the user's own group.
+    pub group_id: Int,
+    // The full name, empty when the system has none.
+    pub full_name: String,
+    pub home_dir: String,
+}
+
+// A group of the system, as `Env.lookup_group` finds it.
+pub struct GroupInfo {
+    pub name: String,
+    pub id: Int,
+}
+
 pub capability Env {
     fn get(key: String) -> String?
     fn require(key: String) -> Result<String, Error>
@@ -121,6 +139,17 @@ pub capability Env {
     // without them (Windows).
     fn user_id() -> Result<Int, Error>
     fn group_id() -> Result<Int, Error>
+    // The ids of every group the user running the program belongs to, its
+    // own group first, as `id -G` gives them.
+    fn group_ids() -> Result<List<Int>, Error>
+    // A user or a group of the system by its name or its id;
+    // `Env.lookup_user_by_id(Env.user_id()?)` is the one running the
+    // program. One the system does not know is `NotFound`, and so is every
+    // one on a system without users and groups (Windows).
+    fn lookup_user(name: String) -> Result<UserInfo, Error>
+    fn lookup_user_by_id(id: Int) -> Result<UserInfo, Error>
+    fn lookup_group(name: String) -> Result<GroupInfo, Error>
+    fn lookup_group_by_id(id: Int) -> Result<GroupInfo, Error>
     // The name of the machine, as the system reports it.
     fn hostname() -> Result<String, Error>
     // The next line of the standard input, without its `\n` or `\r\n`, for
@@ -154,6 +183,29 @@ fn main() -> Result<(), Error> !Env {
     for file in args.positional {
         println("${file} on ${port}, verbose ${verbose}")
     }
+    Ok(())
+}
+```
+
+The users and groups of the system are found by name or by id; the one running the program is `Env.lookup_user_by_id(Env.user_id()?)`, and `Env.group_ids()` lists every group it belongs to. A user or group the system does not know is `NotFound`:
+
+```rust
+use std/env::{Env, Error, ErrorKind}
+use std/list
+
+fn may_deploy(name: String) -> Result<Bool, Error> !Env {
+    let user = Env.lookup_user(name)?
+    let deployers = Env.lookup_group("deploy")?
+    Ok(user.group_id == deployers.id || Env.group_ids()?.contains(deployers.id))
+}
+
+fn main() -> Result<(), Error> !Env {
+    match Env.lookup_user_by_id(Env.user_id()?) {
+        Ok(me) => println("${me.name} (${me.full_name}) lives in ${me.home_dir}"),
+        Err(e) if e.kind == ErrorKind::NotFound => println("no user database here"),
+        Err(e) => return Err(e),
+    }
+    println("${may_deploy("ada")}")
     Ok(())
 }
 ```

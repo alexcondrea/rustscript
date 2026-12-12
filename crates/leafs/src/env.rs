@@ -7,6 +7,10 @@ use rsc_vm::{CapabilityCallCtx, HostCapabilityHandler, Value};
 
 use crate::{make_error_result, make_ok_result};
 
+mod users;
+
+use users::{GroupEntry, Key, UserEntry};
+
 static PROGRAM_ARGS: OnceLock<Vec<String>> = OnceLock::new();
 
 /// Sets what `Env.args()` answers: the arguments of the program, without the
@@ -81,6 +85,19 @@ fn handle_env(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Stri
                 "this system has no numeric user and group ids".into(),
                 rsc_vm::ERROR_KIND_NOT_FOUND,
             ),
+        }),
+        "lookup_user" | "lookup_user_by_id" | "lookup_group" | "lookup_group_by_id" => {
+            lookup(ctx.method, args)
+        }
+        "group_ids" => Ok(match users::group_ids() {
+            Ok(Some(ids)) => make_ok_result(Value::List(Arc::new(
+                ids.into_iter().map(Value::Int).collect(),
+            ))),
+            Ok(None) => crate::std_error_result_of_kind(
+                "the system knows no groups of the user running the program".into(),
+                rsc_vm::ERROR_KIND_NOT_FOUND,
+            ),
+            Err(e) => make_error_result(format!("reading the groups of the user failed: {e}")),
         }),
         "hostname" => Ok(match hostname::get() {
             Ok(name) => {
@@ -166,31 +183,72 @@ fn user_name() -> Option<String> {
 
 #[cfg(unix)]
 fn user_name_from_database() -> Option<String> {
-    let mut buffer = vec![0 as libc::c_char; 4096];
-    loop {
-        // SAFETY: `entry` and `buffer` outlive the call, `buffer.len()` is
-        // its size, and `pw_name` is read only when `found` points at `entry`.
-        let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
-        let mut found: *mut libc::passwd = std::ptr::null_mut();
-        let status = unsafe {
-            libc::getpwuid_r(
-                libc::geteuid(),
-                &mut entry,
-                buffer.as_mut_ptr(),
-                buffer.len(),
-                &mut found,
-            )
-        };
-        if status == libc::ERANGE && buffer.len() < 1 << 20 {
-            buffer.resize(buffer.len() * 2, 0);
-            continue;
+    // SAFETY: `geteuid` takes nothing and cannot fail.
+    let euid = unsafe { libc::geteuid() };
+    users::user(Key::Id(i64::from(euid)))
+        .ok()
+        .flatten()
+        .map(|user| user.name)
+        .filter(|name| !name.is_empty())
+}
+
+/// `Env.lookup_user(name)`, `lookup_user_by_id(id)`, `lookup_group(name)`
+/// and `lookup_group_by_id(id)`: the entry, or `NotFound`.
+fn lookup(method: &str, args: &[Value]) -> Result<Value, String> {
+    let (key, shown) = match (method, args.first()) {
+        ("lookup_user" | "lookup_group", Some(Value::String(name))) => {
+            (Key::Name(name.as_str()), format!("named `{name}`"))
         }
-        if status != 0 || found.is_null() || entry.pw_name.is_null() {
-            return None;
+        ("lookup_user_by_id" | "lookup_group_by_id", Some(Value::Int(id))) => {
+            (Key::Id(*id), format!("with the id {id}"))
         }
-        let name = unsafe { std::ffi::CStr::from_ptr(entry.pw_name) };
-        return Some(name.to_string_lossy().into_owned()).filter(|name| !name.is_empty());
-    }
+        (_, _) if method.ends_with("_by_id") => {
+            return Err(format!("`Env.{method}` expects `id: Int`"));
+        }
+        (_, _) => return Err(format!("`Env.{method}` expects `name: String`")),
+    };
+    let found = if method.starts_with("lookup_user") {
+        users::user(key).map(|user| user.map(user_value))
+    } else {
+        users::group(key).map(|group| group.map(group_value))
+    };
+    let what = if method.starts_with("lookup_user") {
+        "user"
+    } else {
+        "group"
+    };
+    Ok(match found {
+        Ok(Some(value)) => make_ok_result(value),
+        Ok(None) => crate::std_error_result_of_kind(
+            format!("the system knows no {what} {shown}"),
+            rsc_vm::ERROR_KIND_NOT_FOUND,
+        ),
+        Err(e) => make_error_result(format!("looking up the {what} {shown} failed: {e}")),
+    })
+}
+
+fn user_value(user: UserEntry) -> Value {
+    let text = |s: String| Value::String(Arc::new(s));
+    Value::Struct(Arc::new(rsc_vm::StructVal {
+        name: "UserInfo".to_string(),
+        fields: vec![
+            ("name".to_string(), text(user.name)),
+            ("id".to_string(), Value::Int(user.id)),
+            ("group_id".to_string(), Value::Int(user.group_id)),
+            ("full_name".to_string(), text(user.full_name)),
+            ("home_dir".to_string(), text(user.home_dir)),
+        ],
+    }))
+}
+
+fn group_value(group: GroupEntry) -> Value {
+    Value::Struct(Arc::new(rsc_vm::StructVal {
+        name: "GroupInfo".to_string(),
+        fields: vec![
+            ("name".to_string(), Value::String(Arc::new(group.name))),
+            ("id".to_string(), Value::Int(group.id)),
+        ],
+    }))
 }
 
 /// Builds the handler of the functions of `std/env`: `env::parse_args`.

@@ -471,3 +471,165 @@ fn main() -> Result<(), Error> !Env {
 
     assert_eq!(run_source(source), Ok(format!("{} {}", id("-u"), id("-g"))));
 }
+
+#[test]
+fn a_mocked_env_finds_users_and_groups() {
+    let source = r#"use std/env::{Env, Error, ErrorKind, UserInfo, GroupInfo}
+
+fn owner_of(id: Int) -> Result<String, Error> !Env {
+    let user = Env.lookup_user_by_id(id)?
+    let group = Env.lookup_group_by_id(user.group_id)?
+    Ok("${user.name} (${user.full_name}) in ${group.name}, home ${user.home_dir}")
+}
+
+test "owner" {
+    mock Env {
+        lookup_user_by_id(id) => if id == 501 {
+            Ok(UserInfo { name: "ada", id: 501, group_id: 20, full_name: "Ada L", home_dir: "/home/ada" })
+        } else {
+            Err(Error { message: "no user", kind: ErrorKind::NotFound })
+        },
+        lookup_group_by_id(id) => Ok(GroupInfo { name: "staff", id: id }),
+    } in {
+        println("${owner_of(501)}")
+        println("${owner_of(7)}")
+    }
+}
+"#;
+
+    assert_eq!(
+        run_test_source(source),
+        Ok(
+            "Ok(\"ada (Ada L) in staff, home /home/ada\")\nErr(Error { message: \"no user\", kind: ErrorKind::NotFound, cause: None })"
+                .to_string()
+        )
+    );
+}
+
+#[test]
+fn a_mocked_env_answers_names_and_group_ids() {
+    let source = r#"use std/env::{Env, Error, ErrorKind, UserInfo, GroupInfo}
+
+use std/list
+
+fn is_admin(name: String) -> Result<Bool, Error> !Env {
+    let admin = Env.lookup_group("admin")?.id
+    let me = Env.lookup_user(name)?
+    Ok(Env.group_ids()?.contains(admin) && me.id == 501)
+}
+
+test "admin" {
+    mock Env {
+        lookup_group(name) => Ok(GroupInfo { name: name, id: 80 }),
+        lookup_user(name) => Ok(UserInfo { name: name, id: 501, group_id: 20, full_name: "", home_dir: "/" }),
+        group_ids() => Ok([20, 80]),
+    } in {
+        println("${is_admin("ada")}")
+    }
+    mock Env {
+        lookup_group(_name) => Err(Error { message: "no group", kind: ErrorKind::NotFound }),
+    } in {
+        println("${is_admin("ada")}")
+    }
+}
+"#;
+
+    assert_eq!(
+        run_test_source(source),
+        Ok(
+            "Ok(true)\nErr(Error { message: \"no group\", kind: ErrorKind::NotFound, cause: None })"
+                .to_string()
+        )
+    );
+}
+
+#[cfg(unix)]
+fn id_says(flags: &[&str]) -> String {
+    let out = std::process::Command::new("id")
+        .args(flags)
+        .output()
+        .unwrap();
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+#[cfg(unix)]
+#[test]
+fn env_finds_the_user_and_group_id_gives() {
+    let source = r#"use std/env::{Env, Error}
+
+fn main() -> Result<(), Error> !Env {
+    let me = Env.lookup_user_by_id(Env.user_id()?)?
+    let group = Env.lookup_group_by_id(me.group_id)?
+    println("${me.name} ${Env.lookup_user(me.name)?.id} ${group.name} ${Env.lookup_group(group.name)?.id}")
+    Ok(())
+}
+"#;
+
+    assert_eq!(
+        run_source(source),
+        Ok(format!(
+            "{} {} {} {}",
+            id_says(&["-un"]),
+            id_says(&["-u"]),
+            id_says(&["-gn"]),
+            id_says(&["-g"])
+        ))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn env_lists_the_groups_id_gives() {
+    let source = r#"use std/env::{Env, Error}
+use std/list
+
+fn main() -> Result<(), Error> !Env {
+    var shown: List<String> = []
+    for id in Env.group_ids()?.sort_by_key(fn(id) { id }) {
+        shown = shown + ["${id}"]
+    }
+    println(shown.join(" "))
+    Ok(())
+}
+"#;
+
+    let mut expected: Vec<i64> = id_says(&["-G"])
+        .split_whitespace()
+        .map(|id| id.parse().unwrap())
+        .collect();
+    expected.sort_unstable();
+    expected.dedup();
+    let expected: Vec<String> = expected.iter().map(i64::to_string).collect();
+
+    assert_eq!(run_source(source), Ok(expected.join(" ")));
+}
+
+#[cfg(unix)]
+#[test]
+fn env_does_not_find_an_unknown_user_or_group() {
+    let source = r#"use std/env::{Env, Error}
+
+fn main() -> Result<(), Error> !Env {
+    let users = [Env.lookup_user("no-such-user-rsc"), Env.lookup_user_by_id(4000000000)]
+    let groups = [Env.lookup_group("no-such-group-rsc"), Env.lookup_group_by_id(-1)]
+    for found in users {
+        match found {
+            Ok(user) => println("found ${user.name}"),
+            Err(e) => println("${e.kind}"),
+        }
+    }
+    for found in groups {
+        match found {
+            Ok(group) => println("found ${group.name}"),
+            Err(e) => println("${e.kind}"),
+        }
+    }
+    Ok(())
+}
+"#;
+
+    assert_eq!(
+        run_source(source),
+        Ok(["ErrorKind::NotFound"; 4].join("\n"))
+    );
+}
