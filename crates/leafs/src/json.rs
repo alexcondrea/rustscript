@@ -222,7 +222,7 @@ fn patch_value(variant: &str, data: EnumData) -> Value {
 }
 
 /// The value of a field that the JSON object does not have: `Absent` for a
-/// `Patch<T>`, `None` for a `T?`, else the declared default under `key`.
+/// `Patch<T>`, else the declared default under `key`, else `None` for a `T?`.
 fn absent_field(
     ty: &Ty,
     key: (String, String),
@@ -231,10 +231,12 @@ fn absent_field(
 ) -> Option<Value> {
     if patch_inner(ty, program).is_some() {
         Some(patch_value(JSON_PATCH_ABSENT, EnumData::Unit))
+    } else if let Some(default) = defaults.get(&key) {
+        Some(default.clone())
     } else if matches!(ty, Ty::Option(_)) {
         Some(Value::Option(None))
     } else {
-        defaults.get(&key).cloned()
+        None
     }
 }
 

@@ -510,3 +510,27 @@ pub fn main() -> Result<(), Error> !Sql {
 
     assert_eq!(run_source(source), Ok("2026-11-28T15:00:00Z".into()));
 }
+
+#[test]
+fn sql_missing_column_of_an_optional_field_with_a_default_gets_the_default() {
+    let source = r#"use std/sql::{Sql, Error}
+
+pub struct Person { pub name: String, pub age: Int? = Some(3) }
+
+pub fn main() -> Result<(), Error> !Sql {
+    let _ = Sql.execute("CREATE TABLE person (name TEXT, age INTEGER)")?
+    let _ = Sql.execute("INSERT INTO person VALUES ('a', NULL)")?
+    let missing: List<Person> = Sql.query("SELECT name FROM person")?
+    let null: List<Person> = Sql.query("SELECT name, age FROM person")?
+    for row in missing {
+        println("${row.age ?? 0}")
+    }
+    for row in null {
+        println("${row.age ?? 0}")
+    }
+    Ok(())
+}
+"#;
+
+    assert_eq!(run_source(source), Ok("3\n0".into()));
+}

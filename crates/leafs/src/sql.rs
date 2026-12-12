@@ -371,10 +371,10 @@ fn decode_row(
                     } else {
                         cell_to_rsc(cell, &f.ty, &col_names[idx], program)?
                     }
-                } else if matches!(f.ty, Ty::Option(_)) {
-                    Value::Option(None)
                 } else if let Some(default) = defaults.get(&(name.clone(), f.name.clone())) {
                     default.clone()
+                } else if matches!(f.ty, Ty::Option(_)) {
+                    Value::Option(None)
                 } else {
                     return Err(format!(
                         "SQL result missing column `{}` for `{shown}`",

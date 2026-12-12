@@ -604,3 +604,31 @@ pub fn main() {
 
     assert_eq!(run_source(source), Ok("[\n  97,\n  98\n]".into()));
 }
+
+#[test]
+fn missing_optional_field_with_a_default_gets_the_default() {
+    let source = r#"
+use std/json
+
+pub struct Person { pub name: String, pub age: Int? = Some(3) }
+
+fn shown(raw: String) -> String {
+    match json::decode<Person>(raw) {
+        Ok(person) => match person.age {
+            Some(age) => "Some(${age})",
+            None => "None",
+        },
+        Err(error) => "error: ${error.message}",
+    }
+}
+
+pub fn main() {
+    let missing = shown("{\"name\": \"a\"}")
+    let null = shown("{\"name\": \"a\", \"age\": null}")
+    let set = shown("{\"name\": \"a\", \"age\": 7}")
+    println("${missing} ${null} ${set}")
+}
+"#;
+
+    assert_eq!(run_source(source), Ok("Some(3) None Some(7)".into()));
+}
