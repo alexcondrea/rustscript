@@ -574,3 +574,66 @@ pub(crate) fn parse_csr(der: &[u8]) -> Result<Value, String> {
         ],
     })))
 }
+
+/// A CRL listing `revoked` (`RevokedCertificate` values), signed by
+/// `signer`, the private key of the CA `issuer`.
+pub(crate) fn create_crl(
+    revoked: &[Value],
+    number: &str,
+    this_update: i128,
+    next_update: i128,
+    signer: &Value,
+    issuer: &Value,
+) -> Result<Result<Value, String>, String> {
+    let mut entries = Vec::with_capacity(revoked.len());
+    for entry in revoked {
+        let fields = Fields::of(entry, "RevokedCertificate")?;
+        entries.push((fields.string("serial")?, fields.date_time("revoked_at")?));
+    }
+    let signer = private_of(signer)?;
+    let issuer = crypto_certificate::of_value(issuer)?;
+    Ok((|| {
+        let issuer = issuer?;
+        if !issuer.is_ca() {
+            return Err("`issuer` is no CA and cannot issue a CRL".to_string());
+        }
+        if issuer.key_usage().is_some_and(|usage| !usage.crl_sign()) {
+            return Err(
+                "`issuer` lists key usages without `CrlSign`, so it cannot issue a CRL".to_string(),
+            );
+        }
+        if next_update <= this_update {
+            return Err("`next_update` lies before or at `this_update`".to_string());
+        }
+        let revoked_certs = entries
+            .iter()
+            .map(|(serial_hex, revoked_at)| {
+                Ok(rcgen::RevokedCertParams {
+                    serial_number: serial(serial_hex, "serial")?,
+                    revocation_time: date(*revoked_at, "revoked_at")?,
+                    reason_code: None,
+                    invalidity_date: None,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let key_identifier_method = KeyIdMethod::PreSpecified(
+            issuer
+                .subject_key_identifier()
+                .or_else(|| issuer.public_key().map(|key| key_identifier(&key)))
+                .unwrap_or_default(),
+        );
+        let params = rcgen::CertificateRevocationListParams {
+            this_update: date(this_update, "this_update")?,
+            next_update: date(next_update, "next_update")?,
+            crl_number: serial(number, "number")?,
+            issuing_distribution_point: None,
+            revoked_certs,
+            key_identifier_method,
+        };
+        let issuer = self::issuer(&issuer, Signer::of(signer?)?, "issuer")?;
+        let crl = params
+            .signed_by(&issuer)
+            .map_err(|e| format!("the CRL cannot be made: {e}"))?;
+        Ok(crate::crypto_crl::parse(crl.der())?.to_value())
+    })())
+}

@@ -69,10 +69,7 @@ impl Parsed {
             fields: vec![
                 ("subject".to_string(), text(tbs.subject.to_string())),
                 ("issuer".to_string(), text(tbs.issuer.to_string())),
-                (
-                    "serial".to_string(),
-                    text(hex(tbs.serial_number.as_bytes())),
-                ),
+                ("serial".to_string(), text(self.serial())),
                 (
                     "not_before".to_string(),
                     date_time(tbs.validity.not_before.to_unix_duration()),
@@ -94,6 +91,11 @@ impl Parsed {
 
     pub(crate) fn subject(&self) -> &x509_cert::name::Name {
         &self.certificate.tbs_certificate.subject
+    }
+
+    /// The serial number in hex, as `Certificate.serial` has it.
+    pub(crate) fn serial(&self) -> String {
+        hex(self.certificate.tbs_certificate.serial_number.as_bytes())
     }
 
     /// The certificate's key, `None` for a kind `KeyKind` does not have.

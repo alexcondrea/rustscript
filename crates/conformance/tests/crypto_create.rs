@@ -1,5 +1,5 @@
-//! `std/crypto`: making certificates and certificate signing requests,
-//! checked with `issued_by`, `verify_chain` and OpenSSL.
+//! `std/crypto`: making certificates, certificate signing requests and
+//! revocation lists, checked with `issued_by`, `verify_chain` and OpenSSL.
 
 use rsc_conformance::{check_source, run_source};
 
@@ -18,7 +18,7 @@ const OPENSSL_CA_KEY: &str = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgNa
 /// self-signed P-256 CA `ca`.
 fn created(body: &str) -> String {
     let source = format!(
-        "use std/crypto::{{Certificate, CertificateTemplate, KeyUsage, ExtendedKeyUsage, PrivateKey, PublicKey, Error, ErrorKind}}\nuse std/encoding::{{PemBlock}}\nuse std/text\n\nfn key(base64: String) -> Result<PrivateKey, Error> {{\n    crypto::parse_private_key(Bytes.from_base64(base64) ?? Bytes.from_utf8(\"\"))\n}}\n\nfn day(text: String) -> DateTime {{\n    DateTime.parse(text) ?? DateTime.from_unix(0)\n}}\n\nfn main() -> Result<(), Error> {{\n    let ed25519 = key(\"{ED25519_KEY}\")?\n    let p256 = key(\"{P256_KEY}\")?\n    let p384 = key(\"{P384_KEY}\")?\n    let rsa = key(\"{RSA_KEY}\")?\n    let x25519 = key(\"{X25519_KEY}\")?\n    let start = day(\"2026-01-01T00:00:00Z\")\n    let end = day(\"2036-01-01T00:00:00Z\")\n    let at = day(\"2030-01-01T00:00:00Z\")\n    let ca = crypto::create_certificate(CertificateTemplate {{ subject: \"CN=Test Root,O=Test,C=DE\", serial: \"ff\", not_before: start, not_after: end, is_ca: true, key_usages: [KeyUsage::CertSign, KeyUsage::CrlSign] }}, crypto::public_key(p256)?, p256)?\n{body}\n    Ok(())\n}}\n"
+        "use std/crypto::{{Certificate, CertificateTemplate, Crl, RevokedCertificate, KeyUsage, ExtendedKeyUsage, PrivateKey, PublicKey, Error, ErrorKind}}\nuse std/encoding::{{PemBlock}}\nuse std/text\n\nfn key(base64: String) -> Result<PrivateKey, Error> {{\n    crypto::parse_private_key(Bytes.from_base64(base64) ?? Bytes.from_utf8(\"\"))\n}}\n\nfn day(text: String) -> DateTime {{\n    DateTime.parse(text) ?? DateTime.from_unix(0)\n}}\n\nfn main() -> Result<(), Error> {{\n    let ed25519 = key(\"{ED25519_KEY}\")?\n    let p256 = key(\"{P256_KEY}\")?\n    let p384 = key(\"{P384_KEY}\")?\n    let rsa = key(\"{RSA_KEY}\")?\n    let x25519 = key(\"{X25519_KEY}\")?\n    let start = day(\"2026-01-01T00:00:00Z\")\n    let end = day(\"2036-01-01T00:00:00Z\")\n    let at = day(\"2030-01-01T00:00:00Z\")\n    let ca = crypto::create_certificate(CertificateTemplate {{ subject: \"CN=Test Root,O=Test,C=DE\", serial: \"ff\", not_before: start, not_after: end, is_ca: true, key_usages: [KeyUsage::CertSign, KeyUsage::CrlSign] }}, crypto::public_key(p256)?, p256)?\n{body}\n    Ok(())\n}}\n"
     );
     run_source(&source).unwrap_or_else(|error| error)
 }
@@ -238,9 +238,116 @@ fn a_request_without_a_key_is_a_compile_error() {
     assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
 }
 
+/// `LEAF` and a CRL of `ca` that revokes the serial `revoked`.
+fn revoking(revoked: &str) -> String {
+    format!(
+        "{LEAF}    let crl = crypto::create_crl([RevokedCertificate {{ serial: \"{revoked}\", revoked_at: start }}], \"01\", start, end, p256, ca)?\n"
+    )
+}
+
+#[test]
+fn a_crl_reads_back_as_written() {
+    assert_eq!(
+        created(&format!(
+            "{}    let read = crypto::parse_crl(crl.der)?\n    println(\"${{read.issuer}} | ${{read.number}} ${{read.this_update == start}} ${{read.next_update == Some(end)}} ${{read.revoked[0]?.serial}} ${{read.revoked[0]?.revoked_at == Some(start)}} ${{read.der == crl.der}}\")",
+            revoking("1001")
+        )),
+        "CN=Test Root,O=Test,C=DE | Some(\"01\") true true Some(\"1001\") true true"
+    );
+}
+
+#[test]
+fn a_crl_is_issued_by_its_ca_only() {
+    assert_eq!(
+        created(&format!(
+            "{}    let other = crypto::create_certificate(CertificateTemplate {{ subject: \"CN=Other Root\", serial: \"07\", not_before: start, not_after: end, is_ca: true }}, crypto::public_key(p384)?, p384)?\n    println(\"${{crypto::crl_issued_by(crl, ca)}} ${{crypto::crl_issued_by(crl, other)}}\")",
+            revoking("1001")
+        )),
+        "true false"
+    );
+}
+
+#[test]
+fn a_chain_whose_leaf_a_crl_revokes_does_not_hold() {
+    assert_eq!(
+        created(&format!(
+            "{}    match crypto::verify_chain(leaf, [], [ca], at, Some(\"api.example.com\"), [crl]) {{\n        Ok(_) => println(\"ok\"),\n        Err(e) => println(\"${{e.kind == ErrorKind::Invalid}} ${{e.message}}\"),\n    }}",
+            revoking("1001")
+        )),
+        "true the certificate `CN=api.example.com` with serial `1001` is revoked by a CRL of `CN=Test Root,O=Test,C=DE`"
+    );
+}
+
+#[test]
+fn a_crl_revoking_another_serial_leaves_the_chain_holding() {
+    assert_eq!(
+        created(&format!(
+            "{}    println(\"${{crypto::verify_chain(leaf, [], [ca], at, Some(\"api.example.com\"), [crl])}}\")",
+            revoking("1002")
+        )),
+        "Ok(())"
+    );
+}
+
+#[test]
+fn a_crl_of_another_ca_revokes_nothing_in_the_chain() {
+    assert_eq!(
+        created(&format!(
+            "{LEAF}    let other = crypto::create_certificate(CertificateTemplate {{ subject: \"CN=Other Root\", serial: \"07\", not_before: start, not_after: end, is_ca: true }}, crypto::public_key(p384)?, p384)?\n    let crl = crypto::create_crl([RevokedCertificate {{ serial: \"1001\", revoked_at: start }}], \"01\", start, end, p384, other)?\n    println(\"${{crypto::verify_chain(leaf, [], [ca], at, None, [crl])}}\")"
+        )),
+        "Ok(())"
+    );
+}
+
+#[test]
+fn a_revoked_intermediate_breaks_the_chain_below_it() {
+    assert_eq!(
+        created(
+            r#"    let intermediate = crypto::create_certificate(CertificateTemplate { subject: "CN=Intermediate", serial: "0b", not_before: start, not_after: end, is_ca: true }, crypto::public_key(p384)?, p256, Some(ca))?
+    let leaf = crypto::create_certificate(CertificateTemplate { subject: "CN=deep.example", serial: "0c", not_before: start, not_after: end, dns_names: ["deep.example"] }, crypto::public_key(ed25519)?, p384, Some(intermediate))?
+    let crl = crypto::create_crl([RevokedCertificate { serial: "0b", revoked_at: start }], "02", start, end, p256, ca)?
+    println("${crypto::verify_chain(leaf, [intermediate], [ca], at, Some("deep.example"))}")
+    match crypto::verify_chain(leaf, [intermediate], [ca], at, Some("deep.example"), [crl]) {
+        Ok(_) => println("ok"),
+        Err(e) => println(e.message),
+    }"#
+        ),
+        "Ok(())\nthe certificate `CN=Intermediate` with serial `0b` is revoked by a CRL of `CN=Test Root,O=Test,C=DE`"
+    );
+}
+
+#[test]
+fn a_ca_without_crl_sign_among_its_key_usages_cannot_issue_a_crl() {
+    assert_eq!(
+        invalid(
+            r#"{
+        let issuing = crypto::create_certificate(CertificateTemplate { subject: "CN=Issuing", serial: "08", not_before: start, not_after: end, is_ca: true, key_usages: [KeyUsage::CertSign] }, crypto::public_key(p384)?, p384)?
+        crypto::create_crl([], "01", start, end, p384, issuing)
+    }"#
+        ),
+        "true `issuer` lists key usages without `CrlSign`, so it cannot issue a CRL"
+    );
+}
+
+#[test]
+fn a_crl_due_before_it_is_issued_is_invalid() {
+    assert_eq!(
+        invalid(r#"crypto::create_crl([], "01", end, start, p256, ca)"#),
+        "true `next_update` lies before or at `this_update`"
+    );
+}
+
+#[test]
+fn bytes_that_hold_no_crl_are_invalid() {
+    assert!(
+        invalid(r#"crypto::parse_crl(Bytes.from_utf8("no list"))"#)
+            .starts_with("true the bytes are no certificate revocation list in DER")
+    );
+}
+
 #[cfg(unix)]
 #[test]
-fn openssl_verifies_a_request_and_a_certificate() {
+fn openssl_verifies_a_request_a_certificate_and_a_crl() {
     use std::io::Write as _;
     use std::process::{Command, Stdio};
 
@@ -252,7 +359,8 @@ fn openssl_verifies_a_request_and_a_certificate() {
         return;
     }
     let pems = created(&format!(
-        "{LEAF}    let request = crypto::create_csr(\"CN=svc.example\", p256, [\"svc.example\"])?\n    println(encoding::build_pem([PemBlock {{ label: \"CERTIFICATE REQUEST\", data: request.der }}, PemBlock {{ label: \"CERTIFICATE\", data: ca.der }}, PemBlock {{ label: \"CERTIFICATE\", data: leaf.der }}]))"
+        "{}    let request = crypto::create_csr(\"CN=svc.example\", p256, [\"svc.example\"])?\n    println(encoding::build_pem([PemBlock {{ label: \"CERTIFICATE REQUEST\", data: request.der }}, PemBlock {{ label: \"CERTIFICATE\", data: ca.der }}, PemBlock {{ label: \"CERTIFICATE\", data: leaf.der }}, PemBlock {{ label: \"X509 CRL\", data: crl.der }}]))",
+        revoking("1001")
     ));
     let block = |label: &str, nth: usize| {
         let begin = format!("-----BEGIN {label}-----");

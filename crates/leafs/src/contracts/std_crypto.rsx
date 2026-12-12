@@ -178,9 +178,11 @@ pub fn system_roots() -> List<Certificate>
 // any order) up to one of `roots`, every certificate in it valid at `at`,
 // the CAs allowed to issue and `leaf` meant for a server, and `leaf` names
 // `host` in its subject alternative names when `host` is given. `Invalid`
-// with what failed: no chain to a root, a date, a signature, the host.
-// There is no revocation check.
-pub fn verify_chain(leaf: Certificate, intermediates: List<Certificate>, roots: List<Certificate>, at: DateTime, host: String? = None) -> Result<(), Error>
+// with what failed: no chain to a root, a date, a signature, the host, or
+// a revoked certificate: one of `crls` that the issuer of a certificate in
+// the chain signed (`crl_issued_by`) lists its serial. A CRL counts
+// whatever its dates; without `crls` there is no revocation check.
+pub fn verify_chain(leaf: Certificate, intermediates: List<Certificate>, roots: List<Certificate>, at: DateTime, host: String? = None, crls: List<Crl> = []) -> Result<(), Error>
 // What `create_certificate` writes into a new certificate. `subject` is a
 // distinguished name as text (RFC 4514, `CN=example.com,O=Example`), with
 // each attribute once; `serial` is a positive number of at most 20 bytes
@@ -255,6 +257,40 @@ pub fn create_csr(subject: String, key: PrivateKey, dns_names: List<String> = []
 // The certificate signing request in DER bytes. `Invalid` for bytes that
 // hold none and for a request whose signature does not hold for its key.
 pub fn parse_csr(der: Bytes) -> Result<CertificateRequest, Error>
+// A certificate revocation list (RFC 5280, section 5): the CA that
+// issued it as text (as `Certificate.issuer`), its number in hex (`None`
+// without one), when it was issued and when the next one is due, the
+// certificates it revokes, and `der`, the whole list (an `X509 CRL` block
+// of PEM).
+pub struct Crl {
+    pub issuer: String,
+    pub number: String?,
+    pub this_update: DateTime,
+    pub next_update: DateTime?,
+    pub revoked: List<RevokedCertificate>,
+    pub der: Bytes,
+}
+
+// A revoked certificate's serial number in hex (as `Certificate.serial`)
+// and when it was revoked.
+pub struct RevokedCertificate {
+    pub serial: String,
+    pub revoked_at: DateTime,
+}
+
+// The CRL in DER bytes. `Invalid` for bytes that hold none.
+pub fn parse_crl(der: Bytes) -> Result<Crl, Error>
+// Whether `issuer` issued `crl`: `crl` names it as its issuer, `issuer` is
+// a CA whose key usages, if it lists any, include `CrlSign`, and its key
+// made the signature.
+pub fn crl_issued_by(crl: Crl, issuer: Certificate) -> Bool
+// A CRL revoking `revoked`, numbered `number` (a positive number in hex,
+// one higher with every list), signed by `signer`, the private key of the
+// CA `issuer`, deterministically like `create_certificate`. `Invalid` for
+// an issuer that is no CA or whose key usages lack `CrlSign`, a signer
+// that does not match, `next_update` not after `this_update`, and a
+// serial or date a CRL cannot hold.
+pub fn create_crl(revoked: List<RevokedCertificate>, number: String, this_update: DateTime, next_update: DateTime, signer: PrivateKey, issuer: Certificate) -> Result<Crl, Error>
 // Whether `password` is the one an Argon2id `hash` was made from.
 pub fn verify_password(password: String, hash: String) -> Bool
 
