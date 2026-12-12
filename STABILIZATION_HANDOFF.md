@@ -16,6 +16,7 @@ Move the heavy, niche modules out of the core workspace into standalone Leaf pac
   - `jiff` (`Date`, `DateTime`, `Duration`, `Zone`), `base64`, `hex`, `csv`.
   - Everyday app crypto (`sha256`, `hmac_sha256`, Argon2 password hashing, `random_token`).
 - **Tests:** Move the corresponding conformance tests into each extracted Leaf package so core `cargo test --workspace` stays fast and green.
+- **Packaging format:** Structure each extracted Leaf as a standard source-based `rsc.toml` (`kind = "leaf"`) package with `contract.rsx` and a Rust `cdylib` `Cargo.toml` (compiled on demand by `rsc` into a cached `.so`/`.dylib`/`.dll`). Do **not** commit compiled `.so`/`.dylib`/`.dll` binaries to git (keep `prebuilt/` for future release distribution).
 
 ## 2. Fix Remaining Soundness & Interop Bugs
 
