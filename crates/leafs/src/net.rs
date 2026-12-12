@@ -365,6 +365,15 @@ fn handle_net(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Stri
     };
     match method {
         "lookup" => Ok(lookup(text(0)?)),
+        "lookup_mail" => Ok(dns::mail(text(0)?)),
+        "lookup_text" => Ok(dns::text(text(0)?)),
+        "lookup_service" => Ok(dns::service(text(0)?, text(1)?, text(2)?)),
+        "lookup_canonical" => Ok(dns::canonical(text(0)?)),
+        "lookup_name_servers" => Ok(dns::name_servers(text(0)?)),
+        "lookup_names" => match args.first() {
+            Some(Value::Struct(address)) => Ok(dns::names(address)),
+            _ => Err("`Net.lookup_names` expects an `IpAddress`".into()),
+        },
         "connect" => Ok(connect(text(0)?, millis(1, 30_000), option(2))),
         "write" => {
             let (id, data) = (id(0, "Connection")?, bytes(1)?);
@@ -961,5 +970,267 @@ fn exchange_datagram(address: &str, data: &[u8], timeout: Duration) -> Value {
     match exchanged {
         Ok(answer) => make_ok_result(Value::Bytes(Arc::new(answer))),
         Err(e) => io_error(&e),
+    }
+}
+
+/// The DNS records of a name other than its addresses, asked of the name
+/// servers the system is set up with.
+mod dns {
+    use std::net::IpAddr;
+    use std::sync::{Arc, OnceLock};
+
+    use hickory_resolver::TokioResolver;
+    use hickory_resolver::net::NetError;
+    use hickory_resolver::proto::rr::{RData, RecordType};
+    use rsc_vm::{StructVal, Value};
+
+    use crate::{make_ok_result, std_error_result_of_kind};
+
+    /// The resolver and the runtime its lookups run on, made once.
+    fn resolver() -> Result<&'static (tokio::runtime::Runtime, TokioResolver), String> {
+        static RESOLVER: OnceLock<Result<(tokio::runtime::Runtime, TokioResolver), String>> =
+            OnceLock::new();
+        RESOLVER
+            .get_or_init(|| {
+                let runtime = tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(1)
+                    .enable_all()
+                    .build()
+                    .map_err(|e| format!("DNS cannot be set up: {e}"))?;
+                let resolver = {
+                    let _entered = runtime.enter();
+                    TokioResolver::builder_tokio()
+                        .and_then(|builder| builder.build())
+                        .map_err(|e| format!("the system's DNS setup cannot be read: {e}"))?
+                };
+                Ok((runtime, resolver))
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    /// The records of `record_type` for `name`, in the order they came,
+    /// each turned into a value by `answer`; a name without any is
+    /// `NotFound`. The lookup runs on a thread of its own, so a caller
+    /// inside another runtime does not block it.
+    fn records(
+        name: &str,
+        record_type: RecordType,
+        answer: impl Fn(&RData) -> Option<Value>,
+    ) -> Value {
+        let (runtime, resolver) = match resolver() {
+            Ok(resolver) => resolver,
+            Err(message) => {
+                return std_error_result_of_kind(message, rsc_vm::ERROR_KIND_INTERNAL);
+            }
+        };
+        let query = name.to_string();
+        let found = std::thread::scope(|scope| {
+            scope
+                .spawn(|| runtime.block_on(resolver.lookup(query.as_str(), record_type)))
+                .join()
+        });
+        match found {
+            Ok(Ok(lookup)) => make_ok_result(Value::List(Arc::new(
+                lookup
+                    .answers()
+                    .iter()
+                    .filter_map(|record| answer(&record.data))
+                    .collect(),
+            ))),
+            Ok(Err(error)) => lookup_error(name, record_type, &error),
+            Err(_) => std_error_result_of_kind(
+                format!("the lookup of `{name}` stopped"),
+                rsc_vm::ERROR_KIND_INTERNAL,
+            ),
+        }
+    }
+
+    fn lookup_error(name: &str, record_type: RecordType, error: &NetError) -> Value {
+        if error.is_no_records_found() || error.is_nx_domain() {
+            std_error_result_of_kind(
+                format!("`{name}` has no {record_type} records"),
+                rsc_vm::ERROR_KIND_NOT_FOUND,
+            )
+        } else {
+            std_error_result_of_kind(
+                format!("the {record_type} lookup of `{name}` failed: {error}"),
+                rsc_vm::ERROR_KIND_INTERNAL,
+            )
+        }
+    }
+
+    /// A name as text without the root dot DNS ends it with.
+    fn name_text(name: &hickory_resolver::proto::rr::Name) -> Value {
+        let text = name.to_utf8();
+        Value::String(Arc::new(
+            text.strip_suffix('.').unwrap_or(&text).to_string(),
+        ))
+    }
+
+    fn record(name: &str, fields: Vec<(&str, Value)>) -> Value {
+        Value::Struct(Arc::new(StructVal {
+            name: name.to_string(),
+            fields: fields
+                .into_iter()
+                .map(|(field, value)| (field.to_string(), value))
+                .collect(),
+        }))
+    }
+
+    /// Sorts the list in a found result by `key`.
+    fn sorted_by(found: Value, key: impl Fn(&Value) -> (i64, i64)) -> Value {
+        match found {
+            Value::Result { is_ok: true, val } => match *val {
+                Value::List(items) => {
+                    let mut items = items.as_ref().clone();
+                    items.sort_by_key(|item| key(item));
+                    make_ok_result(Value::List(Arc::new(items)))
+                }
+                other => make_ok_result(other),
+            },
+            other => other,
+        }
+    }
+
+    fn int_field(value: &Value, name: &str) -> i64 {
+        match value {
+            Value::Struct(s) => match super::field(s, name) {
+                Some(Value::Int(n)) => *n,
+                _ => 0,
+            },
+            _ => 0,
+        }
+    }
+
+    pub(super) fn mail(domain: &str) -> Value {
+        let found = records(domain, RecordType::MX, |data| match data {
+            RData::MX(mx) => Some(record(
+                "MailServer",
+                vec![
+                    ("host", name_text(&mx.exchange)),
+                    ("preference", Value::Int(i64::from(mx.preference))),
+                ],
+            )),
+            _ => None,
+        });
+        sorted_by(found, |server| (int_field(server, "preference"), 0))
+    }
+
+    pub(super) fn text(domain: &str) -> Value {
+        records(domain, RecordType::TXT, |data| match data {
+            RData::TXT(txt) => Some(Value::String(Arc::new(
+                txt.txt_data
+                    .iter()
+                    .map(|part| String::from_utf8_lossy(part))
+                    .collect::<String>(),
+            ))),
+            _ => None,
+        })
+    }
+
+    pub(super) fn service(service: &str, protocol: &str, domain: &str) -> Value {
+        let name = format!("_{service}._{protocol}.{domain}");
+        let found = records(&name, RecordType::SRV, |data| match data {
+            RData::SRV(srv) => Some(record(
+                "ServiceServer",
+                vec![
+                    ("host", name_text(&srv.target)),
+                    ("port", Value::Int(i64::from(srv.port))),
+                    ("priority", Value::Int(i64::from(srv.priority))),
+                    ("weight", Value::Int(i64::from(srv.weight))),
+                ],
+            )),
+            _ => None,
+        });
+        sorted_by(found, |server| {
+            (int_field(server, "priority"), -int_field(server, "weight"))
+        })
+    }
+
+    pub(super) fn canonical(host: &str) -> Value {
+        let found = records(host, RecordType::CNAME, |data| match data {
+            RData::CNAME(alias) => Some(name_text(&alias.0)),
+            _ => None,
+        });
+        match found {
+            Value::Result { is_ok: true, val } => match *val {
+                Value::List(names) => make_ok_result(
+                    names
+                        .last()
+                        .cloned()
+                        .unwrap_or_else(|| Value::String(Arc::new(host.to_string()))),
+                ),
+                other => make_ok_result(other),
+            },
+            // A name that is no alias is its own canonical name.
+            Value::Result {
+                is_ok: false,
+                ref val,
+            } if super::kind_of(val) == Some(rsc_vm::ERROR_KIND_NOT_FOUND) => {
+                match super::lookup(host) {
+                    Value::Result { is_ok: true, .. } => {
+                        make_ok_result(Value::String(Arc::new(host.to_string())))
+                    }
+                    _ => found,
+                }
+            }
+            other => other,
+        }
+    }
+
+    pub(super) fn name_servers(domain: &str) -> Value {
+        records(domain, RecordType::NS, |data| match data {
+            RData::NS(server) => Some(name_text(&server.0)),
+            _ => None,
+        })
+    }
+
+    pub(super) fn names(address: &StructVal) -> Value {
+        let ip = match super::field(address, "bytes") {
+            Some(Value::Bytes(bytes)) => super::ip_of_bytes(bytes),
+            _ => None,
+        };
+        let Some(ip) = ip else {
+            return std_error_result_of_kind(
+                "`Net.lookup_names` expects an `IpAddress` from `net::parse_ip`".to_string(),
+                rsc_vm::ERROR_KIND_INVALID,
+            );
+        };
+        let name = hickory_resolver::proto::rr::Name::from(ip).to_utf8();
+        let found = records(&name, RecordType::PTR, |data| match data {
+            RData::PTR(target) => Some(name_text(&target.0)),
+            _ => None,
+        });
+        match found {
+            Value::Result {
+                is_ok: false,
+                ref val,
+            } if super::kind_of(val) == Some(rsc_vm::ERROR_KIND_NOT_FOUND) => {
+                std_error_result_of_kind(
+                    format!("{} has no name", IpAddr::to_string(&ip)),
+                    rsc_vm::ERROR_KIND_NOT_FOUND,
+                )
+            }
+            other => other,
+        }
+    }
+}
+
+/// The kind of a std `Error` value, by its variant name.
+fn kind_of(error: &Value) -> Option<&'static str> {
+    let Value::Struct(error) = error else {
+        return None;
+    };
+    match field(error, "kind") {
+        Some(Value::Enum(kind)) => [
+            rsc_vm::ERROR_KIND_INVALID,
+            rsc_vm::ERROR_KIND_NOT_FOUND,
+            rsc_vm::ERROR_KIND_CONFLICT,
+            rsc_vm::ERROR_KIND_INTERNAL,
+        ]
+        .into_iter()
+        .find(|name| kind.variant == *name),
+        _ => None,
     }
 }

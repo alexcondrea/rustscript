@@ -58,6 +58,7 @@ regex-syntax.workspace = true
 html-escape.workspace = true
 quick-xml.workspace = true
 hostname.workspace = true
+hickory-resolver.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

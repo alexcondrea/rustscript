@@ -89,10 +89,38 @@ pub struct Datagram {
     pub data: Bytes,
 }
 
+// A mail server of a domain; the lowest `preference` is tried first.
+pub struct MailServer {
+    pub host: String,
+    pub preference: Int,
+}
+
+// A server of a service, as an SRV record names it.
+pub struct ServiceServer {
+    pub host: String,
+    pub port: Int,
+    pub priority: Int,
+    pub weight: Int,
+}
+
 pub capability Net {
     // The addresses `host` stands for, as the system resolves names; an
     // address written as text gives itself. A name nobody knows is `NotFound`.
     fn lookup(host: String) -> Result<List<IpAddress>, Error>
+    // The mail servers of `domain`, lowest preference first.
+    fn lookup_mail(domain: String) -> Result<List<MailServer>, Error>
+    // The TXT records of `domain`, each one text.
+    fn lookup_text(domain: String) -> Result<List<String>, Error>
+    // The servers of `service` over `protocol` for `domain`
+    // (`_xmpp-server._tcp.example.com` for `"xmpp-server", "tcp"`), in the
+    // order of priority and then weight.
+    fn lookup_service(service: String, protocol: String, domain: String) -> Result<List<ServiceServer>, Error>
+    // The name `host` is an alias of, or `host` itself when it is none.
+    fn lookup_canonical(host: String) -> Result<String, Error>
+    // The name servers of `domain`.
+    fn lookup_name_servers(domain: String) -> Result<List<String>, Error>
+    // The names an address stands for, its reverse (PTR) records.
+    fn lookup_names(address: IpAddress) -> Result<List<String>, Error>
     // A TCP connection to `address` (`host:port`, `[::1]:25`), over TLS when
     // `tls` is given, checked against the host of `address`. It stays open
     // until `close`.

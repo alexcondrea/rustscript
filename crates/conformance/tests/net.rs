@@ -472,3 +472,68 @@ test "refused" {
         Err("`Net.serve_tcp` requires `limit > 0`".into())
     );
 }
+
+#[test]
+fn mocked_dns_records_answer_without_a_network() {
+    let source = r#"
+use std/net::{Net, MailServer, ServiceServer, IpAddress, Error}
+
+fn first_mail_host(domain: String) -> Result<String, Error> !Net {
+    let servers = Net.lookup_mail(domain)?
+    match servers[0] {
+        Some(server) => Ok(server.host),
+        None => Err(Error { message: "no mail server" }),
+    }
+}
+
+test "records" {
+    let got = mock Net {
+        lookup_mail(_d) => Ok([MailServer { host: "mx1.example.com", preference: 10 }]),
+        lookup_text(_d) => Ok(["v=spf1 -all"]),
+        lookup_service(s, p, d) => Ok([ServiceServer { host: "${s}.${p}.${d}", port: 5269, priority: 0, weight: 5 }]),
+        lookup_canonical(h) => Ok(h),
+        lookup_name_servers(_d) => Ok(["ns1.example.com"]),
+        lookup_names(_a) => Ok(["host.example.com"]),
+    } in {
+        let ip = net::parse_ip("192.0.2.1")?
+        let mail = first_mail_host("example.com")?
+        let text = Net.lookup_text("example.com")?
+        let service = Net.lookup_service("xmpp", "tcp", "example.com")?
+        let canonical = Net.lookup_canonical("www.example.com")?
+        let servers = Net.lookup_name_servers("example.com")?
+        let names = Net.lookup_names(ip)?
+        Ok("${mail} ${text} ${service[0]?.host} ${service[0]?.port} ${canonical} ${servers} ${names}")
+    }
+    println("${got}")
+}
+"#;
+
+    assert_eq!(
+        rsc_conformance::run_test_source(source),
+        Ok("Ok(\"mx1.example.com [\\\"v=spf1 -all\\\"] Some(\\\"xmpp.tcp.example.com\\\") Some(5269) www.example.com [\\\"ns1.example.com\\\"] [\\\"host.example.com\\\"]\")".into())
+    );
+}
+
+#[test]
+fn reverse_lookup_of_no_address_is_invalid() {
+    let output = run_source(
+        r#"use std/net::{Net, IpAddress, Error}
+
+pub fn main() !Net {
+    let odd = IpAddress { text: "x", version: 4, bytes: Bytes.from_utf8("abc"), is_loopback: false, is_private: false, is_link_local: false, is_multicast: false, is_unspecified: false }
+    match Net.lookup_names(odd) {
+        Ok(_) => println("found"),
+        Err(e) => println("${e.message} ${e.kind}"),
+    }
+}
+"#,
+    );
+
+    assert_eq!(
+        output,
+        Ok(
+            "`Net.lookup_names` expects an `IpAddress` from `net::parse_ip` ErrorKind::Invalid"
+                .into()
+        )
+    );
+}

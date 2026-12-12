@@ -58,9 +58,17 @@ pub struct Connection { pub id: Int, pub address: String }
 pub struct Listener { pub id: Int, pub address: String }
 pub struct DatagramSocket { pub id: Int, pub address: String }
 pub struct Datagram { pub from: String, pub data: Bytes }
+pub struct MailServer { pub host: String, pub preference: Int }
+pub struct ServiceServer { pub host: String, pub port: Int, pub priority: Int, pub weight: Int }
 
 pub capability Net {
     fn lookup(host: String) -> Result<List<IpAddress>, Error>
+    fn lookup_mail(domain: String) -> Result<List<MailServer>, Error>
+    fn lookup_text(domain: String) -> Result<List<String>, Error>
+    fn lookup_service(service: String, protocol: String, domain: String) -> Result<List<ServiceServer>, Error>
+    fn lookup_canonical(host: String) -> Result<String, Error>
+    fn lookup_name_servers(domain: String) -> Result<List<String>, Error>
+    fn lookup_names(address: IpAddress) -> Result<List<String>, Error>
     fn connect(address: String, timeout_ms: Int = 30000, tls: Tls? = None) -> Result<Connection, Error>
     fn write(connection: Connection, data: Bytes, timeout_ms: Int = 30000) -> Result<(), Error>
     fn read(connection: Connection, max: Int = 65536, timeout_ms: Int = 30000) -> Result<Bytes, Error>
@@ -78,6 +86,7 @@ pub capability Net {
 ```
 
 - **`Net.lookup(host)`** resolves a name the way the system does (hosts file, DNS) into every distinct address; text that is already an address gives itself. A name nobody knows is `NotFound`.
+- **The other DNS records** are asked of the name servers the system is set up with (`/etc/resolv.conf`): `lookup_mail` gives the mail servers (MX) lowest preference first, `lookup_text` each TXT record as one text, `lookup_service("xmpp-server", "tcp", "example.com")` the SRV records of `_xmpp-server._tcp.example.com` by priority and then highest weight, `lookup_canonical` the name an alias (CNAME) ends at, or the host itself when it is none, `lookup_name_servers` the NS records and `lookup_names(address)` the names of an address (PTR). Names come without the final dot; a name without such records is `NotFound`.
 - **A TCP connection is a value naming an open socket:** `Net.connect("host:port")` opens it, `write` sends all of the bytes, `read` answers with what has come (at most `max` bytes, empty once the other side closed) and `close` ends it. Using a closed connection is `Invalid`. A program closes what it opens; a connection left open lives as long as the program.
 - **TLS is a parameter, not another connection:** `Net.connect(address, 5000, Some(Tls {}))` runs the handshake before it answers and checks the certificate against the host of `address` and the built-in roots; `Tls` is the record `Http.send` takes, with the same fields. `read` and `write` then carry the plain bytes.
 - **A server is a handler the runtime runs:** `Net.listen(address)` holds the address (`127.0.0.1:0` lets the system choose a port; `listener.address` tells which). An address in use is `Conflict`, one that is not of this machine `Invalid`. `Net.serve_tcp(listener, handle, limit)` runs `handle` for every connection, at most `limit` at once on their own tasks, as `concurrent_each` runs its function, and closes the connection when `handle` returns. An `Err` or a runtime error of `handle` is logged with the address of the client, as the HTTP server logs one of `routes`, and the server goes on.
