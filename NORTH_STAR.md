@@ -77,7 +77,7 @@ flowchart TD
     App["Application Code (.rsx)"]
     Pure["Pure Packages (.rsx - Zero Ambient I/O)"]
     Leafs["Capability Leafs (!Sql, !Http, !S3, !Crypto)"]
-    VM["Rust Register Bytecode VM + Tokio Runtime"]
+    VM["Rust Register Bytecode VM"]
     Crates["Battle-Tested Rust Crates (rusqlite, hyper, ring)"]
     Wasm["Future: Wasm Component Model (WIT Host)"]
 
@@ -86,7 +86,7 @@ flowchart TD
     Pure --> VM
     Leafs --> VM
     VM --> Crates
-    VM -.->|"Typed IR Target (Post-v0.1)"| Wasm
+    VM -.->|"Possible Later Backend"| Wasm
 ```
 
 1. **Pure Packages (100% `.rsx`):**
@@ -108,13 +108,14 @@ flowchart LR
     Src["Source (.rsx)"] --> Lex["Lexer"]
     Lex --> Parse["Parser (AST)"]
     Parse --> Typeck["Bidirectional Typechecker"]
-    Typeck --> IR["Typed IR"]
-    IR --> VM["Register Bytecode VM + Tokio"]
+    Typeck --> IR["Desugared IR"]
+    IR --> VM["Register Bytecode VM"]
     IR -.->|"Future Backend"| WIT["Wasm + WIT"]
 ```
 
-- **Why a Register Bytecode VM + Tokio first?**
+- **Why a Register Bytecode VM first?**
   - Compiling `.rsx` to compact in-memory bytecode takes **milliseconds**, delivering a Python/Bun-like edit-run-test loop (`rsc run`, `rsc test`) with full static type and capability checking.
-  - Each incoming HTTP request runs as a lightweight VM fiber scheduled onto **Tokio**. When fiber #1 hits `Sql.query(...)` or `Http.get(...)`, the VM suspends that fiber transparently while Tokio drives thousands of concurrent requests—giving developers synchronous-looking code with non-blocking Rust performance.
-- **Why lower through a Typed IR?**
-  - Because `typeck` lowers all generics, pattern matching, CoW value clones, and `!Capability` calls into a clean **Typed IR**, adding a **WebAssembly Component Model (WIT)** backend later requires zero changes to `.rsx` syntax or user code. Leafs map 1-to-1 onto WIT host imports.
+- **How requests and Leaf calls run today:**
+  - The HTTP server accepts connections on **Tokio** (`hyper`/`axum`). Each request runs its own VM on a thread of Tokio's blocking pool, and a Leaf call such as `Sql.query(...)` or `Http.get(...)` blocks that thread until it returns. `concurrent(...)` runs each of its calls on an OS thread of its own. Code reads synchronously; how many requests run at once is bounded by threads. The VM has no fiber scheduler yet.
+- **Why lower through an IR?**
+  - The IR is the boundary between surface syntax and execution: spreads, defaults, `?` and `<Html>` are gone by the time the VM compiles it. Its functions and expressions carry no resolved types yet; a **WebAssembly Component Model (WIT)** backend would first need them added.
