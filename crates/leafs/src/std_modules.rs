@@ -393,11 +393,13 @@ impl Pass<'_> {
                         args.first().map(|arg| &arg.value)
                     && let Some(message) = crate::regexp::pattern_error(pattern)
                 {
-                    self.diagnostics.push(
-                        Diagnostic::error("modules", message, *pattern_span).with_help(
-                            "a `\\` in a pattern is written `\\\\` in a string literal, as in `\"\\\\d+\"`; `regex::escape(text)` makes text a pattern that matches itself",
-                        ),
-                    );
+                    let help = if message.ends_with("not supported") {
+                        "a pattern has no `\\p{...}` classes, look-around, back references or class intersection and difference, and `\\w`, `\\d`, `\\s`, `\\b` and `(?i)` are ASCII only; write the characters out, as in `[a-zA-Zà-ÿ]`"
+                    } else {
+                        "a `\\` in a pattern is written `\\\\` in a string literal, as in `\"\\\\d+\"`; `regex::escape(text)` makes text a pattern that matches itself"
+                    };
+                    self.diagnostics
+                        .push(Diagnostic::error("modules", message, *pattern_span).with_help(help));
                 }
                 let (type_args, args) = (std::mem::take(type_args), std::mem::take(args));
                 *expr = self.module_call(module, &name, type_args, args, span);

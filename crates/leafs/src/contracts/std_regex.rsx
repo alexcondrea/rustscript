@@ -13,7 +13,8 @@ pub struct Error {
 
 // A regular expression that `regex::parse` read. Matching takes time in
 // proportion to the length of the text, whatever the pattern: there are
-// no back references and no look-around.
+// no back references and no look-around. `\w`, `\d`, `\s`, `\b` and
+// `(?i)` know ASCII only, and there are no `\p{...}` classes.
 pub struct Regex {
     pub pattern: String,
 }
@@ -39,8 +40,9 @@ pub struct Match {
 }
 
 // The pattern read once, to match with the other functions. `Invalid`,
-// with what is wrong and where, for a pattern that is not a regular
-// expression; a string literal that is none is a compile error.
+// with what is wrong, for a pattern that is not a regular expression or
+// uses what the engine does not have (`\p{L}`); a string literal that is
+// none is a compile error.
 pub fn parse(pattern: String) -> Result<Regex, Error>
 // The pattern with every character that has a meaning in a pattern taken
 // as it is: `regex::escape("1+1")` is `"1\\+1"`.

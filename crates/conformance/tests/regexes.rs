@@ -11,7 +11,7 @@ fn printed(body: &str) -> String {
 }
 
 #[test]
-fn a_bad_pattern_is_an_invalid_error_that_says_where() {
+fn a_bad_pattern_is_an_invalid_error_that_says_what_is_wrong() {
     let output = printed(
         r#"    let pattern = "ab(c"
     let re = regex::parse(pattern)?"#,
@@ -19,7 +19,7 @@ fn a_bad_pattern_is_an_invalid_error_that_says_where() {
 
     assert_eq!(
         output,
-        "error: pattern `ab(c` is not a regular expression: unclosed group at character 2 ErrorKind::Invalid"
+        "error: pattern `ab(c` is not a regular expression: found open group without closing ')' ErrorKind::Invalid"
     );
 }
 
@@ -128,6 +128,74 @@ fn a_bad_literal_pattern_is_a_compile_error() {
 
     assert_eq!(
         messages,
-        ["pattern `[0-9` is not a regular expression: unclosed character class at character 0"]
+        ["pattern `[0-9` is not a regular expression: found unclosed character class"]
     );
+}
+
+#[test]
+fn a_unicode_class_is_an_invalid_error() {
+    let output = printed(
+        r#"    let pattern = "\\p{L}+"
+    let re = regex::parse(pattern)?"#,
+    );
+
+    assert_eq!(
+        output,
+        "error: pattern `\\p{L}+` is not a regular expression: Unicode character classes are not supported ErrorKind::Invalid"
+    );
+}
+
+#[test]
+fn a_literal_pattern_with_a_unicode_class_is_a_compile_error_that_says_what_to_write() {
+    let diagnostics = check_source(
+        "use std/regex::{Regex, Error}\n\nfn letters() -> Result<Regex, Error> {\n    regex::parse(\"\\\\p{L}+\")\n}\n",
+    );
+
+    let reported: Vec<(&str, Option<&str>)> = diagnostics
+        .iter()
+        .map(|d| (d.message.as_str(), d.help.as_deref()))
+        .collect();
+
+    assert_eq!(
+        reported,
+        [(
+            "pattern `\\p{L}+` is not a regular expression: Unicode character classes are not supported",
+            Some(
+                "a pattern has no `\\p{...}` classes, look-around, back references or class intersection and difference, and `\\w`, `\\d`, `\\s`, `\\b` and `(?i)` are ASCII only; write the characters out, as in `[a-zA-Zà-ÿ]`"
+            )
+        )]
+    );
+}
+
+#[test]
+fn word_digit_and_space_classes_are_ascii_only() {
+    let output = printed(
+        r#"    let word = regex::parse("^\\w+$")?
+    let digit = regex::parse("^\\d$")?
+    let space = regex::parse("^\\s$")?
+    println("${regex::is_match(word, "abc_1")} ${regex::is_match(word, "é")} ${regex::is_match(digit, "\u{663}")} ${regex::is_match(space, "\u{a0}")}")"#,
+    );
+
+    assert_eq!(output, "true false false false");
+}
+
+#[test]
+fn a_word_boundary_sees_a_non_ascii_letter_as_no_word_character() {
+    let output = printed(
+        r#"    let re = regex::parse("\\bx")?
+    println("${regex::is_match(re, "éx")} ${regex::is_match(re, "ax")}")"#,
+    );
+
+    assert_eq!(output, "true false");
+}
+
+#[test]
+fn case_insensitive_matching_folds_ascii_letters_only() {
+    let output = printed(
+        r#"    let ascii = regex::parse("(?i)abc")?
+    let accented = regex::parse("(?i)é")?
+    println("${regex::is_match(ascii, "ABC")} ${regex::is_match(accented, "É")}")"#,
+    );
+
+    assert_eq!(output, "true false");
 }
