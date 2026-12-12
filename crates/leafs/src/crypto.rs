@@ -8,7 +8,7 @@
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use crate::{crypto_certificate, crypto_keys};
+use crate::{crypto_certificate, crypto_create, crypto_crl, crypto_keys};
 use aes_gcm::aead::{Aead, AeadCore, KeyInit, Payload};
 use aes_gcm::{Aes128Gcm, Aes256Gcm};
 use argon2::password_hash::{SaltString, rand_core::OsRng as ArgonOsRng};
@@ -236,6 +236,71 @@ fn handle_crypto(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, S
             }))
         }
         "system_roots" => Ok(crypto_certificate::system_roots()),
+        "create_certificate" => {
+            let issuer = match arg.args.get(3) {
+                None | Some(Value::Option(None)) => None,
+                Some(Value::Option(Some(issuer))) => Some(issuer.as_ref()),
+                Some(other) => Some(other),
+            };
+            Ok(invalid_or(crypto_create::create_certificate(
+                arg.value(0)?,
+                arg.value(1)?,
+                arg.value(2)?,
+                issuer,
+            )?))
+        }
+        "create_csr" => {
+            let subject = arg.string(0)?;
+            let key = arg.value(1)?;
+            let names = [
+                arg.list_or_empty(2)?,
+                arg.list_or_empty(3)?,
+                arg.list_or_empty(4)?,
+                arg.list_or_empty(5)?,
+            ];
+            Ok(invalid_or(crypto_create::create_csr(subject, key, names)?))
+        }
+        "parse_crl" => {
+            let der = arg.bytes(0)?;
+            Ok(invalid_or(crypto_crl::parse(der).map(|crl| crl.to_value())))
+        }
+        "crl_issued_by" => {
+            let crl = crypto_crl::of_value(arg.value(0)?)?;
+            let issuer = crypto_certificate::of_value(arg.value(1)?)?;
+            Ok(Value::Bool(match (crl, issuer) {
+                (Ok(crl), Ok(issuer)) => crl.issued_by(&issuer),
+                _ => false,
+            }))
+        }
+        "create_crl" => {
+            let Value::List(revoked) = arg.value(0)? else {
+                return Err(
+                    "`crypto::create_crl` takes `revoked` as a `List<RevokedCertificate>`"
+                        .to_string(),
+                );
+            };
+            let number = arg.string(1)?;
+            let (Value::DateTime(this_update), Value::DateTime(next_update)) =
+                (arg.value(2)?, arg.value(3)?)
+            else {
+                return Err(
+                    "`crypto::create_crl` takes `this_update` and `next_update` as `DateTime`s"
+                        .to_string(),
+                );
+            };
+            Ok(invalid_or(crypto_create::create_crl(
+                revoked,
+                number,
+                *this_update,
+                *next_update,
+                arg.value(4)?,
+                arg.value(5)?,
+            )?))
+        }
+        "parse_csr" => {
+            let der = arg.bytes(0)?;
+            Ok(invalid_or(crypto_create::parse_csr(der)))
+        }
         "verify_chain" => {
             let leaf = crypto_certificate::of_value(arg.value(0)?)?;
             let intermediates = certificates(arg.value(1)?)?;
@@ -252,8 +317,15 @@ fn handle_crypto(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, S
                 Some(Value::String(host)) => Some(host.as_str()),
                 Some(other) => return Err(format!("`host` is a `String?`, found {other}")),
             };
+            let crls = match arg.args.get(5) {
+                None => Ok(Vec::new()),
+                Some(crls) => crypto_crl::list_of(crls)?,
+            };
             let outcome = leaf.and_then(|leaf| {
-                crypto_certificate::verify_chain(&leaf, &intermediates?, &roots?, *at, host)
+                let intermediates = intermediates?;
+                let roots = roots?;
+                crypto_certificate::verify_chain(&leaf, &intermediates, &roots, *at, host)?;
+                crypto_crl::check_revocation(&leaf, &intermediates, &roots, &crls?)
             });
             Ok(match outcome {
                 Ok(()) => crate::make_ok_result(Value::Unit),
@@ -334,6 +406,15 @@ impl<'a> Args<'a> {
                 other => return Err(format!("`RsaPadding` has no variant `{other}`")),
             },
         })
+    }
+
+    /// A list that may be left out, empty then.
+    pub(crate) fn list_or_empty(&self, at: usize) -> Result<&'a [Value], String> {
+        match self.args.get(at) {
+            None => Ok(&[]),
+            Some(Value::List(items)) => Ok(items.as_slice()),
+            other => Err(self.expected("List", at, other)),
+        }
     }
 
     /// Bytes that may be left out, empty then.

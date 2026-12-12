@@ -178,9 +178,120 @@ pub fn system_roots() -> List<Certificate>
 // any order) up to one of `roots`, every certificate in it valid at `at`,
 // the CAs allowed to issue and `leaf` meant for a server, and `leaf` names
 // `host` in its subject alternative names when `host` is given. `Invalid`
-// with what failed: no chain to a root, a date, a signature, the host.
-// There is no revocation check.
-pub fn verify_chain(leaf: Certificate, intermediates: List<Certificate>, roots: List<Certificate>, at: DateTime, host: String? = None) -> Result<(), Error>
+// with what failed: no chain to a root, a date, a signature, the host, or
+// a revoked certificate: one of `crls` that the issuer of a certificate in
+// the chain signed (`crl_issued_by`) lists its serial. A CRL counts
+// whatever its dates; without `crls` there is no revocation check.
+pub fn verify_chain(leaf: Certificate, intermediates: List<Certificate>, roots: List<Certificate>, at: DateTime, host: String? = None, crls: List<Crl> = []) -> Result<(), Error>
+// What `create_certificate` writes into a new certificate. `subject` is a
+// distinguished name as text (RFC 4514, `CN=example.com,O=Example`), with
+// each attribute once; `serial` is a positive number of at most 20 bytes
+// in hex, which should be random and unique for the issuer (as
+// `Crypto.random_token(16)` makes it). The names go into the subject
+// alternative name extension; `is_ca` marks a CA, which may issue
+// certificates. Without key usages the certificate has no such extension.
+pub struct CertificateTemplate {
+    pub subject: String,
+    pub serial: String,
+    pub not_before: DateTime,
+    pub not_after: DateTime,
+    pub dns_names: List<String> = [],
+    pub email_addresses: List<String> = [],
+    pub ip_addresses: List<String> = [],
+    pub uris: List<String> = [],
+    pub is_ca: Bool = false,
+    pub key_usages: List<KeyUsage> = [],
+    pub extended_key_usages: List<ExtendedKeyUsage> = [],
+}
+
+// What a certificate's key may do (the key usage extension, RFC 5280).
+pub enum KeyUsage {
+    DigitalSignature,
+    ContentCommitment,
+    KeyEncipherment,
+    DataEncipherment,
+    KeyAgreement,
+    CertSign,
+    CrlSign,
+}
+
+// What a certificate is for (the extended key usage extension).
+pub enum ExtendedKeyUsage {
+    ServerAuth,
+    ClientAuth,
+    CodeSigning,
+    EmailProtection,
+    TimeStamping,
+    OcspSigning,
+}
+
+// A new certificate for `key` as `template` describes it, signed by
+// `signer`: with `issuer` as its issuer, `signer` then `issuer`'s private
+// key and `issuer` a CA; without one it is self-signed, `signer` then the
+// private half of `key`. Ed25519 signs as Ed25519, P-256 and P-384 with
+// ECDSA and the curve's hash, RSA with PKCS #1 v1.5 and SHA-256; the
+// signature is deterministic, so the same arguments give the same bytes.
+// The answer is the `Certificate` `parse_certificate` gives for them.
+// `Invalid` for an X25519 key, a name, date or serial a certificate
+// cannot hold, `not_after` before `not_before`, and a signer that does not
+// match.
+pub fn create_certificate(template: CertificateTemplate, key: PublicKey, signer: PrivateKey, issuer: Certificate? = None) -> Result<Certificate, Error>
+// What a certificate signing request (PKCS #10, RFC 2986) asks for: the
+// subject as text, the alternative names, the key; `der` is the whole
+// request, a `CERTIFICATE REQUEST` block of PEM.
+pub struct CertificateRequest {
+    pub subject: String,
+    pub dns_names: List<String>,
+    pub email_addresses: List<String>,
+    pub ip_addresses: List<String>,
+    pub uris: List<String>,
+    pub public_key: PublicKey?,
+    pub der: Bytes,
+}
+
+// A certificate signing request for `subject` (RFC 4514 text, as in
+// `CertificateTemplate`) and the alternative names, signed by `key`, as
+// `parse_csr` gives it. `Invalid` for an X25519 key and a name a request
+// cannot hold.
+pub fn create_csr(subject: String, key: PrivateKey, dns_names: List<String> = [], ip_addresses: List<String> = [], email_addresses: List<String> = [], uris: List<String> = []) -> Result<CertificateRequest, Error>
+// The certificate signing request in DER bytes. `Invalid` for bytes that
+// hold none and for a request whose signature does not hold for its key.
+pub fn parse_csr(der: Bytes) -> Result<CertificateRequest, Error>
+// A certificate revocation list (RFC 5280, section 5): the CA that
+// issued it as text (as `Certificate.issuer`), its number in hex (`None`
+// without one), when it was issued and when the next one is due, the
+// certificates it revokes, and `der`, the whole list (an `X509 CRL` block
+// of PEM).
+pub struct Crl {
+    pub issuer: String,
+    pub number: String?,
+    pub this_update: DateTime,
+    pub next_update: DateTime?,
+    pub revoked: List<RevokedCertificate>,
+    pub der: Bytes,
+}
+
+// A revoked certificate's serial number in hex (as `Certificate.serial`)
+// and when it was revoked.
+pub struct RevokedCertificate {
+    pub serial: String,
+    pub revoked_at: DateTime,
+}
+
+// The CRL in DER bytes. `Invalid` for bytes that hold none.
+pub fn parse_crl(der: Bytes) -> Result<Crl, Error>
+// Whether `issuer` issued `crl`: `crl` names it as its issuer, `issuer` is
+// a CA whose key usages, if it lists any, include `CrlSign`, and its key
+// made the signature (RSA PKCS #1 v1.5, ECDSA or Ed25519; `false` for
+// RSA-PSS, so `verify_chain` passes over a CRL signed that way).
+pub fn crl_issued_by(crl: Crl, issuer: Certificate) -> Bool
+// A CRL revoking `revoked`, numbered `number` (a positive number in hex,
+// one higher with every list), signed by `signer`, the private key of the
+// CA `issuer`, deterministically like `create_certificate`. `Invalid` for
+// an issuer that is no CA or whose key usages lack `CrlSign`, a signer
+// that does not match, `next_update` not after `this_update`, and a
+// serial or date a CRL cannot hold.
+pub fn create_crl(revoked: List<RevokedCertificate>, number: String, this_update: DateTime, next_update: DateTime, signer: PrivateKey, issuer: Certificate) -> Result<Crl, Error>
 // Whether `password` is the one an Argon2id `hash` was made from.
 pub fn verify_password(password: String, hash: String) -> Bool
 

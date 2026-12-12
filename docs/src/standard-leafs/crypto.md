@@ -255,14 +255,15 @@ pub fn parse_certificate(der: Bytes) -> Result<Certificate, Error>
 // v1.5, ECDSA or Ed25519; `false` for RSA-PSS). One link only.
 pub fn issued_by(certificate: Certificate, issuer: Certificate) -> Bool
 // `Ok` when a chain runs from `leaf` through some of `intermediates` up to
-// one of `roots`, each certificate valid at `at`, and `leaf` names `host`
-// when given; `Invalid` with what failed.
-pub fn verify_chain(leaf: Certificate, intermediates: List<Certificate>, roots: List<Certificate>, at: DateTime, host: String? = None) -> Result<(), Error>
+// one of `roots`, each certificate valid at `at`, `leaf` names `host` when
+// given, and none of `crls` revokes a certificate of it; `Invalid` with
+// what failed.
+pub fn verify_chain(leaf: Certificate, intermediates: List<Certificate>, roots: List<Certificate>, at: DateTime, host: String? = None, crls: List<Crl> = []) -> Result<(), Error>
 // The root CAs Mozilla trusts for TLS servers, bundled with `rsc`.
 pub fn system_roots() -> List<Certificate>
 ```
 
-`verify_chain` checks a whole chain the way a TLS client checks a server: the intermediates may come in any order, every CA must be allowed to issue, `leaf` must be a certificate for a server (not a CA, and with `serverAuth` among its extended key usages when it lists any), and `host` is matched against its DNS and IP subject alternative names, not its common name. The roots are the ones the program passes: its own CA, or `crypto::system_roots()`, the root CAs Mozilla trusts for TLS servers. That set is bundled with `rsc`, so it is the same on every system and in every run, and the operating system's store is not read. There is no revocation check. The time is an argument, so the check is a plain function and a test pins it:
+`verify_chain` checks a whole chain the way a TLS client checks a server: the intermediates may come in any order, every CA must be allowed to issue, `leaf` must be a certificate for a server (not a CA, and with `serverAuth` among its extended key usages when it lists any), and `host` is matched against its DNS and IP subject alternative names, not its common name. The roots are the ones the program passes: its own CA, or `crypto::system_roots()`, the root CAs Mozilla trusts for TLS servers. That set is bundled with `rsc`, so it is the same on every system and in every run, and the operating system's store is not read. Revocation is checked only against the CRLs the program passes as `crls` (see below). The time is an argument, so the check is a plain function and a test pins it:
 
 ```rust
 use std/crypto::{Certificate, Error}
@@ -283,6 +284,121 @@ pub fn check_public_server(chain: List<Certificate>, now: DateTime, host: String
         Some(leaf) => crypto::verify_chain(leaf, chain.slice(1), crypto::system_roots(), now, Some(host)),
         None => Err(Error { message: "the server sent no certificate" }),
     }
+}
+```
+
+## Making certificates
+
+<!-- ignore: part of the contract of std/crypto, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
+// What a new certificate holds; `subject` is RFC 4514 text, `serial` a
+// positive number of at most 20 bytes in hex.
+pub struct CertificateTemplate {
+    pub subject: String,
+    pub serial: String,
+    pub not_before: DateTime,
+    pub not_after: DateTime,
+    pub dns_names: List<String> = [],
+    pub email_addresses: List<String> = [],
+    pub ip_addresses: List<String> = [],
+    pub uris: List<String> = [],
+    pub is_ca: Bool = false,
+    pub key_usages: List<KeyUsage> = [],
+    pub extended_key_usages: List<ExtendedKeyUsage> = [],
+}
+// DigitalSignature, ContentCommitment, KeyEncipherment, DataEncipherment,
+// KeyAgreement, CertSign, CrlSign
+pub enum KeyUsage { ... }
+// ServerAuth, ClientAuth, CodeSigning, EmailProtection, TimeStamping,
+// OcspSigning
+pub enum ExtendedKeyUsage { ... }
+
+// A certificate for `key`, signed by `issuer`'s private key `signer`, or
+// self-signed by the private half of `key` without `issuer`.
+pub fn create_certificate(template: CertificateTemplate, key: PublicKey, signer: PrivateKey, issuer: Certificate? = None) -> Result<Certificate, Error>
+
+// A certificate signing request (PKCS #10): what it asks for, and `der`.
+pub struct CertificateRequest {
+    pub subject: String,
+    pub dns_names: List<String>,
+    pub email_addresses: List<String>,
+    pub ip_addresses: List<String>,
+    pub uris: List<String>,
+    pub public_key: PublicKey?,
+    pub der: Bytes,
+}
+pub fn create_csr(subject: String, key: PrivateKey, dns_names: List<String> = [], ip_addresses: List<String> = [], email_addresses: List<String> = [], uris: List<String> = []) -> Result<CertificateRequest, Error>
+// `Invalid` also when the request's signature does not hold for its key.
+pub fn parse_csr(der: Bytes) -> Result<CertificateRequest, Error>
+```
+
+`create_certificate` gives the same `Certificate` that `parse_certificate` reads from its `der`, so it goes straight into `issued_by` and `verify_chain`, or into PEM with `encoding::build_pem` and the label `CERTIFICATE`. Ed25519 keys sign as Ed25519, P-256 and P-384 keys with ECDSA and the curve's hash, RSA keys with PKCS #1 v1.5 and SHA-256; an X25519 key cannot be the key of a certificate. Every one of these signatures is deterministic, so the same arguments make the same bytes and the functions need no capability; draw the serial from `Crypto.random_token(16)` where it must be unpredictable. With `issuer`, `signer` must be the private key of `issuer` and `issuer` a CA; the new certificate names `issuer`'s subject exactly as it stands, so a CA made elsewhere can issue too, as long as each part of its name holds one attribute. `Invalid` says what does not fit: a subject that is no RFC 4514 name, a serial of zero or longer than 20 bytes, `not_after` before `not_before`, a signer that does not match.
+
+A CA, a server certificate it issues, and the request a server would send:
+
+```rust
+use std/crypto::{Certificate, CertificateRequest, CertificateTemplate, ExtendedKeyUsage, KeyUsage, PrivateKey, Error}
+
+pub fn make_ca(key: PrivateKey, from: DateTime, until: DateTime) -> Result<Certificate, Error> {
+    let template = CertificateTemplate { subject: "CN=Example Root,O=Example", serial: "01", not_before: from, not_after: until, is_ca: true, key_usages: [KeyUsage::CertSign, KeyUsage::CrlSign] }
+    crypto::create_certificate(template, crypto::public_key(key)?, key)
+}
+
+// What a server sends to be certified.
+pub fn ask(key: PrivateKey, host: String) -> Result<CertificateRequest, Error> {
+    crypto::create_csr("CN=${host}", key, [host])
+}
+
+// The CA certifies what a request asks for, once its signature holds.
+pub fn certify(request: Bytes, serial: String, ca: Certificate, ca_key: PrivateKey, from: DateTime, until: DateTime) -> Result<Certificate, Error> {
+    let asked = crypto::parse_csr(request)?
+    let Some(key) = asked.public_key else {
+        return Err(Error { message: "the request holds a key of a kind this module does not know" })
+    }
+    let template = CertificateTemplate { subject: asked.subject, serial: serial, not_before: from, not_after: until, dns_names: asked.dns_names, ip_addresses: asked.ip_addresses, extended_key_usages: [ExtendedKeyUsage::ServerAuth] }
+    crypto::create_certificate(template, key, ca_key, Some(ca))
+}
+```
+
+## Revocation lists
+
+<!-- ignore: part of the contract of std/crypto, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
+pub struct Crl {
+    pub issuer: String,
+    pub number: String?,
+    pub this_update: DateTime,
+    pub next_update: DateTime?,
+    pub revoked: List<RevokedCertificate>,
+    pub der: Bytes,
+}
+pub struct RevokedCertificate {
+    pub serial: String,
+    pub revoked_at: DateTime,
+}
+
+// The CRL in DER bytes (an `X509 CRL` block of PEM).
+pub fn parse_crl(der: Bytes) -> Result<Crl, Error>
+// Whether `issuer` issued `crl`: its name, a CA allowed to sign CRLs, its
+// key's signature (`false` for RSA-PSS).
+pub fn crl_issued_by(crl: Crl, issuer: Certificate) -> Bool
+// A CRL revoking `revoked`, signed by `signer`, the private key of `issuer`.
+pub fn create_crl(revoked: List<RevokedCertificate>, number: String, this_update: DateTime, next_update: DateTime, signer: PrivateKey, issuer: Certificate) -> Result<Crl, Error>
+```
+
+A CA publishes a certificate revocation list (CRL) of the serial numbers it has revoked. `verify_chain` takes the lists the program has in `crls`: a certificate of the chain is revoked when a CRL its own issuer signed lists its serial, and the error names it. A CRL whose signature `crl_issued_by` cannot check (RSA-PSS) does not count. A CRL counts whatever its `this_update` and `next_update` say, so fetching a fresh one is the program's job; with no `crls` nothing is checked for revocation. `create_crl` signs as `create_certificate` does, deterministically; `number` should grow with every list the CA issues, and an issuer whose key usages leave out `CrlSign` is `Invalid`.
+
+```rust
+use std/crypto::{Certificate, Crl, PrivateKey, RevokedCertificate, Error}
+
+// A CA's list of what it revoked, due again in a week.
+pub fn publish(revoked: List<RevokedCertificate>, number: String, now: DateTime, ca: Certificate, ca_key: PrivateKey) -> Result<Crl, Error> {
+    crypto::create_crl(revoked, number, now, now + Duration.hours(7 * 24), ca_key, ca)
+}
+
+// A client certificate checked against the CA and its latest list.
+pub fn check_client(client: Certificate, ca: Certificate, crl: Crl, now: DateTime) -> Result<(), Error> {
+    crypto::verify_chain(client, [], [ca], now, None, [crl])
 }
 ```
 
