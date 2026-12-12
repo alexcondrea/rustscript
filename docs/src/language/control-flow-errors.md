@@ -197,7 +197,7 @@ Calls nest at most 1000 deep; recursion through closures, methods and `concurren
 
 ## Structured Concurrency (`concurrent`)
 
-The VM runs on a Tokio-backed cooperative fiber scheduler—there is **no `async`/`await` function coloring**. Use `concurrent(...)` to fan out independent I/O calls in parallel and collect their results as a tuple:
+There is **no `async`/`await` function coloring**: a call that does I/O returns when it is done. Use `concurrent(...)` to fan out independent I/O calls in parallel, each on its own OS thread, and collect their results as a tuple:
 
 ```rust
 # use std/sql::{Sql}

@@ -1,6 +1,6 @@
 [package]
 name = "rsc-leafs"
-description = "Standard Tokio-backed Capability Leafs (std/sql, std/http, std/json, std/crypto, std/fs, std/env, std/clock, std/proc, std/log) for RustScript"
+description = "Native standard modules (std/*) of RustScript, their .rsx contracts and the HTTP server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

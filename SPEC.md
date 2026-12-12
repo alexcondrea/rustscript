@@ -3,7 +3,7 @@
 This document defines the concrete v0.3 syntax, type system, capability model, and standard workflows for **RustScript** (`.rsx`).
 
 > [!IMPORTANT]
-> **Design Rule:** Each thing is written one way, so a person or an agent writing RustScript never has to choose between two spellings, and the grammar stays small enough to fit in a single LLM prompt. The rule limits how the base language spells things, not what the standard modules can do: the standard modules aim to cover what the Go standard library covers, whether or not an application needs a piece yet. v0.3 introduces closure capability inference, `concurrent` async execution, streaming SSE & multipart HTTP helpers, standalone `rsc build`, `rsc fmt` formatting, and IDE symbol/hover/definition support.
+> **Design Rule:** Each thing is written one way, so a person or an agent writing RustScript never has to choose between two spellings, and the grammar stays small enough to fit in a single LLM prompt. The rule limits how the base language spells things, not what the standard modules can do: the standard modules aim to cover what the Go standard library covers, whether or not an application needs a piece yet. v0.3 introduces closure capability inference, `concurrent` parallel calls (each on its own OS thread), streaming SSE & multipart HTTP helpers, standalone `rsc build`, `rsc fmt` formatting, and IDE symbol/hover/definition support.
 
 > **The complete list.** Every keyword, form, operator, built-in type, method and function of the core language is on one page, [The Language Surface](docs/src/language/surface.md), with what each is for. That page is generated from a list that is checked against the compiler in both directions.
 
@@ -187,7 +187,7 @@ fn main() {
 
 ### Interfaces & Explicit Implementations (`interface` & `impl Interface for Type`)
 
-RustScript v0.2 introduces structural interfaces and explicit implementations. Interfaces define a contract of methods that implementing types must satisfy. Unlike Rust trait objects requiring dynamic dispatch and `Box<dyn Trait>` indirection, RustScript interfaces are usable directly as first-class value types (`mailer: Mailer`) and enable pure test fakes with fewer or zero ambient `!Capabilities`:
+RustScript v0.2 introduces interfaces with explicit implementations. Interfaces define a contract of methods; a type satisfies an interface only through an `impl Interface for Type`, never by having methods of the same shape. Unlike Rust trait objects requiring dynamic dispatch and `Box<dyn Trait>` indirection, RustScript interfaces are usable directly as first-class value types (`mailer: Mailer`) and enable pure test fakes with fewer or zero ambient `!Capabilities`:
 
 ```rust
 use std/http::{Http, Error}
@@ -482,9 +482,9 @@ pub fn DegreeCard(degree: Degree, title: String) -> Html {
 - An attribute whose name starts with `on` takes no interpolated value (error: "an event handler attribute takes no interpolated value", help: set the handler in a script file and pass data through a `data-` attribute). In `href`, `src`, `action`, `formaction`, `poster`, `cite`, `srcset` (first URL) and `xlink:href`, an interpolated value that is not relative and whose scheme is not `http`, `https`, `mailto` or `tel` is rendered as `#`; the scheme is read case-insensitively after dropping spaces and control characters.
 - `html.render()` returns the escaped markup as a `String`; it is the only method of `Html` and the way to inspect a view in a test.
 
-### Seamless Frontend Interop (`Http.static` + `types.d.ts`)
+### Seamless Frontend Interop (`rsc dev --static` + `types.d.ts`)
 
-Building a rich SPA in Svelte, React, or Vue? Serve your built bundle via `Http.static("./web/dist")` and import the compiler-generated `./.rsc/types.d.ts` directly in TypeScript for 100% shared backend/frontend types.
+Building a rich SPA in Svelte, React, or Vue? Serve your built bundle with `rsc dev --static ./web/dist` (`rsc build --static` bundles it into the executable; a route reads a file of a folder with `Http.static_file(dir, req)`) and import the compiler-generated `./.rsc/types.d.ts` directly in TypeScript for 100% shared backend/frontend types.
 
 ---
 
@@ -639,7 +639,7 @@ RustScript ships with 14 standard modules covering core data, networking, file I
 
 ### Colorless Concurrency + `concurrent(...)`
 
-All Leaf I/O suspends lightweight VM fibers on Tokio transparently—no `async` or `await` keywords exist. When you want parallel fan-out, call `concurrent(...)`:
+No `async` or `await` keywords exist: a call that does I/O returns when it is done. When you want parallel fan-out, call `concurrent(...)`, which runs each call on its own OS thread:
 
 ```rust
 use std/sql::{Sql}

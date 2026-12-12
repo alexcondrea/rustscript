@@ -1,6 +1,6 @@
-//! Native Capability Leafs (`std/sql`, `std/http`, `std/json`, `std/crypto`,
-//! `std/fs`, `std/env`, `std/clock`, `std/proc`, `std/log`),
-//! frozen `.rsx` Leaf contracts, and Tokio/Axum HTTP server for RustScript.
+//! Native standard modules of RustScript (every `std/*` module: capabilities
+//! such as `std/sql` and `std/http`, pure ones such as `std/json` and
+//! `std/text`), their frozen `.rsx` contracts, and the Tokio/Axum HTTP server.
 
 use std::sync::Arc;
 

@@ -1,6 +1,6 @@
-//! Desugared Typed Intermediate Representation (IR) for RustScript (`rsc-ir`).
+//! Desugared Intermediate Representation (IR) for RustScript (`rsc-ir`).
 //!
-//! Lowers all surface syntax sugar (`{ ...spread }`, struct/fn defaults,
+//! Lowers the type-checked AST and all surface syntax sugar (`{ ...spread }`, struct/fn defaults,
 //! `?.` optional chaining, `??` nullish coalescing, `let ... else`, `${}` interpolation,
 //! and `for` list comprehensions) into explicit, backend-agnostic IR ready for the
 //! Register Bytecode VM today and WebAssembly tomorrow.
