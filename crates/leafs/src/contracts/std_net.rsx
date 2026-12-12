@@ -42,16 +42,25 @@ pub fn parse_prefix(text: String) -> Result<IpPrefix, Error>
 // version never is.
 pub fn contains(prefix: IpPrefix, address: IpAddress) -> Bool
 
-// How `Http.send` and `Net.connect` check the server they connect to over
-// TLS. Certificates and the key are PEM text. `root_certificates` are
-// trusted in place of the built-in roots when given; `client_certificate`
-// with `client_key` proves the client to a server that asks;
-// `insecure_accept_any_certificate` checks nothing, for a test server only.
+// The oldest TLS version a client takes.
+pub enum TlsVersion {
+    Tls12,
+    Tls13,
+}
+
+// How `Http.send`, `Net.connect` and `Mail.send` check the server they
+// connect to over TLS. Certificates and the key are PEM text.
+// `root_certificates` are trusted in place of the built-in roots when
+// given; `client_certificate` with `client_key` proves the client to a
+// server that asks; a server that offers no TLS version from `min_version`
+// up is refused; `insecure_accept_any_certificate` checks nothing, for a
+// test server only.
 pub struct Tls {
     pub root_certificates: String = "",
     pub client_certificate: String = "",
     pub client_key: String = "",
     pub insecure_accept_any_certificate: Bool = false,
+    pub min_version: TlsVersion = TlsVersion::Tls12,
 }
 
 // The certificate chain and private key, PEM text, a listener answers TLS

@@ -968,12 +968,26 @@ fn certificates(name: &str) -> Vec<rustls::pki_types::CertificateDer<'static>> {
 /// A TLS server on a free port that answers every request with `ok`,
 /// asking for a client certificate of the test root when `client_auth`.
 fn tls_server(client_auth: bool) -> String {
+    tls_server_of(test_server_config(client_auth, rustls::DEFAULT_VERSIONS))
+}
+
+/// A TLS server on a free port that speaks TLS 1.2 and no later version.
+fn tls12_server() -> String {
+    tls_server_of(test_server_config(false, &[&rustls::version::TLS12]))
+}
+
+/// The configuration of a test server with the test certificate, which
+/// speaks `versions`.
+fn test_server_config(
+    client_auth: bool,
+    versions: &[&'static rustls::SupportedProtocolVersion],
+) -> Arc<rustls::ServerConfig> {
     use rustls::pki_types::PrivateKeyDer;
     use rustls::pki_types::pem::PemObject;
 
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let builder = rustls::ServerConfig::builder_with_provider(Arc::clone(&provider))
-        .with_safe_default_protocol_versions()
+        .with_protocol_versions(versions)
         .unwrap();
     let builder = if client_auth {
         let mut roots = rustls::RootCertStore::empty();
@@ -989,11 +1003,14 @@ fn tls_server(client_auth: bool) -> String {
         builder.with_no_client_auth()
     };
     let key = PrivateKeyDer::from_pem_file(testdata("server.key")).unwrap();
-    let config = Arc::new(
+    Arc::new(
         builder
             .with_single_cert(certificates("server.pem"), key)
             .unwrap(),
-    );
+    )
+}
+
+fn tls_server_of(config: Arc<rustls::ServerConfig>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap().to_string();
     std::thread::spawn(move || {
@@ -1027,7 +1044,7 @@ fn tls_server(client_auth: bool) -> String {
 async fn send_over_tls(addr: &str, tls: &str) -> String {
     let src = format!(
         r#"
-use std/http::{{Http, ClientRequest, Tls, Error}}
+use std/http::{{Http, ClientRequest, Tls, TlsVersion, Error}}
 use std/fs::{{Fs}}
 
 fn chosen(root: String, certificate: String, key: String) -> Tls {{
@@ -1090,6 +1107,49 @@ async fn send_proves_the_client_with_its_certificate() {
     .await;
 
     assert_eq!((without.as_str(), with.as_str()), ("error", "200 ok"));
+}
+
+#[tokio::test]
+async fn send_refuses_a_server_below_the_min_version() {
+    let addr = tls12_server();
+
+    let default = send_over_tls(&addr, "Tls { root_certificates: root }").await;
+    let tls13 = send_over_tls(
+        &addr,
+        "Tls { root_certificates: root, min_version: TlsVersion::Tls13 }",
+    )
+    .await;
+
+    assert_eq!((default.as_str(), tls13.as_str()), ("200 ok", "error"));
+}
+
+#[tokio::test]
+async fn connect_refuses_a_server_below_the_min_version() {
+    let addr = tls12_server();
+    let connect = |min_version: &str| {
+        format!(
+            r#"
+use std/net::{{Net, Tls, TlsVersion, Error}}
+use std/fs::{{Fs}}
+
+pub fn main() -> Result<(), Error> !Net, !Fs {{
+    let tls = Tls {{ root_certificates: Fs.read_text("{ca}")?, min_version: TlsVersion::{min_version} }}
+    match Net.connect("localhost:{port}", 5000, Some(tls)) {{
+        Ok(_) => println("connected"),
+        Err(_) => println("error"),
+    }}
+    Ok(())
+}}
+"#,
+            ca = testdata("ca.pem"),
+            port = addr.rsplit(':').next().unwrap(),
+        )
+    };
+
+    let tls12 = printed_by(connect("Tls12")).await;
+    let tls13 = printed_by(connect("Tls13")).await;
+
+    assert_eq!((tls12.as_str(), tls13.as_str()), ("connected", "error"));
 }
 
 /// What `main()` of `src` prints, run on a thread of its own.
@@ -1219,8 +1279,6 @@ pub fn main() !Net {{
 /// A plain SMTP server on a free port that takes one mail and hands over
 /// every line the client sent.
 fn smtp_server() -> (String, std::sync::mpsc::Receiver<Vec<String>>) {
-    use std::io::{BufRead, BufReader};
-
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap().to_string();
     let (sender, received) = std::sync::mpsc::channel();
@@ -1228,40 +1286,148 @@ fn smtp_server() -> (String, std::sync::mpsc::Receiver<Vec<String>>) {
         let Ok((stream, _)) = listener.accept() else {
             return;
         };
-        let mut writer = stream.try_clone().unwrap();
-        let mut reader = BufReader::new(stream);
-        let mut seen = Vec::new();
-        let _ = writer.write_all(b"220 test ready\r\n");
-        let mut in_data = false;
-        let mut line = String::new();
-        while reader.read_line(&mut line).unwrap_or(0) > 0 {
-            let text = line.trim_end().to_string();
-            line.clear();
-            seen.push(text.clone());
-            let answer: &[u8] = if in_data {
-                if text != "." {
-                    continue;
-                }
-                in_data = false;
-                b"250 queued\r\n"
-            } else if text.starts_with("EHLO") {
-                b"250-test\r\n250 AUTH PLAIN LOGIN\r\n"
-            } else if text.starts_with("AUTH") {
-                b"235 ok\r\n"
-            } else if text == "DATA" {
-                in_data = true;
-                b"354 go on\r\n"
-            } else if text == "QUIT" {
-                let _ = writer.write_all(b"221 bye\r\n");
-                break;
-            } else {
-                b"250 ok\r\n"
-            };
-            let _ = writer.write_all(answer);
-        }
-        let _ = sender.send(seen);
+        let _ = sender.send(smtp_session(stream));
     });
     (addr, received)
+}
+
+/// An SMTP server on a free port that starts with TLS, as on port 465,
+/// with `config`; it takes one mail and hands over every line the client
+/// sent.
+fn smtp_tls_server(
+    config: Arc<rustls::ServerConfig>,
+) -> (String, std::sync::mpsc::Receiver<Vec<String>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let (sender, received) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let Ok((stream, _)) = listener.accept() else {
+            return;
+        };
+        let Ok(connection) = rustls::ServerConnection::new(config) else {
+            return;
+        };
+        let _ = sender.send(smtp_session(rustls::StreamOwned::new(connection, stream)));
+    });
+    (addr, received)
+}
+
+/// Answers one SMTP session on `stream`; every line the client sent.
+fn smtp_session(stream: impl Read + Write) -> Vec<String> {
+    use std::io::{BufRead, BufReader};
+
+    let mut reader = BufReader::new(stream);
+    let mut seen = Vec::new();
+    let answer_with = |reader: &mut BufReader<_>, answer: &[u8]| {
+        let stream: &mut dyn Write = reader.get_mut();
+        let _ = stream.write_all(answer);
+        let _ = stream.flush();
+    };
+    answer_with(&mut reader, b"220 test ready\r\n");
+    let mut in_data = false;
+    let mut line = String::new();
+    while reader.read_line(&mut line).unwrap_or(0) > 0 {
+        let text = line.trim_end().to_string();
+        line.clear();
+        seen.push(text.clone());
+        let answer: &[u8] = if in_data {
+            if text != "." {
+                continue;
+            }
+            in_data = false;
+            b"250 queued\r\n"
+        } else if text.starts_with("EHLO") {
+            b"250-test\r\n250 AUTH PLAIN LOGIN\r\n"
+        } else if text.starts_with("AUTH") {
+            b"235 ok\r\n"
+        } else if text == "DATA" {
+            in_data = true;
+            b"354 go on\r\n"
+        } else if text == "QUIT" {
+            answer_with(&mut reader, b"221 bye\r\n");
+            break;
+        } else {
+            b"250 ok\r\n"
+        };
+        answer_with(&mut reader, answer);
+    }
+    seen
+}
+
+/// What a program prints that sends one mail over TLS from the start to
+/// the server at `addr`, checking it with `tls`.
+async fn mail_over_tls(addr: &str, tls: &str) -> String {
+    let src = format!(
+        r#"
+use std/mail::{{Mail, Message, Address, SmtpServer, Security, Tls, TlsVersion, Error}}
+use std/fs::{{Fs}}
+
+fn chosen(root: String) -> Tls {{
+    {tls}
+}}
+
+pub fn main() -> Result<(), Error> !Mail, !Fs {{
+    let server = SmtpServer {{ host: "localhost", port: {port}, security: Security::Tls, timeout_ms: 5000, tls: chosen(Fs.read_text("{ca}")?) }}
+    let message = Message {{ from: Address {{ email: "registry@example.com" }}, to: [Address {{ email: "ada@example.com" }}], subject: "Hello", text: "Hi" }}
+    match Mail.send(server, message) {{
+        Ok(_) => println("sent"),
+        Err(e) => println("error ${{e.kind}}"),
+    }}
+    Ok(())
+}}
+"#,
+        ca = testdata("ca.pem"),
+        port = addr.rsplit(':').next().unwrap(),
+    );
+    printed_by(src).await
+}
+
+#[tokio::test]
+async fn mail_trusts_a_server_signed_by_a_given_root_certificate() {
+    let (addr, received) = smtp_tls_server(test_server_config(false, rustls::DEFAULT_VERSIONS));
+
+    let printed = mail_over_tls(&addr, "Tls { root_certificates: root }").await;
+    let seen = received.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    assert_eq!(
+        (
+            printed.as_str(),
+            seen.iter().any(|line| line == "Subject: Hello")
+        ),
+        ("sent", true)
+    );
+}
+
+#[tokio::test]
+async fn mail_refuses_a_server_whose_root_is_not_trusted() {
+    let (addr, _received) = smtp_tls_server(test_server_config(false, rustls::DEFAULT_VERSIONS));
+
+    assert_eq!(
+        mail_over_tls(&addr, "Tls {}").await,
+        "error ErrorKind::Internal"
+    );
+}
+
+#[tokio::test]
+async fn mail_refuses_a_server_below_the_min_version() {
+    let (addr, _received) = smtp_tls_server(test_server_config(false, &[&rustls::version::TLS12]));
+
+    assert_eq!(
+        mail_over_tls(
+            &addr,
+            "Tls { root_certificates: root, min_version: TlsVersion::Tls13 }"
+        )
+        .await,
+        "error ErrorKind::Internal"
+    );
+}
+
+#[tokio::test]
+async fn mail_with_a_root_that_is_no_pem_is_invalid() {
+    assert_eq!(
+        mail_over_tls("127.0.0.1:9", r#"Tls { root_certificates: "not pem" }"#).await,
+        "error ErrorKind::Invalid"
+    );
 }
 
 #[tokio::test]

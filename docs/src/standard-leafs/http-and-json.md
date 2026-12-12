@@ -69,11 +69,13 @@ pub struct ClientRequest {
 }
 
 // How `Http.send` checks the server over TLS; PEM text.
+pub enum TlsVersion { Tls12, Tls13 }
 pub struct Tls {
     pub root_certificates: String = "",
     pub client_certificate: String = "",
     pub client_key: String = "",
     pub insecure_accept_any_certificate: Bool = false,
+    pub min_version: TlsVersion = TlsVersion::Tls12,
 }
 
 // Functions of the module: no effect, called as `http::json(...)`
@@ -165,7 +167,7 @@ pub fn routes(req: Request) -> Result<Response, Error> !Http {
 }
 ```
 
-- **TLS:** `send` trusts the built-in roots unless `tls.root_certificates` names its own, proves the client with `tls.client_certificate` and `tls.client_key` when a server asks for one, and with `tls.insecure_accept_any_certificate: true` takes any certificate, for a test server only. PEM text that holds no certificate or key, or a certificate given without its key, is `Invalid`.
+- **TLS:** `send` trusts the built-in roots unless `tls.root_certificates` names its own, proves the client with `tls.client_certificate` and `tls.client_key` when a server asks for one, with `tls.min_version: TlsVersion::Tls13` refuses a server that offers only TLS 1.2 (the default `Tls12` takes 1.2 and 1.3; the cipher suites are those of rustls), and with `tls.insecure_accept_any_certificate: true` takes any certificate, for a test server only. PEM text that holds no certificate or key, or a certificate given without its key, is `Invalid`.
 - **Not built in:** basic auth (a header: `"Basic ${Bytes.from_utf8("${user}:${password}").to_base64()}"`), a proxy from `HTTP_PROXY`.
 
 ```rust

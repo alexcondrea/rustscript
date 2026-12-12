@@ -1,4 +1,4 @@
-//! The client side of TLS for `Http.send` and `Net.connect`: which servers
+//! The client side of TLS for `Http.send`, `Net.connect` and `Mail.send`: which servers
 //! are trusted and how the client proves itself, read from the `Tls` value
 //! of the call; and the configuration a server answers TLS with.
 
@@ -18,6 +18,7 @@ pub(crate) struct TlsOptions {
     client_certificate: String,
     client_key: String,
     accept_any_certificate: bool,
+    only_tls13: bool,
 }
 
 impl TlsOptions {
@@ -38,6 +39,10 @@ impl TlsOptions {
                 fields.and_then(|tls| field(tls, "insecure_accept_any_certificate")),
                 Some(Value::Bool(true))
             ),
+            only_tls13: matches!(
+                fields.and_then(|tls| field(tls, "min_version")),
+                Some(Value::Enum(version)) if version.variant == "Tls13"
+            ),
         }
     }
 
@@ -48,13 +53,24 @@ impl TlsOptions {
             && self.client_certificate.is_empty()
             && self.client_key.is_empty()
             && !self.accept_any_certificate
+            && !self.only_tls13
+    }
+
+    /// The TLS versions the client offers.
+    fn versions(&self) -> &'static [&'static rustls::SupportedProtocolVersion] {
+        static ONLY_TLS13: &[&rustls::SupportedProtocolVersion] = &[&rustls::version::TLS13];
+        if self.only_tls13 {
+            ONLY_TLS13
+        } else {
+            rustls::DEFAULT_VERSIONS
+        }
     }
 
     /// The configuration, or what is wrong with the PEM text it was given.
     pub(crate) fn client_config(&self) -> Result<Arc<ClientConfig>, String> {
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let builder = ClientConfig::builder_with_provider(Arc::clone(&provider))
-            .with_safe_default_protocol_versions()
+            .with_protocol_versions(self.versions())
             .map_err(|e| format!("TLS cannot be set up: {e}"))?;
         let builder = if self.accept_any_certificate {
             builder
@@ -87,6 +103,45 @@ impl TlsOptions {
             }
         };
         Ok(Arc::new(config))
+    }
+
+    /// The TLS settings of an SMTP connection to `host`, or what is wrong
+    /// with the PEM text it was given, in the words of [`Self::client_config`].
+    pub(crate) fn smtp_parameters(
+        &self,
+        host: &str,
+    ) -> Result<lettre::transport::smtp::client::TlsParameters, String> {
+        use lettre::transport::smtp::client::{
+            Certificate, CertificateStore, Identity, TlsParameters, TlsVersion,
+        };
+        self.client_config()?;
+        let mut builder = TlsParameters::builder(host.to_string())
+            .set_min_tls_version(if self.only_tls13 {
+                TlsVersion::Tlsv13
+            } else {
+                TlsVersion::Tlsv12
+            })
+            .dangerous_accept_invalid_certs(self.accept_any_certificate);
+        if !self.root_certificates.is_empty() {
+            builder = builder.certificate_store(CertificateStore::None);
+            for root in certificates(&self.root_certificates, "root_certificates")? {
+                let root = Certificate::from_der(root.to_vec()).map_err(|e| {
+                    format!("a certificate of `root_certificates` cannot be trusted: {e}")
+                })?;
+                builder = builder.add_root_certificate(root);
+            }
+        }
+        if !self.client_certificate.is_empty() {
+            let identity = Identity::from_pem(
+                self.client_certificate.as_bytes(),
+                self.client_key.as_bytes(),
+            )
+            .map_err(|e| format!("`client_certificate` and `client_key` do not fit: {e}"))?;
+            builder = builder.identify_with(identity);
+        }
+        builder
+            .build_rustls()
+            .map_err(|e| format!("TLS cannot be set up: {e}"))
     }
 
     fn roots(&self) -> Result<RootCertStore, String> {

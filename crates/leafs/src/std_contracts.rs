@@ -25,18 +25,27 @@ pub struct Error {
     pub cause: Error? = None,
 }"#;
 
-/// How a client checks a TLS server: declared alike by `std/http` and
-/// `std/net`, and once in a preamble that has both.
-pub const TLS_DECL: &str = r#"// How `Http.send` and `Net.connect` check the server they connect to over
-// TLS. Certificates and the key are PEM text. `root_certificates` are
-// trusted in place of the built-in roots when given; `client_certificate`
-// with `client_key` proves the client to a server that asks;
-// `insecure_accept_any_certificate` checks nothing, for a test server only.
+/// How a client checks a TLS server: declared alike by `std/http`,
+/// `std/net` and `std/mail`, and once in a preamble that has several.
+pub const TLS_DECL: &str = r#"// The oldest TLS version a client takes.
+pub enum TlsVersion {
+    Tls12,
+    Tls13,
+}
+
+// How `Http.send`, `Net.connect` and `Mail.send` check the server they
+// connect to over TLS. Certificates and the key are PEM text.
+// `root_certificates` are trusted in place of the built-in roots when
+// given; `client_certificate` with `client_key` proves the client to a
+// server that asks; a server that offers no TLS version from `min_version`
+// up is refused; `insecure_accept_any_certificate` checks nothing, for a
+// test server only.
 pub struct Tls {
     pub root_certificates: String = "",
     pub client_certificate: String = "",
     pub client_key: String = "",
     pub insecure_accept_any_certificate: Bool = false,
+    pub min_version: TlsVersion = TlsVersion::Tls12,
 }"#;
 
 /// What the compiler injects for a module: its contract without the `use`
@@ -537,13 +546,17 @@ pub fn preamble_for_imports(module: &Module) -> String {
         sections.push(types_of_json_contract());
     }
 
-    // `Tls` is declared by `std/http` already when both are imported.
-    let net_body = body_of(NET_CONTRACT);
-    let net_body = if need_http {
-        net_body.replacen(TLS_DECL, "", 1)
-    } else {
-        net_body.to_string()
+    // `Tls` is declared once: by `std/http` when it is imported, else by
+    // `std/net`, else by `std/mail`.
+    let without_tls = |body: &str, declared: bool| {
+        if declared {
+            body.replacen(TLS_DECL, "", 1)
+        } else {
+            body.to_string()
+        }
     };
+    let net_body = without_tls(body_of(NET_CONTRACT), need_http);
+    let mail_body = without_tls(body_of(MAIL_CONTRACT), need_http || need_net);
 
     // `url::parse` shares its name with `json::parse`, so its section is
     // marked like those of the modules that extend built-in types.
@@ -560,7 +573,7 @@ pub fn preamble_for_imports(module: &Module) -> String {
         (need_html, "std/html", body_of(HTML_CONTRACT)),
         (need_xml, "std/xml", body_of(XML_CONTRACT)),
         (need_net, "std/net", net_body.as_str()),
-        (need_mail, "std/mail", body_of(MAIL_CONTRACT)),
+        (need_mail, "std/mail", mail_body.as_str()),
         (need_state, "std/state", body_of(STATE_CONTRACT)),
         (need_image, "std/image", body_of(IMAGE_CONTRACT)),
         (need_template, "std/template", body_of(TEMPLATE_CONTRACT)),
@@ -601,10 +614,32 @@ mod tests {
     }
 
     #[test]
-    fn http_and_net_declare_tls_alike() {
-        let declare = [HTTP_CONTRACT, NET_CONTRACT].map(|contract| contract.contains(TLS_DECL));
+    fn http_net_and_mail_declare_tls_alike() {
+        let declare = [HTTP_CONTRACT, NET_CONTRACT, MAIL_CONTRACT]
+            .map(|contract| contract.contains(TLS_DECL));
 
-        assert_eq!(declare, [true, true]);
+        assert_eq!(declare, [true, true, true]);
+    }
+
+    #[test]
+    fn tls_is_declared_once_for_every_mix_of_http_net_and_mail() {
+        let mixes = [
+            "use std/mail",
+            "use std/http\nuse std/mail",
+            "use std/net\nuse std/mail",
+            "use std/http\nuse std/net",
+            "use std/http\nuse std/net\nuse std/mail",
+        ];
+        let counts = mixes.map(|imports| {
+            let (module, _) = parse_source(0, imports);
+            let preamble = preamble_for_imports(&module);
+            (
+                preamble.matches("pub struct Tls {").count(),
+                preamble.matches("pub enum TlsVersion {").count(),
+            )
+        });
+
+        assert_eq!(counts, [(1, 1); 5]);
     }
 
     #[test]

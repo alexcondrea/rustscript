@@ -46,8 +46,30 @@ pub enum Security {
     Plain,
 }
 
+// The oldest TLS version a client takes.
+pub enum TlsVersion {
+    Tls12,
+    Tls13,
+}
+
+// How `Http.send`, `Net.connect` and `Mail.send` check the server they
+// connect to over TLS. Certificates and the key are PEM text.
+// `root_certificates` are trusted in place of the built-in roots when
+// given; `client_certificate` with `client_key` proves the client to a
+// server that asks; a server that offers no TLS version from `min_version`
+// up is refused; `insecure_accept_any_certificate` checks nothing, for a
+// test server only.
+pub struct Tls {
+    pub root_certificates: String = "",
+    pub client_certificate: String = "",
+    pub client_key: String = "",
+    pub insecure_accept_any_certificate: Bool = false,
+    pub min_version: TlsVersion = TlsVersion::Tls12,
+}
+
 // The SMTP server that delivers a message; `user` and `password` log in
-// when given, with whichever of PLAIN and LOGIN the server offers.
+// when given, with whichever of PLAIN and LOGIN the server offers. `tls`
+// checks the server for `StartTls` and `Tls`; `Plain` has no TLS to check.
 pub struct SmtpServer {
     pub host: String,
     pub port: Int = 587,
@@ -55,6 +77,7 @@ pub struct SmtpServer {
     pub user: String = "",
     pub password: String = "",
     pub timeout_ms: Int = 30000,
+    pub tls: Tls = Tls {},
 }
 
 // The header block of a received mail and what follows it. Header names

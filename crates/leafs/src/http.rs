@@ -436,6 +436,14 @@ fn forward(request: &StructVal, base_url: &str) -> Result<Value, String> {
                             "insecure_accept_any_certificate".to_string(),
                             Value::Bool(false),
                         ),
+                        (
+                            "min_version".to_string(),
+                            Value::Enum(Arc::new(rsc_vm::EnumVal {
+                                enum_name: "TlsVersion".to_string(),
+                                variant: "Tls12".to_string(),
+                                data: rsc_vm::EnumData::Unit,
+                            })),
+                        ),
                     ],
                 })),
             ),

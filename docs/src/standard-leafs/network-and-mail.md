@@ -47,11 +47,13 @@ fn is_internal(client: String) -> Result<Bool, Error> {
 
 <!-- ignore: the contract of std/net, which the compiler already defines, so a copy is defined twice -->
 ```rust,ignore
+pub enum TlsVersion { Tls12, Tls13 }
 pub struct Tls {
     pub root_certificates: String = "",
     pub client_certificate: String = "",
     pub client_key: String = "",
     pub insecure_accept_any_certificate: Bool = false,
+    pub min_version: TlsVersion = TlsVersion::Tls12,
 }
 pub struct ServerTls { pub certificate: String, pub key: String }
 pub struct Connection { pub id: Int, pub address: String }
@@ -88,7 +90,7 @@ pub capability Net {
 - **`Net.lookup(host)`** resolves a name the way the system does (hosts file, DNS) into every distinct address; text that is already an address gives itself. A name nobody knows is `NotFound`.
 - **The other DNS records** are asked of the name servers the system is set up with (`/etc/resolv.conf`): `lookup_mail` gives the mail servers (MX) lowest preference first, `lookup_text` each TXT record as one text, `lookup_service("xmpp-server", "tcp", "example.com")` the SRV records of `_xmpp-server._tcp.example.com` by priority and then highest weight, `lookup_canonical` the name an alias (CNAME) ends at, or the host itself when it is none, `lookup_name_servers` the NS records and `lookup_names(address)` the names of an address (PTR). Names come without the final dot; a name without such records is `NotFound`.
 - **A TCP connection is a value naming an open socket:** `Net.connect("host:port")` opens it, `write` sends all of the bytes, `read` answers with what has come (at most `max` bytes, empty once the other side closed) and `close` ends it. Using a closed connection is `Invalid`. A program closes what it opens; a connection left open lives as long as the program.
-- **TLS is a parameter, not another connection:** `Net.connect(address, 5000, Some(Tls {}))` runs the handshake before it answers and checks the certificate against the host of `address` and the built-in roots; `Tls` is the record `Http.send` takes, with the same fields. `read` and `write` then carry the plain bytes.
+- **TLS is a parameter, not another connection:** `Net.connect(address, 5000, Some(Tls {}))` runs the handshake before it answers and checks the certificate against the host of `address` and the built-in roots; `Tls` is the record `Http.send` and `Mail.send` take, with the same fields; `min_version: TlsVersion::Tls13` refuses a server that speaks only TLS 1.2. `read` and `write` then carry the plain bytes.
 - **A server is a handler the runtime runs:** `Net.listen(address)` holds the address (`127.0.0.1:0` lets the system choose a port; `listener.address` tells which). An address in use is `Conflict`, one that is not of this machine `Invalid`. `Net.serve_tcp(listener, handle, limit)` runs `handle` for every connection, at most `limit` at once on their own tasks, as `concurrent_each` runs its function, and closes the connection when `handle` returns. An `Err` or a runtime error of `handle` is logged with the address of the client, as the HTTP server logs one of `routes`, and the server goes on.
 - **A server returns on Ctrl-C or SIGTERM**, once the connections being handled are done, and the program goes on after the call, or once `close_listener` closed its listener, which is how a test stops it. A second signal while handlers still run, or one when no server runs, ends the program as the signal does without a server. `Net.listen(address, Some(ServerTls { certificate, key }))` answers TLS with a PEM certificate chain and key; a client that fails the handshake is logged and never reaches `handle`.
 - **UDP:** `Net.exchange_datagram(address, data)` sends one datagram and answers with the first that comes back, for request-and-answer protocols such as DNS or NTP. For more than one exchange, `Net.bind(address)` holds a socket: `send_datagram` sends from it, `receive_datagram` answers with the next `Datagram` (who sent it, what it holds) or `None` when none came within `timeout_ms`, and `close_socket` ends it. `Net.serve_udp(socket, handle, limit)` runs `handle` for every datagram and sends back what it answers; `None` sends nothing.
@@ -166,6 +168,7 @@ pub struct SmtpServer {
     pub user: String = "",
     pub password: String = "",
     pub timeout_ms: Int = 30000,
+    pub tls: Tls = Tls {},
 }
 pub struct Received { pub headers: Map<String, List<String>>, pub body: String }
 
@@ -181,7 +184,7 @@ pub capability Mail {
 
 - **Addresses:** `mail::parse_address("Ada Lovelace <ada@example.com>")` gives `name` and `email`; `parse_address_list` reads a header's comma-separated list, a quoted name with a comma in it staying one address; `format_address` writes one back, quoting the name where it has to. Text that is no address is `Invalid`.
 - **A received mail:** `mail::parse_message(text)` splits the header block from the body, unfolds values that run over several lines and keeps every value of a header that comes more than once, under its lowercase name. A header line without `:` is `Invalid`. The body stays as it came: its MIME parts are not taken apart. A header block alone, without a blank line after it (the header of a MIME part, or of a text protocol read over `!Net`), reads with an empty `body`.
-- **Sending:** `Mail.send(server, message)` delivers through SMTP, built as `text`, `html` or both (the reader picks), with the attachments after them; `bcc` gets the mail without being named in it. `StartTls` (port 587) and `Tls` (port 465) check the server against the built-in roots; `Plain` is for a test server. With `user`, the client logs in with PLAIN or LOGIN, whichever the server offers. A sender or recipient that is no address is `Invalid`; a server that refuses or cannot be reached is `Internal`.
+- **Sending:** `Mail.send(server, message)` delivers through SMTP, built as `text`, `html` or both (the reader picks), with the attachments after them; `bcc` gets the mail without being named in it. `StartTls` (port 587) and `Tls` (port 465) check the server with `server.tls`, the `Tls` record of `Http.send` and `Net.connect`: the built-in roots unless `root_certificates` names its own, a client certificate with `client_certificate` and `client_key`, `min_version` (TLS 1.2 by default, `TlsVersion::Tls13` for 1.3 only) and `insecure_accept_any_certificate` for a test server; PEM that holds no certificate or key is `Invalid`. `Plain` is for a test server and has no TLS, so `tls` is not used. With `user`, the client logs in with PLAIN or LOGIN, whichever the server offers. A sender or recipient that is no address is `Invalid`; a server that refuses or cannot be reached is `Internal`.
 - **Tests mock it:** `mock Mail { send(_server, message) => { ... Ok(()) } } in { ... }` sees the message instead of a server.
 
 ```rust

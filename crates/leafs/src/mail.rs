@@ -8,6 +8,7 @@ use std::time::Duration;
 use lettre::message::header::ContentType;
 use lettre::message::{Attachment, Mailbox, Mailboxes, MultiPart, SinglePart};
 use lettre::transport::smtp::authentication::Credentials;
+use lettre::transport::smtp::client::Tls;
 use lettre::{SmtpTransport, Transport};
 use rsc_vm::{CapabilityCallCtx, HostCapabilityHandler, MapEntries, StructVal, Value};
 
@@ -285,6 +286,18 @@ fn send(server: &StructVal, message: &StructVal) -> Value {
         Ok(builder) => builder.port(port),
         Err(e) => return internal(format!("the SMTP server `{host}` cannot be used: {e}")),
     };
+    let tls = crate::tls::TlsOptions::from_value(field(server, "tls"));
+    if security != "Plain" && !tls.is_default() {
+        let parameters = match tls.smtp_parameters(&host) {
+            Ok(parameters) => parameters,
+            Err(message) => return invalid(message),
+        };
+        builder = builder.tls(if security == "Tls" {
+            Tls::Wrapper(parameters)
+        } else {
+            Tls::Required(parameters)
+        });
+    }
     let timeout_ms = match field(server, "timeout_ms") {
         Some(Value::Int(ms)) => u64::try_from(*ms).unwrap_or(30_000),
         _ => 30_000,
