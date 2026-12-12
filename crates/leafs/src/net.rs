@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 use std::net::{
     IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket,
 };
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -255,10 +255,12 @@ impl Open {
 }
 
 /// A TCP listener of `Net.listen`; it is non-blocking, so a server can
-/// look for a stop between connections.
+/// look for a stop between connections. One task of a server waits on it
+/// at a time; the others wait for `waiting`, which costs nothing.
 struct Listening {
     socket: TcpListener,
     tls: Option<Arc<rustls::ServerConfig>>,
+    waiting: Mutex<()>,
 }
 
 /// The open connections, listeners and UDP sockets, by id.
@@ -281,15 +283,19 @@ const SERVER_POLL: Duration = Duration::from_millis(200);
 /// How long a server waits for a client to finish its TLS handshake.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Whether Ctrl-C or SIGTERM came since a server started; servers then stop
+/// Whether Ctrl-C or SIGTERM came while a server ran; servers then stop
 /// taking work, and later ones return at once.
 static STOPPED: AtomicBool = AtomicBool::new(false);
+
+/// How many `serve_tcp` and `serve_udp` calls are running.
+static SERVING: AtomicUsize = AtomicUsize::new(0);
 
 static WATCHING: std::sync::Once = std::sync::Once::new();
 
 /// Starts listening for Ctrl-C and SIGTERM, once, and returns when the
-/// handlers are in place, so a signal from then on stops the servers
-/// instead of the program.
+/// handlers are in place. The first signal while a server runs stops the
+/// servers; one when none runs, or a second one, ends the program as the
+/// signal would have without the handlers.
 fn watch_for_stop() {
     WATCHING.call_once(|| {
         let (ready, listening) = std::sync::mpsc::channel::<()>();
@@ -313,24 +319,38 @@ fn watch_for_stop() {
                             return;
                         };
                         let _ = ready.send(());
-                        tokio::select! {
-                            _ = interrupt.recv() => {}
-                            _ = terminate.recv() => {}
+                        loop {
+                            let code = tokio::select! {
+                                _ = interrupt.recv() => 130,
+                                _ = terminate.recv() => 143,
+                            };
+                            stop_or_exit(code);
                         }
                     }
                     #[cfg(not(unix))]
                     {
-                        let interrupt = tokio::signal::ctrl_c();
                         let _ = ready.send(());
-                        let _ = interrupt.await;
+                        loop {
+                            if tokio::signal::ctrl_c().await.is_err() {
+                                return;
+                            }
+                            stop_or_exit(130);
+                        }
                     }
-                    STOPPED.store(true, Ordering::SeqCst);
                 });
             });
         if watcher.is_ok() {
             let _ = listening.recv_timeout(Duration::from_secs(5));
         }
     });
+}
+
+/// Stops the running servers on the first signal; ends the program with
+/// `code` when none runs or they were told already.
+fn stop_or_exit(code: i32) {
+    if SERVING.load(Ordering::SeqCst) == 0 || STOPPED.swap(true, Ordering::SeqCst) {
+        std::process::exit(code);
+    }
 }
 
 /// Builds the host capability handler for `Net`.
@@ -454,6 +474,10 @@ fn handle_net(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Stri
         }
         // The steps of `serve_tcp` and `serve_udp`, which the VM runs.
         "start_serving" => Ok(start_serving(args.first())),
+        "stop_serving" => {
+            SERVING.fetch_sub(1, Ordering::SeqCst);
+            Ok(Value::Unit)
+        }
         "accept" => Ok(accept(id(0, "Listener")?)),
         "receive" => Ok(receive(id(0, "DatagramSocket")?)),
         "handled" => {
@@ -714,7 +738,14 @@ fn listen(address: &str, tls: Option<&Value>) -> Value {
         Err(e) => return io_error(&e),
     };
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    lock(&LISTENERS).insert(id, Arc::new(Listening { socket, tls }));
+    lock(&LISTENERS).insert(
+        id,
+        Arc::new(Listening {
+            socket,
+            tls,
+            waiting: Mutex::new(()),
+        }),
+    );
     make_ok_result(handle_value("Listener", id, bound.to_string()))
 }
 
@@ -780,22 +811,27 @@ fn start_serving(endpoint: Option<&Value>) -> Value {
         );
     }
     watch_for_stop();
+    SERVING.fetch_add(1, Ordering::SeqCst);
     make_ok_result(Value::Unit)
 }
 
 /// The next connection of the listener `id` as `Some`, `None` when none
 /// came for a while, or `()` once the server is to stop.
 fn accept(id: i64) -> Value {
+    let Some(listening) = lock(&LISTENERS).get(&id).cloned() else {
+        return Value::Unit;
+    };
+    let waiting = lock(&listening.waiting);
     let started = Instant::now();
     loop {
-        if STOPPED.load(Ordering::SeqCst) {
+        if STOPPED.load(Ordering::SeqCst) || !lock(&LISTENERS).contains_key(&id) {
             return Value::Unit;
         }
-        let Some(listening) = lock(&LISTENERS).get(&id).cloned() else {
-            return Value::Unit;
-        };
         match listening.socket.accept() {
-            Ok((socket, peer)) => return Value::Option(accepted(&listening, socket, peer)),
+            Ok((socket, peer)) => {
+                drop(waiting);
+                return Value::Option(accepted(&listening, socket, peer));
+            }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 if started.elapsed() >= SERVER_POLL {
                     return Value::Option(None);

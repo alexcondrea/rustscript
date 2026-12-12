@@ -3116,7 +3116,9 @@ impl Vm {
     /// `handle` on it and give the leaf the outcome (`Net.handled`), which
     /// closes the connection or sends the answer and logs what failed. A
     /// failing `handle` does not stop the server; it returns once the leaf
-    /// answers that it stopped, on Ctrl-C or SIGTERM or a closed endpoint.
+    /// answers that it stopped, on Ctrl-C or SIGTERM or a closed endpoint,
+    /// and tells the leaf (`Net.stop_serving`), which ends the program on a
+    /// signal while no server runs.
     fn run_server(
         &mut self,
         method: &str,
@@ -3153,10 +3155,10 @@ impl Vm {
         let failed: Mutex<Option<String>> = Mutex::new(None);
         std::thread::scope(|s| {
             let workers: Vec<_> = (0..limit)
-                .map(|_| {
+                .map_while(|_| {
                     let mut sub_vm = self.task_vm();
                     let (failed, step) = (&failed, &step);
-                    std::thread::Builder::new()
+                    let spawned = std::thread::Builder::new()
                         .stack_size(VM_STACK_SIZE)
                         .spawn_scoped(s, move || {
                             ON_VM_STACK.set(true);
@@ -3205,7 +3207,16 @@ impl Vm {
                                 }
                             }
                         })
-                        .expect("failed to spawn a server VM thread")
+                        ;
+                    match spawned {
+                        Ok(worker) => Some(worker),
+                        Err(error) => {
+                            *failed.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!(
+                                "`Net.{method}` cannot start a task for every one of its {limit} at once ({error}); give a smaller limit"
+                            ));
+                            None
+                        }
+                    }
                 })
                 .collect();
             for worker in workers {
@@ -3215,6 +3226,7 @@ impl Vm {
                 }
             }
         });
+        step(self, "stop_serving", &[])?;
         match failed.into_inner().unwrap_or_else(|e| e.into_inner()) {
             Some(error) => Err(error),
             None => Ok(Value::Result {

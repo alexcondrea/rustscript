@@ -1,7 +1,7 @@
 //! `std/net`: IP addresses and prefixes read from text and asked what they
 //! are, and the `Net` capability for name lookups and connections.
 
-use rsc_conformance::run_source;
+use rsc_conformance::{ProjectFixture, run_source};
 
 fn printed(body: &str) -> String {
     run_source(&format!(
@@ -223,6 +223,40 @@ fn run() -> Result<(), Error> !Net {{
     ));
 
     assert_eq!(output, "Ok(()) Ok(\"hello\") Ok(\"\") Ok(\"again\")");
+}
+
+#[test]
+fn tcp_server_goes_on_after_a_runtime_error_of_its_handler() {
+    let output = served(&format!(
+        r#"{ECHO}
+
+fn crash_on_crash(connection: Connection) -> Result<(), Error> !Net {{
+    let data = Net.read(connection, 1024, 5000)?
+    if data.to_utf8() == "crash" {{
+        let _ = Net.read(connection, data.len() - 5, 10)
+    }}
+    Net.write(connection, data)
+}}
+
+fn client(listener: Listener) -> String !Net {{
+    let a = ask(listener.address, "crash", None)
+    let b = ask(listener.address, "after", None)
+    Net.close_listener(listener)
+    "${{a}} ${{b}}"
+}}
+
+fn run() -> Result<(), Error> !Net {{
+    let listener = Net.listen("127.0.0.1:0")?
+    let (served, got) = concurrent(
+        fn() !Net {{ Net.serve_tcp(listener, crash_on_crash, 1) }},
+        fn() !Net {{ client(listener) }},
+    )
+    println("${{served}} ${{got}}")
+    Ok(())
+}}"#
+    ));
+
+    assert_eq!(output, "Ok(()) Ok(\"\") Ok(\"after\")");
 }
 
 #[test]
@@ -536,4 +570,20 @@ pub fn main() !Net {
                 .into()
         )
     );
+}
+
+#[test]
+fn tls_of_std_http_and_of_std_net_is_one_type_across_modules() {
+    let project = ProjectFixture::new(&[
+        (
+            "app/src/main.rsx",
+            "use std/http::{Tls}\nuse dial\n\nfn main() {\n    println(\"${dial::checks(Tls { root_certificates: \"pem\" })}\")\n}\n",
+        ),
+        (
+            "app/src/dial/dial.rsx",
+            "use std/net::{Tls}\n\npub fn checks(tls: Tls) -> Bool {\n    tls.root_certificates != \"\" && !tls.insecure_accept_any_certificate\n}\n",
+        ),
+    ]);
+
+    assert_eq!(project.run(), Ok("true".into()));
 }

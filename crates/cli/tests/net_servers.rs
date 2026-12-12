@@ -17,6 +17,9 @@ fn echo(connection: Connection) -> Result<(), Error> !Net {
     if data.to_utf8() == "fail" {
         return Err(Error { message: "asked to fail" })
     }
+    if data.to_utf8() == "crash" {
+        let _ = Net.read(connection, data.len() - 5, 10)
+    }
     Net.write(connection, data)
 }
 
@@ -111,15 +114,26 @@ fn ask_tcp(address: &str, text: &str) -> String {
 #[test]
 fn sigterm_stops_a_tcp_server_and_the_program_goes_on() {
     let (child, stdout, address) = start("tcp", TCP_SERVER);
-    let answers = [ask_tcp(&address, "ping"), ask_tcp(&address, "fail")];
+    let answers = [
+        ask_tcp(&address, "ping"),
+        ask_tcp(&address, "fail"),
+        ask_tcp(&address, "crash"),
+    ];
 
     let (rest, stderr, clean) = stop(child, stdout);
 
     assert_eq!(
-        (answers, rest, stderr.contains("asked to fail"), clean),
         (
-            ["ping".to_string(), String::new()],
+            answers,
+            rest,
+            stderr.contains("asked to fail"),
+            stderr.contains("runtime error: `Net.read` requires `max > 0`"),
+            clean
+        ),
+        (
+            ["ping".to_string(), String::new(), String::new()],
             "stopped Ok(())".to_string(),
+            true,
             true,
             true
         )
@@ -143,4 +157,57 @@ fn sigterm_stops_a_udp_server() {
         (&buf[..n], rest.as_str(), clean),
         (&b"ping"[..], "stopped Ok(())", true)
     );
+}
+
+const SERVED_THEN_WAITING: &str = r#"use std/net::{Net, Connection, Listener, Error}
+
+fn echo(connection: Connection) -> Result<(), Error> !Net {
+    let data = Net.read(connection, 1024, 5000)?
+    Net.write(connection, data)
+}
+
+fn ask_then_close(listener: Listener) -> Result<(), Error> !Net {
+    let connection = Net.connect(listener.address, 5000)?
+    Net.write(connection, Bytes.from_utf8("ping"))?
+    let _ = Net.read(connection, 1024, 5000)?
+    Net.close(connection)
+    Net.close_listener(listener)
+    Ok(())
+}
+
+fn wait() -> Result<(), Error> !Net {
+    let idle = Net.listen("127.0.0.1:0")?
+    let connection = Net.connect(idle.address, 5000)?
+    let _ = Net.read(connection, 10, 20000)
+    Ok(())
+}
+
+pub fn main() !Net {
+    match Net.listen("127.0.0.1:0") {
+        Ok(listener) => {
+            let (served, _) = concurrent(
+                fn() !Net { Net.serve_tcp(listener, echo) },
+                fn() !Net { ask_then_close(listener) },
+            )
+            println("${served}")
+            let _ = wait()
+            println("waited")
+        }
+        Err(e) => println("listen: ${e}"),
+    }
+}
+"#;
+
+#[test]
+fn sigterm_when_no_server_runs_ends_the_program() {
+    let (mut child, _stdout, served) = start("after", SERVED_THEN_WAITING);
+    let status = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    let exit = child.wait().unwrap();
+
+    assert_eq!((served.as_str(), exit.code()), ("Ok(())", Some(143)));
 }
