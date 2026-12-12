@@ -35,6 +35,18 @@
 //!     }
 //! });
 //! ```
+//!
+//! A handler's error is a `String`, which `rsc` turns into an `Error` of kind
+//! `Internal`, or a [`LeafError`] that names the kind (`.into()` turns a
+//! `String` into one of kind `Internal`). A handler that never fails names its
+//! error type: `Ok::<_, String>(...)`.
+//!
+//! ```rust,ignore
+//! ("Users", "find") => match find(args) {
+//!     Some(user) => Ok(rsc_leaf_sdk::serde_json::json!(user)),
+//!     None => Err(rsc_leaf_sdk::LeafError::not_found("no such user")),
+//! },
+//! ```
 
 pub use serde;
 pub use serde_json;
@@ -84,6 +96,76 @@ pub fn unknown_method(capability: &str, method: &str) -> String {
     format!("the leaf library has no method `{capability}.{method}`")
 }
 
+/// The `ErrorKind` of the `Error` a leaf returns, as RustScript has it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorKind {
+    /// Bad input from the caller's data.
+    Invalid,
+    /// What the call asks for does not exist.
+    NotFound,
+    /// The call clashes with the state it would change.
+    Conflict,
+    /// Anything else.
+    Internal,
+}
+
+impl ErrorKind {
+    /// The name of the variant in RustScript.
+    pub fn name(self) -> &'static str {
+        match self {
+            ErrorKind::Invalid => "Invalid",
+            ErrorKind::NotFound => "NotFound",
+            ErrorKind::Conflict => "Conflict",
+            ErrorKind::Internal => "Internal",
+        }
+    }
+}
+
+/// An error of a handler with its kind. A `String` error is one of kind
+/// `Internal`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeafError {
+    pub message: String,
+    pub kind: ErrorKind,
+}
+
+impl LeafError {
+    pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            kind,
+        }
+    }
+
+    pub fn invalid(message: impl Into<String>) -> Self {
+        Self::new(ErrorKind::Invalid, message)
+    }
+
+    pub fn not_found(message: impl Into<String>) -> Self {
+        Self::new(ErrorKind::NotFound, message)
+    }
+
+    pub fn conflict(message: impl Into<String>) -> Self {
+        Self::new(ErrorKind::Conflict, message)
+    }
+
+    pub fn internal(message: impl Into<String>) -> Self {
+        Self::new(ErrorKind::Internal, message)
+    }
+}
+
+impl From<String> for LeafError {
+    fn from(message: String) -> Self {
+        Self::internal(message)
+    }
+}
+
+impl From<&str> for LeafError {
+    fn from(message: &str) -> Self {
+        Self::internal(message)
+    }
+}
+
 /// C ABI byte buffer returned across the dynamic Leaf plugin boundary.
 ///
 /// The caller (`rsc-pkg`) reads `[ptr..ptr + len]` and immediately frees the
@@ -96,11 +178,19 @@ pub struct RscBuf {
 }
 
 /// Encodes a capability invocation result (`Ok(val)` -> `{"ok": val}`,
-/// `Err(msg)` -> `{"err": msg}`) into an owned [`RscBuf`].
-pub fn into_rsc_buf(res: Result<serde_json::Value, String>) -> RscBuf {
-    let envelope = match res {
+/// `Err(msg)` -> `{"err": msg}`, `{"err": msg, "kind": "NotFound"}` for an
+/// error of a kind other than `Internal`) into an owned [`RscBuf`]. A reply
+/// without `kind` is an `Internal` error.
+pub fn into_rsc_buf<E: Into<LeafError>>(res: Result<serde_json::Value, E>) -> RscBuf {
+    let envelope = match res.map_err(Into::into) {
         Ok(val) => serde_json::json!({ "ok": val }),
-        Err(msg) => serde_json::json!({ "err": msg }),
+        Err(LeafError {
+            message,
+            kind: ErrorKind::Internal,
+        }) => serde_json::json!({ "err": message }),
+        Err(LeafError { message, kind }) => {
+            serde_json::json!({ "err": message, "kind": kind.name() })
+        }
     };
     let bytes = serde_json::to_vec(&envelope).unwrap_or_else(|e| {
         serde_json::to_vec(&serde_json::json!({ "err": format!("leaf serialization error: {e}") }))
@@ -132,7 +222,7 @@ pub unsafe fn free_rsc_buf(buf: RscBuf) {
 /// # Safety
 /// `method_ptr` (if `method_len > 0`) and `args_ptr` (if `args_len > 0`) must
 /// point to valid UTF-8 byte slices for the duration of the call.
-pub unsafe fn dispatch_raw_invocation<F>(
+pub unsafe fn dispatch_raw_invocation<F, E>(
     method_ptr: *const u8,
     method_len: usize,
     args_ptr: *const u8,
@@ -140,7 +230,8 @@ pub unsafe fn dispatch_raw_invocation<F>(
     handler: F,
 ) -> RscBuf
 where
-    F: FnOnce(&str, &[serde_json::Value]) -> Result<serde_json::Value, String>,
+    F: FnOnce(&str, &[serde_json::Value]) -> Result<serde_json::Value, E>,
+    E: Into<LeafError>,
 {
     let method_bytes = if method_len == 0 {
         &[][..]
@@ -168,34 +259,39 @@ where
         }
     };
 
-    let result =
-        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler(method, &args))) {
-            Ok(res) => res,
-            Err(payload) => {
-                let msg = payload
-                    .downcast_ref::<&str>()
-                    .copied()
-                    .or_else(|| payload.downcast_ref::<String>().map(|s| s.as_str()))
-                    .unwrap_or("unknown panic");
-                Err(format!("leaf panicked in `{method}`: {msg}"))
-            }
-        };
+    let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        handler(method, &args).map_err(Into::into)
+    })) {
+        Ok(res) => res,
+        Err(payload) => {
+            let msg = payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(|s| s.as_str()))
+                .unwrap_or("unknown panic");
+            Err(LeafError::internal(format!(
+                "leaf panicked in `{method}`: {msg}"
+            )))
+        }
+    };
 
     into_rsc_buf(result)
 }
 
 #[doc(hidden)]
-pub fn __coerce_handler<F>(handler: F) -> F
+pub fn __coerce_handler<F, E>(handler: F) -> F
 where
-    F: FnOnce(&str, &[serde_json::Value]) -> Result<serde_json::Value, String>,
+    F: FnOnce(&str, &[serde_json::Value]) -> Result<serde_json::Value, E>,
+    E: Into<LeafError>,
 {
     handler
 }
 
 #[doc(hidden)]
-pub fn __coerce_capabilities<F>(handler: F) -> F
+pub fn __coerce_capabilities<F, E>(handler: F) -> F
 where
-    F: FnOnce(&str, &str, &[serde_json::Value]) -> Result<serde_json::Value, String>,
+    F: FnOnce(&str, &str, &[serde_json::Value]) -> Result<serde_json::Value, E>,
+    E: Into<LeafError>,
 {
     handler
 }
@@ -222,7 +318,7 @@ pub fn __no_capabilities(
 ///
 /// # Safety
 /// The same as for [`dispatch_raw_invocation`].
-pub unsafe fn dispatch_target<F, C>(
+pub unsafe fn dispatch_target<F, C, FE, CE>(
     target_ptr: *const u8,
     target_len: usize,
     args_ptr: *const u8,
@@ -231,8 +327,10 @@ pub unsafe fn dispatch_target<F, C>(
     capabilities: C,
 ) -> RscBuf
 where
-    F: FnOnce(&str, &[serde_json::Value]) -> Result<serde_json::Value, String>,
-    C: FnOnce(&str, &str, &[serde_json::Value]) -> Result<serde_json::Value, String>,
+    F: FnOnce(&str, &[serde_json::Value]) -> Result<serde_json::Value, FE>,
+    C: FnOnce(&str, &str, &[serde_json::Value]) -> Result<serde_json::Value, CE>,
+    FE: Into<LeafError>,
+    CE: Into<LeafError>,
 {
     unsafe {
         dispatch_raw_invocation(
@@ -241,8 +339,10 @@ where
             args_ptr,
             args_len,
             |target, args| match parse_target(target) {
-                Target::Function(name) => functions(name, args),
-                Target::Method { capability, method } => capabilities(capability, method, args),
+                Target::Function(name) => functions(name, args).map_err(Into::into),
+                Target::Method { capability, method } => {
+                    capabilities(capability, method, args).map_err(Into::into)
+                }
             },
         )
     }
@@ -336,8 +436,9 @@ mod tests {
         },
         capabilities: |capability, method, _args| match (capability, method) {
             ("Counter", "next") => Ok(serde_json::json!(1)),
-            ("Counter", "fail") => Err("boom".to_string()),
-            _ => Err(unknown_method(capability, method)),
+            ("Counter", "fail") => Err(LeafError::internal("boom")),
+            ("Counter", "find") => Err(LeafError::not_found("no counter")),
+            _ => Err(unknown_method(capability, method).into()),
         },
     }
 
@@ -386,6 +487,28 @@ mod tests {
     }
 
     #[test]
+    fn error_of_another_kind_than_internal_carries_its_kind() {
+        assert_eq!(
+            invoke("Counter.find", "[]"),
+            serde_json::json!({ "err": "no counter", "kind": "NotFound" })
+        );
+    }
+
+    #[test]
+    fn string_error_of_a_handler_is_internal_without_a_kind() {
+        assert_eq!(
+            unsafe {
+                let buf = into_rsc_buf(Err::<serde_json::Value, _>("plain".to_string()));
+                let parsed: serde_json::Value =
+                    serde_json::from_slice(std::slice::from_raw_parts(buf.ptr, buf.len)).unwrap();
+                free_rsc_buf(buf);
+                parsed
+            },
+            serde_json::json!({ "err": "plain" })
+        );
+    }
+
+    #[test]
     fn unknown_function_is_an_error_that_names_it() {
         assert_eq!(
             invoke("missing", "[]"),
@@ -414,7 +537,7 @@ mod tests {
                 __no_functions,
                 |_capability, method, args| {
                     __coerce_handler(|method: &str, _args: &[serde_json::Value]| {
-                        Ok(serde_json::json!(method))
+                        Ok::<_, String>(serde_json::json!(method))
                     })(method, args)
                 },
             )

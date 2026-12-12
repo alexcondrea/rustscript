@@ -1,6 +1,7 @@
 use text_leaf::{Stats, Error}
 use text_leaf/words::{Word}
 use std/list
+use std/errors::{ErrorKind}
 
 fn count(input: String) -> Stats {
     text_leaf::stats(input)
@@ -13,6 +14,26 @@ pub fn longest_word(input: String) -> String {
 
 pub fn sum(left: String, right: String) -> Result<Int, Error> {
     Ok(text_leaf::number(left)? + text_leaf::number(right)?)
+}
+
+fn kind_of(outcome: Result<Int, Error>) -> String {
+    match outcome {
+        Ok(found) => "found ${found}",
+        Err(error) => match error.kind {
+            ErrorKind::Invalid => "Invalid",
+            ErrorKind::NotFound => "NotFound",
+            ErrorKind::Conflict => "Conflict",
+            ErrorKind::Internal => "Internal",
+        },
+    }
+}
+
+pub fn kind_of_a_lookup_that_finds_nothing() -> String {
+    kind_of(text_leaf::lookup("two"))
+}
+
+pub fn kind_of_a_sum_that_is_no_number() -> String {
+    kind_of(sum("1", "x"))
 }
 
 pub fn call_missing() -> String {

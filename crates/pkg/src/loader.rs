@@ -1550,7 +1550,7 @@ fn native_leaf_handler(
                     Some(Ty::Result(_, err_ty)) if matches!(err_ty.as_ref(), Ty::String) => {
                         Value::String(Arc::new(msg))
                     }
-                    _ => rsc_leafs::std_error(msg),
+                    _ => rsc_vm::std_error_value(msg, reply_error_kind(obj)),
                 };
                 Ok(Value::Result {
                     is_ok: false,
@@ -1565,6 +1565,18 @@ fn native_leaf_handler(
             ))
         }
     })
+}
+
+/// The `ErrorKind` of an `err` reply: its `kind`, or `Internal` for a reply
+/// without one (a library built before replies carried it) or with a kind
+/// this `rsc` does not know.
+fn reply_error_kind(reply: &serde_json::Map<String, serde_json::Value>) -> &'static str {
+    match reply.get("kind").and_then(|kind| kind.as_str()) {
+        Some("Invalid") => rsc_vm::ERROR_KIND_INVALID,
+        Some("NotFound") => rsc_vm::ERROR_KIND_NOT_FOUND,
+        Some("Conflict") => rsc_vm::ERROR_KIND_CONFLICT,
+        _ => rsc_vm::ERROR_KIND_INTERNAL,
+    }
 }
 
 fn substitute_type_arg(ty: &Ty, type_arg: Option<&Ty>) -> Ty {
@@ -1895,6 +1907,29 @@ mod tests {
                     vec!["store".to_string(), "rows".to_string()]
                 ),
             ]
+        );
+    }
+
+    fn kind_of_reply(reply: serde_json::Value) -> &'static str {
+        reply_error_kind(reply.as_object().unwrap())
+    }
+
+    #[test]
+    fn reply_with_a_kind_is_an_error_of_that_kind() {
+        assert_eq!(
+            kind_of_reply(serde_json::json!({ "err": "gone", "kind": "NotFound" })),
+            rsc_vm::ERROR_KIND_NOT_FOUND
+        );
+    }
+
+    #[test]
+    fn reply_without_a_kind_or_with_an_unknown_one_is_internal() {
+        assert_eq!(
+            (
+                kind_of_reply(serde_json::json!({ "err": "boom" })),
+                kind_of_reply(serde_json::json!({ "err": "boom", "kind": "Gone" }))
+            ),
+            (rsc_vm::ERROR_KIND_INTERNAL, rsc_vm::ERROR_KIND_INTERNAL)
         );
     }
 }

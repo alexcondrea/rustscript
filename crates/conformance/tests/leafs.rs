@@ -586,6 +586,26 @@ fn leaf_without_a_capability_registers_none() {
 }
 
 #[test]
+fn error_the_library_returns_as_not_found_arrives_with_its_kind() {
+    let project = RepositoryProject::with_leafs("text_app");
+
+    assert_eq!(
+        project.call("kind_of_a_lookup_that_finds_nothing"),
+        Ok("NotFound".to_string())
+    );
+}
+
+#[test]
+fn error_of_a_reply_without_a_kind_is_internal() {
+    let project = RepositoryProject::with_leafs("text_app");
+
+    assert_eq!(
+        project.call("kind_of_a_sum_that_is_no_number"),
+        Ok("Internal".to_string())
+    );
+}
+
+#[test]
 fn function_that_the_library_lacks_fails_with_the_call_as_written() {
     let project = RepositoryProject::with_leafs("text_app");
 

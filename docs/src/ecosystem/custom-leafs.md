@@ -48,7 +48,7 @@ pub capability Slug {
 - **A function or a method of a capability can declare `requires` lines** after its signature, as in `fn unique(title: String) -> String requires title != "" else "a title"`. The compiler checks a call with constant arguments, and the call is checked when it runs before it reaches the library or, in a test, the arm of a `mock`, so the library never receives an argument its contract refuses and needs no check of its own. See [Conditions on Arguments](../language/control-flow-errors.md#conditions-on-arguments-requires).
 - **Types** (`pub struct`, `pub enum`) are declared in the contract and imported by name where they are used.
 - **`pub`** decides what leaves the contract, as for a folder of a `.rsx` package.
-- **`Error`** (`pub struct Error { pub message: String }` in the contract) is the one type that leafs and the standard modules share: the standard `Error`, whose `kind` defaults to `ErrorKind::Internal`. An `Err(...)` of the library arrives as it, of kind `Internal`.
+- **`Error`** (`pub struct Error { pub message: String }` in the contract) is the one type that leafs and the standard modules share: the standard `Error`, whose `kind` defaults to `ErrorKind::Internal`. An `Err(...)` of the library arrives as it, of kind `Internal` unless the library names another kind (see below).
 
 A further module is a contract file of its own, named like the module:
 
@@ -97,7 +97,7 @@ rsc_leaf_sdk::export_leaf! {
 }
 ```
 
-Either part may be left out. Arguments arrive as JSON values in the order of the signature, and the answer is JSON that `rsc` reads into the return type of the contract. `Err(message)` becomes an `Err(Error { message })` where the contract returns a `Result` (the message itself where the error type is `String`), and a runtime error otherwise.
+Either part may be left out. Arguments arrive as JSON values in the order of the signature, and the answer is JSON that `rsc` reads into the return type of the contract. `Err(message)` becomes an `Err(Error { message })` of kind `Internal` where the contract returns a `Result` (the message itself where the error type is `String`), and a runtime error otherwise. `Err(rsc_leaf_sdk::LeafError::not_found(message))` (also `invalid`, `conflict`, `internal`) gives the `Error` that kind, so that a route answers `404` for it as for a standard module; a `String` turns into a `LeafError` of kind `Internal` with `.into()` where one handler returns both. A library built before errors carried a kind keeps working: its errors are `Internal`.
 
 ## 5. Call It from `.rsx`
 
