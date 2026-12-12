@@ -3135,6 +3135,13 @@ impl Vm {
         {
             return self.run_transaction(cap, body);
         }
+        if cap == "Net"
+            && matches!(method, "serve_tcp" | "serve_udp")
+            && !self.mock_stack.iter().any(|(mock_cap, _)| mock_cap == cap)
+            && let [endpoint, Value::Closure(handle), Value::Int(limit)] = args
+        {
+            return self.run_server(method, endpoint, handle, *limit);
+        }
         if cap == "State"
             && !self.mock_stack.iter().any(|(mock_cap, _)| mock_cap == cap)
             && let Some(answer) = self.run_state(method, ret_ty, args)?
@@ -3191,6 +3198,132 @@ impl Vm {
         Err(format!(
             "capability `{cap}.{method}` called without an active `mock {cap}` or host provider"
         ))
+    }
+
+    /// `Net.serve_tcp` and `Net.serve_udp`: `limit` tasks, each a VM as
+    /// `concurrent_each` gives, take what the leaf accepts on `endpoint`
+    /// (`Net.accept` for a connection, `Net.receive` for a datagram), run
+    /// `handle` on it and give the leaf the outcome (`Net.handled`), which
+    /// closes the connection or sends the answer and logs what failed. A
+    /// failing `handle` does not stop the server; it returns once the leaf
+    /// answers that it stopped, on Ctrl-C or SIGTERM or a closed endpoint,
+    /// and tells the leaf (`Net.stop_serving`), which ends the program on a
+    /// signal while no server runs.
+    fn run_server(
+        &mut self,
+        method: &str,
+        endpoint: &Value,
+        handle: &ClosureVal,
+        limit: i64,
+    ) -> Result<Value, String> {
+        let Some(host) = self.host_caps.get("Net").cloned() else {
+            return Err(format!(
+                "capability `Net.{method}` called without an active `mock Net` or host provider"
+            ));
+        };
+        let step = |vm: &Vm, step: &str, step_args: &[Value]| {
+            let ctx = CapabilityCallCtx {
+                cap: "Net",
+                method: step,
+                type_arg: None,
+                program: &vm.program,
+                field_defaults: &vm.field_defaults,
+                transaction: vm.transaction,
+            };
+            host(&ctx, step_args)
+        };
+        let started = step(self, "start_serving", std::slice::from_ref(endpoint))?;
+        if !matches!(started, Value::Result { is_ok: true, .. }) {
+            return Ok(started);
+        }
+        let take = if method == "serve_tcp" {
+            "accept"
+        } else {
+            "receive"
+        };
+        let limit = usize::try_from(limit).unwrap_or(1).max(1);
+        let failed: Mutex<Option<String>> = Mutex::new(None);
+        std::thread::scope(|s| {
+            let workers: Vec<_> = (0..limit)
+                .map_while(|_| {
+                    let mut sub_vm = self.task_vm();
+                    let (failed, step) = (&failed, &step);
+                    let spawned = std::thread::Builder::new()
+                        .stack_size(VM_STACK_SIZE)
+                        .spawn_scoped(s, move || {
+                            ON_VM_STACK.set(true);
+                            loop {
+                                if failed.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+                                    break;
+                                }
+                                if sub_vm.past_deadline() {
+                                    *failed.lock().unwrap_or_else(|e| e.into_inner()) =
+                                        Some(format!("{TIMED_OUT}; `Net.{method}` stopped"));
+                                    break;
+                                }
+                                let item = match step(&sub_vm, take, std::slice::from_ref(endpoint))
+                                {
+                                    Ok(Value::Option(Some(item))) => *item,
+                                    Ok(Value::Option(None)) => continue,
+                                    Ok(_) => break,
+                                    Err(error) => {
+                                        *failed.lock().unwrap_or_else(|e| e.into_inner()) =
+                                            Some(error);
+                                        break;
+                                    }
+                                };
+                                let outcome = sub_vm.call_func(
+                                    handle.func_id,
+                                    std::slice::from_ref(&item),
+                                    &handle.captures,
+                                );
+                                let (answer, runtime_error) = match outcome {
+                                    Ok(answer) => (answer, String::new()),
+                                    Err(error) => (Value::Unit, error),
+                                };
+                                let handled = step(
+                                    &sub_vm,
+                                    "handled",
+                                    &[
+                                        endpoint.clone(),
+                                        item,
+                                        answer,
+                                        Value::String(Arc::new(runtime_error)),
+                                    ],
+                                );
+                                if let Err(error) = handled {
+                                    *failed.lock().unwrap_or_else(|e| e.into_inner()) = Some(error);
+                                    break;
+                                }
+                            }
+                        })
+                        ;
+                    match spawned {
+                        Ok(worker) => Some(worker),
+                        Err(error) => {
+                            *failed.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!(
+                                "`Net.{method}` cannot start a task for every one of its {limit} at once ({error}); give a smaller limit"
+                            ));
+                            None
+                        }
+                    }
+                })
+                .collect();
+            for worker in workers {
+                if worker.join().is_err() {
+                    *failed.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some(format!("a task of `Net.{method}` panicked"));
+                }
+            }
+        });
+        step(self, "stop_serving", &[])?;
+        match failed.into_inner().unwrap_or_else(|e| e.into_inner()) {
+            Some(error) => Err(error),
+            None => Ok(Value::Result {
+                is_ok: true,
+                val: Box::new(Value::Unit),
+            }),
+        }
     }
 
     /// The parts of `State` that run here, not in the leaf: `update` and

@@ -141,11 +141,11 @@ pub struct ClientRequest {
     pub tls: Tls = Tls {},
 }
 
-// How `Http.send` checks the server it connects to over TLS. Certificates
-// and the key are PEM text. `root_certificates` are trusted in place of the
-// built-in roots when given; `client_certificate` with `client_key` proves
-// the client to a server that asks; `insecure_accept_any_certificate` checks
-// nothing, for a test server only.
+// How `Http.send` and `Net.connect` check the server they connect to over
+// TLS. Certificates and the key are PEM text. `root_certificates` are
+// trusted in place of the built-in roots when given; `client_certificate`
+// with `client_key` proves the client to a server that asks;
+// `insecure_accept_any_certificate` checks nothing, for a test server only.
 pub struct Tls {
     pub root_certificates: String = "",
     pub client_certificate: String = "",
