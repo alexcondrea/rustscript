@@ -908,17 +908,6 @@ mod tests {
                     ]
                 ),
                 (
-                    "std/archive",
-                    vec![
-                        "compress",
-                        "decompress",
-                        "read_tar",
-                        "read_zip",
-                        "write_tar",
-                        "write_zip"
-                    ]
-                ),
-                (
                     "std/regex",
                     vec![
                         "escape", "find", "find_all", "is_match", "parse", "replace", "split"

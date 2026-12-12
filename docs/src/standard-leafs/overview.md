@@ -1,6 +1,6 @@
 # Standard Leafs
 
-RustScript ships with **23 standard modules** compiled directly into the `rsc` binary and backed by battle-tested Rust crates (`rusqlite`, `axum`/`tokio`, `ureq`, `argon2`, `sha2`, `serde_json`).
+RustScript ships with **26 standard modules** compiled directly into the `rsc` binary and backed by battle-tested Rust crates (`rusqlite`, `axum`/`tokio`, `ureq`, `argon2`, `sha2`, `serde_json`).
 
 | Module | Functions (no effect) | Capability (effect) | Purpose |
 | :--- | :--- | :--- | :--- |
@@ -21,7 +21,6 @@ RustScript ships with **23 standard modules** compiled directly into the `rsc` b
 | `std/math` | constants `math::PI`, `MAX_INT`, `INFINITY`, …; methods of `Float`: `sqrt`, `pow`, `log`, `sin`, `atan2`, `hypot`, `is_nan`, …; `math::float_from_bits`; methods of `Int` on its bits: `shift_right_unsigned`, `rotate_left`, `count_ones`, … | — | Analysis and trigonometry on floats, number limits, what the bit operators leave out |
 | `std/random` | — | `!Random`: `int(start, end)`, `float`, `choice`, `shuffle`, `bytes` | Random numbers and orders from the system's secure generator, fixed in tests with `mock` |
 | `std/path` | `path::join`, `clean`, `dir`, `base`, `ext`, `is_abs`, `relative`, `matches` | — | Paths taken apart, joined, made relative and matched against a pattern, as text |
-| `std/archive` | `archive::compress`, `decompress`, `read_zip`, `write_zip`, `read_tar`, `write_tar` | — | gzip, zlib and deflate; zip and tar archives as lists of entries |
 | `std/regex` | `regex::parse`, `is_match`, `find`, `find_all`, `replace`, `split`, `escape` | — | Regular expressions read once and matched in linear time, positions in characters |
 | `std/html` | `html::escape`, `unescape` | — | Text escaped for HTML outside an `<Html>` literal, character references read back |
 | `std/xml` | `xml::decode`, `encode`, `parse`, `build` | — | XML read into a type or a tree and written back; DOCTYPEs refused |
@@ -31,6 +30,14 @@ RustScript ships with **23 standard modules** compiled directly into the `rsc` b
 | `std/template` | `template::parse`, `render_text`, `render_html` | — | Logic-less templates read when the program runs, written as text or as HTML escaped for where each value stands |
 | `std/image` | `image::format_of`, `decode`, `encode`, `new`, `pixel`, `set_pixel`, `crop`, `resize`, `draw` | — | PNG, JPEG and GIF read into RGBA `Image` values and written back; thumbnails and image checks |
 | `std/errors` | `errors::has_kind`, `root` | — | The chain of causes of an `Error`: whether any error in it has a kind, and the one that started it |
+
+## Official Leafs
+
+What few programs need, or what needs large Rust crates, is an official leaf in `leafs/` of the repository rather than a standard module: a package with a `contract.rsx` and a native library that `rsc` builds with `cargo` the first time a project uses it. An app depends on it by path and imports it by its name; its `Error` is the standard one, and `ErrorKind` comes from `use std/errors::{ErrorKind}`.
+
+| Leaf | Functions (no effect) | Capability (effect) | Purpose |
+| :--- | :--- | :--- | :--- |
+| `archive` | `archive::compress`, `decompress`, `read_zip`, `write_zip`, `read_tar`, `write_tar` | — | gzip, zlib and deflate; zip and tar archives as lists of entries ([Paths & Archives](paths-and-archives.md)) |
 
 ## Functions and Capabilities
 
@@ -45,7 +52,7 @@ A file imports a module once: `use std/http` makes `http::` usable, and the brac
 
 ## Shared `Error` Type
 
-`std/sql`, `std/http`, `std/json`, `std/crypto`, `std/fs`, `std/env`, `std/proc`, `std/url`, `std/encoding`, `std/path`, `std/archive`, `std/regex`, `std/xml` and `std/template` share the same unified error struct so `?` works seamlessly across Leafs without boilerplate error-wrapping:
+`std/sql`, `std/http`, `std/json`, `std/crypto`, `std/fs`, `std/env`, `std/proc`, `std/url`, `std/encoding`, `std/path`, `std/regex`, `std/xml` and `std/template` share the same unified error struct so `?` works seamlessly across Leafs without boilerplate error-wrapping:
 
 ```rust
 pub enum ErrorKind {

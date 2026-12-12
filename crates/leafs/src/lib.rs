@@ -8,7 +8,6 @@ use rsc_diagnostics::std_functions_name;
 use rsc_ir::IrEnumDef;
 use rsc_vm::{CompiledProgram, EnumData, EnumVal, Value, Vm};
 
-pub mod archive;
 pub mod clock;
 pub mod crypto;
 mod crypto_certificate;
@@ -98,10 +97,6 @@ pub fn attach_std_leafs(vm: &mut Vm, sql_state: SqlState) {
     vm.register_capability(
         std_functions_name("template"),
         template::make_template_handler(),
-    );
-    vm.register_capability(
-        std_functions_name("archive"),
-        archive::make_archive_handler(),
     );
     vm.set_builtin_extension(Arc::new(json::handle_json_builtin));
 }
@@ -218,7 +213,6 @@ mod tests {
                 "std/math",
                 "std/random",
                 "std/path",
-                "std/archive",
                 "std/regex",
                 "std/html",
                 "std/xml",

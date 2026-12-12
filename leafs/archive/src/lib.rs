@@ -1,19 +1,21 @@
-//! `std/archive`: bytes compressed with gzip, zlib or deflate, and files
-//! packed into zip and tar archives and read back, all on values in memory.
+//! The leaf `archive`: bytes compressed with gzip, zlib or deflate, and
+//! files packed into zip and tar archives and read back, all on values in
+//! memory.
 //!
 //! What is written does not depend on the clock: zip entries carry the
 //! earliest time a zip can hold and tar entries time 0, so the same entries
 //! give the same bytes.
 
+// `export_leaf!` exports the C entry points `rsc` calls with raw pointers.
+#![allow(clippy::not_unsafe_ptr_arg_deref)]
+
 use std::io::{Cursor, Read, Write};
-use std::sync::Arc;
 
 use flate2::Compression as Level;
 use flate2::read::{DeflateDecoder, GzDecoder, ZlibDecoder};
 use flate2::write::{DeflateEncoder, GzEncoder, ZlibEncoder};
-use rsc_vm::{CapabilityCallCtx, ERROR_KIND_INVALID, HostCapabilityHandler, StructVal, Value};
-
-use crate::{make_ok_result, std_error_result_of_kind};
+use rsc_leaf_sdk::LeafError;
+use rsc_leaf_sdk::serde_json::{Value, json};
 
 /// The most bytes a call unpacks when it is not given a `limit`.
 const DEFAULT_LIMIT: u64 = 1 << 30;
@@ -21,48 +23,117 @@ const DEFAULT_LIMIT: u64 = 1 << 30;
 /// The level `compress` uses when it is not given one.
 const DEFAULT_LEVEL: u32 = 6;
 
-pub fn make_archive_handler() -> HostCapabilityHandler {
-    Arc::new(handle_archive)
+rsc_leaf_sdk::export_leaf! {
+    functions: call,
 }
 
-fn handle_archive(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, String> {
-    let method = ctx.method;
-    let data = || match args.first() {
-        Some(Value::Bytes(data)) => Ok(data.as_slice()),
-        _ => Err(format!("`archive::{method}` expects `Bytes`")),
-    };
-    let entries = || match args.first() {
-        Some(Value::List(items)) => entries_of(items),
-        _ => Err(format!("`archive::{method}` expects `List<Entry>`")),
-    };
-    match method {
+/// One call of a function of the contract, its arguments as the JSON `rsc`
+/// passes them: `Bytes` as a list of numbers, an enum as its variant's name,
+/// a struct as an object.
+pub fn call(name: &str, args: &[Value]) -> Result<Value, LeafError> {
+    let data = || bytes_arg(args.first(), name);
+    match name {
         "compress" => {
             let format = format_arg(args.get(1))?;
             let level = match args.get(2) {
-                Some(Value::Int(level @ 0..=9)) => *level as u32,
-                Some(Value::Int(level)) => {
-                    return Err(format!(
-                        "the level runs from 0 (fastest) to 9 (smallest), found {level}"
-                    ));
-                }
-                _ => DEFAULT_LEVEL,
+                None | Some(Value::Null) => DEFAULT_LEVEL,
+                Some(level) => match level.as_u64() {
+                    Some(level @ 0..=9) => level as u32,
+                    _ => {
+                        return Err(LeafError::invalid(format!(
+                            "the level runs from 0 (fastest) to 9 (smallest), found {level}"
+                        )));
+                    }
+                },
             };
-            Ok(bytes(compress(data()?, format, level)))
+            Ok(json!(compress(&data()?, format, level)))
         }
         "decompress" => {
             let format = format_arg(args.get(1))?;
             let limit = limit_arg(args.get(2))?;
-            Ok(answer(decompress(data()?, format, limit).map(bytes)))
+            invalid(decompress(&data()?, format, limit).map(|out| json!(out)))
         }
         "read_zip" => {
             let limit = limit_arg(args.get(1))?;
-            Ok(answer(read_zip(data()?, limit).map(entry_list)))
+            invalid(read_zip(&data()?, limit).map(entry_list))
         }
-        "write_zip" => Ok(answer(write_zip(&entries()?).map(bytes))),
-        "read_tar" => Ok(answer(read_tar(data()?).map(entry_list))),
-        "write_tar" => Ok(answer(write_tar(&entries()?).map(bytes))),
-        other => Err(format!("unknown function `archive::{other}`")),
+        "write_zip" => invalid(write_zip(&entries_of(args.first())?).map(|out| json!(out))),
+        "read_tar" => invalid(read_tar(&data()?).map(entry_list)),
+        "write_tar" => invalid(write_tar(&entries_of(args.first())?).map(|out| json!(out))),
+        other => Err(rsc_leaf_sdk::unknown_function(other).into()),
     }
+}
+
+fn invalid(outcome: Result<Value, String>) -> Result<Value, LeafError> {
+    outcome.map_err(LeafError::invalid)
+}
+
+/// `Bytes` as `rsc` passes them: a list of the byte values.
+fn bytes_of(value: &Value) -> Option<Vec<u8>> {
+    value
+        .as_array()?
+        .iter()
+        .map(|byte| byte.as_u64().and_then(|byte| u8::try_from(byte).ok()))
+        .collect()
+}
+
+fn bytes_arg(arg: Option<&Value>, name: &str) -> Result<Vec<u8>, LeafError> {
+    arg.and_then(bytes_of)
+        .ok_or_else(|| format!("`archive::{name}` expects `Bytes`").into())
+}
+
+fn format_arg(arg: Option<&Value>) -> Result<Format, LeafError> {
+    match arg {
+        None | Some(Value::Null) => Ok(Format::Gzip),
+        Some(Value::String(variant)) => match variant.as_str() {
+            "Gzip" => Ok(Format::Gzip),
+            "Zlib" => Ok(Format::Zlib),
+            "Deflate" => Ok(Format::Deflate),
+            other => Err(format!("`Compression` has no variant `{other}`").into()),
+        },
+        Some(other) => Err(format!("expected a `Compression`, got {other}").into()),
+    }
+}
+
+fn limit_arg(arg: Option<&Value>) -> Result<u64, LeafError> {
+    match arg {
+        None | Some(Value::Null) => Ok(DEFAULT_LIMIT),
+        Some(limit) => limit.as_u64().ok_or_else(|| {
+            LeafError::invalid(format!(
+                "`limit` is the most bytes to unpack, 0 or more, found {limit}"
+            ))
+        }),
+    }
+}
+
+fn entries_of(arg: Option<&Value>) -> Result<Vec<Entry>, LeafError> {
+    let Some(items) = arg.and_then(Value::as_array) else {
+        return Err("expected `List<Entry>`".into());
+    };
+    items
+        .iter()
+        .map(|item| {
+            match (
+                item.get("name").and_then(Value::as_str),
+                item.get("data").and_then(bytes_of),
+            ) {
+                (Some(name), Some(data)) => Ok(Entry {
+                    name: name.to_string(),
+                    data,
+                }),
+                _ => Err("an `Entry` has `name: String` and `data: Bytes`".into()),
+            }
+        })
+        .collect()
+}
+
+fn entry_list(entries: Vec<Entry>) -> Value {
+    Value::Array(
+        entries
+            .into_iter()
+            .map(|entry| json!({ "name": entry.name, "data": entry.data }))
+            .collect(),
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -70,39 +141,6 @@ enum Format {
     Gzip,
     Zlib,
     Deflate,
-}
-
-fn format_arg(arg: Option<&Value>) -> Result<Format, String> {
-    match arg {
-        None => Ok(Format::Gzip),
-        Some(Value::Enum(e)) => match e.variant.as_str() {
-            "Gzip" => Ok(Format::Gzip),
-            "Zlib" => Ok(Format::Zlib),
-            "Deflate" => Ok(Format::Deflate),
-            other => Err(format!("`Compression` has no variant `{other}`")),
-        },
-        Some(other) => Err(format!("expected a `Compression`, got {other}")),
-    }
-}
-
-fn limit_arg(arg: Option<&Value>) -> Result<u64, String> {
-    match arg {
-        None => Ok(DEFAULT_LIMIT),
-        Some(Value::Int(limit)) => u64::try_from(*limit)
-            .map_err(|_| format!("`limit` is the most bytes to unpack, 0 or more, found {limit}")),
-        Some(other) => Err(format!("expected `limit: Int`, got {other}")),
-    }
-}
-
-fn bytes(data: Vec<u8>) -> Value {
-    Value::Bytes(Arc::new(data))
-}
-
-fn answer(outcome: Result<Value, String>) -> Value {
-    match outcome {
-        Ok(value) => make_ok_result(value),
-        Err(message) => std_error_result_of_kind(message, ERROR_KIND_INVALID),
-    }
 }
 
 fn compress(data: &[u8], format: Format, level: u32) -> Vec<u8> {
@@ -171,42 +209,6 @@ fn check_name(name: &str) -> Result<(), String> {
 struct Entry {
     name: String,
     data: Vec<u8>,
-}
-
-fn entries_of(items: &[Value]) -> Result<Vec<Entry>, String> {
-    items
-        .iter()
-        .map(|item| {
-            let Value::Struct(entry) = item else {
-                return Err("expected `List<Entry>`".to_string());
-            };
-            let field = |name: &str| entry.fields.iter().find(|(key, _)| key == name);
-            match (field("name"), field("data")) {
-                (Some((_, Value::String(name))), Some((_, Value::Bytes(data)))) => Ok(Entry {
-                    name: name.to_string(),
-                    data: data.to_vec(),
-                }),
-                _ => Err("an `Entry` has `name: String` and `data: Bytes`".to_string()),
-            }
-        })
-        .collect()
-}
-
-fn entry_list(entries: Vec<Entry>) -> Value {
-    Value::List(Arc::new(
-        entries
-            .into_iter()
-            .map(|entry| {
-                Value::Struct(Arc::new(StructVal {
-                    name: "Entry".to_string(),
-                    fields: vec![
-                        ("name".to_string(), Value::String(Arc::new(entry.name))),
-                        ("data".to_string(), bytes(entry.data)),
-                    ],
-                }))
-            })
-            .collect(),
-    ))
 }
 
 fn read_zip(data: &[u8], limit: u64) -> Result<Vec<Entry>, String> {

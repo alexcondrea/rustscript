@@ -37,10 +37,7 @@ rsc-fmt = { path = "crates/fmt", version = "0.3.0" }
 indexmap = "2.14.2"
 jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tz-fat", "tzdb-bundle-always", "perf-inline"] }
 unicode-properties = { version = "0.1.5", default-features = false, features = ["general-category"] }
-flate2 = "1.1.11"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif"] }
-tar = { version = "0.4", default-features = false }
-zip = { version = "2", default-features = false, features = ["deflate"] }
 sha1 = { version = "0.10", features = ["oid"] }
 sha2 = { version = "0.10", features = ["oid"] }
 sha3 = "0.10"

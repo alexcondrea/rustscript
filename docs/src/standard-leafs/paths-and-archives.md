@@ -64,11 +64,18 @@ fn main() -> Result<(), Error> !Fs {
 }
 ```
 
-## `std/archive`
+## The leaf `archive`
 
-<!-- ignore: the contract of std/archive, which the compiler already defines, so a copy is defined twice -->
+Compression and archives are not a standard module: they are the official leaf `archive` in `leafs/archive/` of the repository, a package with a native library that `rsc` builds the first time a project uses it. An app depends on it by path and imports it like any other package:
+
+```toml
+[dependencies]
+archive = { path = "../rustscript/leafs/archive" }
+```
+
+<!-- ignore: the contract of the leaf archive, which a single file cannot depend on -->
 ```rust,ignore
-use std/archive::{Compression, Entry, Error}
+use archive::{Compression, Entry, Error}
 
 // How `compress` packs bytes: gzip (`.gz`, RFC 1952), zlib (RFC 1950) or
 // raw deflate (RFC 1951).
@@ -113,10 +120,12 @@ pub fn write_tar(entries: List<Entry>) -> Result<Bytes, Error>
 - **A `.tar.gz` is two steps**, `archive::read_tar(archive::decompress(data)?)` and `archive::compress(archive::write_tar(entries)?)`; a `.zip` compresses each entry itself.
 - **Unpacking has a limit**, 1 GiB unless `limit` says otherwise, so a small upload cannot unpack to fill the memory.
 - **A name never leaves its folder:** an entry whose name starts with `/` or has a `..` part is `Invalid` when read and when written, so `path::join([dir, entry.name])` stays inside `dir`.
+- **Its `Error` is the standard one:** `e.kind == ErrorKind::Invalid` after `use std/errors::{ErrorKind}`.
 - **Folders and links are not entries:** a folder exists through the names of the files in it.
 
-```rust
-use std/archive::{Entry, Error}
+<!-- ignore: uses the leaf archive, which a single file cannot depend on; leafs/archive/tests/app runs the same calls -->
+```rust,ignore
+use archive::{Entry, Error}
 
 fn backup(files: List<Entry>) -> Result<Bytes, Error> {
     Ok(archive::compress(archive::write_tar(files)?))

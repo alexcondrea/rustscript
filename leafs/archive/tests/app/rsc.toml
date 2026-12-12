@@ -1,0 +1,7 @@
+[package]
+name = "archive_tests"
+version = "0.1.0"
+kind = "app"
+
+[dependencies]
+archive = { path = "../.." }
