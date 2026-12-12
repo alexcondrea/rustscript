@@ -33,3 +33,17 @@ Move the heavy, niche modules out of the core workspace into standalone Leaf pac
 ## Verification
 
 Run `cargo test --workspace` after each step and summarize the final diff plus the clean build-time delta.
+
+---
+
+## Context & Review Notes (FYI — Not TODOs for This Pass)
+
+The items below are background observations from the architectural review of `origin/stabilization` (`adac865`). Keep them in mind so changes don't paint us into a corner, **but do not expand scope to implement them in this pass**:
+
+- **Already fixed on `stabilization` (keep intact):** Real folder-based modules & `pub` visibility checks, `crates/conformance` + doc-snippet compiler tests, `IndexMap`-backed `Map`, `jiff` `Date`/`Duration`/`Zone`, `Sql.transaction` with `Condvar` serialization + panic rollback, URL-decoded HTTP query params, multi-`Set-Cookie`, `/* ... */` preservation in `rsc fmt`, closure `var`-mutation & `break`/`continue` bans, and test-only `mock`.
+- **SQLite concurrency trade-off (`crates/leafs/src/sql.rs`):** `Sql.transaction` safely prevents interleaving via `Condvar`, but all queries still share one `Arc<Mutex<Connection>>`, so an open transaction blocks concurrent read-only requests until it finishes. (Future v0.4 candidate: WAL mode + reader pool.)
+- **Dynamic `.so` Leaf FFI & security model (`crates/leaf-sdk`, `crates/pkg/src/loader.rs`):** External Leafs currently double-serialize through UTF-8 JSON across `extern "C"` (`Value::Bytes` encodes as a JSON integer array `[137, 80, ...]`), execute unsandboxed via `dlopen`, cannot cross-compile inside `rsc build`, and do not verify `rsc.lock` digests before loading.
+- **Timezone DB binary size (`Cargo.toml`):** `jiff` currently enables `tzdb-bundle-always`, which embeds the full IANA timezone database into `rsc`; `tz-system` alone is lighter if bundled zones aren't needed on all targets.
+- **Hyper-strict "One Way" errors vs. LLM `pass@1`:** `stabilization` turned several common idioms into hard errors (banning `.map()`/`.filter()`, `+` on `String`, `Option<T>`, `Unit`, `.get()`/`.insert()`, `.to_string()`, `.clone()`, `match` on `Bool`, unused bindings/vars/effects). `benchmarks/RESULTS.md` has not been re-run against these rules yet (and still has 4 `.rsx` tasks with no TS/Go/Rust baselines), so their net effect on zero-shot `pass@1` vs. `pass@2` is still unmeasured.
+- **`<Html>` static text ergonomics:** Requiring quotes around static text inside tags (`<h1>"Hello"</h1>`) continues to fight LLM JSX/HTML pretraining and is worth revisiting separately once benchmarks are re-run.
+- **Untyped IR & blocking concurrency (`crates/ir`, `crates/vm`):** `IrFunction`/`IrExpr` still carry no resolved `Ty`s (blocking a future Wasm/WIT backend) and `rsc-vm` has no Tokio fiber suspension (`spawn_blocking` + `std::thread::scope`). Covered by the doc-sync item above for now; actual async/Typed-IR work belongs to a later milestone.
