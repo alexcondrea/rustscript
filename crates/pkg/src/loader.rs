@@ -1108,6 +1108,7 @@ fn resolve_or_build_leaf_library(
     manifest: &Manifest,
     leaf_cfg: &crate::manifest::LeafConfig,
 ) -> Result<PathBuf, String> {
+    let release_dir = cargo_target_dir(leaf_dir).join("release");
     // Fast-path check using package name before parsing `Cargo.toml`.
     if leaf_cfg.crate_name.is_none() {
         let fast_name = shared_lib_filename(&manifest.package.name.replace('-', "_"));
@@ -1115,7 +1116,7 @@ fn resolve_or_build_leaf_library(
         if fast_prebuilt.is_file() {
             return Ok(fast_prebuilt);
         }
-        let fast_release = leaf_dir.join("target").join("release").join(&fast_name);
+        let fast_release = release_dir.join(&fast_name);
         if fast_release.is_file() && !is_older_than_source(&fast_release, leaf_dir) {
             return Ok(fast_release);
         }
@@ -1129,7 +1130,7 @@ fn resolve_or_build_leaf_library(
         return Ok(prebuilt);
     }
 
-    let release_lib = leaf_dir.join("target").join("release").join(&lib_filename);
+    let release_lib = release_dir.join(&lib_filename);
     if release_lib.is_file() && !is_older_than_source(&release_lib, leaf_dir) {
         return Ok(release_lib);
     }
@@ -1154,6 +1155,7 @@ fn resolve_or_build_leaf_library(
     let mut cmd = Command::new(&cargo_bin);
     cmd.arg("build")
         .arg("--release")
+        .arg("--message-format=json-render-diagnostics")
         .arg("--manifest-path")
         .arg(&cargo_toml);
 
@@ -1179,14 +1181,67 @@ fn resolve_or_build_leaf_library(
         ));
     }
 
-    if !release_lib.is_file() {
-        return Err(format!(
-            "built leaf `{}`, but expected shared library was not produced at `{}`",
+    match built_library(&output.stdout, &lib_filename) {
+        Some(library) if library.is_file() => Ok(library),
+        _ => Err(format!(
+            "built leaf `{}`, but cargo reported no library `{lib_filename}` (looked for it in `{}` too)",
             manifest.package.name,
-            release_lib.display()
-        ));
+            release_dir.display()
+        )),
     }
-    Ok(release_lib)
+}
+
+/// The library `lib_filename` among the artifacts that
+/// `cargo build --message-format=json` reported, wherever cargo put it.
+fn built_library(stdout: &[u8], lib_filename: &str) -> Option<PathBuf> {
+    String::from_utf8_lossy(stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|message| message["reason"] == "compiler-artifact")
+        .filter_map(|message| message["filenames"].as_array().cloned())
+        .flatten()
+        .filter_map(|file| file.as_str().map(PathBuf::from))
+        .rfind(|file| file.file_name().is_some_and(|name| name == lib_filename))
+}
+
+/// The target directory `cargo build` uses for the leaf: `CARGO_TARGET_DIR`,
+/// `CARGO_BUILD_TARGET_DIR`, `build.target-dir` of the nearest
+/// `.cargo/config.toml` above the working directory or of `CARGO_HOME`, else
+/// `target/` of the leaf. A relative path is taken the way cargo takes it.
+/// Where this guesses wrong (a leaf inside the workspace of another crate),
+/// the build reports the real place.
+fn cargo_target_dir(leaf_dir: &Path) -> PathBuf {
+    let cwd = env::current_dir().unwrap_or_default();
+    for variable in ["CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR"] {
+        if let Some(dir) = env::var_os(variable).filter(|dir| !dir.is_empty()) {
+            return cwd.join(dir);
+        }
+    }
+    let cargo_home = env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".cargo")));
+    let config_dirs = cwd
+        .ancestors()
+        .map(|dir| dir.join(".cargo"))
+        .chain(cargo_home);
+    for config_dir in config_dirs {
+        for name in ["config.toml", "config"] {
+            let Ok(raw) = fs::read_to_string(config_dir.join(name)) else {
+                continue;
+            };
+            let Ok(config) = toml::from_str::<toml::Value>(&raw) else {
+                continue;
+            };
+            if let Some(dir) = config
+                .get("build")
+                .and_then(|build| build.get("target-dir"))
+                .and_then(|dir| dir.as_str())
+            {
+                return config_dir.parent().unwrap_or(&config_dir).join(dir);
+            }
+        }
+    }
+    leaf_dir.join("target")
 }
 
 /// A library that `cargo build` left in `target/` is rebuilt when the crate

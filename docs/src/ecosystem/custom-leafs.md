@@ -128,6 +128,7 @@ test "a new post gets the slug the capability answers" {
 
 ## 6. Rebuilding and Older Libraries
 
-- **A library in `target/release/` is rebuilt** when the `Cargo.toml` or a file under `src/` of the leaf is newer than it. A library in `prebuilt/` is used as it is.
+- **Where the library is looked for:** in `release/` of the target directory cargo uses, which is `target/` of the leaf unless `CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET_DIR` or `build.target-dir` of a `.cargo/config.toml` names another; after a build, where cargo says it put it.
+- **A library in the target directory is rebuilt** when the `Cargo.toml` or a file under `src/` of the leaf is newer than it. A library in `prebuilt/` is used as it is.
 - **Interfaces:** a library says which interface of `rsc-leaf-sdk` it speaks. Interface 1 (a library built before plain functions existed) is called with the bare name of a method of its one capability; it keeps working for a contract with one capability and no plain functions. A contract with plain functions or more than one capability needs a library built against the current `rsc-leaf-sdk`; `rsc` says so instead of calling into the old one.
 - **The single-closure form** `export_leaf!(|method, args| ...)` still works for a leaf with one capability.

@@ -1,7 +1,8 @@
 # Native leafs used by the tests
 
 Each folder with a `Cargo.toml` is a native leaf. The first test that loads
-one builds it with `cargo build --release` into its own `target/`.
+one builds it with `cargo build --release` into its own `target/`, or into
+`CARGO_TARGET_DIR` when that is set.
 
 - `text_leaf`: no capability. Plain functions in the root contract and in the
   module `words` (`contract/words.rsx`).

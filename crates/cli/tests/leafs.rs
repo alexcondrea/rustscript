@@ -177,3 +177,48 @@ fn rsc_symbols_lists_what_a_leaf_declares_with_its_module() {
         )
     );
 }
+
+/// Copies `from` to `to`, leaving out what `cargo` built.
+fn copy_without_target(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let (source, copy) = (entry.path(), to.join(entry.file_name()));
+        if entry.file_name() == "target" {
+            continue;
+        }
+        if source.is_dir() {
+            copy_without_target(&source, &copy);
+        } else {
+            fs::copy(&source, &copy).unwrap();
+        }
+    }
+}
+
+#[test]
+fn rsc_run_finds_a_leaf_that_cargo_built_into_the_cargo_target_dir() {
+    let scratch = Scratch::new("target_dir");
+    let projects = Path::new(env!("CARGO_MANIFEST_DIR")).join("../conformance/leaf_projects");
+    copy_without_target(&projects.join("shop_leaf"), &scratch.0.join("shop_leaf"));
+    copy_without_target(&projects.join("shop_app"), &scratch.0.join("shop_app"));
+    let leaf_manifest = scratch.0.join("shop_leaf/Cargo.toml");
+    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../leaf-sdk");
+    let manifest = fs::read_to_string(&leaf_manifest).unwrap().replace(
+        "../../../leaf-sdk",
+        sdk.canonicalize().unwrap().to_str().unwrap(),
+    );
+    fs::write(&leaf_manifest, manifest).unwrap();
+    let target_dir = scratch.0.join("cargo-target");
+    let mut run = rsc(
+        &["run", scratch.0.join("shop_app").to_str().unwrap()],
+        &scratch.0,
+    );
+    run.env("CARGO_TARGET_DIR", &target_dir);
+
+    let printed = output_of(run);
+
+    assert_eq!(
+        (printed.trim(), scratch.0.join("shop_leaf/target").exists()),
+        (SHOP_OUTPUT, false)
+    );
+}
