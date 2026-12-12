@@ -279,3 +279,34 @@ pub fn main() {}
         "{dts}"
     );
 }
+
+#[test]
+fn types_of_an_optional_field_are_null_as_encode_writes_none() {
+    let fixture = ProjectFixture::new(&[(
+        "app/src/main.rsx",
+        r#"pub struct Degree { pub title: String, pub note: String? }
+
+pub enum Change { Renamed { note: String? } }
+
+pub fn main() {}
+"#,
+    )]);
+    let project = load_project(&fixture.app_dir()).expect("project loads");
+
+    let dts = emit_typescript_dts(&project.user_module, &project.env);
+
+    assert!(
+        dts.contains("export interface Degree {\n  title: string;\n  note: string | null;\n}")
+            && dts.contains("{ type: \"Renamed\"; note: string | null }"),
+        "{dts}"
+    );
+}
+
+#[test]
+fn encode_writes_an_optional_field_that_is_none_as_null() {
+    let output = run_source(
+        "use std/json\n\npub struct Degree { pub title: String, pub note: String? }\n\nfn main() {\n    println(json::encode(Degree { title: \"Law\", note: None }))\n}\n",
+    );
+
+    assert_eq!(output, Ok("{\"title\":\"Law\",\"note\":null}".into()));
+}

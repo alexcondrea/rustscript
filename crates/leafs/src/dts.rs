@@ -101,11 +101,11 @@ pub fn emit_typescript_dts(module: &Module, _env: &TypeEnv) -> String {
 }
 
 /// The mark after the name of a field of type `ty` and its TypeScript type:
-/// a `T?` field may be left out, and so may a `Patch<T>` field, which may
-/// also be `null`.
+/// `json::encode` writes a `T?` field that is `None` as `null`, so it is
+/// always there and `T | null`; a `Patch<T>` field may be left out or be
+/// `null`.
 fn field_to_ts(ty: &TypeExpr) -> (&'static str, String) {
     match ty {
-        TypeExpr::Optional(inner, _) => ("?", type_expr_to_ts(inner)),
         TypeExpr::Named { name, args, .. } if name == JSON_PATCH && args.len() == 1 => {
             ("?", type_expr_to_ts(ty))
         }
@@ -201,7 +201,7 @@ mod tests {
         pub enum OrderStatus {
             Pending,
             Paid { receipt_id: String, paid_at: DateTime },
-            Refunded { reason: String },
+            Refunded { reason: String, note: String? },
             TupleVar(Int, String),
         }
         "#;
@@ -229,7 +229,7 @@ mod tests {
         };
         let dts = emit_typescript_dts(&module, &env);
         assert!(dts.contains("export interface User<T>"));
-        assert!(dts.contains("email?: string;"));
+        assert!(dts.contains("email: string | null;"), "{dts}");
         assert!(dts.contains("tags: Array<string>;"));
         assert!(dts.contains("metadata: Record<string, unknown>;"));
         assert!(dts.contains("day: string;"));
@@ -240,5 +240,9 @@ mod tests {
         assert!(dts.contains("{ type: \"Pending\" }"));
         assert!(dts.contains("export type Channel =\n  | \"Email\"\n  | \"Post\"\n;"));
         assert!(dts.contains("{ type: \"Paid\"; receipt_id: string; paid_at: string }"));
+        assert!(
+            dts.contains("{ type: \"Refunded\"; reason: string; note: string | null }"),
+            "{dts}"
+        );
     }
 }
