@@ -47,27 +47,44 @@ fn is_internal(client: String) -> Result<Bool, Error> {
 
 <!-- ignore: the contract of std/net, which the compiler already defines, so a copy is defined twice -->
 ```rust,ignore
-pub struct Connection {
-    pub id: Int,
-    pub address: String,
+pub struct Tls {
+    pub root_certificates: String = "",
+    pub client_certificate: String = "",
+    pub client_key: String = "",
+    pub insecure_accept_any_certificate: Bool = false,
 }
+pub struct ServerTls { pub certificate: String, pub key: String }
+pub struct Connection { pub id: Int, pub address: String }
+pub struct Listener { pub id: Int, pub address: String }
+pub struct DatagramSocket { pub id: Int, pub address: String }
+pub struct Datagram { pub from: String, pub data: Bytes }
 
 pub capability Net {
     fn lookup(host: String) -> Result<List<IpAddress>, Error>
-    fn connect(address: String, timeout_ms: Int = 30000) -> Result<Connection, Error>
+    fn connect(address: String, timeout_ms: Int = 30000, tls: Tls? = None) -> Result<Connection, Error>
     fn write(connection: Connection, data: Bytes, timeout_ms: Int = 30000) -> Result<(), Error>
     fn read(connection: Connection, max: Int = 65536, timeout_ms: Int = 30000) -> Result<Bytes, Error>
     fn close(connection: Connection)
+    fn listen(address: String, tls: ServerTls? = None) -> Result<Listener, Error>
+    fn serve_tcp(listener: Listener, handle: fn(Connection) -> Result<(), Error>, limit: Int = 64) -> Result<(), Error>
+    fn close_listener(listener: Listener)
     fn exchange_datagram(address: String, data: Bytes, timeout_ms: Int = 5000) -> Result<Bytes, Error>
+    fn bind(address: String) -> Result<DatagramSocket, Error>
+    fn send_datagram(socket: DatagramSocket, address: String, data: Bytes) -> Result<(), Error>
+    fn receive_datagram(socket: DatagramSocket, timeout_ms: Int = 5000) -> Result<Datagram?, Error>
+    fn serve_udp(socket: DatagramSocket, handle: fn(Datagram) -> Bytes?, limit: Int = 64) -> Result<(), Error>
+    fn close_socket(socket: DatagramSocket)
 }
 ```
 
 - **`Net.lookup(host)`** resolves a name the way the system does (hosts file, DNS) into every distinct address; text that is already an address gives itself. A name nobody knows is `NotFound`.
 - **A TCP connection is a value naming an open socket:** `Net.connect("host:port")` opens it, `write` sends all of the bytes, `read` answers with what has come (at most `max` bytes, empty once the other side closed) and `close` ends it. Using a closed connection is `Invalid`. A program closes what it opens; a connection left open lives as long as the program.
-- **`Net.exchange_datagram(address, data)`** sends one UDP datagram and answers with the first that comes back, for request-and-answer protocols such as DNS or NTP.
-- **Timeouts** give `Err` with the message `timeout`; other failures (refused, reset) are `Internal` with the system's text.
-- **Not here:** listening for connections (a server is `routes` under `rsc dev`), TLS on a raw connection (use `Http.send` or `Mail.send`).
-- **Tests mock it** like any capability: `mock Net { connect(a, _t) => Ok(Connection { id: 1, address: a }), read(_c, _m, _t) => Ok(Bytes.from_utf8("220 ready")), close(_c) => () } in { ... }`.
+- **TLS is a parameter, not another connection:** `Net.connect(address, 5000, Some(Tls {}))` runs the handshake before it answers and checks the certificate against the host of `address` and the built-in roots; `Tls` is the record `Http.send` takes, with the same fields. `read` and `write` then carry the plain bytes.
+- **A server is a handler the runtime runs:** `Net.listen(address)` holds the address (`127.0.0.1:0` lets the system choose a port; `listener.address` tells which). An address in use is `Conflict`, one that is not of this machine `Invalid`. `Net.serve_tcp(listener, handle, limit)` runs `handle` for every connection, at most `limit` at once on their own tasks, as `concurrent_each` runs its function, and closes the connection when `handle` returns. An `Err` or a runtime error of `handle` is logged with the address of the client, as the HTTP server logs one of `routes`, and the server goes on.
+- **A server returns on Ctrl-C or SIGTERM**, once the connections being handled are done, and the program goes on after the call, or once `close_listener` closed its listener, which is how a test stops it. `Net.listen(address, Some(ServerTls { certificate, key }))` answers TLS with a PEM certificate chain and key; a client that fails the handshake is logged and never reaches `handle`.
+- **UDP:** `Net.exchange_datagram(address, data)` sends one datagram and answers with the first that comes back, for request-and-answer protocols such as DNS or NTP. For more than one exchange, `Net.bind(address)` holds a socket: `send_datagram` sends from it, `receive_datagram` answers with the next `Datagram` (who sent it, what it holds) or `None` when none came within `timeout_ms`, and `close_socket` ends it. `Net.serve_udp(socket, handle, limit)` runs `handle` for every datagram and sends back what it answers; `None` sends nothing.
+- **Timeouts** give `Err` with the message `timeout`; other failures (refused, reset, a certificate that is not trusted) are `Internal` with the system's text.
+- **Tests mock it** like any capability: `mock Net { connect(a, _t, _tls) => Ok(Connection { id: 1, address: a }), read(_c, _m, _t) => Ok(Bytes.from_utf8("220 ready")), close(_c) => () } in { ... }`. A mocked `serve_tcp` gets the handler and calls it on the connections the test makes up: `serve_tcp(_l, handle, _limit) => handle(Connection { id: 2, address: "10.0.0.9:4000" })`.
 
 ```rust
 use std/net::{Net, Connection, Error}
@@ -78,6 +95,40 @@ fn banner(address: String) -> Result<String, Error> !Net {
     let greeting = Net.read(connection, 512, 5000)?
     Net.close(connection)
     Ok(greeting.to_utf8().trim())
+}
+```
+
+A TCP echo server, and a test of it that makes up the connection:
+
+```rust
+use std/net::{Net, Connection, Listener, Error}
+use std/text
+
+fn echo(connection: Connection) -> Result<(), Error> !Net {
+    let data = Net.read(connection, 1024, 5000)?
+    Net.write(connection, data)
+}
+
+pub fn main() !Net {
+    match Net.listen("0.0.0.0:7007") {
+        Ok(listener) => {
+            let _ = Net.serve_tcp(listener, echo, 16)
+        }
+        Err(e) => println("cannot listen: ${e}"),
+    }
+}
+
+test "echoes" {
+    let answer = mock Net {
+        listen(address, _tls) => Ok(Listener { id: 1, address: address }),
+        serve_tcp(_l, handle, _limit) => handle(Connection { id: 2, address: "client:1" }),
+        read(_c, _m, _t) => Ok(Bytes.from_utf8("ping")),
+        write(_c, data, _t) => if data.to_utf8() == "ping" { Ok(()) } else { Err(Error { message: "changed" }) },
+    } in {
+        let listener = Net.listen("127.0.0.1:0")?
+        Net.serve_tcp(listener, echo)
+    }
+    assert_eq(answer, Ok(()))
 }
 ```
 
