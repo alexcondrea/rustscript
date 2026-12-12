@@ -1,35 +1,84 @@
-# Stabilization Handoff — Split, Soundness & Docs Pass
+# Stabilization Handoff — Exact Split, Soundness & Docs Spec
 
-Before merging `stabilization` into `main`, please run a clean split and hardening pass without throwing away any of the work already built:
+Execute this pass on `stabilization` without asking further scoping questions. Every module, symbol, and crate decision is finalized below.
 
-## 1. Extract Heavy Stdlib Modules into Standalone Capability Leaf Packages
+---
 
-Move the heavy, niche modules out of the core workspace into standalone Leaf packages (e.g. under `leafs/crypto-pki`, `leafs/archive`, or a sibling directory ready to move to a separate repo) so nothing is lost, then remove those heavy crates from the core workspace `Cargo.toml`:
+## 1. Exact Core `std` vs. Extracted Leaf Split
 
-- **Move out to standalone Leafs:**
-  - PKI & asymmetric crypto (`rsa`, `num-bigint-dig`, `p256`, `p384`, `ed25519-dalek`, `x25519-dalek`, `x509-cert`, `der`, `pkcs8`, `spki`, `aes-gcm`, `chacha20poly1305`, `sha1`, `sha3`, `md-5`).
-  - `std/archive` (`zip`, `tar`, `flate2`).
-  - Niche binary codecs (`quoted-printable`, varints) if not needed by core.
-- **Keep in core `std`:**
-  - `sql`, `http`, `json`, `fs`, `env`, `clock`, `log`, `proc`, `random`.
-  - `list`, `map`, `text`, `path`, `url`, `math`.
-  - `jiff` (`Date`, `DateTime`, `Duration`, `Zone`), `base64`, `hex`, `csv`.
-  - Everyday app crypto (`sha256`, `hmac_sha256`, Argon2 password hashing, `random_token`).
-- **Tests:** Move the corresponding conformance tests into each extracted Leaf package so core `cargo test --workspace` stays fast and green.
-- **Packaging format:** Structure each extracted Leaf as a standard source-based `rsc.toml` (`kind = "leaf"`) package with `contract.rsx` and a Rust `cdylib` `Cargo.toml` (compiled on demand by `rsc` into a cached `.so`/`.dylib`/`.dll`). Do **not** commit compiled `.so`/`.dylib`/`.dll` binaries to git (keep `prebuilt/` for future release distribution).
+### A. Keep 100% UNCHANGED in Core `std` (Do NOT touch or move)
+- `std/sql`
+- `std/http`
+- `std/json`
+- `std/fs`
+- `std/env`
+- `std/clock` (and `jiff` `Date`, `DateTime`, `Duration`, `Zone`)
+- `std/log`
+- `std/proc`
+- `std/random`
+- `std/list`
+- `std/map`
+- `std/text`
+- `std/path`
+- `std/url`
+- `std/math`
+- `std/encoding` (pure Rust, zero heavy crates — keep `parse_csv`, `build_csv`, `parse_pem`, `build_pem`, and `Bytes` codecs as-is)
+- All `Bytes` / `Int` / `Float` / `Decimal` built-in methods and operators already implemented in `vm`.
+
+### B. Trim `std/crypto` in Core (Keep ONLY Everyday App Crypto)
+Keep in `crates/leafs/src/contracts/std_crypto.rsx` and `crates/leafs/src/crypto.rs`:
+- `ErrorKind`, `Error`
+- `pub enum Hash { Sha256, Sha384, Sha512 }`
+- `pub fn hash(data: Bytes, algorithm: Hash = Hash::Sha256) -> Bytes`
+- `pub fn hmac(key: Bytes, message: Bytes, algorithm: Hash = Hash::Sha256) -> Bytes`
+- `pub fn constant_time_equal(a: Bytes, b: Bytes) -> Bool`
+- `pub fn hkdf(secret: Bytes, salt: Bytes, info: Bytes, length: Int, algorithm: Hash = Hash::Sha256) -> Result<Bytes, Error>`
+- `pub fn verify_password(password: String, hash: String) -> Bool`
+- `pub capability Crypto`:
+  - `fn hash_password(password: String) -> Result<String, Error>`
+  - `fn random_token(bytes: Int = 32) -> String`
+
+Keep these crypto crates in root `Cargo.toml`: `sha2`, `hmac`, `hkdf`, `subtle`, `argon2`.
+
+### C. Extract into Standalone Leaf #1: `leafs/crypto-pki/`
+Move all removed `std/crypto` functionality here so zero code is lost:
+- Legacy/extra hashes & XOF: `Md5`, `Sha1`, `Sha224`, `Sha3_224`, `Sha3_256`, `Sha3_384`, `Sha3_512`, `shake`
+- Checksums: `Checksum`, `checksum`
+- `pbkdf2`
+- AEAD ciphers: `Cipher`, `seal`, `open`
+- Asymmetric keys, signatures, encryption, ECDH, X.509: `KeyKind`, `RsaPadding`, `PrivateKey`, `PublicKey`, `Certificate`, `parse_private_key`, `parse_public_key`, `public_key`, `generate_key`, `sign`, `verify`, `encrypt`, `decrypt`, `shared_secret`, `parse_certificate`, `issued_by`
+- Remove from root `Cargo.toml`: `sha1`, `sha3`, `md-5`, `pbkdf2`, `crc`, `adler2`, `aes-gcm`, `chacha20poly1305`, `ed25519-dalek`, `x25519-dalek`, `p256`, `p384`, `pkcs8`, `spki`, `der`, `rsa`, `x509-cert`, and `[profile.dev.package.num-bigint-dig]`.
+
+### D. Extract into Standalone Leaf #2: `leafs/archive/`
+Move the entire `std/archive` module here:
+- `Compression`, `Entry`, `compress`, `decompress`, `read_zip`, `write_zip`, `read_tar`, `write_tar`
+- Remove `std/archive` from `crates/leafs` (`std_contracts.rs`, `std_modules.rs`, `contracts/std_archive.rsx`).
+- Remove from root `Cargo.toml`: `flate2`, `tar`, `zip`.
+
+### E. Exact Packaging & Wire-Format Rules for Extracted Leafs
+- Each extracted Leaf (`leafs/crypto-pki/` and `leafs/archive/`) is a standalone source-based `rsc.toml` (`kind = "leaf"`) package with `contract.rsx` and its own Rust `cdylib` `Cargo.toml` (do **not** add them to root workspace `members`, so core `cargo build` / `cargo test` never compiles them).
+- Do **not** commit compiled `.so`/`.dylib`/`.dll` binaries to git.
+- Keep `rsc-leaf-sdk`'s current wire format as-is during this pass (binary wire format is a separate follow-up).
+- Move the corresponding conformance tests for removed `std/archive` and `std/crypto` APIs into `leafs/archive/` and `leafs/crypto-pki/` (and update `docs/` / `ROSETTA_STONE.md` so doc-tests pass).
+
+---
 
 ## 2. Fix Remaining Soundness & Interop Bugs
 
-- **Capability smuggling (`crates/typeck/src/lib.rs`, `Ty::Fn` arm in `unify`):**
-  Reject `c2 ⊈ c1` when unifying function types instead of calling `self.require_capability(c)` in the enclosing scope (otherwise `!Fs` / `!Sql` closures can be coerced to pure `fn()` types and called from 0-capability functions). Add a conformance test proving capability smuggling is rejected.
-- **TypeScript `null` vs `undefined` (`crates/leafs/src/dts.rs`, `field_to_ts`):**
-  Emit `T?` struct/enum fields as `field?: T | null` (or `field: T | null`) so generated `types.d.ts` matches `Json.encode` outputting `null`, not `undefined`.
+1. **Capability smuggling (`crates/typeck/src/lib.rs`, `Ty::Fn` arm in `unify`):**
+   Reject `c2 ⊈ c1` when unifying function types instead of calling `self.require_capability(c)` in the enclosing scope (otherwise `!Fs` / `!Sql` closures can be coerced to pure `fn()` types and called from 0-capability functions). Add a conformance test proving capability smuggling is rejected.
+2. **TypeScript `null` vs `undefined` (`crates/leafs/src/dts.rs`, `field_to_ts`):**
+   Emit `T?` struct/enum fields as `field?: T | null` (or `field: T | null`) so generated `types.d.ts` matches `Json.encode` outputting `null`, not `undefined`.
+
+---
 
 ## 3. Sync Docs with Actual Implementation
 
 - Fix `ROADMAP.md` still claiming SQL transactions are not available (now that `Sql.transaction` exists).
 - Remove unimplemented claims about Tokio cooperative VM fiber suspension and a Wasm-ready Typed IR in `NORTH_STAR.md` and `ROADMAP.md` (document the current blocking / OS-thread model honestly until fibers and Typed IR exist).
 - Rename "structural interfaces" to "interfaces", and fix stale `Http.static` / `v0.1` references in `README.md`, `ROADMAP.md`, and `AGENTS.md`.
+
+---
 
 ## Verification
 
