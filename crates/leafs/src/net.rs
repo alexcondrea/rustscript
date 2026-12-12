@@ -22,7 +22,9 @@ fn handle_net_functions(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<V
         _ => Err(format!("`net::{}` expects a `String`", ctx.method)),
     };
     match ctx.method {
-        "parse_ip" => Ok(answer(parse_ip(text(0)?).map(|ip| address_value(&ip)))),
+        "parse_ip" => Ok(answer(
+            parse_zoned_ip(text(0)?).map(|(ip, zone)| zoned_address_value(&ip, zone)),
+        )),
         "parse_prefix" => Ok(answer(
             parse_prefix(text(0)?).map(|(ip, bits)| prefix_value(&ip, bits)),
         )),
@@ -49,6 +51,25 @@ pub(crate) fn parse_ip(text: &str) -> Result<IpAddr, String> {
     text.parse::<IpAddr>().map_err(|_| {
         format!("`{text}` is not an IP address, such as `192.168.1.20` or `2001:db8::1`")
     })
+}
+
+/// An address that may name the interface it is for after `%`, which only
+/// an IPv6 address does (`fe80::1%eth0`).
+fn parse_zoned_ip(text: &str) -> Result<(IpAddr, Option<&str>), String> {
+    let Some((address, zone)) = text.split_once('%') else {
+        return parse_ip(text).map(|ip| (ip, None));
+    };
+    match parse_ip(address)? {
+        IpAddr::V6(_) if !zone.is_empty() && !zone.contains('%') => {
+            parse_ip(address).map(|ip| (ip, Some(zone)))
+        }
+        IpAddr::V6(_) => Err(format!(
+            "`{text}` has no zone after `%`; a zone names an interface, such as `fe80::1%eth0`"
+        )),
+        IpAddr::V4(_) => Err(format!(
+            "`{text}` gives an IPv4 address a zone; only an IPv6 address has one, such as `fe80::1%eth0`"
+        )),
+    }
 }
 
 fn parse_prefix(text: &str) -> Result<(IpAddr, u8), String> {
@@ -121,6 +142,10 @@ fn field<'a>(s: &'a StructVal, name: &str) -> Option<&'a Value> {
 }
 
 pub(crate) fn address_value(ip: &IpAddr) -> Value {
+    zoned_address_value(ip, None)
+}
+
+fn zoned_address_value(ip: &IpAddr, zone: Option<&str>) -> Value {
     let (version, bytes, is_private, is_link_local) = match ip {
         IpAddr::V4(v4) => (4, v4.octets().to_vec(), v4.is_private(), v4.is_link_local()),
         IpAddr::V6(v6) => (
@@ -133,9 +158,19 @@ pub(crate) fn address_value(ip: &IpAddr) -> Value {
     Value::Struct(Arc::new(StructVal {
         name: "IpAddress".to_string(),
         fields: vec![
-            ("text".to_string(), Value::String(Arc::new(ip.to_string()))),
+            (
+                "text".to_string(),
+                Value::String(Arc::new(match zone {
+                    Some(zone) => format!("{ip}%{zone}"),
+                    None => ip.to_string(),
+                })),
+            ),
             ("version".to_string(), Value::Int(version)),
             ("bytes".to_string(), Value::Bytes(Arc::new(bytes))),
+            (
+                "zone".to_string(),
+                Value::Option(zone.map(|zone| Box::new(Value::String(Arc::new(zone.to_string()))))),
+            ),
             ("is_loopback".to_string(), Value::Bool(ip.is_loopback())),
             ("is_private".to_string(), Value::Bool(is_private)),
             ("is_link_local".to_string(), Value::Bool(is_link_local)),

@@ -13,11 +13,14 @@ pub struct Error {
 
 // An IP address as `net::parse_ip` reads it: `version` is 4 or 6, `bytes`
 // its 4 or 16 bytes and `text` the short way to write it (`2001:db8::1`).
-// `is_private` is `10/8`, `172.16/12`, `192.168/16` or `fc00::/7`.
+// `zone` is the interface an IPv6 address is written for (`eth0` of
+// `fe80::1%eth0`); `text` keeps it. `is_private` is `10/8`, `172.16/12`,
+// `192.168/16` or `fc00::/7`.
 pub struct IpAddress {
     pub text: String,
     pub version: Int,
     pub bytes: Bytes,
+    pub zone: String? = None,
     pub is_loopback: Bool,
     pub is_private: Bool,
     pub is_link_local: Bool,

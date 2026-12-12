@@ -8,6 +8,7 @@ pub struct IpAddress {
     pub text: String,
     pub version: Int,
     pub bytes: Bytes,
+    pub zone: String? = None,
     pub is_loopback: Bool,
     pub is_private: Bool,
     pub is_link_local: Bool,
@@ -29,7 +30,8 @@ pub fn contains(prefix: IpPrefix, address: IpAddress) -> Bool
 - **An address is read once, then asked:** `net::parse_ip` gives `version` (4 or 6), the 4 or 16 `bytes`, `text` written the short way (`2001:0db8::0001` is `2001:db8::1`) and what kind of address it is. `is_private` is `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` or `fc00::/7`; `is_link_local` is `169.254.0.0/16` or `fe80::/10`.
 - **A prefix keeps only its network bits:** `net::parse_prefix("2001:db8::77/32")` is `2001:db8::/32`. More bits than the address has is `Invalid`.
 - **`net::contains(prefix, address)`** is `false` for an address of the other version; an IPv4 address written inside IPv6 (`::ffff:10.0.0.1`) is an IPv6 address.
-- **Text that is no address is `Invalid`**, so `?` in `routes` answers it with a `400`. A zone (`fe80::1%eth0`) is not read.
+- **An IPv6 address may name its interface:** `net::parse_ip("fe80::1%eth0")` has `zone` `Some("eth0")` and keeps it in `text`; an address without one has `None`. An IPv4 address with a zone, or a prefix with one, is `Invalid`.
+- **Text that is no address is `Invalid`**, so `?` in `routes` answers it with a `400`.
 
 ```rust
 use std/net::{IpAddress, IpPrefix, Error}

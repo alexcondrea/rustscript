@@ -151,3 +151,24 @@ fn lookup_of_an_unknown_name_is_not_found() {
 
     assert_eq!(output, Ok("true".into()));
 }
+
+#[test]
+fn zone_of_an_ipv6_address_is_kept() {
+    let output = printed(
+        r#"    let ip = net::parse_ip("fe80::1%eth0")?
+    let plain = net::parse_ip("fe80::1")?
+    println("${ip.text} ${ip.zone} ${ip.is_link_local} ${plain.zone}")"#,
+    );
+
+    assert_eq!(output, "fe80::1%eth0 Some(\"eth0\") true None");
+}
+
+#[test]
+fn zone_of_an_ipv4_address_is_invalid() {
+    let output = printed(r#"    let _ = net::parse_ip("10.0.0.1%eth0")?"#);
+
+    assert_eq!(
+        output,
+        "error: `10.0.0.1%eth0` gives an IPv4 address a zone; only an IPv6 address has one, such as `fe80::1%eth0` ErrorKind::Invalid"
+    );
+}
