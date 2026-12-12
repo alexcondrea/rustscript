@@ -1,4 +1,4 @@
-//! Tokio + Axum HTTP server (`rsc dev`) bridging incoming requests to a RustScript
+//! Tokio + Axum HTTP server (`rsc dev`), HTTP/1.1 and over TLS HTTP/2, bridging incoming requests to a RustScript
 //! `routes(req: Request) -> Result<Response, Error>` entrypoint and optional static assets.
 
 use std::path::PathBuf;
@@ -204,6 +204,17 @@ pub(crate) async fn serve_http_on_with(
     make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>,
     settings: ServerSettings,
 ) -> Result<(), String> {
+    serve_http_until_with(listener, make_vm, settings, std::future::pending()).await
+}
+
+/// [`serve_http_until`] with `settings`, for tests of stopping a TLS server.
+#[cfg(test)]
+pub(crate) async fn serve_http_until_with(
+    listener: tokio::net::TcpListener,
+    make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>,
+    settings: ServerSettings,
+    stop: impl std::future::Future<Output = ()> + Send + 'static,
+) -> Result<(), String> {
     let tls = tls_config(&settings)?;
     let state = Arc::new(ServerState {
         static_dir: None,
@@ -211,7 +222,7 @@ pub(crate) async fn serve_http_on_with(
         body_limit: settings.body_limit,
         request_timeout: settings.request_timeout,
     });
-    serve(listener, state, tls, std::future::pending()).await
+    serve(listener, state, tls, stop).await
 }
 
 /// Async version of [`serve_http`] for callers already running inside a Tokio runtime.
@@ -286,79 +297,115 @@ async fn serve(
 ) -> Result<(), String> {
     let app = Router::new().fallback(handle_request).with_state(state);
     match tls {
-        None => axum::serve(listener, app)
-            .with_graceful_shutdown(stop)
-            .await
-            .map_err(|e| format!("HTTP server error: {e}")),
-        Some(config) => axum::serve(TlsListener::new(listener, config), app)
-            .with_graceful_shutdown(stop)
-            .await
-            .map_err(|e| format!("HTTPS server error: {e}")),
+        None => serve_connections(plain_connections(listener), app, stop).await,
+        Some(config) => serve_connections(tls_connections(listener, config), app, stop).await,
     }
+    Ok(())
+}
+
+/// A connection ready for HTTP and whether its client chose HTTP/2.
+type Accepted<Io> = (Io, bool);
+
+/// Serves every connection `connections` hands over until `stop` completes,
+/// then takes no new one and answers the requests already running. A
+/// connection speaks HTTP/2 only when its client chose it in the TLS
+/// handshake, so plain HTTP is HTTP/1.1 alone.
+async fn serve_connections<Io>(
+    mut connections: tokio::sync::mpsc::Receiver<Accepted<Io>>,
+    app: Router,
+    stop: impl std::future::Future<Output = ()> + Send + 'static,
+) where
+    Io: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let graceful = hyper_util::server::graceful::GracefulShutdown::new();
+    let mut stop = std::pin::pin!(stop);
+    loop {
+        let (io, http2) = tokio::select! {
+            next = connections.recv() => match next {
+                Some(connection) => connection,
+                None => break,
+            },
+            () = &mut stop => break,
+        };
+        let service = hyper_util::service::TowerToHyperService::new(app.clone());
+        let watcher = graceful.watcher();
+        tokio::spawn(async move {
+            let builder =
+                hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new());
+            let builder = if http2 {
+                builder.http2_only()
+            } else {
+                builder.http1_only()
+            };
+            let connection = builder.serve_connection(hyper_util::rt::TokioIo::new(io), service);
+            let _ = watcher.watch(connection).await;
+        });
+    }
+    drop(connections);
+    graceful.shutdown().await;
+}
+
+/// The connections `listener` accepts, each HTTP/1.1.
+fn plain_connections(
+    listener: tokio::net::TcpListener,
+) -> tokio::sync::mpsc::Receiver<Accepted<tokio::net::TcpStream>> {
+    let (sender, connections) = tokio::sync::mpsc::channel(64);
+    tokio::spawn(async move {
+        loop {
+            let accepted = tokio::select! {
+                accepted = listener.accept() => accepted,
+                () = sender.closed() => return,
+            };
+            match accepted {
+                Ok((stream, _)) => {
+                    if sender.send((stream, false)).await.is_err() {
+                        return;
+                    }
+                }
+                Err(_) => tokio::time::sleep(std::time::Duration::from_millis(50)).await,
+            }
+        }
+    });
+    connections
 }
 
 /// How long a client has to finish the TLS handshake.
 const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Connections whose TLS handshake is done. Each handshake runs in a task
-/// of its own, so a client that stalls holds up no other.
-struct TlsListener {
-    done: tokio::sync::mpsc::Receiver<(
-        tokio_rustls::server::TlsStream<tokio::net::TcpStream>,
-        std::net::SocketAddr,
-    )>,
-    local: std::io::Result<std::net::SocketAddr>,
-}
-
-impl TlsListener {
-    fn new(listener: tokio::net::TcpListener, config: Arc<rustls::ServerConfig>) -> Self {
-        let local = listener.local_addr();
-        let (sender, done) = tokio::sync::mpsc::channel(64);
-        let acceptor = tokio_rustls::TlsAcceptor::from(config);
-        tokio::spawn(async move {
-            loop {
-                let accepted = tokio::select! {
-                    accepted = listener.accept() => accepted,
-                    () = sender.closed() => return,
-                };
-                let (stream, peer) = match accepted {
-                    Ok(connection) => connection,
-                    Err(_) => {
-                        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                        continue;
-                    }
-                };
-                let (acceptor, sender) = (acceptor.clone(), sender.clone());
-                tokio::spawn(async move {
-                    if let Ok(Ok(tls)) =
-                        tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await
-                    {
-                        let _ = sender.send((tls, peer)).await;
-                    }
-                });
-            }
-        });
-        Self { done, local }
-    }
-}
-
-impl axum::serve::Listener for TlsListener {
-    type Io = tokio_rustls::server::TlsStream<tokio::net::TcpStream>;
-    type Addr = std::net::SocketAddr;
-
-    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
-        match self.done.recv().await {
-            Some(connection) => connection,
-            None => std::future::pending().await,
+/// The connections `listener` accepts whose TLS handshake is done, HTTP/2
+/// where the client chose `h2`. Each handshake runs in a task of its own,
+/// so a client that stalls holds up no other.
+fn tls_connections(
+    listener: tokio::net::TcpListener,
+    config: Arc<rustls::ServerConfig>,
+) -> tokio::sync::mpsc::Receiver<Accepted<tokio_rustls::server::TlsStream<tokio::net::TcpStream>>> {
+    let (sender, connections) = tokio::sync::mpsc::channel(64);
+    let acceptor = tokio_rustls::TlsAcceptor::from(config);
+    tokio::spawn(async move {
+        loop {
+            let accepted = tokio::select! {
+                accepted = listener.accept() => accepted,
+                () = sender.closed() => return,
+            };
+            let stream = match accepted {
+                Ok((stream, _)) => stream,
+                Err(_) => {
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    continue;
+                }
+            };
+            let (acceptor, sender) = (acceptor.clone(), sender.clone());
+            tokio::spawn(async move {
+                if let Ok(Ok(tls)) =
+                    tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await
+                {
+                    let http2 = tls.get_ref().1.alpn_protocol() == Some(b"h2".as_slice());
+                    let _ = sender.send((tls, http2)).await;
+                }
+            });
         }
-    }
-
-    fn local_addr(&self) -> std::io::Result<Self::Addr> {
-        match &self.local {
-            Ok(address) => Ok(*address),
-            Err(e) => Err(std::io::Error::new(e.kind(), e.to_string())),
-        }
-    }
+    });
+    connections
 }
 
 /// What the client gets for a request that ran past the time limit.
@@ -536,6 +583,12 @@ pub(crate) fn build_rsc_request(
             }
             None => combined.push((name, value.to_string())),
         }
+    }
+    // HTTP/2 sends the host in the request line, where HTTP/1.1 has a header.
+    if let Some(authority) = uri.authority()
+        && !combined.iter().any(|(name, _)| name == "host")
+    {
+        combined.push(("host".to_string(), authority.to_string()));
     }
     let hdr_entries: Vec<(Value, Value)> = combined
         .into_iter()

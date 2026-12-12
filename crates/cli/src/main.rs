@@ -111,7 +111,7 @@ fn print_usage() {
            --port <PORT>       Port to listen on (default: 3000)\n  \
            --static <DIR>      Optional static frontend asset directory (e.g. ./web/dist)\n  \
            --db <PATH>         SQLite database path or `:memory:` (default: RSC_DATABASE_URL or ./app.db)\n  \
-           --tls-cert <FILE>   PEM certificate chain: serve HTTPS (default: RSC_TLS_CERT; plain HTTP without)\n  \
+           --tls-cert <FILE>   PEM certificate chain: serve HTTPS, HTTP/2 or 1.1 (default: RSC_TLS_CERT; plain HTTP/1.1 without)\n  \
            --tls-key <FILE>    PEM private key of the certificate (default: RSC_TLS_KEY)\n  \
            --body-limit <N>    Largest request body in bytes (default: RSC_BODY_LIMIT or 10485760)\n  \
            --request-timeout <MS>  Longest a request may run, then 503 (default: RSC_REQUEST_TIMEOUT or no limit)\n  \

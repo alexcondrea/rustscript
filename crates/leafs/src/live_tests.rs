@@ -1418,6 +1418,252 @@ pub fn main() !Http {
     assert_eq!(client(src, &addr).await, "error");
 }
 
+/// Answers with the host, the cookies and the size of the body it got,
+/// and streams two events on `/stream`.
+const H2_ROUTES: &str = r#"
+use std/http::{Request, Response, SseEvent, Error}
+
+fn tick(t: Int) -> SseEvent? {
+    if t >= 2 { return None }
+    Some(SseEvent { event: "tick", data: "n${t}" })
+}
+
+pub fn routes(req: Request) -> Result<Response, Error> {
+    match req.segments {
+        ["stream"] => Ok(http::sse_stream(tick)),
+        _ => Ok(Response { status: 200, body: "${req.headers["host"] ?? "-"} ${req.headers["cookie"] ?? "-"} ${req.body.len()}" }),
+    }
+}
+"#;
+
+/// A TLS connection to the test server at `addr` whose client offers
+/// `protocols` in the handshake.
+async fn tls_stream(
+    addr: &str,
+    protocols: &[&[u8]],
+) -> tokio_rustls::client::TlsStream<tokio::net::TcpStream> {
+    let mut roots = rustls::RootCertStore::empty();
+    for root in certificates("ca.pem") {
+        roots.add(root).unwrap();
+    }
+    let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    config.alpn_protocols = protocols.iter().map(|protocol| protocol.to_vec()).collect();
+    let stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    tokio_rustls::TlsConnector::from(Arc::new(config))
+        .connect(
+            rustls::pki_types::ServerName::try_from("localhost").unwrap(),
+            stream,
+        )
+        .await
+        .unwrap()
+}
+
+/// Sends `request` to the TLS server at `addr` over HTTP/2; the answer.
+async fn send_over_http2(
+    addr: &str,
+    request: axum::http::Request<axum::body::Body>,
+) -> axum::http::Response<hyper::body::Incoming> {
+    let tls = tls_stream(addr, &[b"h2"]).await;
+    let (mut sender, connection) = hyper::client::conn::http2::handshake(
+        hyper_util::rt::TokioExecutor::new(),
+        hyper_util::rt::TokioIo::new(tls),
+    )
+    .await
+    .unwrap();
+    tokio::spawn(connection);
+    sender.send_request(request).await.unwrap()
+}
+
+/// The version, status and body of the HTTP/2 answer to `request`.
+async fn answer_over_http2(addr: &str, request: axum::http::Request<axum::body::Body>) -> String {
+    let response = send_over_http2(addr, request).await;
+    let (version, status) = (response.version(), response.status().as_u16());
+    let body = axum::body::to_bytes(axum::body::Body::new(response.into_body()), usize::MAX)
+        .await
+        .unwrap();
+    format!("{version:?} {status} {}", String::from_utf8_lossy(&body))
+}
+
+fn http2_request(addr: &str, path: &str) -> axum::http::request::Builder {
+    let port = addr.rsplit(':').next().unwrap();
+    axum::http::Request::builder().uri(format!("https://localhost:{port}{path}"))
+}
+
+#[tokio::test]
+async fn server_with_a_certificate_answers_http2_with_host_and_cookies() {
+    let addr = serve_program_with(H2_ROUTES, https_settings()).await;
+    let port = addr.rsplit(':').next().unwrap().to_string();
+    let request = http2_request(&addr, "/")
+        .header("cookie", "a=1")
+        .header("cookie", "b=2")
+        .body(axum::body::Body::empty())
+        .unwrap();
+
+    assert_eq!(
+        answer_over_http2(&addr, request).await,
+        format!("HTTP/2.0 200 localhost:{port} a=1; b=2 0")
+    );
+}
+
+#[tokio::test]
+async fn server_with_a_certificate_answers_http1_when_the_client_offers_only_it() {
+    let addr = serve_program_with(H2_ROUTES, https_settings()).await;
+    let mut tls = tls_stream(&addr, &[b"http/1.1"]).await;
+    tokio::io::AsyncWriteExt::write_all(
+        &mut tls,
+        b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+    )
+    .await
+    .unwrap();
+    let mut answer = Vec::new();
+    let _ = tokio::io::AsyncReadExt::read_to_end(&mut tls, &mut answer).await;
+    let answer = String::from_utf8_lossy(&answer);
+
+    assert!(
+        answer.starts_with("HTTP/1.1 200") && answer.ends_with("x - 0"),
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn plain_server_answers_no_http2() {
+    let addr = serve(H2_ROUTES).await;
+    let mut stream = tokio::net::TcpStream::connect(&addr).await.unwrap();
+    tokio::io::AsyncWriteExt::write_all(
+        &mut stream,
+        b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\x00\x00\x00\x04\x00\x00\x00\x00\x00",
+    )
+    .await
+    .unwrap();
+    let mut answer = Vec::new();
+    let _ = tokio::time::timeout(
+        Duration::from_secs(5),
+        tokio::io::AsyncReadExt::read_to_end(&mut stream, &mut answer),
+    )
+    .await;
+    // An HTTP/2 server would answer with its SETTINGS frame, type 4.
+    let settings_frame = answer.len() >= 9 && answer[3] == 4;
+
+    assert!(!settings_frame, "{answer:?}");
+}
+
+#[tokio::test]
+async fn server_streams_events_over_http2() {
+    let addr = serve_program_with(H2_ROUTES, https_settings()).await;
+    let request = http2_request(&addr, "/stream")
+        .body(axum::body::Body::empty())
+        .unwrap();
+
+    let answer = answer_over_http2(&addr, request).await;
+
+    assert!(
+        answer.starts_with("HTTP/2.0 200")
+            && answer.ends_with("event: tick\ndata: n0\n\nevent: tick\ndata: n1\n\n"),
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn server_refuses_a_body_over_its_limit_over_http2() {
+    let addr = serve_program_with(
+        H2_ROUTES,
+        crate::ServerSettings {
+            body_limit: 4,
+            ..https_settings()
+        },
+    )
+    .await;
+    let request = |body: &'static str| {
+        http2_request(&addr, "/")
+            .method("POST")
+            .body(axum::body::Body::from(body))
+            .unwrap()
+    };
+
+    let small = answer_over_http2(&addr, request("abcd")).await;
+    let large = answer_over_http2(&addr, request("abcde")).await;
+
+    assert_eq!(
+        (small.ends_with(" 4"), large.starts_with("HTTP/2.0 400")),
+        (true, true),
+        "{small} {large}"
+    );
+}
+
+#[tokio::test]
+async fn request_past_its_time_limit_is_answered_503_over_http2() {
+    let addr = serve_program_with(
+        SLOW_THEN_WRITE,
+        crate::ServerSettings {
+            request_timeout: Some(Duration::from_millis(100)),
+            ..https_settings()
+        },
+    )
+    .await;
+    let file = marker_file("past-http2");
+    let request = http2_request(&addr, &format!("/400?file={}", file.display()))
+        .body(axum::body::Body::empty())
+        .unwrap();
+
+    let answer = answer_over_http2(&addr, request).await;
+
+    assert!(answer.starts_with("HTTP/2.0 503"), "{answer}");
+}
+
+#[tokio::test]
+async fn stopped_server_answers_the_http2_request_it_is_running() {
+    let program = compile(
+        r#"
+use std/http::{Request, Response, Error}
+use std/clock::{Clock}
+
+pub fn routes(req: Request) -> Result<Response, Error> !Clock {
+    Clock.sleep_ms(300)
+    Ok(http::text("finished ${req.path}"))
+}
+"#,
+    );
+    let make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync> =
+        Arc::new(move || new_vm(&program));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(crate::server::serve_http_until_with(
+        listener,
+        make_vm,
+        https_settings(),
+        async {
+            let _ = stopped.await;
+        },
+    ));
+    let running = tokio::spawn({
+        let addr = addr.clone();
+        async move {
+            let request = http2_request(&addr, "/slow")
+                .body(axum::body::Body::empty())
+                .unwrap();
+            answer_over_http2(&addr, request).await
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let _ = stop.send(());
+    let answer = running.await.unwrap();
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+    let refused = std::net::TcpStream::connect(&addr).is_err();
+
+    assert!(
+        answer == "HTTP/2.0 200 finished /slow" && refused,
+        "{answer} {refused}"
+    );
+}
+
 #[tokio::test]
 async fn server_refuses_a_body_over_its_limit() {
     let addr = serve_with(crate::ServerSettings {

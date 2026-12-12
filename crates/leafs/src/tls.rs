@@ -120,7 +120,7 @@ pub(crate) fn server_config(
         &read(key)?,
         &key.display().to_string(),
     )?;
-    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     Ok(Arc::new(config))
 }
 

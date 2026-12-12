@@ -30,7 +30,7 @@ A **warning** (phase `lint`) is advice about a program that is valid: `check`, `
 | `--port <PORT>` | `3000` | Port for the `rsc dev` HTTP server. |
 | `--static <DIR>` | *(none)* | Static asset directory to serve (e.g. `./web/dist`); `rsc build` bundles it into the executable. The program reads its files with `Fs.read_static(path)`. |
 | `--db <PATH>` | `RSC_DATABASE_URL` or `./app.db` | SQLite database file path, or `:memory:` for ephemeral runs. |
-| `--tls-cert <FILE>` | `RSC_TLS_CERT` or *(none)* | PEM certificate chain; with `--tls-key` the server answers HTTPS only (TLS 1.2 and 1.3, HTTP/1.1). Without both it answers plain HTTP. |
+| `--tls-cert <FILE>` | `RSC_TLS_CERT` or *(none)* | PEM certificate chain; with `--tls-key` the server answers HTTPS only (TLS 1.2 and 1.3), with HTTP/2 for a client that picks `h2` in the handshake (ALPN) and HTTP/1.1 for any other. Without both it answers plain HTTP, HTTP/1.1 only. |
 | `--tls-key <FILE>` | `RSC_TLS_KEY` or *(none)* | PEM private key of the certificate (PKCS#8, PKCS#1 or SEC1). |
 | `--body-limit <BYTES>` | `RSC_BODY_LIMIT` or `10485760` (10 MiB) | The largest request body the server takes; a larger one is a `400`. |
 | `--request-timeout <MS>` | `RSC_REQUEST_TIMEOUT` or *(no limit)* | The longest a request may run, in milliseconds above zero; one that runs longer is a `503`, and its program stops at its next capability call. |

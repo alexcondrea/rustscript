@@ -17,6 +17,7 @@ rsc-vm.workspace = true
 
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs", "sync", "time", "signal"] }
 axum = { version = "0.8" }
+hyper-util = { version = "0.1.21", features = ["server-auto", "server-graceful", "service", "tokio"] }
 futures-core = "0.3"
 rusqlite = { version = "0.34", features = ["bundled"] }
 serde_json = "1"
@@ -60,6 +61,9 @@ html-escape.workspace = true
 quick-xml.workspace = true
 hostname.workspace = true
 hickory-resolver.workspace = true
+
+[dev-dependencies]
+hyper = { version = "1", features = ["client", "http2"] }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
