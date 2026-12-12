@@ -19,7 +19,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
 use std::fmt;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub use num_bigint::BigInt;
@@ -960,6 +960,11 @@ pub enum Instr {
     Return {
         src: Reg,
     },
+    /// Coverage point `point` ran: emitted only for a program lowered for
+    /// `rsc test --cover`.
+    Cover {
+        point: usize,
+    },
 }
 
 impl Instr {
@@ -1021,6 +1026,21 @@ pub struct CompiledProgram {
     pub enums: HashMap<String, IrEnumDef>,
     pub tests: Vec<(String, FuncId)>,
     pub entry_fn: Option<FuncId>,
+    /// Where each coverage point stands, and whether it has run, shared by
+    /// every VM of the program. Both are empty without coverage.
+    pub cover_points: Vec<rsc_diagnostics::Span>,
+    pub cover_hits: Arc<[AtomicBool]>,
+}
+
+impl CompiledProgram {
+    /// The coverage points with whether each ran so far.
+    pub fn coverage(&self) -> Vec<(rsc_diagnostics::Span, bool)> {
+        self.cover_points
+            .iter()
+            .zip(self.cover_hits.iter())
+            .map(|(span, hit)| (*span, hit.load(Ordering::Relaxed)))
+            .collect()
+    }
 }
 
 impl CompiledProgram {
@@ -1086,6 +1106,12 @@ pub fn compile_program(ir: &IrProgram) -> CompiledProgram {
         enums: ir.enums.clone(),
         tests,
         entry_fn: ir.entry_fn,
+        cover_points: ir.cover_points.clone(),
+        cover_hits: ir
+            .cover_points
+            .iter()
+            .map(|_| AtomicBool::new(false))
+            .collect(),
     }
 }
 
@@ -1773,6 +1799,13 @@ impl FnCompiler<'_> {
                 if let Some(lp) = self.loops.last_mut() {
                     lp.continue_jumps.push(j);
                 }
+            }
+            IrExpr::Cover(point) => {
+                self.emit(Instr::Cover { point: *point });
+                self.emit(Instr::LoadConst {
+                    dst,
+                    val: Value::Unit,
+                });
             }
         }
     }
@@ -2888,6 +2921,9 @@ impl Vm {
                     };
                 }
                 Instr::Jump { target } => ip = *target,
+                Instr::Cover { point } => {
+                    self.program.cover_hits[*point].store(true, Ordering::Relaxed);
+                }
                 Instr::JumpIfFalse { cond, target } => {
                     if regs[*cond as usize] == Value::Bool(false) {
                         ip = *target;
@@ -5129,7 +5165,7 @@ fn check_response_status(name: &str, fields: &[(String, Value)]) -> Result<(), S
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rsc_ir::lower_module;
+    use rsc_ir::{lower_module, lower_module_covering};
     use rsc_parser::parse_source;
     use rsc_typeck::check_module;
 
@@ -5267,6 +5303,44 @@ mod tests {
         let (module, _) = parse_source(0, src);
         let (env, _) = check_module(&module);
         compile_program(&lower_module(&module, &env))
+    }
+
+    const BRANCHES: &str = "pub fn sign(n: Int) -> String {\n    if n < 0 {\n        return \"negative\"\n    }\n    \"positive\"\n}\ntest \"t\" { assert_eq(sign(1), \"positive\") }";
+
+    fn cover_instructions(program: &CompiledProgram) -> usize {
+        program
+            .chunks
+            .iter()
+            .flat_map(|chunk| &chunk.code)
+            .filter(|instr| matches!(instr, Instr::Cover { .. }))
+            .count()
+    }
+
+    #[test]
+    fn program_lowered_without_coverage_has_no_cover_instruction() {
+        let program = compiled(BRANCHES);
+
+        assert_eq!(
+            (program.cover_points.len(), cover_instructions(&program)),
+            (0, 0)
+        );
+    }
+
+    #[test]
+    fn program_lowered_for_coverage_records_the_statements_its_tests_ran() {
+        let (module, _) = parse_source(0, BRANCHES);
+        let (env, _) = check_module(&module);
+        let ir = lower_module_covering(&module, &env, &HashSet::from([0]));
+        let mut vm = Vm::new(compile_program(&ir));
+        vm.run_tests();
+
+        let ran: Vec<bool> = vm
+            .program()
+            .coverage()
+            .iter()
+            .map(|(_, ran)| *ran)
+            .collect();
+        assert_eq!(ran, [true, false, true]);
     }
 
     #[test]

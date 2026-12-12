@@ -218,6 +218,23 @@ fuzzing `shout keeps the text` for 10s, seed 1 (repeat with --fuzz-seed 1)
 
 The failing input is shrunk before it is shown: escaped, with its length (characters for a `String`, bytes with their hex for `Bytes`). Every run prints its seed first, and `--fuzz-seed` repeats a run. Only the first `fuzz` call of a test changes inputs; mocks and effects inside `check` behave as in any closure of the test.
 
+### Coverage
+
+`rsc test --cover` runs the tests as usual and then prints which statements of the project they ran: one line per source file, sorted by path, with the share of its statements that ran, the count, and the lines of the statements that did not run; then the total. `--cover` combines with `--filter`: only the selected tests count.
+
+```text
+coverage:
+  src/main.rsx            57.1%  (4/7)  uncovered: 5-6, 14
+  src/shapes/shapes.rsx  100.0%  (1/1)
+  total                   62.5%  (5/8)
+```
+
+- A statement is every statement and the last expression of a block, and the body of every `match` arm; a statement over several lines is listed at its first line.
+- A line is covered when any statement on it ran; `if ok { a } else { b }` written on one line lowers the share when one branch never runs but lists no uncovered line.
+- A range of uncovered lines spans the lines without statements between them (blank lines, `}`), so `5-6` can also cover the closing brace after line 6.
+- Only the project's own files count: not the standard modules, not its dependencies, not the code inside `test` blocks. A file without other statements is not listed.
+- Without `--cover` nothing is recorded and the program runs exactly as before.
+
 ### Why This Matters
 
 - Zero global monkey-patching (safe for parallel test execution).

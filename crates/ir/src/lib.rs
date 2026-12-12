@@ -6,7 +6,7 @@
 //! Register Bytecode VM today and WebAssembly tomorrow.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 
 use rsc_diagnostics::JSON_FUNCTIONS;
@@ -428,6 +428,10 @@ pub struct IrProgram {
     pub fn_by_name: HashMap<String, FuncId>,
     pub tests: Vec<IrTest>,
     pub entry_fn: Option<FuncId>,
+    /// Where each statement that `rsc test --cover` counts stands: the
+    /// index is the point an `IrExpr::Cover` marks. Empty unless the program
+    /// was lowered with `lower_module_covering`.
+    pub cover_points: Vec<rsc_diagnostics::Span>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -730,10 +734,25 @@ pub enum IrExpr {
     Return(Box<IrExpr>),
     Break,
     Continue,
+    /// Statement `cover_points[point]` is about to run: a unit value that
+    /// only a program lowered for coverage contains.
+    Cover(usize),
 }
 
 pub fn lower_module(module: &ast::Module, env: &TypeEnv) -> IrProgram {
+    lower_module_covering(module, env, &HashSet::new())
+}
+
+/// `lower_module`, with an `IrExpr::Cover` before every statement, block
+/// tail and match arm of the files in `files`, outside `test` blocks.
+pub fn lower_module_covering(
+    module: &ast::Module,
+    env: &TypeEnv,
+    files: &HashSet<u32>,
+) -> IrProgram {
     let mut lowerer = Lowerer {
+        cover_files: files,
+        cover_points: Vec::new(),
         env,
         structs: HashMap::new(),
         enums: HashMap::new(),
@@ -751,6 +770,8 @@ pub fn lower_module(module: &ast::Module, env: &TypeEnv) -> IrProgram {
 
 struct Lowerer<'a> {
     env: &'a TypeEnv,
+    cover_files: &'a HashSet<u32>,
+    cover_points: Vec<rsc_diagnostics::Span>,
     structs: HashMap<String, IrStructDef>,
     enums: HashMap<String, IrEnumDef>,
     functions: Vec<IrFunction>,
@@ -766,6 +787,24 @@ struct Lowerer<'a> {
 }
 
 impl<'a> Lowerer<'a> {
+    /// The marker of a new coverage point at `span`, when the program is
+    /// lowered for coverage and `span` is in a covered file outside a test.
+    fn cover_at(&mut self, span: rsc_diagnostics::Span) -> Option<IrStmt> {
+        if self.in_test || !self.cover_files.contains(&span.file_id) {
+            return None;
+        }
+        self.cover_points.push(span);
+        Some(IrStmt::Expr(IrExpr::Cover(self.cover_points.len() - 1)))
+    }
+
+    /// `expr`, counted as one statement at `span` for coverage.
+    fn covered(&mut self, span: rsc_diagnostics::Span, expr: IrExpr) -> IrExpr {
+        match self.cover_at(span) {
+            Some(mark) => IrExpr::Seq(vec![mark], Box::new(expr)),
+            None => expr,
+        }
+    }
+
     fn fresh_tmp(&mut self, prefix: &str) -> String {
         let id = self.tmp_counter;
         self.tmp_counter += 1;
@@ -962,6 +1001,7 @@ impl<'a> Lowerer<'a> {
             fn_by_name: std::mem::take(&mut self.fn_by_name),
             tests: std::mem::take(&mut self.tests),
             entry_fn,
+            cover_points: std::mem::take(&mut self.cover_points),
         }
     }
 
@@ -1200,7 +1240,10 @@ impl<'a> Lowerer<'a> {
     fn lower_block(&mut self, block: &ast::Block) -> IrExpr {
         if block.stmts.is_empty() {
             return match &block.tail {
-                Some(t) => self.lower_expr(t),
+                Some(t) => {
+                    let tail = self.lower_expr(t);
+                    self.covered(t.span(), tail)
+                }
                 None => IrExpr::Unit,
             };
         }
@@ -1209,6 +1252,13 @@ impl<'a> Lowerer<'a> {
         let mut ir_stmts = Vec::new();
 
         for stmt in &block.stmts {
+            let span = match stmt {
+                ast::Stmt::Let { span, .. }
+                | ast::Stmt::Var { span, .. }
+                | ast::Stmt::Assign { span, .. } => *span,
+                ast::Stmt::Expr(e) => e.span(),
+            };
+            ir_stmts.extend(self.cover_at(span));
             match stmt {
                 ast::Stmt::Let {
                     pattern,
@@ -1366,7 +1416,10 @@ impl<'a> Lowerer<'a> {
         }
 
         let tail_ir = match &block.tail {
-            Some(t) => self.lower_expr(t),
+            Some(t) => {
+                let tail = self.lower_expr(t);
+                self.covered(t.span(), tail)
+            }
             None => IrExpr::Unit,
         };
         self.pop_scope();
@@ -1661,6 +1714,11 @@ impl<'a> Lowerer<'a> {
                     }
                     let guard_ir = arm.guard.as_ref().map(|g| self.lower_expr(g));
                     let body_ir = self.lower_expr(&arm.body);
+                    let body_ir = if matches!(arm.body, ast::Expr::Block(_)) {
+                        body_ir
+                    } else {
+                        self.covered(arm.body.span(), body_ir)
+                    };
                     self.pop_scope();
                     ir_arms.push(IrMatchArm {
                         pattern: pat_ir,

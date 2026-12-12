@@ -15,7 +15,7 @@ use std::time::{Instant, SystemTime};
 
 use rsc_diagnostics::{Diagnostic, SourceMap, Span};
 use rsc_fmt::format_source;
-use rsc_ir::lower_module;
+use rsc_ir::{lower_module, lower_module_covering};
 use rsc_leafs::{
     ServerSettings, SqlState, attach_std_leafs, emit_typescript_dts, leaf_contract, list_std_leafs,
     serve_http,
@@ -59,8 +59,12 @@ fn main() -> ExitCode {
             cmd_run(Path::new(target))
         }
         "test" => match test_args(&args[1..]) {
-            Ok((target, filter, None)) => cmd_test(Path::new(target), filter),
-            Ok((target, _, Some(run))) => fuzz::cmd_fuzz(Path::new(target), run),
+            Ok(TestArgs {
+                target,
+                fuzz: Some(run),
+                ..
+            }) => fuzz::cmd_fuzz(Path::new(target), run),
+            Ok(test) => cmd_test(Path::new(test.target), test.filter, test.cover),
             Err(message) => {
                 eprintln!("error: {message}");
                 ExitCode::FAILURE
@@ -93,7 +97,7 @@ fn print_usage() {
            rsc add <spec> [--path <dir>]           Add a pure `.rsx` or native Rust Leaf package\n  \
            rsc build [file.rsx|dir] [-o out_bin]   Bundle app + Leafs into a standalone native binary\n  \
            rsc run [file.rsx|dir]                  Parse, typecheck, and execute `main()` in memory\n  \
-           rsc test [file.rsx|dir] [--filter <t>]  Run inline `test \"...\"` blocks with deterministic mocks\n  \
+           rsc test [file.rsx|dir] [--filter <t>] [--cover]\n                                           Run inline `test \"...\"` blocks with deterministic mocks\n  \
            rsc test [path] --fuzz <t> [--fuzz-time 10s] [--fuzz-seed N]  Fuzz the test calling `fuzz` named <t>\n  \
            rsc check [--json] [file.rsx|dir]       Typecheck `.rsx` sources & packages without executing\n  \
            rsc fix [file.rsx|dir]                  Automatically apply compiler fixes (e.g. missing `!Capabilities`)\n  \
@@ -457,6 +461,7 @@ fn load_and_check(target: &Path) -> Result<CheckedBundle, String> {
 
 struct ExecutableBundle {
     user_module: Module,
+    full_module: Module,
     env: TypeEnv,
     program: Arc<CompiledProgram>,
     leafs: Vec<LoadedLeaf>,
@@ -483,6 +488,7 @@ fn load_executable(target: &Path) -> Result<ExecutableBundle, String> {
         let latest_mtime = latest_mtime_of(&proj.loaded_files);
         return Ok(ExecutableBundle {
             user_module: proj.user_module,
+            full_module: proj.full_module,
             env: proj.env,
             program: proj.program,
             leafs: proj.leafs,
@@ -499,6 +505,7 @@ fn load_executable(target: &Path) -> Result<ExecutableBundle, String> {
     let program = Arc::new(compile_program(&ir));
     Ok(ExecutableBundle {
         user_module: bundle.user_module,
+        full_module: bundle.full_module,
         env: bundle.env,
         program,
         leafs: Vec::new(),
@@ -864,12 +871,22 @@ fn cmd_run(target: &Path) -> ExitCode {
     }
 }
 
-/// `rsc test [file.rsx|dir] [--filter <text>] [--fuzz <text> ...]`: the
-/// target, the part of a test name that selects the tests to run, and the
-/// fuzz run asked for.
-fn test_args(args: &[String]) -> Result<(&str, &str, Option<fuzz::FuzzRun>), String> {
+/// What `rsc test` was asked for.
+struct TestArgs<'a> {
+    target: &'a str,
+    /// The part of a test name that selects the tests to run.
+    filter: &'a str,
+    /// Whether to report the statements the tests ran.
+    cover: bool,
+    /// The fuzz run asked for.
+    fuzz: Option<fuzz::FuzzRun>,
+}
+
+/// `rsc test [file.rsx|dir] [--filter <text>] [--cover] [--fuzz <text> ...]`.
+fn test_args(args: &[String]) -> Result<TestArgs<'_>, String> {
     let mut target = None;
     let mut filter = "";
+    let mut cover = false;
     let mut fuzz = fuzz::FuzzOptions::default();
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
@@ -877,27 +894,43 @@ fn test_args(args: &[String]) -> Result<(&str, &str, Option<fuzz::FuzzRun>), Str
             filter = rest
                 .next()
                 .ok_or("`--filter` needs a part of a test name, as in `rsc test --filter login`")?;
+        } else if arg == "--cover" {
+            cover = true;
         } else if fuzz.read(arg, &mut rest)? {
         } else if arg.starts_with("--") {
             return Err(format!(
-                "`rsc test` has no option `{arg}`; it takes `--filter <text>` and `--fuzz <text>` with `--fuzz-time` and `--fuzz-seed`"
+                "`rsc test` has no option `{arg}`; it takes `--filter <text>`, `--cover` and `--fuzz <text>` with `--fuzz-time` and `--fuzz-seed`"
             ));
         } else if target.replace(arg.as_str()).is_some() {
             return Err("`rsc test` runs one file or folder".to_string());
         }
     }
-    Ok((target.unwrap_or("."), filter, fuzz.finish(filter)?))
+    let fuzz = fuzz.finish(filter)?;
+    if cover && fuzz.is_some() {
+        return Err("`--cover` reports a test run; it is not used with `--fuzz`".to_string());
+    }
+    Ok(TestArgs {
+        target: target.unwrap_or("."),
+        filter,
+        cover,
+        fuzz,
+    })
 }
 
-fn cmd_test(target: &Path, filter: &str) -> ExitCode {
+fn cmd_test(target: &Path, filter: &str, cover: bool) -> ExitCode {
     let t0 = Instant::now();
-    let exec = match load_executable(target) {
+    let mut exec = match load_executable(target) {
         Ok(ok) => ok,
         Err(msg) => {
             eprint!("{msg}");
             return ExitCode::FAILURE;
         }
     };
+    if cover {
+        let own_files = files_of(&exec.user_module);
+        let ir = lower_module_covering(&exec.full_module, &exec.env, &own_files);
+        exec.program = Arc::new(compile_program(&ir));
+    }
 
     let sql_state = match SqlState::in_memory() {
         Ok(s) => s,
@@ -910,6 +943,7 @@ fn cmd_test(target: &Path, filter: &str) -> ExitCode {
     let mut vm = exec.make_vm(sql_state);
     let part = filter.to_string();
     let total = vm.program().tests.len();
+    let program = vm.program().clone();
     let outcomes = rsc_vm::on_vm_stack(move || vm.run_tests_named(&part));
     let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
@@ -956,12 +990,155 @@ fn cmd_test(target: &Path, filter: &str) -> ExitCode {
         "\ntest result: {}. {passed} passed; {failed} failed{skipped}{filtered} ({elapsed_ms:.2}ms)",
         if failed == 0 { "ok" } else { "FAILED" }
     );
+    if cover {
+        print!(
+            "{}",
+            coverage_report(&program.coverage(), &exec.source_map, target)
+        );
+    }
 
     if failed == 0 {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// The files whose functions, methods and tests `module` declares.
+fn files_of(module: &Module) -> std::collections::HashSet<u32> {
+    let mut files = std::collections::HashSet::new();
+    for item in &module.items {
+        match item {
+            rsc_parser::Item::Fn(f) => {
+                files.insert(f.span.file_id);
+            }
+            rsc_parser::Item::Impl(imp) => {
+                files.extend(imp.methods.iter().map(|m| m.span.file_id));
+            }
+            _ => {}
+        }
+    }
+    files
+}
+
+/// The coverage of `points` per file, as `rsc test --cover` prints it: one
+/// line per file sorted by path with its share of statements that ran and
+/// the lines of those that did not, then the total. A file without
+/// statements outside `test` blocks is not listed.
+fn coverage_report(points: &[(Span, bool)], source_map: &SourceMap, target: &Path) -> String {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    #[derive(Default)]
+    struct FileCoverage {
+        statements: BTreeMap<u32, bool>,
+        lines_run: BTreeSet<usize>,
+        lines: BTreeSet<usize>,
+    }
+
+    let mut files: BTreeMap<String, FileCoverage> = BTreeMap::new();
+    for (span, hit) in points {
+        let Some(file) = source_map.get(span.file_id) else {
+            continue;
+        };
+        let entry = files.entry(shown_path(&file.name, target)).or_default();
+        let ran = entry.statements.entry(span.start).or_insert(false);
+        *ran |= *hit;
+        let (line, _) = file.line_col(span.start);
+        entry.lines.insert(line);
+        if *hit {
+            entry.lines_run.insert(line);
+        }
+    }
+
+    if files.is_empty() {
+        return "\ncoverage: no statements outside `test` blocks\n".to_string();
+    }
+    let percent = |run: usize, all: usize| run as f64 * 100.0 / all as f64;
+    let width = files
+        .keys()
+        .map(|name| name.len())
+        .max()
+        .unwrap_or(0)
+        .max(5);
+    let mut out = String::from("\ncoverage:\n");
+    let (mut total_run, mut total_all) = (0, 0);
+    for (name, file) in &files {
+        let all = file.statements.len();
+        let run = file.statements.values().filter(|ran| **ran).count();
+        total_run += run;
+        total_all += all;
+        let missed = uncovered_ranges(&file.lines, &file.lines_run);
+        let missed = if missed.is_empty() {
+            String::new()
+        } else {
+            format!("  uncovered: {missed}")
+        };
+        out.push_str(&format!(
+            "  {name:<width$}  {:>5.1}%  ({run}/{all}){missed}\n",
+            percent(run, all)
+        ));
+    }
+    out.push_str(&format!(
+        "  {:<width$}  {:>5.1}%  ({total_run}/{total_all})\n",
+        "total",
+        percent(total_run, total_all)
+    ));
+    out
+}
+
+/// The lines with statements of which none ran, as ranges: `12-14, 20`. A
+/// range spans the lines without statements between two such lines.
+fn uncovered_ranges(
+    lines: &std::collections::BTreeSet<usize>,
+    lines_run: &std::collections::BTreeSet<usize>,
+) -> String {
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    let mut extend_last = false;
+    for &line in lines {
+        if lines_run.contains(&line) {
+            extend_last = false;
+            continue;
+        }
+        match ranges.last_mut() {
+            Some((_, end)) if extend_last => *end = line,
+            _ => ranges.push((line, line)),
+        }
+        extend_last = true;
+    }
+    ranges
+        .iter()
+        .map(|&(start, end)| {
+            if start == end {
+                start.to_string()
+            } else {
+                format!("{start}-{end}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// `name` relative to the folder `rsc test` was pointed at, `/`-separated.
+fn shown_path(name: &str, target: &Path) -> String {
+    let root = find_project_root(target).unwrap_or_else(|| {
+        if target.is_file() {
+            target.parent().unwrap_or(Path::new(".")).to_path_buf()
+        } else {
+            target.to_path_buf()
+        }
+    });
+    let path = Path::new(name);
+    let shown = path
+        .strip_prefix(&root)
+        .ok()
+        .map(Path::to_path_buf)
+        .or_else(|| {
+            let canonical_root = fs::canonicalize(&root).ok()?;
+            let canonical = fs::canonicalize(path).ok()?;
+            Some(canonical.strip_prefix(canonical_root).ok()?.to_path_buf())
+        })
+        .unwrap_or_else(|| path.to_path_buf());
+    shown.to_string_lossy().replace('\\', "/")
 }
 
 fn cmd_doc(leaf: Option<&str>) -> ExitCode {
@@ -1223,4 +1400,18 @@ fn cmd_dev(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::uncovered_ranges;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn uncovered_ranges_span_the_lines_without_statements_between_them() {
+        let lines = BTreeSet::from([3, 5, 8, 9, 12, 20]);
+        let lines_run = BTreeSet::from([3, 9]);
+
+        assert_eq!(uncovered_ranges(&lines, &lines_run), "5-8, 12-20");
+    }
 }
