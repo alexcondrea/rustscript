@@ -14,6 +14,7 @@ rsc-parser.workspace = true
 rsc-typeck.workspace = true
 rsc-ir.workspace = true
 rsc-vm.workspace = true
+rsc-leaf-sdk.workspace = true
 
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs", "sync", "time", "signal"] }
 axum = { version = "0.8" }
