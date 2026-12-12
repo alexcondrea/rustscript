@@ -4,6 +4,11 @@
 use std::{fs, path::PathBuf, process::Command};
 
 const TESTS: &str = r#"use std/text
+use std/clock::{Clock}
+
+fn stamp(text: String) -> String !Clock {
+    "${Clock.unix_ms()}:${text}"
+}
 
 fn shout(text: String) -> String {
     if text.contains("!!") {
@@ -32,6 +37,16 @@ test "shout keeps text" {
     })
 }
 
+test "stamp under a mock" {
+    mock Clock {
+        unix_ms() => 7
+    } in {
+        fuzz(["x"], fn(text) {
+            assert(stamp(text).starts_with("7:"))
+        })
+    }
+}
+
 test "checksum counts bytes" {
     fuzz([Bytes.from_utf8("abc")], fn(data) {
         assert(checksum(data) >= 0)
@@ -40,6 +55,11 @@ test "checksum counts bytes" {
 "#;
 
 fn rsc_test(name: &str, args: &[&str]) -> (String, bool) {
+    let (stdout, _, passed) = rsc_test_with_errors(name, args);
+    (stdout, passed)
+}
+
+fn rsc_test_with_errors(name: &str, args: &[&str]) -> (String, String, bool) {
     let dir: PathBuf =
         std::env::temp_dir().join(format!("rsc_test_fuzz_{name}_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -55,6 +75,7 @@ fn rsc_test(name: &str, args: &[&str]) -> (String, bool) {
     let _ = fs::remove_dir_all(&dir);
     (
         String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
         output.status.success(),
     )
 }
@@ -118,8 +139,48 @@ fn fuzzing_finds_a_byte_that_breaks_the_check() {
 }
 
 #[test]
-fn fuzz_names_the_tests_to_choose_from_when_several_match() {
-    let (_, passed) = rsc_test("several", &["--fuzz", "s", "--fuzz-time", "1s"]);
+fn a_mock_around_fuzz_answers_every_changed_input() {
+    let (stdout, passed) = rsc_test("mock", &["--fuzz", "stamp", "--fuzz-time", "1s"]);
+    let line = stdout
+        .lines()
+        .find(|line| line.starts_with("  ") && line.contains("stamp under a mock"))
+        .map(|line| line.split(" (").next().unwrap_or(line));
 
-    assert!(!passed);
+    assert_eq!((line, passed), (Some("  PASS  stamp under a mock"), true));
+}
+
+#[test]
+fn fuzz_names_the_tests_to_choose_from_when_several_match() {
+    let (_, stderr, passed) =
+        rsc_test_with_errors("several", &["--fuzz", "s", "--fuzz-time", "1s"]);
+    let listed: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.starts_with("  "))
+        .collect();
+
+    assert_eq!(
+        (listed, passed),
+        (
+            vec![
+                "  seeds",
+                "  shout keeps text",
+                "  stamp under a mock",
+                "  checksum counts bytes"
+            ],
+            false
+        )
+    );
+}
+
+#[test]
+fn fuzz_says_when_no_test_that_calls_fuzz_matches() {
+    let (_, stderr, passed) = rsc_test_with_errors("none", &["--fuzz", "zz"]);
+
+    assert_eq!(
+        (stderr.lines().next(), passed),
+        (
+            Some("error: no test whose name contains `zz` calls `fuzz`"),
+            false
+        )
+    );
 }

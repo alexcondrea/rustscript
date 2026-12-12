@@ -185,7 +185,7 @@ test "renders on the GPU" {
 }
 ```
 
-`fuzz(seeds, check)` tries a function with many inputs. In plain `rsc test` it calls `check` once with every seed, a fast regression test. `rsc test --fuzz <text>` takes the one test whose name contains the text and calls `fuzz`, and calls `check` with inputs changed at random from the seeds until the time is up (`--fuzz-time 10s`, the default) or a call fails by a failed `assert` or a runtime error. The inputs are `Bytes` or `String` (a changed `String` stays valid text); a function that takes another value is fuzzed through the text or bytes it is read from. `fuzz` is written only inside a `test`.
+`fuzz(seeds, check)` tries a function with many inputs. In plain `rsc test` it calls `check` once with every seed, a fast regression test. `rsc test --fuzz <text>` takes the one test whose name contains the text and calls `fuzz`, and calls `check` with inputs changed at random from the seeds until the time is up (`--fuzz-time 10s`, the default) or a call fails by a failed `assert` or a runtime error; what `check` returns is ignored. The inputs are `Bytes` or `String` (a changed `String` stays valid text); a function that takes another value is fuzzed through the text or bytes it is read from. `fuzz` is written only inside a `test`.
 
 ```rust
 use std/text
