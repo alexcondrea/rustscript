@@ -1987,6 +1987,20 @@ impl<'a> Lowerer<'a> {
                         writeback: None,
                     };
                 }
+                "fuzz" => {
+                    let input = match callee {
+                        ast::Expr::Ident(_, name_span) => self.env.fuzz_inputs.get(name_span),
+                        _ => None,
+                    };
+                    let ir_args = args.iter().map(|a| self.lower_expr(&a.value)).collect();
+                    return IrExpr::CallBuiltin {
+                        group: "Core".into(),
+                        method: name.clone(),
+                        type_arg: input.cloned(),
+                        args: ir_args,
+                        writeback: None,
+                    };
+                }
                 "print" | "println" | "assert" | "assert_eq" | "skip" | "concurrent_each" => {
                     let ir_args = args.iter().map(|a| self.lower_expr(&a.value)).collect();
                     return IrExpr::CallBuiltin {

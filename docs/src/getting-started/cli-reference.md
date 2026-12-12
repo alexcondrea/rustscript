@@ -10,6 +10,7 @@ A **warning** (phase `lint`) is advice about a program that is valid: `check`, `
 | `rsc add <spec> [--path <dir>]` | Add a pure `.rsx` or native Rust Leaf dependency (local path or git URL) to `rsc.toml`. |
 | `rsc run [file.rsx\|dir]` | Lex, parse, typecheck, and execute `main()` in memory (`<10ms`). |
 | `rsc test [file.rsx\|dir] [--filter <text>]` | Discover and run all inline `test "..."` blocks with deterministic Leaf mocks; `--filter login` runs only the tests whose name contains `login`; a test that calls `skip("reason")` is listed as `SKIP` and does not fail the run and counts the others as filtered out. |
+| `rsc test [file.rsx\|dir] --fuzz <text> [--fuzz-time 10s] [--fuzz-seed N]` | Fuzz the one test whose name contains `<text>` and calls `fuzz(seeds, check)`: `check` gets inputs changed at random from the seeds until the time is up (default 10s) or one fails; the shrunk failing input is printed escaped with its length, and the seed printed first repeats the run. |
 | `rsc check [--json] [file.rsx\|dir]` | Typecheck `.rsx` sources and packages without executing. Pass `--json` for machine-readable diagnostics (ideal for IDEs and LLMs). |
 | `rsc fix [file.rsx\|dir]` | Automatically apply unambiguous compiler fixes of errors and warnings (such as adding missing `!Capabilities` to function signatures). |
 | `rsc fmt [--check\|--stdin] [file\|dir]` | Format `.rsx` sources in canonical zero-config style. Use `--check` in CI or `--stdin` from editors. |

@@ -250,6 +250,9 @@ pub struct TypeEnv {
     /// parameters: written or inferred, resolved once the types of the whole
     /// function are known. The leaf decodes into them at run time.
     pub call_type_args: BTreeMap<Span, Vec<Ty>>,
+    /// The input type of each `fuzz` call, `Bytes` or `String`, by the span
+    /// of the name `fuzz`: the VM changes inputs of that type.
+    pub fuzz_inputs: BTreeMap<Span, Ty>,
 }
 
 /// A method that a module adds to a built-in type.
@@ -698,6 +701,7 @@ const BUILTIN_FUNCTIONS: &[&str] = &[
     "assert_eq",
     "concurrent",
     "concurrent_each",
+    "fuzz",
     "print",
     "println",
     "skip",
@@ -1630,6 +1634,7 @@ impl TypeChecker {
                 place_index_spans: BTreeSet::new(),
                 method_defaults: BTreeMap::new(),
                 call_type_args: BTreeMap::new(),
+                fuzz_inputs: BTreeMap::new(),
             },
             extension_scopes: ExtensionScopes::default(),
             struct_modules: HashMap::new(),
@@ -6657,6 +6662,12 @@ impl TypeChecker {
                     self.unify(&l, &r, span);
                     return Ty::Unit;
                 }
+                "fuzz" => {
+                    let Expr::Ident(_, name_span) = callee else {
+                        return Ty::Error;
+                    };
+                    return self.check_fuzz(args, span, *name_span);
+                }
                 "concurrent_each" => {
                     return self.check_concurrent_each(args, span);
                 }
@@ -7064,6 +7075,106 @@ impl TypeChecker {
                 Ty::Error
             }
         }
+    }
+
+    /// `fuzz(seeds, fn(input) { ... })`, only inside a `test`: `check` is
+    /// called with every seed, and under `rsc test --fuzz` with inputs made
+    /// from them. The inputs are `Bytes` or `String`.
+    fn check_fuzz(&mut self, args: &[CallArg], span: Span, name_span: Span) -> Ty {
+        if !self.in_test {
+            self.diagnostics.push(
+                Diagnostic::error("typeck", "`fuzz` is written inside a `test`", span).with_help(
+                    "write `test \"parse\" { fuzz([\"seed\"], fn(text) { ... }) }`; `rsc test --fuzz parse` tries inputs made from the seeds",
+                ),
+            );
+        }
+        let [seeds, check] = args else {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "typeck",
+                    format!(
+                        "`fuzz` takes the seeds and a function, found {}",
+                        expected_arguments(args.len(), args.len())
+                    ),
+                    span,
+                )
+                .with_help("call it as `fuzz([\"seed\"], fn(text) { ... })`"),
+            );
+            for arg in args {
+                self.check_expr(&arg.value, None);
+            }
+            return Ty::Unit;
+        };
+        let seeds_ty = self.check_expr(&seeds.value, None);
+        let elem = match self.resolve(&seeds_ty) {
+            Ty::List(elem) => *elem,
+            Ty::Error => Ty::Error,
+            other => {
+                self.diagnostics.push(Diagnostic::error(
+                    "typeck",
+                    format!(
+                        "`fuzz` takes its seeds as a `List`, found `{}`",
+                        other.display()
+                    ),
+                    seeds.span,
+                ));
+                Ty::Error
+            }
+        };
+        let expected = Ty::Fn {
+            params: vec![elem.clone()],
+            ret: Box::new(self.fresh_var()),
+            caps: BTreeSet::new(),
+        };
+        let check_ty = self.check_expr(&check.value, Some(&expected));
+        match self.resolve(&check_ty) {
+            Ty::Fn { params, caps, .. } => {
+                if params.len() == 1 {
+                    self.unify(&params[0], &elem, check.span);
+                } else {
+                    self.diagnostics.push(Diagnostic::error(
+                        "typeck",
+                        "the function passed to `fuzz` takes one input",
+                        check.span,
+                    ));
+                }
+                for c in caps {
+                    self.require_capability(&c, check.span);
+                }
+            }
+            Ty::Error => {}
+            other => self.diagnostics.push(Diagnostic::error(
+                "typeck",
+                format!(
+                    "`fuzz` needs a function of one input, found `{}`",
+                    other.display()
+                ),
+                check.span,
+            )),
+        }
+        match self.resolve(&elem) {
+            input @ (Ty::Bytes | Ty::String) => {
+                self.env.fuzz_inputs.insert(name_span, input);
+            }
+            Ty::Error => {}
+            other => {
+                let found = match other {
+                    Ty::Var(_) => "an input of unknown type".to_string(),
+                    other => format!("`{}`", other.display()),
+                };
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "typeck",
+                        format!("`fuzz` tries inputs of type `Bytes` or `String`, found {found}"),
+                        seeds.span,
+                    )
+                    .with_help(
+                        "fuzz the text or bytes a value is read from, as in `fuzz([\"42\"], fn(text) { ... })`, and parse it inside the function",
+                    ),
+                );
+            }
+        }
+        Ty::Unit
     }
 
     /// `println` and `print` take exactly one `String`; a value that is not

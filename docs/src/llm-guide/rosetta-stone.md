@@ -104,4 +104,5 @@ test "GET /items/:id" {
 }
 - A `mock` handler may change a `var` of the test to count or record calls (`var calls = 0` before the `mock`, `calls += 1` in the handler, `assert_eq(calls, 2)` after it). A closure `fn(x) { ... }` may not.
 - `skip("reason")` (only inside a `test`) ends a test that cannot run here; reported as `SKIP`, not a failure. NO `#[ignore]`.
+- `fuzz(["seed"], fn(text) { assert(...) })` (only inside a `test`, inputs `Bytes` or `String` only): `rsc test` calls the check with every seed; `rsc test --fuzz <name> --fuzz-time 10s --fuzz-seed N` tries inputs changed from them until one fails and prints it shrunk. NO fuzz targets or attributes.
 ```

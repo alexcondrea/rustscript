@@ -212,6 +212,7 @@ mod tests {
             place_index_spans: Default::default(),
             method_defaults: Default::default(),
             call_type_args: Default::default(),
+            fuzz_inputs: Default::default(),
             structs: Default::default(),
             enums: Default::default(),
             interfaces: Default::default(),

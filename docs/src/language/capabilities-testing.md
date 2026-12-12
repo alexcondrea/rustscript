@@ -185,6 +185,39 @@ test "renders on the GPU" {
 }
 ```
 
+`fuzz(seeds, check)` tries a function with many inputs. In plain `rsc test` it calls `check` once with every seed, a fast regression test. `rsc test --fuzz <text>` takes the one test whose name contains the text and calls `fuzz`, and calls `check` with inputs changed at random from the seeds until the time is up (`--fuzz-time 10s`, the default) or a call fails by a failed `assert` or a runtime error. The inputs are `Bytes` or `String` (a changed `String` stays valid text); a function that takes another value is fuzzed through the text or bytes it is read from. `fuzz` is written only inside a `test`.
+
+```rust
+use std/text
+
+fn shout(text: String) -> String {
+    if text.contains("!!") {
+        return "boom"
+    }
+    text
+}
+
+test "shout keeps the text" {
+    fuzz(["hello", "a!b"], fn(text) {
+        assert_eq(shout(text), text)
+    })
+}
+```
+
+```text
+$ rsc test --fuzz shout --fuzz-seed 1
+fuzzing `shout keeps the text` for 10s, seed 1 (repeat with --fuzz-seed 1)
+  FAIL  shout keeps the text
+        assertion failed: left != right
+          left:  "boom"
+          right: "!!"
+        input: "!!" (2 characters)
+        at main.rsx:12:9
+        after 39 inputs; repeat with --fuzz-seed 1
+```
+
+The failing input is shrunk before it is shown: escaped, with its length (characters for a `String`, bytes with their hex for `Bytes`). Every run prints its seed first, and `--fuzz-seed` repeats a run. Only the first `fuzz` call of a test changes inputs; mocks and effects inside `check` behave as in any closure of the test.
+
 ### Why This Matters
 
 - Zero global monkey-patching (safe for parallel test execution).

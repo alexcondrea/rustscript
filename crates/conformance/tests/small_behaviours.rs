@@ -212,3 +212,27 @@ fn skip_outside_a_test_is_a_compile_error() {
         Some("`skip` is written inside a `test`")
     );
 }
+
+#[test]
+fn fuzz_outside_a_test_is_a_compile_error() {
+    let errors = rsc_conformance::check_source(
+        "fn f() {\n    fuzz([\"a\"], fn(text) { assert(text != \"\") })\n}\n",
+    );
+
+    assert_eq!(
+        errors.first().map(|error| error.message.as_str()),
+        Some("`fuzz` is written inside a `test`")
+    );
+}
+
+#[test]
+fn fuzz_with_int_inputs_names_the_two_input_types() {
+    let errors = rsc_conformance::check_source(
+        "test \"ints\" {\n    fuzz([1, 2], fn(n) { assert(n > 0) })\n}\n",
+    );
+
+    assert_eq!(
+        errors.first().map(|error| error.message.as_str()),
+        Some("`fuzz` tries inputs of type `Bytes` or `String`, found `Int`")
+    );
+}

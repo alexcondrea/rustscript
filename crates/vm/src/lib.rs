@@ -8,9 +8,12 @@ mod big_int;
 mod binary;
 mod bytes;
 mod encoding;
+mod fuzz;
 mod math;
 mod text;
 pub mod time;
+
+pub use fuzz::{FuzzReport, FuzzSettings};
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -1018,6 +1021,29 @@ pub struct CompiledProgram {
     pub enums: HashMap<String, IrEnumDef>,
     pub tests: Vec<(String, FuncId)>,
     pub entry_fn: Option<FuncId>,
+}
+
+impl CompiledProgram {
+    /// The names of the tests that call `fuzz`, in their body or in a
+    /// function written inside it.
+    pub fn tests_calling_fuzz(&self) -> Vec<String> {
+        self.tests
+            .iter()
+            .filter(|(_, fid)| self.calls_fuzz(*fid, &mut HashSet::new()))
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
+    fn calls_fuzz(&self, fid: FuncId, seen: &mut HashSet<FuncId>) -> bool {
+        if !seen.insert(fid) {
+            return false;
+        }
+        self.chunks[fid].code.iter().any(|instr| match instr {
+            Instr::CallBuiltin { group, method, .. } => group == "Core" && method == "fuzz",
+            Instr::MakeClosure { func_id, .. } => self.calls_fuzz(*func_id, seen),
+            _ => false,
+        })
+    }
 }
 
 pub fn compile_program(ir: &IrProgram) -> CompiledProgram {
@@ -2065,6 +2091,11 @@ pub struct Vm {
     /// When the request this VM answers has run out of time: from then on
     /// every capability call stops the program instead of doing its work.
     deadline: Option<std::time::Instant>,
+    /// Set by `rsc test --fuzz`: the next `fuzz` call changes its inputs
+    /// until then, instead of only trying the seeds.
+    fuzz: Option<FuzzSettings>,
+    /// What the `fuzz` calls of the running test tried, for its report.
+    fuzz_report: Option<FuzzReport>,
     pub stdout: Vec<String>,
 }
 
@@ -2228,6 +2259,11 @@ fn call_depth_error(function: &str) -> String {
     )
 }
 
+/// How many inputs that passed `fuzz` keeps to make new ones from.
+const FUZZ_CORPUS_LIMIT: usize = 256;
+/// How long `fuzz` shrinks an input that failed before it reports it.
+const FUZZ_SHRINK_TIME: std::time::Duration = std::time::Duration::from_secs(2);
+
 #[derive(Debug, Clone)]
 pub struct TestOutcome {
     pub name: String,
@@ -2238,6 +2274,8 @@ pub struct TestOutcome {
     pub error: Option<String>,
     /// Where the run-time error that failed the test stood, if known.
     pub error_span: Option<rsc_diagnostics::Span>,
+    /// What `fuzz` tried: set when it changed inputs or an input failed.
+    pub fuzz: Option<FuzzReport>,
 }
 
 impl Vm {
@@ -2260,6 +2298,8 @@ impl Vm {
             error_span: Arc::default(),
             field_defaults: HashMap::new(),
             deadline: None,
+            fuzz: None,
+            fuzz_report: None,
             stdout: Vec::new(),
         }
     }
@@ -2354,17 +2394,28 @@ impl Vm {
 
     /// Runs the tests whose name contains `part`; `""` runs every test.
     pub fn run_tests_named(&mut self, part: &str) -> Vec<TestOutcome> {
-        self.on_a_stack_for_the_call_depth(|vm| vm.run_tests_here(part))
+        self.on_a_stack_for_the_call_depth(|vm| vm.run_tests_here(&|name| name.contains(part)))
     }
 
-    fn run_tests_here(&mut self, part: &str) -> Vec<TestOutcome> {
+    /// Runs the test named `name`, its first `fuzz` call trying inputs
+    /// made from the seeds until `settings.until` or until one fails.
+    pub fn fuzz_test(&mut self, name: &str, settings: FuzzSettings) -> Vec<TestOutcome> {
+        self.fuzz = Some(settings);
+        let outcomes =
+            self.on_a_stack_for_the_call_depth(|vm| vm.run_tests_here(&|test| test == name));
+        self.fuzz = None;
+        outcomes
+    }
+
+    fn run_tests_here(&mut self, selected: &(dyn Fn(&str) -> bool + Sync)) -> Vec<TestOutcome> {
         let tests = self.program.tests.clone();
         let mut results = Vec::with_capacity(tests.len());
         for (name, fid) in tests {
-            if !name.contains(part) {
+            if !selected(&name) {
                 continue;
             }
             self.mock_stack.clear();
+            self.fuzz_report = None;
             *self.error_span.lock().unwrap_or_else(|e| e.into_inner()) = None;
             match self.call_func(fid, &[], &[]) {
                 Ok(_) => results.push(TestOutcome {
@@ -2373,6 +2424,7 @@ impl Vm {
                     skipped: None,
                     error: None,
                     error_span: None,
+                    fuzz: self.fuzz_report.take(),
                 }),
                 Err(ref err) if let Some(reason) = rsc_diagnostics::skip_reason(err) => {
                     results.push(TestOutcome {
@@ -2381,6 +2433,7 @@ impl Vm {
                         skipped: Some(reason.to_string()),
                         error: None,
                         error_span: None,
+                        fuzz: self.fuzz_report.take(),
                     });
                 }
                 Err(err) => results.push(TestOutcome {
@@ -2389,6 +2442,7 @@ impl Vm {
                     skipped: None,
                     error: Some(err),
                     error_span: self.error_span(),
+                    fuzz: self.fuzz_report.take(),
                 }),
             }
         }
@@ -3428,6 +3482,15 @@ impl Vm {
                     Err(rsc_diagnostics::ASSERT_FAILED.into())
                 }
             }
+            ("Core", "fuzz") => {
+                let (Some(Value::List(seeds)), Some(Value::Closure(check))) =
+                    (args.first(), args.get(1))
+                else {
+                    return Err("fuzz expects a list of seeds and a function".into());
+                };
+                let (seeds, check) = (seeds.clone(), check.clone());
+                self.run_fuzz(&seeds, &check, matches!(type_arg, Some(Ty::String)))
+            }
             ("Core", "skip") => Err(rsc_diagnostics::test_skipped(
                 &args
                     .first()
@@ -3885,6 +3948,126 @@ impl Vm {
         }
     }
 
+    /// `fuzz(seeds, check)`: `check` with every seed and, when `rsc test
+    /// --fuzz` chose the test, with inputs made from them until the time is
+    /// up or one fails; only the first `fuzz` call of the test does that.
+    fn run_fuzz(
+        &mut self,
+        seeds: &[Value],
+        check: &ClosureVal,
+        text: bool,
+    ) -> Result<Value, String> {
+        let settings = self.fuzz.take();
+        let mut report = self.fuzz_report.take().unwrap_or_default();
+        let result = if text {
+            let seeds = seeds
+                .iter()
+                .map(|seed| match seed {
+                    Value::String(text) => text.chars().collect(),
+                    _ => Vec::new(),
+                })
+                .collect();
+            self.fuzz_inputs(
+                seeds,
+                check,
+                settings,
+                &mut report,
+                |chars: &[char]| Value::String(Arc::new(chars.iter().collect())),
+                |chars: &[char]| fuzz::describe_text(&chars.iter().collect::<String>()),
+            )
+        } else {
+            let seeds = seeds
+                .iter()
+                .map(|seed| match seed {
+                    Value::Bytes(bytes) => bytes.to_vec(),
+                    _ => Vec::new(),
+                })
+                .collect();
+            self.fuzz_inputs(
+                seeds,
+                check,
+                settings,
+                &mut report,
+                |bytes: &[u8]| Value::Bytes(Arc::new(bytes.to_vec())),
+                fuzz::describe_bytes,
+            )
+        };
+        if settings.is_some() || report.failing_input.is_some() {
+            self.fuzz_report = Some(report);
+        }
+        result
+    }
+
+    fn fuzz_inputs<T: fuzz::Unit>(
+        &mut self,
+        seeds: Vec<Vec<T>>,
+        check: &ClosureVal,
+        settings: Option<FuzzSettings>,
+        report: &mut FuzzReport,
+        to_value: impl Fn(&[T]) -> Value,
+        describe: impl Fn(&[T]) -> String,
+    ) -> Result<Value, String> {
+        for seed in &seeds {
+            report.runs += 1;
+            if let Err(err) = self.call_fuzz_check(check, to_value(seed)) {
+                if rsc_diagnostics::skip_reason(&err).is_none() {
+                    report.failing_input = Some(describe(seed));
+                }
+                return Err(err);
+            }
+        }
+        let Some(settings) = settings else {
+            return Ok(Value::Unit);
+        };
+        let mut rng = fuzz::Rng::new(settings.seed);
+        let mut corpus = if seeds.is_empty() {
+            vec![Vec::new()]
+        } else {
+            seeds
+        };
+        while std::time::Instant::now() < settings.until {
+            let input = fuzz::mutate(&corpus[rng.below(corpus.len())], &corpus, &mut rng);
+            report.runs += 1;
+            let err = match self.call_fuzz_check(check, to_value(&input)) {
+                Ok(_) => {
+                    if corpus.len() < FUZZ_CORPUS_LIMIT && rng.below(8) == 0 {
+                        corpus.push(input);
+                    }
+                    continue;
+                }
+                Err(err) if rsc_diagnostics::skip_reason(&err).is_some() => return Err(err),
+                Err(err) => err,
+            };
+            let failed_at = self.error_span();
+            let shrink_until = std::time::Instant::now() + FUZZ_SHRINK_TIME;
+            let minimal = fuzz::minimize(input, shrink_until, |candidate| {
+                self.call_fuzz_check(check, to_value(candidate)).is_err()
+                    && self.error_span() == failed_at
+            });
+            report.failing_input = Some(describe(&minimal));
+            return Err(self
+                .call_fuzz_check(check, to_value(&minimal))
+                .err()
+                .unwrap_or(err));
+        }
+        Ok(Value::Unit)
+    }
+
+    /// Calls the `check` of `fuzz` with one input; whatever a failed call
+    /// leaves open (mocks, a transaction, a claimed state) is put back, so
+    /// that the next input starts where the test stands.
+    fn call_fuzz_check(&mut self, check: &ClosureVal, input: Value) -> Result<Value, String> {
+        let mocks = self.mock_stack.len();
+        let transaction = self.transaction;
+        let state_claimed = self.state_claimed.clone();
+        *self.error_span.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let result = self.call_func(check.func_id, &[input], &check.captures);
+        self.mock_stack.truncate(mocks);
+        self.transaction = transaction;
+        self.state_claimed = state_claimed;
+        result
+    }
+
     /// A VM for a task of `concurrent` or `concurrent_each`: it shares the
     /// program, the mocks and the variables they share, the open
     /// transaction and the host capabilities, and continues the call chain
@@ -3905,6 +4088,8 @@ impl Vm {
             error_span: self.error_span.clone(),
             field_defaults: HashMap::new(),
             deadline: self.deadline,
+            fuzz: None,
+            fuzz_report: None,
             stdout: Vec::new(),
         }
     }

@@ -2,6 +2,7 @@
 //! (`init`, `add`, `build`, `run`, `test`, `check`, `fix`, `fmt`, `symbols`, `dev`, `doc`, `types`).
 
 mod bundle;
+mod fuzz;
 mod symbols;
 
 use std::env;
@@ -58,7 +59,8 @@ fn main() -> ExitCode {
             cmd_run(Path::new(target))
         }
         "test" => match test_args(&args[1..]) {
-            Ok((target, filter)) => cmd_test(Path::new(target), filter),
+            Ok((target, filter, None)) => cmd_test(Path::new(target), filter),
+            Ok((target, _, Some(run))) => fuzz::cmd_fuzz(Path::new(target), run),
             Err(message) => {
                 eprintln!("error: {message}");
                 ExitCode::FAILURE
@@ -92,6 +94,7 @@ fn print_usage() {
            rsc build [file.rsx|dir] [-o out_bin]   Bundle app + Leafs into a standalone native binary\n  \
            rsc run [file.rsx|dir]                  Parse, typecheck, and execute `main()` in memory\n  \
            rsc test [file.rsx|dir] [--filter <t>]  Run inline `test \"...\"` blocks with deterministic mocks\n  \
+           rsc test [path] --fuzz <t> [--fuzz-time 10s] [--fuzz-seed N]  Fuzz the test calling `fuzz` named <t>\n  \
            rsc check [--json] [file.rsx|dir]       Typecheck `.rsx` sources & packages without executing\n  \
            rsc fix [file.rsx|dir]                  Automatically apply compiler fixes (e.g. missing `!Capabilities`)\n  \
            rsc fmt [--check|--stdin] [file|dir]    Format `.rsx` sources in canonical zero-config style\n  \
@@ -861,26 +864,29 @@ fn cmd_run(target: &Path) -> ExitCode {
     }
 }
 
-/// `rsc test [file.rsx|dir] [--filter <text>]`: the target and the part of
-/// a test name that selects the tests to run.
-fn test_args(args: &[String]) -> Result<(&str, &str), String> {
+/// `rsc test [file.rsx|dir] [--filter <text>] [--fuzz <text> ...]`: the
+/// target, the part of a test name that selects the tests to run, and the
+/// fuzz run asked for.
+fn test_args(args: &[String]) -> Result<(&str, &str, Option<fuzz::FuzzRun>), String> {
     let mut target = None;
     let mut filter = "";
+    let mut fuzz = fuzz::FuzzOptions::default();
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         if arg == "--filter" {
             filter = rest
                 .next()
                 .ok_or("`--filter` needs a part of a test name, as in `rsc test --filter login`")?;
+        } else if fuzz.read(arg, &mut rest)? {
         } else if arg.starts_with("--") {
             return Err(format!(
-                "`rsc test` has no option `{arg}`; it takes `--filter <text>`"
+                "`rsc test` has no option `{arg}`; it takes `--filter <text>` and `--fuzz <text>` with `--fuzz-time` and `--fuzz-seed`"
             ));
         } else if target.replace(arg.as_str()).is_some() {
             return Err("`rsc test` runs one file or folder".to_string());
         }
     }
-    Ok((target.unwrap_or("."), filter))
+    Ok((target.unwrap_or("."), filter, fuzz.finish(filter)?))
 }
 
 fn cmd_test(target: &Path, filter: &str) -> ExitCode {
@@ -925,6 +931,9 @@ fn cmd_test(target: &Path, filter: &str) -> ExitCode {
                 for line in err.lines() {
                     println!("        {line}");
                 }
+            }
+            if let Some(input) = o.fuzz.as_ref().and_then(|f| f.failing_input.as_ref()) {
+                println!("        input: {input}");
             }
             if let Some(location) = o.error_span.and_then(|span| exec.source_map.location(span)) {
                 println!("        at {location}");
