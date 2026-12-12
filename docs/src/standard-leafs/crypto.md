@@ -286,6 +286,79 @@ pub fn check_public_server(chain: List<Certificate>, now: DateTime, host: String
 }
 ```
 
+## Making certificates
+
+<!-- ignore: part of the contract of std/crypto, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
+// What a new certificate holds; `subject` is RFC 4514 text, `serial` a
+// positive number of at most 20 bytes in hex.
+pub struct CertificateTemplate {
+    pub subject: String,
+    pub serial: String,
+    pub not_before: DateTime,
+    pub not_after: DateTime,
+    pub dns_names: List<String> = [],
+    pub email_addresses: List<String> = [],
+    pub ip_addresses: List<String> = [],
+    pub uris: List<String> = [],
+    pub is_ca: Bool = false,
+    pub key_usages: List<KeyUsage> = [],
+    pub extended_key_usages: List<ExtendedKeyUsage> = [],
+}
+// DigitalSignature, ContentCommitment, KeyEncipherment, DataEncipherment,
+// KeyAgreement, CertSign, CrlSign
+pub enum KeyUsage { ... }
+// ServerAuth, ClientAuth, CodeSigning, EmailProtection, TimeStamping,
+// OcspSigning
+pub enum ExtendedKeyUsage { ... }
+
+// A certificate for `key`, signed by `issuer`'s private key `signer`, or
+// self-signed by the private half of `key` without `issuer`.
+pub fn create_certificate(template: CertificateTemplate, key: PublicKey, signer: PrivateKey, issuer: Certificate? = None) -> Result<Certificate, Error>
+
+// A certificate signing request (PKCS #10): what it asks for, and `der`.
+pub struct CertificateRequest {
+    pub subject: String,
+    pub dns_names: List<String>,
+    pub email_addresses: List<String>,
+    pub ip_addresses: List<String>,
+    pub uris: List<String>,
+    pub public_key: PublicKey?,
+    pub der: Bytes,
+}
+pub fn create_csr(subject: String, key: PrivateKey, dns_names: List<String> = [], ip_addresses: List<String> = [], email_addresses: List<String> = [], uris: List<String> = []) -> Result<CertificateRequest, Error>
+// `Invalid` also when the request's signature does not hold for its key.
+pub fn parse_csr(der: Bytes) -> Result<CertificateRequest, Error>
+```
+
+`create_certificate` gives the same `Certificate` that `parse_certificate` reads from its `der`, so it goes straight into `issued_by` and `verify_chain`, or into PEM with `encoding::build_pem` and the label `CERTIFICATE`. Ed25519 keys sign as Ed25519, P-256 and P-384 keys with ECDSA and the curve's hash, RSA keys with PKCS #1 v1.5 and SHA-256; an X25519 key cannot be the key of a certificate. Every one of these signatures is deterministic, so the same arguments make the same bytes and the functions need no capability; draw the serial from `Crypto.random_token(16)` where it must be unpredictable. With `issuer`, `signer` must be the private key of `issuer` and `issuer` a CA; the new certificate names `issuer`'s subject exactly as it stands, so a CA made elsewhere can issue too, as long as each part of its name holds one attribute. `Invalid` says what does not fit: a subject that is no RFC 4514 name, a serial of zero or longer than 20 bytes, `not_after` before `not_before`, a signer that does not match.
+
+A CA, a server certificate it issues, and the request a server would send:
+
+```rust
+use std/crypto::{Certificate, CertificateRequest, CertificateTemplate, ExtendedKeyUsage, KeyUsage, PrivateKey, Error}
+
+pub fn make_ca(key: PrivateKey, from: DateTime, until: DateTime) -> Result<Certificate, Error> {
+    let template = CertificateTemplate { subject: "CN=Example Root,O=Example", serial: "01", not_before: from, not_after: until, is_ca: true, key_usages: [KeyUsage::CertSign, KeyUsage::CrlSign] }
+    crypto::create_certificate(template, crypto::public_key(key)?, key)
+}
+
+// What a server sends to be certified.
+pub fn ask(key: PrivateKey, host: String) -> Result<CertificateRequest, Error> {
+    crypto::create_csr("CN=${host}", key, [host])
+}
+
+// The CA certifies what a request asks for, once its signature holds.
+pub fn certify(request: Bytes, serial: String, ca: Certificate, ca_key: PrivateKey, from: DateTime, until: DateTime) -> Result<Certificate, Error> {
+    let asked = crypto::parse_csr(request)?
+    let Some(key) = asked.public_key else {
+        return Err(Error { message: "the request holds a key of a kind this module does not know" })
+    }
+    let template = CertificateTemplate { subject: asked.subject, serial: serial, not_before: from, not_after: until, dns_names: asked.dns_names, ip_addresses: asked.ip_addresses, extended_key_usages: [ExtendedKeyUsage::ServerAuth] }
+    crypto::create_certificate(template, key, ca_key, Some(ca))
+}
+```
+
 ## Passwords and tokens
 
 <!-- ignore: part of the contract of std/crypto, which the compiler already defines, so a copy is defined twice -->

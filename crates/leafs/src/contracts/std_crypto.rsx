@@ -181,6 +181,80 @@ pub fn system_roots() -> List<Certificate>
 // with what failed: no chain to a root, a date, a signature, the host.
 // There is no revocation check.
 pub fn verify_chain(leaf: Certificate, intermediates: List<Certificate>, roots: List<Certificate>, at: DateTime, host: String? = None) -> Result<(), Error>
+// What `create_certificate` writes into a new certificate. `subject` is a
+// distinguished name as text (RFC 4514, `CN=example.com,O=Example`), with
+// each attribute once; `serial` is a positive number of at most 20 bytes
+// in hex, which should be random and unique for the issuer (as
+// `Crypto.random_token(16)` makes it). The names go into the subject
+// alternative name extension; `is_ca` marks a CA, which may issue
+// certificates. Without key usages the certificate has no such extension.
+pub struct CertificateTemplate {
+    pub subject: String,
+    pub serial: String,
+    pub not_before: DateTime,
+    pub not_after: DateTime,
+    pub dns_names: List<String> = [],
+    pub email_addresses: List<String> = [],
+    pub ip_addresses: List<String> = [],
+    pub uris: List<String> = [],
+    pub is_ca: Bool = false,
+    pub key_usages: List<KeyUsage> = [],
+    pub extended_key_usages: List<ExtendedKeyUsage> = [],
+}
+
+// What a certificate's key may do (the key usage extension, RFC 5280).
+pub enum KeyUsage {
+    DigitalSignature,
+    ContentCommitment,
+    KeyEncipherment,
+    DataEncipherment,
+    KeyAgreement,
+    CertSign,
+    CrlSign,
+}
+
+// What a certificate is for (the extended key usage extension).
+pub enum ExtendedKeyUsage {
+    ServerAuth,
+    ClientAuth,
+    CodeSigning,
+    EmailProtection,
+    TimeStamping,
+    OcspSigning,
+}
+
+// A new certificate for `key` as `template` describes it, signed by
+// `signer`: with `issuer` as its issuer, `signer` then `issuer`'s private
+// key and `issuer` a CA; without one it is self-signed, `signer` then the
+// private half of `key`. Ed25519 signs as Ed25519, P-256 and P-384 with
+// ECDSA and the curve's hash, RSA with PKCS #1 v1.5 and SHA-256; the
+// signature is deterministic, so the same arguments give the same bytes.
+// The answer is the `Certificate` `parse_certificate` gives for them.
+// `Invalid` for an X25519 key, a name, date or serial a certificate
+// cannot hold, `not_after` before `not_before`, and a signer that does not
+// match.
+pub fn create_certificate(template: CertificateTemplate, key: PublicKey, signer: PrivateKey, issuer: Certificate? = None) -> Result<Certificate, Error>
+// What a certificate signing request (PKCS #10, RFC 2986) asks for: the
+// subject as text, the alternative names, the key; `der` is the whole
+// request, a `CERTIFICATE REQUEST` block of PEM.
+pub struct CertificateRequest {
+    pub subject: String,
+    pub dns_names: List<String>,
+    pub email_addresses: List<String>,
+    pub ip_addresses: List<String>,
+    pub uris: List<String>,
+    pub public_key: PublicKey?,
+    pub der: Bytes,
+}
+
+// A certificate signing request for `subject` (RFC 4514 text, as in
+// `CertificateTemplate`) and the alternative names, signed by `key`, as
+// `parse_csr` gives it. `Invalid` for an X25519 key and a name a request
+// cannot hold.
+pub fn create_csr(subject: String, key: PrivateKey, dns_names: List<String> = [], ip_addresses: List<String> = [], email_addresses: List<String> = [], uris: List<String> = []) -> Result<CertificateRequest, Error>
+// The certificate signing request in DER bytes. `Invalid` for bytes that
+// hold none and for a request whose signature does not hold for its key.
+pub fn parse_csr(der: Bytes) -> Result<CertificateRequest, Error>
 // Whether `password` is the one an Argon2id `hash` was made from.
 pub fn verify_password(password: String, hash: String) -> Bool
 

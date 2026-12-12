@@ -7,12 +7,14 @@ use der::{Decode, Encode, Header, Reader, SliceReader};
 use rsc_vm::{StructVal, Value};
 use spki::ObjectIdentifier;
 use x509_cert::ext::pkix::name::GeneralName;
-use x509_cert::ext::pkix::{BasicConstraints, SubjectAltName};
+use x509_cert::ext::pkix::{BasicConstraints, KeyUsage, SubjectAltName, SubjectKeyIdentifier};
 
 use crate::crypto_keys::{Public, public_value};
 
 const SUBJECT_ALT_NAME: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.17");
 const BASIC_CONSTRAINTS: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.19");
+const SUBJECT_KEY_IDENTIFIER: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.14");
+const KEY_USAGE: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.15");
 
 /// A certificate read from its DER bytes, with the bytes it signs.
 pub(crate) struct Parsed {
@@ -33,8 +35,9 @@ pub(crate) fn parse(der: &[u8]) -> Result<Parsed, String> {
     })
 }
 
-/// The `tbsCertificate` as it stands in `der`, which the signature covers.
-fn signed_bytes(der: &[u8]) -> der::Result<Vec<u8>> {
+/// The first element of the outer SEQUENCE in `der` as it stands there:
+/// the part a certificate's, a request's or a CRL's signature covers.
+pub(crate) fn signed_bytes(der: &[u8]) -> der::Result<Vec<u8>> {
     let mut reader = SliceReader::new(der)?;
     Header::decode(&mut reader)?;
     Ok(reader.tlv_bytes()?.to_vec())
@@ -54,32 +57,13 @@ pub(crate) fn of_value(value: &Value) -> Result<Result<Parsed, String>, String> 
 impl Parsed {
     pub(crate) fn to_value(&self) -> Value {
         let tbs = &self.certificate.tbs_certificate;
-        let mut dns_names = Vec::new();
-        let mut email_addresses = Vec::new();
-        let mut ip_addresses = Vec::new();
-        let mut uris = Vec::new();
-        for name in self.alt_names() {
-            match name {
-                GeneralName::DnsName(name) => dns_names.push(name.to_string()),
-                GeneralName::Rfc822Name(name) => email_addresses.push(name.to_string()),
-                GeneralName::UniformResourceIdentifier(uri) => uris.push(uri.to_string()),
-                GeneralName::IpAddress(ip) => {
-                    if let Some(ip) = ip_text(ip.as_bytes()) {
-                        ip_addresses.push(ip);
-                    }
-                }
-                _ => {}
-            }
-        }
-        let public_key = tbs
-            .subject_public_key_info
-            .to_der()
-            .ok()
-            .and_then(|der| Public::from_der(&der).ok())
-            .map(|key| Box::new(public_value(&key)));
-        let text = |text: String| Value::String(Arc::new(text));
-        let texts =
-            |items: Vec<String>| Value::List(Arc::new(items.into_iter().map(text).collect()));
+        let AltNames {
+            dns_names,
+            email_addresses,
+            ip_addresses,
+            uris,
+        } = AltNames::of(self.alt_names());
+        let public_key = self.public_key().map(|key| Box::new(public_value(&key)));
         Value::Struct(Arc::new(StructVal {
             name: "Certificate".to_string(),
             fields: vec![
@@ -108,6 +92,30 @@ impl Parsed {
         }))
     }
 
+    pub(crate) fn subject(&self) -> &x509_cert::name::Name {
+        &self.certificate.tbs_certificate.subject
+    }
+
+    /// The certificate's key, `None` for a kind `KeyKind` does not have.
+    pub(crate) fn public_key(&self) -> Option<Public> {
+        self.certificate
+            .tbs_certificate
+            .subject_public_key_info
+            .to_der()
+            .ok()
+            .and_then(|der| Public::from_der(&der).ok())
+    }
+
+    pub(crate) fn subject_key_identifier(&self) -> Option<Vec<u8>> {
+        self.extension::<SubjectKeyIdentifier>(SUBJECT_KEY_IDENTIFIER)
+            .map(|identifier| identifier.0.as_bytes().to_vec())
+    }
+
+    /// The key usage extension, `None` without one.
+    pub(crate) fn key_usage(&self) -> Option<KeyUsage> {
+        self.extension::<KeyUsage>(KEY_USAGE)
+    }
+
     fn extension<T: for<'a> Decode<'a>>(&self, oid: ObjectIdentifier) -> Option<T> {
         self.certificate
             .tbs_certificate
@@ -118,13 +126,13 @@ impl Parsed {
             .and_then(|extension| T::from_der(extension.extn_value.as_bytes()).ok())
     }
 
-    fn alt_names(&self) -> Vec<GeneralName> {
+    pub(crate) fn alt_names(&self) -> Vec<GeneralName> {
         self.extension::<SubjectAltName>(SUBJECT_ALT_NAME)
             .map(|names| names.0)
             .unwrap_or_default()
     }
 
-    fn is_ca(&self) -> bool {
+    pub(crate) fn is_ca(&self) -> bool {
         self.extension::<BasicConstraints>(BASIC_CONSTRAINTS)
             .is_some_and(|constraints| constraints.ca)
     }
@@ -137,14 +145,7 @@ impl Parsed {
         if tbs.issuer != issuer.certificate.tbs_certificate.subject || !issuer.is_ca() {
             return false;
         }
-        let Some(key) = issuer
-            .certificate
-            .tbs_certificate
-            .subject_public_key_info
-            .to_der()
-            .ok()
-            .and_then(|der| Public::from_der(&der).ok())
-        else {
+        let Some(key) = issuer.public_key() else {
             return false;
         };
         let Some(signature) = self.certificate.signature.as_bytes() else {
@@ -158,7 +159,48 @@ impl Parsed {
     }
 }
 
-fn date_time(since_epoch: std::time::Duration) -> Value {
+/// The names of a subject alternative name extension, by kind.
+pub(crate) struct AltNames {
+    pub(crate) dns_names: Vec<String>,
+    pub(crate) email_addresses: Vec<String>,
+    pub(crate) ip_addresses: Vec<String>,
+    pub(crate) uris: Vec<String>,
+}
+
+impl AltNames {
+    pub(crate) fn of(names: Vec<GeneralName>) -> AltNames {
+        let mut sorted = AltNames {
+            dns_names: Vec::new(),
+            email_addresses: Vec::new(),
+            ip_addresses: Vec::new(),
+            uris: Vec::new(),
+        };
+        for name in names {
+            match name {
+                GeneralName::DnsName(name) => sorted.dns_names.push(name.to_string()),
+                GeneralName::Rfc822Name(name) => sorted.email_addresses.push(name.to_string()),
+                GeneralName::UniformResourceIdentifier(uri) => sorted.uris.push(uri.to_string()),
+                GeneralName::IpAddress(ip) => {
+                    if let Some(ip) = ip_text(ip.as_bytes()) {
+                        sorted.ip_addresses.push(ip);
+                    }
+                }
+                _ => {}
+            }
+        }
+        sorted
+    }
+}
+
+pub(crate) fn text(text: String) -> Value {
+    Value::String(Arc::new(text))
+}
+
+pub(crate) fn texts(items: Vec<String>) -> Value {
+    Value::List(Arc::new(items.into_iter().map(text).collect()))
+}
+
+pub(crate) fn date_time(since_epoch: std::time::Duration) -> Value {
     Value::DateTime(since_epoch.as_nanos() as i128)
 }
 
@@ -172,7 +214,7 @@ fn ip_text(bytes: &[u8]) -> Option<String> {
 
 /// The serial number as hex, without the zero byte DER puts in front of a
 /// number whose highest bit is set.
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     let start = bytes
         .iter()
         .position(|&b| b != 0)

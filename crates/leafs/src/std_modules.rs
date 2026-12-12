@@ -847,6 +847,8 @@ mod tests {
                     vec![
                         "checksum",
                         "constant_time_equal",
+                        "create_certificate",
+                        "create_csr",
                         "decrypt",
                         "hash",
                         "hkdf",
@@ -854,6 +856,7 @@ mod tests {
                         "issued_by",
                         "open",
                         "parse_certificate",
+                        "parse_csr",
                         "parse_private_key",
                         "parse_public_key",
                         "pbkdf2",

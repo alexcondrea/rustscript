@@ -8,7 +8,7 @@
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use crate::{crypto_certificate, crypto_keys};
+use crate::{crypto_certificate, crypto_create, crypto_keys};
 use aes_gcm::aead::{Aead, AeadCore, KeyInit, Payload};
 use aes_gcm::{Aes128Gcm, Aes256Gcm};
 use argon2::password_hash::{SaltString, rand_core::OsRng as ArgonOsRng};
@@ -236,6 +236,34 @@ fn handle_crypto(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, S
             }))
         }
         "system_roots" => Ok(crypto_certificate::system_roots()),
+        "create_certificate" => {
+            let issuer = match arg.args.get(3) {
+                None | Some(Value::Option(None)) => None,
+                Some(Value::Option(Some(issuer))) => Some(issuer.as_ref()),
+                Some(other) => Some(other),
+            };
+            Ok(invalid_or(crypto_create::create_certificate(
+                arg.value(0)?,
+                arg.value(1)?,
+                arg.value(2)?,
+                issuer,
+            )?))
+        }
+        "create_csr" => {
+            let subject = arg.string(0)?;
+            let key = arg.value(1)?;
+            let names = [
+                arg.list_or_empty(2)?,
+                arg.list_or_empty(3)?,
+                arg.list_or_empty(4)?,
+                arg.list_or_empty(5)?,
+            ];
+            Ok(invalid_or(crypto_create::create_csr(subject, key, names)?))
+        }
+        "parse_csr" => {
+            let der = arg.bytes(0)?;
+            Ok(invalid_or(crypto_create::parse_csr(der)))
+        }
         "verify_chain" => {
             let leaf = crypto_certificate::of_value(arg.value(0)?)?;
             let intermediates = certificates(arg.value(1)?)?;
@@ -334,6 +362,15 @@ impl<'a> Args<'a> {
                 other => return Err(format!("`RsaPadding` has no variant `{other}`")),
             },
         })
+    }
+
+    /// A list that may be left out, empty then.
+    pub(crate) fn list_or_empty(&self, at: usize) -> Result<&'a [Value], String> {
+        match self.args.get(at) {
+            None => Ok(&[]),
+            Some(Value::List(items)) => Ok(items.as_slice()),
+            other => Err(self.expected("List", at, other)),
+        }
     }
 
     /// Bytes that may be left out, empty then.
