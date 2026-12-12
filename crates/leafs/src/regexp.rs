@@ -1,6 +1,8 @@
 //! `std/regex`: regular expressions without back references, matched in
-//! time linear in the text. A `Regex` value holds its pattern; the compiled
-//! form is kept in a bounded cache by pattern text.
+//! time linear in the text. The classes `\w`, `\d`, `\s`, the boundary `\b`
+//! and case-insensitive matching are ASCII only, and `\p{...}` is not a
+//! pattern, which keeps the engine small. A `Regex` value holds its pattern;
+//! the compiled form is kept in a bounded cache by pattern text.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -36,7 +38,7 @@ fn handle_regex(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, St
                 Err(message) => std_error_result_of_kind(message, ERROR_KIND_INVALID),
             })
         }
-        "escape" => Ok(string(regex::escape(text(0)?))),
+        "escape" => Ok(string(regex_lite::escape(text(0)?))),
         "is_match" => Ok(Value::Bool(regex_arg(args)?.is_match(text(1)?))),
         "find" => {
             let regex = regex_arg(args)?;
@@ -79,8 +81,8 @@ fn handle_regex(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, St
 }
 
 /// The compiled form of `pattern`, or what is wrong with it.
-fn compiled(pattern: &str) -> Result<Arc<regex::Regex>, String> {
-    static CACHE: OnceLock<Mutex<HashMap<String, Arc<regex::Regex>>>> = OnceLock::new();
+fn compiled(pattern: &str) -> Result<Arc<regex_lite::Regex>, String> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Arc<regex_lite::Regex>>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(found) = cache
         .lock()
@@ -89,7 +91,8 @@ fn compiled(pattern: &str) -> Result<Arc<regex::Regex>, String> {
     {
         return Ok(found);
     }
-    let regex = Arc::new(regex::Regex::new(pattern).map_err(|_| syntax_error(pattern))?);
+    let regex =
+        Arc::new(regex_lite::Regex::new(pattern).map_err(|error| syntax_error(pattern, &error))?);
     if let Ok(mut cache) = cache.lock() {
         if cache.len() >= CACHE_LIMIT {
             cache.clear();
@@ -104,29 +107,13 @@ pub(crate) fn pattern_error(pattern: &str) -> Option<String> {
     compiled(pattern).err()
 }
 
-/// The error of a pattern that does not compile, in one line: what is
-/// wrong and at which character.
-fn syntax_error(pattern: &str) -> String {
-    let (what, at) = match regex_syntax::Parser::new().parse(pattern) {
-        Err(regex_syntax::Error::Parse(error)) => {
-            (error.kind().to_string(), Some(error.span().start.offset))
-        }
-        Err(regex_syntax::Error::Translate(error)) => {
-            (error.kind().to_string(), Some(error.span().start.offset))
-        }
-        _ => ("the compiled pattern is too large".to_string(), None),
-    };
-    match at {
-        Some(offset) => format!(
-            "pattern `{pattern}` is not a regular expression: {what} at character {}",
-            pattern[..offset.min(pattern.len())].chars().count()
-        ),
-        None => format!("pattern `{pattern}` is not a regular expression: {what}"),
-    }
+/// The error of a pattern that does not compile, in one line.
+fn syntax_error(pattern: &str, error: &regex_lite::Error) -> String {
+    format!("pattern `{pattern}` is not a regular expression: {error}")
 }
 
 /// The compiled pattern of the `Regex` that is the first argument.
-fn regex_arg(args: &[Value]) -> Result<Arc<regex::Regex>, String> {
+fn regex_arg(args: &[Value]) -> Result<Arc<regex_lite::Regex>, String> {
     let pattern = match args.first() {
         Some(Value::Struct(value)) => value
             .fields
@@ -155,9 +142,9 @@ fn regex_value(pattern: &str) -> Value {
 /// at or before the match with its position in characters, moved to the
 /// start of the match, so the matches of one text are counted once.
 fn match_value(
-    regex: &regex::Regex,
+    regex: &regex_lite::Regex,
     haystack: &str,
-    captures: &regex::Captures<'_>,
+    captures: &regex_lite::Captures<'_>,
     cursor: &mut (usize, usize),
 ) -> Value {
     let whole = captures.get(0).expect("group 0 is the whole match");
@@ -170,7 +157,7 @@ fn match_value(
             haystack[..byte].chars().count()
         }
     };
-    let group = |found: regex::Match<'_>| {
+    let group = |found: regex_lite::Match<'_>| {
         let start = char_at(found.start());
         let end = start + found.as_str().chars().count();
         Value::Struct(Arc::new(StructVal {
@@ -221,10 +208,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn syntax_error_names_the_character() {
+    fn syntax_error_says_what_is_wrong() {
         assert_eq!(
-            syntax_error("ab(c"),
-            "pattern `ab(c` is not a regular expression: unclosed group at character 2"
+            pattern_error("ab(c").as_deref(),
+            Some(
+                "pattern `ab(c` is not a regular expression: found open group without closing ')'"
+            )
         );
     }
 }

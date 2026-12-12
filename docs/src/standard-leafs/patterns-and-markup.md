@@ -10,7 +10,8 @@ use std/regex::{Regex, Group, Match, Error}
 
 // A regular expression that `regex::parse` read. Matching takes time in
 // proportion to the length of the text, whatever the pattern: there are
-// no back references and no look-around.
+// no back references and no look-around. `\w`, `\d`, `\s`, `\b` and
+// `(?i)` know ASCII only, and there are no `\p{...}` classes.
 pub struct Regex {
     pub pattern: String,
 }
@@ -36,8 +37,9 @@ pub struct Match {
 }
 
 // The pattern read once, to match with the other functions. `Invalid`,
-// with what is wrong and where, for a pattern that is not a regular
-// expression; a string literal that is none is a compile error.
+// with what is wrong, for a pattern that is not a regular expression or
+// uses what the engine does not have (`\p{L}`); a string literal that is
+// none is a compile error.
 pub fn parse(pattern: String) -> Result<Regex, Error>
 // The pattern with every character that has a meaning in a pattern taken
 // as it is: `regex::escape("1+1")` is `"1\\+1"`.
@@ -60,8 +62,9 @@ pub fn split(regex: Regex, text: String, limit: Int = 9223372036854775807) -> Li
     requires limit >= 1 else "`limit` is the most pieces to return, one or more"
 ```
 
-- **A pattern is read once.** `regex::parse(pattern)?` gives a `Regex`; the other functions take it and cannot fail. A pattern from a user's input is checked where it comes in: a bad one is an `Invalid` error that says what is wrong and at which character (`` pattern `ab(c` is not a regular expression: unclosed group at character 2 ``). A pattern written as a string literal, `regex::parse("ab(c")`, is checked when the program is compiled, and a bad one is that error at compile time. A `Regex` written as a struct literal with a bad pattern stops the program at its first use.
-- **Time grows with the text, never with the pattern's tries.** The syntax is that of RE2: classes (`\d`, `\w`, `\s`, `[a-z]`, `\p{L}`), repeats (`*`, `+`, `?`, `{2,4}` and their lazy forms with `?`), anchors (`^`, `$`, `\b`), flags (`(?i)`, `(?m)`, `(?s)`) and groups (`(...)`, `(?:...)`, `(?<name>...)`). There are no back references and no look-around, so no pattern takes exponential time on a hostile text.
+- **A pattern is read once.** `regex::parse(pattern)?` gives a `Regex`; the other functions take it and cannot fail. A pattern from a user's input is checked where it comes in: a bad one is an `Invalid` error that says what is wrong (`` pattern `ab(c` is not a regular expression: found open group without closing ')' ``). A pattern written as a string literal, `regex::parse("ab(c")`, is checked when the program is compiled, and a bad one is that error at compile time. A `Regex` written as a struct literal with a bad pattern stops the program at its first use.
+- **Time grows with the text, never with the pattern's tries.** The syntax is that of RE2 without its Unicode tables: classes (`\d`, `\w`, `\s`, `[a-z]`, `[[:alpha:]]`), repeats (`*`, `+`, `?`, `{2,4}` and their lazy forms with `?`), anchors (`^`, `$`, `\b`), flags (`(?i)`, `(?m)`, `(?s)`) and groups (`(...)`, `(?:...)`, `(?<name>...)`). There are no back references and no look-around, so no pattern takes exponential time on a hostile text. The engine is built for a small program rather than for speed: matching a large text is slower than in a tuned engine, though still linear.
+- **Classes and case are ASCII.** `\d` is `[0-9]`, `\w` is `[0-9A-Za-z_]`, `\s` is `[\t\n\v\f\r ]`, and `\b` is the edge between those word characters and anything else, so `é` is no word character. `(?i)` folds `A`–`Z` only: `(?i)é` does not match `É`. There are no Unicode classes (`\p{L}`, `\pL`, `\P{...}`) and no class intersection, difference or nesting (`[a-z&&b]`, `[a-z--b]`, `[a[b]]`): such a pattern is an `Invalid` error, or a compile error when it is a literal. A pattern for letters beyond ASCII writes them out, as in `[a-zA-Zà-ÿ]`; `.` and `[^β]` still match any character.
 - **A backslash in a string literal is written `\\`**: the pattern `\d+` is the literal `"\\d+"`. In a replacement, `$1` is a group by number and `\${name}` by name: `${` starts an interpolation in a string literal, so it is escaped.
 - **Positions count characters**, as `index_of` and `slice` do, so `text.slice(found.start, found.end)` is `found.text`.
 - **`limit` is the most matches** `find_all` returns and `replace` replaces, and the most pieces `split` returns; without it, all.
