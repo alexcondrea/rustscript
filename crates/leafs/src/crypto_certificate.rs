@@ -89,6 +89,14 @@ impl Parsed {
         }))
     }
 
+    pub(crate) fn issuer(&self) -> &x509_cert::name::Name {
+        &self.certificate.tbs_certificate.issuer
+    }
+
+    pub(crate) fn der(&self) -> &[u8] {
+        &self.der
+    }
+
     pub(crate) fn subject(&self) -> &x509_cert::name::Name {
         &self.certificate.tbs_certificate.subject
     }

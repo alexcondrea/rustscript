@@ -142,8 +142,10 @@ impl ParsedCrl {
 }
 
 /// `Err` when one of `crls` that the issuer of a certificate in the chain
-/// from `leaf` signed revokes that certificate. The chain is followed by
-/// `issued_by` through `intermediates` up to one of `roots`.
+/// from `leaf` signed revokes that certificate. It runs once
+/// `verify_chain` has accepted the chain, which checked every signature,
+/// so a certificate's issuers are the candidates that carry its issuer
+/// name, up to one of `roots`.
 pub(crate) fn check_revocation(
     leaf: &Parsed,
     intermediates: &[Parsed],
@@ -155,35 +157,38 @@ pub(crate) fn check_revocation(
     }
     let mut current = leaf;
     for _ in 0..=intermediates.len() {
-        let Some((issuer, is_root)) = roots
-            .iter()
-            .map(|root| (root, true))
-            .chain(
-                intermediates
-                    .iter()
-                    .map(|intermediate| (intermediate, false)),
-            )
-            .find(|(candidate, _)| current.issued_by(candidate))
-        else {
-            return Ok(());
-        };
+        let from_roots = issuers_of(current, roots);
+        let from_intermediates = issuers_of(current, intermediates);
         let serial = current.serial();
-        if crls
-            .iter()
-            .any(|crl| crl.revokes(&serial) && crl.issued_by(issuer))
-        {
-            return Err(format!(
-                "the certificate `{}` with serial `{serial}` is revoked by a CRL of `{}`",
-                current.subject(),
-                issuer.subject()
-            ));
+        for issuer in from_roots.iter().chain(&from_intermediates) {
+            if crls
+                .iter()
+                .any(|crl| crl.revokes(&serial) && crl.issued_by(issuer))
+            {
+                return Err(format!(
+                    "the certificate `{}` with serial `{serial}` is revoked by a CRL of `{}`",
+                    current.subject(),
+                    issuer.subject()
+                ));
+            }
         }
-        if is_root {
-            return Ok(());
+        match (from_roots.is_empty(), from_intermediates.first()) {
+            (true, Some(next)) => current = next,
+            _ => return Ok(()),
         }
-        current = issuer;
     }
     Ok(())
+}
+
+/// The candidates that carry `certificate`'s issuer name, other than
+/// `certificate` itself.
+fn issuers_of<'a>(certificate: &Parsed, candidates: &'a [Parsed]) -> Vec<&'a Parsed> {
+    candidates
+        .iter()
+        .filter(|candidate| {
+            candidate.subject() == certificate.issuer() && candidate.der() != certificate.der()
+        })
+        .collect()
 }
 
 #[cfg(test)]

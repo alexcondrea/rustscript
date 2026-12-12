@@ -282,7 +282,8 @@ pub struct RevokedCertificate {
 pub fn parse_crl(der: Bytes) -> Result<Crl, Error>
 // Whether `issuer` issued `crl`: `crl` names it as its issuer, `issuer` is
 // a CA whose key usages, if it lists any, include `CrlSign`, and its key
-// made the signature.
+// made the signature (RSA PKCS #1 v1.5, ECDSA or Ed25519; `false` for
+// RSA-PSS, so `verify_chain` passes over a CRL signed that way).
 pub fn crl_issued_by(crl: Crl, issuer: Certificate) -> Bool
 // A CRL revoking `revoked`, numbered `number` (a positive number in hex,
 // one higher with every list), signed by `signer`, the private key of the

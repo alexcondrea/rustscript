@@ -380,13 +380,13 @@ pub struct RevokedCertificate {
 // The CRL in DER bytes (an `X509 CRL` block of PEM).
 pub fn parse_crl(der: Bytes) -> Result<Crl, Error>
 // Whether `issuer` issued `crl`: its name, a CA allowed to sign CRLs, its
-// key's signature.
+// key's signature (`false` for RSA-PSS).
 pub fn crl_issued_by(crl: Crl, issuer: Certificate) -> Bool
 // A CRL revoking `revoked`, signed by `signer`, the private key of `issuer`.
 pub fn create_crl(revoked: List<RevokedCertificate>, number: String, this_update: DateTime, next_update: DateTime, signer: PrivateKey, issuer: Certificate) -> Result<Crl, Error>
 ```
 
-A CA publishes a certificate revocation list (CRL) of the serial numbers it has revoked. `verify_chain` takes the lists the program has in `crls`: a certificate of the chain is revoked when a CRL its own issuer signed lists its serial, and the error names it. A CRL counts whatever its `this_update` and `next_update` say, so fetching a fresh one is the program's job; with no `crls` nothing is checked for revocation. `create_crl` signs as `create_certificate` does, deterministically; `number` should grow with every list the CA issues, and an issuer whose key usages leave out `CrlSign` is `Invalid`.
+A CA publishes a certificate revocation list (CRL) of the serial numbers it has revoked. `verify_chain` takes the lists the program has in `crls`: a certificate of the chain is revoked when a CRL its own issuer signed lists its serial, and the error names it. A CRL whose signature `crl_issued_by` cannot check (RSA-PSS) does not count. A CRL counts whatever its `this_update` and `next_update` say, so fetching a fresh one is the program's job; with no `crls` nothing is checked for revocation. `create_crl` signs as `create_certificate` does, deterministically; `number` should grow with every list the CA issues, and an issuer whose key usages leave out `CrlSign` is `Invalid`.
 
 ```rust
 use std/crypto::{Certificate, Crl, PrivateKey, RevokedCertificate, Error}

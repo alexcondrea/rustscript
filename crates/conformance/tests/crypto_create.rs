@@ -11,6 +11,10 @@ const X25519_KEY: &str = "MC4CAQAwBQYDK2VuBCIEIJjl4vvytmqHfvkOX7W9fKMwJYFWvwOs19
 /// OpenSSL made a P-256 CA whose name holds a `PrintableString`, `UTF8String`s
 /// and an `IA5String`, and its key.
 const OPENSSL_CA_PEM: &str = "-----BEGIN CERTIFICATE-----\nMIICHDCCAcGgAwIBAgIUMHqrT4zPaBBfKSyx3MGnBEJg7JgwCgYIKoZIzj0EAwIw\nWjELMAkGA1UEBhMCREUxFTATBgNVBAoMDEV4YW1wbGUgR21iSDEVMBMGA1UEAwwM\nRXhhbXBsZSBSb290MR0wGwYJKoZIhvcNAQkBFg5jYUBleGFtcGxlLmNvbTAgFw0y\nNjEyMTIxMzEzNDRaGA8yMTI2MTExODEzMTM0NFowWjELMAkGA1UEBhMCREUxFTAT\nBgNVBAoMDEV4YW1wbGUgR21iSDEVMBMGA1UEAwwMRXhhbXBsZSBSb290MR0wGwYJ\nKoZIhvcNAQkBFg5jYUBleGFtcGxlLmNvbTBZMBMGByqGSM49AgEGCCqGSM49AwEH\nA0IABHY7WElEL8YzcZ84LTOKgRFK5KFdthYImolcJzFrE+XDfT6M8k/bP7p5PlcG\nODwFkjiYpD/02+hG8rtcS9JXboyjYzBhMB0GA1UdDgQWBBSYsVBw8C43AW2Ibw5R\nzj6LHdnUuTAfBgNVHSMEGDAWgBSYsVBw8C43AW2Ibw5Rzj6LHdnUuTAPBgNVHRMB\nAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBBjAKBggqhkjOPQQDAgNJADBGAiEA0IL0\nufx/bY92Ny4p3GSSJZsMICKmfkYWXCgjBJpKZ5sCIQC5F7dbSrvRWB9F4EZjbchr\nkgSlfKlICDpQLZ2ho1XQSQ==\n-----END CERTIFICATE-----";
+/// OpenSSL made an RSA CA with `RSA_KEY`, and a leaf for `pss.example`
+/// with serial `2a` that it signed with RSA-PSS.
+const PSS_CA_PEM: &str = "-----BEGIN CERTIFICATE-----\nMIIDCTCCAfGgAwIBAgIUVGXJDuh1nNoMAIc7AWvIUUD+wNMwDQYJKoZIhvcNAQEL\nBQAwEzERMA8GA1UEAwwIUFNTIFJvb3QwIBcNMjYxMjEyMTMyNDUwWhgPMjEyNjEx\nMTgxMzI0NTBaMBMxETAPBgNVBAMMCFBTUyBSb290MIIBIjANBgkqhkiG9w0BAQEF\nAAOCAQ8AMIIBCgKCAQEAzTCu7GZnHQrgzrmLrQqBkkS1SCTb6LrIqnhP91AtPAJT\nsQgvqa72OizCKh+ZDcWbaf8zMeCGSQ/N0y5d0SBo2zYMX447IQWxU8Ry/zWdKvmz\n41qf0MnAa8aHoDfGhFthBxyoxNq8Bxx5JpqTyQ9UGMrAtjIsY6Xtjpzyr/uL008d\n5eCMPaGmBWRg3hjUtQLWIbw0RPLrx0r6MIsO0yQk4RQh3V5JYCKIvkC7m5ju9KP+\nEM4Xo8CJ1IX5OyCfn/m6UBOfBTMIHf7swDAWfs5DoWVKjSt91eK4iTCKyvvLjxdM\na1d4hUz58LlCDlDuEegtMRnNiMa4bE8I1R7TonaT+wIDAQABo1MwUTAdBgNVHQ4E\nFgQUK/Zs2szn2a+P2OnvqB3jW93PFjgwHwYDVR0jBBgwFoAUK/Zs2szn2a+P2Onv\nqB3jW93PFjgwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAMkIR\n4ood4JPcQZwvN9Mau9xW5FCw6lc+eldOu7rIPdREfhypvY3YhebWTIqgpYrWKAgA\n0e4sD+O3uvOHo1n0mCWcLRon3FLNtVa+h3DXUqj+4b2sMljZ8Nm8COAtUMGoJnKE\nzeWIhavtjcd2CiS0MiTc5AdT9+IfbFtgUhjLTh3YeU8HAWDZJpzx6CwLF26J1r7V\nGs8e4AewHR6MzBE7u0aaF9+UHhiaQf6ojdcLNuXAsCebb99hUSttWlh1UopnFSlz\nbtT+dxjhygQPKMSY7lSi7r0I2Qwhi9nd0uRmkcrUO1hxcQUp12ridxJgV/RM3zP8\nOyJPoSGyTh3U0bghrw==\n-----END CERTIFICATE-----";
+const PSS_LEAF_PEM: &str = "-----BEGIN CERTIFICATE-----\nMIICqDCCAVygAwIBAgIBKjBBBgkqhkiG9w0BAQowNKAPMA0GCWCGSAFlAwQCAQUA\noRwwGgYJKoZIhvcNAQEIMA0GCWCGSAFlAwQCAQUAogMCASAwEzERMA8GA1UEAwwI\nUFNTIFJvb3QwIBcNMjYxMjEyMTMyNDUwWhgPMjEyNjExMTgxMzI0NTBaMBYxFDAS\nBgNVBAMMC3Bzcy5leGFtcGxlMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOKpE\nhWoh8vfV/8pIj/GfhyU5Q+oWMjqxB7qMqyks9p/rE8DMgSMDOXjpGXOUIO7jVZop\necWLf/Ch6dHuWuIu1aNlMGMwFgYDVR0RBA8wDYILcHNzLmV4YW1wbGUwCQYDVR0T\nBAIwADAdBgNVHQ4EFgQUQ3yzbrmgKPZPSl2r+uxs6nxZ0t8wHwYDVR0jBBgwFoAU\nK/Zs2szn2a+P2OnvqB3jW93PFjgwQQYJKoZIhvcNAQEKMDSgDzANBglghkgBZQME\nAgEFAKEcMBoGCSqGSIb3DQEBCDANBglghkgBZQMEAgEFAKIDAgEgA4IBAQCIbPLM\nCCAKAdoHFugcjtXpRcl5mFSDDx/rX5DOmOR76UfDl6Zzg5M2rWpsCkIv1S4tvguX\nbpvNKT0+mql/vNSZAPfNFiutXE2pUUtk32EsQ1tyOz2m/Cgh5bfmRqzgs3U2pkP5\n5Af/BhDqP8LmIrChbg5AK1jy7avOBzHh5vI8j+Y3yN3s5cW5jIADrTEG5+VHA4uF\nDyngnoIR5FFWng4fnw/UbHnXKj+bM6kc9A06tNWU4nEqelT+6Uz5Upg1OHamSerz\nw/ymDybJk/Buczhto6v4VF/G7+TBqTouO/a7gzu2bukiEg1/XYf92Z8079wxza7q\nU+2zp7CLpKBWR6d9\n-----END CERTIFICATE-----";
 const OPENSSL_CA_KEY: &str = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgNaPnd6+EPuF2saZ1zm/RByDo/Vfne/gN+vxyUHiPJIShRANCAAR2O1hJRC/GM3GfOC0zioERSuShXbYWCJqJXCcxaxPlw30+jPJP2z+6eT5XBjg8BZI4mKQ/9NvoRvK7XEvSV26M";
 
 /// Runs `body` in a `main` with the keys `ed25519`, `p256`, `p384`, `rsa`
@@ -313,6 +317,24 @@ fn a_revoked_intermediate_breaks_the_chain_below_it() {
     }"#
         ),
         "Ok(())\nthe certificate `CN=Intermediate` with serial `0b` is revoked by a CRL of `CN=Test Root,O=Test,C=DE`"
+    );
+}
+
+#[test]
+fn a_crl_revokes_a_leaf_its_ca_signed_with_rsa_pss() {
+    let read = |pem: &str| {
+        format!(
+            "crypto::parse_certificate((encoding::parse_pem(\"{}\")?[0]?.data) ?? Bytes.from_utf8(\"\"))?",
+            pem.replace('\n', "\\n")
+        )
+    };
+    assert_eq!(
+        created(&format!(
+            "    let pss_ca = {}\n    let pss_leaf = {}\n    let crl = crypto::create_crl([RevokedCertificate {{ serial: \"2a\", revoked_at: start }}], \"01\", start, end, rsa, pss_ca)?\n    println(\"${{crypto::issued_by(pss_leaf, pss_ca)}} ${{crypto::verify_chain(pss_leaf, [], [pss_ca], at)}}\")\n    match crypto::verify_chain(pss_leaf, [], [pss_ca], at, None, [crl]) {{\n        Ok(_) => println(\"ok\"),\n        Err(e) => println(e.message),\n    }}",
+            read(PSS_CA_PEM),
+            read(PSS_LEAF_PEM)
+        )),
+        "false Ok(())\nthe certificate `CN=pss.example` with serial `2a` is revoked by a CRL of `CN=PSS Root`"
     );
 }
 
