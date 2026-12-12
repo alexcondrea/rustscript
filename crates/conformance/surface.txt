@@ -1,0 +1,327 @@
+# The surface of the core language: everything a program can write without an import.
+# One line per entry: key | how it is written | what it is for.
+# The keys come from the compiler (crates/conformance/tests/surface.rs compares both ways),
+# so an entry cannot be added to the language without a line here, and a line cannot outlive its entry.
+# Two ways to do one thing are listed in surface_overlaps.txt, not here.
+# The page docs/src/language/surface.md is generated from this file: UPDATE_SURFACE=1 cargo test -p rsc-conformance --test surface
+# Standard modules, leafs and capabilities are not part of this list.
+
+# ---- declarations ----
+item:use | `use billing::{Invoice}` | make a module, and the types it names, usable in this file
+item:struct | `struct Point { x: Int, y: Int = 0 }` | a record type with named fields; a field without `pub` is read, written and built only inside its module
+item:enum | `enum Shape { Dot, Circle(Float) }` | a type that is one of several named variants
+item:interface | `interface Shape { fn area(self) -> Float; }` | a set of methods several types can provide
+item:impl | `impl Point { ... }`, `impl Shape for Circle { ... }`, `impl String { pub fn shout(self) -> String { ... } }` | the methods of a type, or how it provides an interface; a method without `pub` is called only inside its module, and a method of an interface impl is as visible as the interface; on a built-in type a module adds methods that only files importing the module have
+item:capability | `capability Mailer { fn send(to: String) }` | a named group of calls into the outside world, tracked as `!Mailer`
+item:const | `const MAX: Int = 10`, `pub const LIMITS: List<Int> = [1, 2]` | a name for a value known when the program is compiled (literals, operators, other `const`s, list, map, tuple, struct and enum literals); used by its name in its module and as `module::MAX` from another, if `pub`
+item:fn | `fn add(a: Int, b: Int = 1) -> Int { a + b }` | a function
+item:fn-declaration | `pub fn slugify(title: String) -> String` | a function a native leaf provides, declared in its contract only
+item:test | `test "adds" { ... }` | a test next to the code it checks
+
+variant:unit | `Dot` | a variant without data
+variant:tuple | `Circle(Float)` | a variant with positional data
+variant:struct | `Rect { w: Float, h: Float }` | a variant with named data
+
+# ---- parts of a declaration or a call ----
+part:type-parameters | `fn first<T>(items: List<T>) -> T?`, `struct Box<T> { value: T }` | a function or a type that works for any type put in its place
+part:type-bounds | `fn max<T: Ordered>(a: T, b: T) -> T`, `fn has<T: Equatable>(items: List<T>, x: T) -> Bool`, `impl<T: Ordered> Box { ... }` | what a type parameter must support: `Equatable` for `==`, `!=` and lookups by equality, `Ordered` (which includes `Equatable`) for `<`, `>`, `<=`, `>=` and sorting; a type parameter without a bound supports neither
+part:receiver | `fn area(self) -> Float` | the value a method is called on
+part:return-type | `-> Int` | the type of what a function gives back; without it, nothing
+part:effects | `fn load() -> Int !Sql` | the capabilities a function uses, which its callers must name too
+part:requires | `fn page(size: Int) -> Int requires size > 0 else "a page holds at least one item"` | what the arguments of a call must satisfy; a call with constant arguments (literals, or a `let` of a constant) that break it is an error, any other call is checked when it runs
+part:default-argument | `fn area(w: Int, h: Int = 1)` | the value of a parameter when a call leaves it out; it comes after every parameter without one, and an argument is passed by position, and it cannot read another parameter
+part:field-default | `y: Int = 0` | the value of a field when a struct value leaves it out
+part:match-guard | `Some(n) if n > 5 => "many"` | a further condition on a pattern that can fail; a failing guard goes on with the next arm
+part:tail-expression | `fn double(n: Int) -> Int { n * 2 }` | the last expression of a block is its value
+
+# ---- statements ----
+stmt:let | `let x = 1`, `let Some(x) = found else { return 0 }` | bind a value that does not change; with `else`, leave when the pattern does not match
+stmt:var | `var count = 0` | bind a value that later statements may change
+stmt:assign | `count = 5`, `point.x = 2`, `totals[key] = 1` | change a `var`, one of its fields or one of its elements
+stmt:expr | `log(x)` | evaluate an expression for what it does
+
+# ---- expressions ----
+expr:unit | `()` | the value of "nothing"
+expr:int | `42` | a whole number
+expr:float | `3.14` | a floating-point number
+expr:decimal | `19.99d` | an exact decimal number
+expr:bool | `true`, `false` | a truth value
+expr:string | `"text"`, `"""several lines"""` | a text
+expr:interpolated | `"total: ${sum}"` | a text with values put into it
+expr:self | `self` | the value a method was called on
+expr:ident | `count` | the value of a name
+expr:path | `Shape::Dot`, `billing::total` | a variant of an enum, or a function of a module
+expr:tuple | `(a, b)` | several values as one
+expr:list | `[1, 2, 3]` | a list
+expr:map | `{"a": 1}` | a map
+expr:struct | `Point { x: 1 }`, `Point { ...base, x: 1 }` | a struct value, optionally copied from another with fields replaced
+expr:unary | `-x`, `!done` | a value with a prefix operator
+expr:binary | `a + b`, `a == b`, `a ?? b` | two values with an operator between them
+expr:range | `0..n` | the whole numbers from the start up to, not including, the end
+expr:field | `point.x`, `user?.name` | a field of a value; with `?.`, `None` when the value is `None`
+expr:index | `items[0]`, `totals[key]` | an element of a list or a map, as an optional
+expr:call | `add(1, 2)` | call a function
+expr:method-call | `items.len()`, `user?.label()` | call a method of a value
+expr:try | `load()?` | take the `Ok` value, or return the `Err` from this function
+expr:block | `{ let x = 1` and `x + 1 }` on the next line, then `}` | several statements with the value of the last expression
+expr:if | `if x > 0 { 1 } else { 2 }` | choose between two branches by a condition
+expr:for | `for item in items { ... }` | run a body once per element; as an expression, the list of the body's values
+expr:match | `match shape { Shape::Dot => 0.0, Shape::Circle(r) => r }` | choose a branch by the shape of a value, with every case covered
+expr:closure | `fn(x) { x + 1 }` | a function as a value
+expr:mock | `mock Sql { query(sql, params) => Ok([]) } in { ... }` | replace a capability for a block, in tests
+expr:html | `<p class="x">${name}</p>` | an escaped piece of HTML
+expr:return | `return x` | leave the function with a value
+expr:break | `break` | leave the loop
+expr:continue | `continue` | go to the next element of the loop
+
+# ---- patterns ----
+pattern:wildcard | `_` | match anything and name nothing
+pattern:ident | `x` | match anything and name it
+pattern:literal | `0`, `"GET"` | match one value
+pattern:tuple | `(a, b)` | match each part of a tuple
+pattern:list | `[first, second]`, `[first, ..]` | match a list by its elements
+pattern:variant | `Some(x)`, `Shape::Circle(r)`, `Shape::Rect { w, h }` | match one variant and name its data
+
+# ---- types ----
+typeform:unit | `()` | the type of "nothing"
+typeform:named | `Int`, `List<Int>`, `Invoice` | a built-in or declared type
+typeform:optional | `Int?` | a value or `None`
+typeform:tuple | `(Int, String)` | several types as one
+typeform:fn | `fn(Int) -> Int` | the type of a function value
+
+type:Bool | `Bool` | true or false
+type:Int | `Int` | a whole number (64 bit)
+type:Float | `Float` | a floating-point number
+type:Decimal | `Decimal` | an exact decimal number, for money
+type:String | `String` | a text
+type:Bytes | `Bytes` | raw bytes
+type:DateTime | `DateTime` | a point in time (UTC, to the nanosecond)
+type:Date | `Date` | a day of the calendar, without a time of day or zone
+type:Duration | `Duration` | a span of time, to the nanosecond (about 292 years either way)
+type:Zone | `Zone` | a named IANA time zone, for wall clock parts and layouts
+type:Html | `Html` | escaped HTML built with `<tag>`
+type:Json | `Json` | a JSON value of unknown shape; a type of `std/json`, imported with `use std/json::{Json}`
+type:List | `List<T>` | an ordered list
+type:Map | `Map<K, V>` | keys with values, in insertion order
+type:Result | `Result<T, E>` | a value (`Ok`) or an error (`Err`)
+type:SqlParam | `SqlParam` | a value passed to an SQL statement
+
+# ---- operators ----
+op:+ | `a + b` | add numbers, join lists or bytes
+op:- | `a - b` | subtract
+op:* | `a * b` | multiply
+op:/ | `a / b` | divide
+op:% | `a % b` | remainder, with the sign of the left operand; exact for a `Decimal`
+op:== | `a == b` | equal
+op:!= | `a != b` | not equal
+op:< | `a < b` | less than
+op:<= | `a <= b` | less than or equal
+op:> | `a > b` | greater than
+op:>= | `a >= b` | greater than or equal
+op:&& | `a && b` | both
+op:|| | `a || b` | at least one
+op:?? | `a ?? b` | the value of an optional, or a fallback when it is `None`
+op:& | `a & b` | the bits set in both `Int`s
+op:| | `a | b` | the bits set in at least one `Int`
+op:^ | `a ^ b` | the bits set in exactly one `Int` (exclusive or, not a power)
+op:<< | `n << count` | the bits of an `Int` moved to the left, zeros coming in; a count of 64 or more gives `0`, a negative one is an error
+op:>> | `n >> count` | the bits of an `Int` moved to the right, the sign bit coming in; a count of 64 or more gives `0` or `-1`, a negative one is an error
+unary:- | `-x` | negate a number
+unary:! | `!done`, `!bits` | negate a truth value; flip every bit of an `Int`
+assign:= | `x = y` | set
+assign:+= | `x += y` | add to
+assign:-= | `x -= y` | subtract from
+assign:*= | `x *= y` | multiply by
+assign:/= | `x /= y` | divide by
+assign:&= | `x &= y` | keep only the bits also set in `y`
+assign:|= | `x |= y` | set the bits of `y` too
+assign:^= | `x ^= y` | flip the bits set in `y`
+assign:<<= | `x <<= n` | move the bits to the left
+assign:>>= | `x >>= n` | move the bits to the right
+
+# ---- built-in values and functions ----
+value:None | `None` | the missing value of an optional
+ctor:Some | `Some(x)` | a present value of an optional
+ctor:Ok | `Ok(x)` | the success of a `Result`
+ctor:Err | `Err(e)` | the failure of a `Result`
+fn:print | `print(text)` | write a `String` to standard output
+fn:println | `println(text)` | write a `String` to standard output, followed by a line break
+fn:assert | `assert(done)` | fail the test or the program when a condition is false
+fn:assert_eq | `assert_eq(found, expected)` | fail, showing both values, when two values differ
+fn:concurrent | `concurrent(a(), b())` | run several calls at the same time and get all their results
+fn:concurrent_each | `concurrent_each(items, 4, fn(item) { ... })` | call a function for every element, at most that many calls at a time, and get the results in the order of the elements
+
+# ---- methods of every value ----
+
+# ---- Int, Float, Decimal, Bool ----
+method:Int.abs | `n.abs()` | the number without its sign
+method:Int.min | `n.min(m)` | the smaller of two numbers
+method:Int.max | `n.max(m)` | the greater of two numbers
+method:Int.compare | `n.compare(m)` | `-1`, `0` or `1` as the first number is smaller, equal or greater: what `sort_by` takes
+method:Int.to_base | `n.to_base(16)` | the number as text in a base from 2 to 36, letters in lower case
+method:Int.wrapping_add | `n.wrapping_add(m)` | the sum on the 64 bits, wrapping around instead of stopping on overflow, for hashes and checksums
+method:Int.wrapping_sub | `n.wrapping_sub(m)` | the difference on the 64 bits, wrapping around instead of stopping on overflow
+method:Int.wrapping_mul | `n.wrapping_mul(m)` | the product on the 64 bits, wrapping around instead of stopping on overflow
+static:Int.parse | `Int.parse(text, base)` | read a whole number from a text, in a base from 2 to 36 (default 10), as an optional
+static:Int.from_decimal | `Int.from_decimal(d)` | a decimal as a whole number, fraction cut off
+static:Int.from_float | `Int.from_float(f)` | a float as a whole number, fraction cut off
+method:Float.abs | `f.abs()` | the number without its sign, as a float
+method:Float.min | `f.min(g)` | the smaller of two numbers; a `NaN` counts as greater than every number, as when sorting
+method:Float.max | `f.max(g)` | the greater of two numbers; a `NaN` counts as greater than every number, as when sorting
+method:Float.compare | `f.compare(g)` | `-1`, `0` or `1` as the first number is smaller, equal or greater; a `NaN` counts as greater than every number, as when sorting
+method:Float.ceil | `f.ceil()` | the next whole number upwards, as an `Int`
+method:Float.floor | `f.floor()` | the next whole number downwards, as an `Int`
+method:Float.round | `f.round()` | the nearest whole number, as an `Int`
+method:Float.to_fixed | `f.to_fixed(2)` | the number as text with that many fractional digits, from 0 to 100, rounded half to even on its exact value
+method:Float.to_exponential | `f.to_exponential(2)` | the number as text in exponent form, such as `1.23e4`, with that many fractional digits
+static:Float.parse | `Float.parse(text)` | read a float from a text, as an optional
+static:Float.from_int | `Float.from_int(n)` | a whole number as a float
+static:Float.from_decimal | `Float.from_decimal(d)` | a decimal as a float
+method:Decimal.abs | `d.abs()` | the number without its sign, as a decimal; the one value that cannot be negated is a run-time error
+method:Decimal.min | `d.min(e)` | the smaller of two decimals
+method:Decimal.max | `d.max(e)` | the greater of two decimals
+method:Decimal.compare | `d.compare(e)` | `-1`, `0` or `1` as the first decimal is smaller, equal or greater
+method:Decimal.ceil | `d.ceil()` | the next whole number upwards, as an `Int`; one that does not fit is a run-time error
+method:Decimal.floor | `d.floor()` | the next whole number downwards, as an `Int`; one that does not fit is a run-time error
+method:Decimal.round | `d.round(2)` | the decimal with exactly that many fractional digits
+static:Decimal.parse | `Decimal.parse(text)` | read a decimal from a text, as an optional
+static:Decimal.from_int | `Decimal.from_int(n)` | a whole number as a decimal
+static:Bool.parse | `Bool.parse(text)` | read `true` or `false` from a text, as an optional
+
+# ---- String ----
+method:String.len | `text.len()` | the number of characters
+method:String.min | `text.min(other)` | the text that sorts first, by code points
+method:String.max | `text.max(other)` | the text that sorts last, by code points
+method:String.compare | `text.compare(other)` | `-1`, `0` or `1` as the text sorts before, with or after the other, by code points
+static:String.from_code_points | `String.from_code_points(points)` | the text of a list of Unicode code points, `None` when one is not a Unicode scalar value
+
+# ---- Bytes, DateTime, Html ----
+method:Bytes.contains | `data.contains(part)` | whether `part` occurs in the bytes
+method:Bytes.ends_with | `data.ends_with(part)` | whether the bytes end with `part`
+method:Bytes.index_of | `data.index_of(part)` | the byte position where `part` first occurs, as `Int?`
+method:Bytes.is_utf8 | `data.is_utf8()` | whether the bytes are valid UTF-8, which `to_utf8` reads without replacing anything
+method:Bytes.last_index_of | `data.last_index_of(part)` | the byte position where `part` last occurs, as `Int?`
+method:Bytes.len | `data.len()` | the number of bytes
+method:Bytes.read_int | `data.read_int(offset, 4)`, `data.read_int(0, 2, true)` | the signed number in `size` bytes (1, 2, 4 or 8) at `offset`, big-endian unless `little_endian`; `None` when the bytes are not there
+method:Bytes.read_uint | `data.read_uint(offset, 2)` | the unsigned number in `size` bytes at `offset`; `None` when the bytes are not there or an 8-byte one is larger than the largest `Int`
+method:Bytes.read_uvarint | `data.read_uvarint(offset)` | the unsigned varint at `offset` and the number of bytes it takes, as `(Int, Int)?`
+method:Bytes.read_varint | `data.read_varint(offset)` | the signed (zigzag) varint at `offset` and the number of bytes it takes, as `(Int, Int)?`
+method:Bytes.slice | `data.slice(start, end)`, `data.slice(start)` | the bytes from position `start` up to, not including, `end` (to the end when left out); positions past the end stop there
+method:Bytes.split | `data.split(separator)` | the pieces between each occurrence of `separator`, which is one or more bytes, as `List<Bytes>`
+method:Bytes.starts_with | `data.starts_with(part)` | whether the bytes start with `part`
+method:Bytes.to_base32 | `data.to_base32()`, `data.to_base32(false)` | the bytes in base32 (RFC 4648), padded with `=` unless `padded` is `false`
+method:Bytes.to_base32_hex | `data.to_base32_hex()` | the bytes in base32 with the extended hex alphabet (`0-9A-V`), padded unless `padded` is `false`
+method:Bytes.to_base64 | `data.to_base64()`, `data.to_base64(false)` | the bytes in base64 (RFC 4648), padded with `=` unless `padded` is `false`
+method:Bytes.to_base64_url | `data.to_base64_url(false)` | the bytes in base64 with the URL and file name alphabet (`-` and `_`), padded unless `padded` is `false`
+method:Bytes.to_hex | `data.to_hex()` | the bytes as lowercase hexadecimal, two digits each
+method:Bytes.to_quoted_printable | `body.to_quoted_printable()` | the bytes in quoted-printable (RFC 2045) for mail: printable ASCII stays, other bytes are `=XX`, line breaks are `\r\n` and lines longer than 76 are broken with `=`
+method:Bytes.to_utf8 | `data.to_utf8()` | the bytes as a text
+static:Bytes.from_base32 | `Bytes.from_base32(text) ?? fallback` | the bytes a base32 text holds, padded or not; `None` for a text base32 cannot write
+static:Bytes.from_base32_hex | `Bytes.from_base32_hex(text)` | the bytes a base32 text with the extended hex alphabet holds; `None` if it is not one
+static:Bytes.from_base64 | `Bytes.from_base64(text) ?? fallback` | the bytes a base64 text holds, padded or not; `None` for a text base64 cannot write
+static:Bytes.from_base64_url | `Bytes.from_base64_url(token)` | the bytes a base64 text with the URL alphabet holds, padded or not; `None` if it is not one
+static:Bytes.from_hex | `Bytes.from_hex(text)` | the bytes hexadecimal digits hold, two per byte, either case; `None` for anything else
+static:Bytes.from_int | `Bytes.from_int(n, 4)`, `Bytes.from_int(n, 2, true)` | `n` in `size` bytes (1, 2, 4 or 8), big-endian unless `little_endian`; a number that fits neither the signed nor the unsigned range of that size is a runtime error
+static:Bytes.from_quoted_printable | `Bytes.from_quoted_printable(text)` | the bytes a quoted-printable text holds, broken lines joined; `None` for a `=` without two hex digits
+static:Bytes.from_utf8 | `Bytes.from_utf8(text)` | a text as bytes
+static:Bytes.from_uvarint | `Bytes.from_uvarint(n)` | `n`, 0 or more, as an unsigned varint: 7 bits a byte, the high bit set on every byte but the last
+static:Bytes.from_varint | `Bytes.from_varint(n)` | `n` as a signed varint, zigzag-encoded so that small negative numbers stay short
+method:DateTime.to_iso | `at.to_iso()` | the time as ISO 8601 text
+method:DateTime.unix | `at.unix()` | the time as seconds since 1970
+static:DateTime.from_unix | `DateTime.from_unix(seconds)` | the time of a count of seconds since 1970
+static:DateTime.parse | `DateTime.parse(text, layout, zone)` | read a time from RFC 3339 text (`Z` or an offset such as `+02:00`, converted to UTC), or with a layout, a text without an offset read as wall clock time of the zone (default UTC), as an optional
+method:DateTime.hour | `at.hour(zone)` | the hour on the wall clock of the zone (default UTC)
+method:DateTime.minute | `at.minute(zone)` | the minute on the wall clock of the zone (default UTC)
+method:DateTime.second | `at.second(zone)` | the second on the wall clock of the zone (default UTC)
+method:DateTime.nanosecond | `at.nanosecond()` | the nanoseconds within the second
+method:DateTime.date | `at.date(zone)` | the calendar day in the zone (default UTC)
+method:DateTime.add_years | `at.add_years(count, zone)` | the same wall clock time years later in the zone; a day the month lacks carries over
+method:DateTime.add_months | `at.add_months(count, zone)` | the same wall clock time months later in the zone; a day the month lacks carries over
+method:DateTime.add_days | `at.add_days(count, zone)` | the same wall clock time days later in the zone, across summer time changes
+method:DateTime.truncate | `at.truncate(unit)` | the time rounded down to a multiple of a `Duration`
+method:DateTime.round | `at.round(unit)` | the time rounded to the nearest multiple of a `Duration`
+method:DateTime.min | `at.min(other)` | the earlier of two times
+method:DateTime.max | `at.max(other)` | the later of two times
+method:DateTime.compare | `at.compare(other)` | `-1`, `0` or `1` as the time is earlier, the same or later
+method:DateTime.format | `at.format(layout, zone)` | the time as text in a `%Y-%m-%d` layout, on the wall clock of the zone (default UTC)
+static:Date.parse | `Date.parse(text, layout)` | read a date from `YYYY-MM-DD` or a layout, as an optional
+static:Date.from_parts | `Date.from_parts(year, month, day)` | the date of a year, month and day, `None` when it does not exist
+method:Date.year | `day.year()` | the year
+method:Date.month | `day.month()` | the month, 1 to 12
+method:Date.day | `day.day()` | the day of the month, 1 to 31
+method:Date.weekday | `day.weekday()` | the day of the week, Monday 1 to Sunday 7
+method:Date.year_day | `day.year_day()` | the day of the year, 1 to 366
+method:Date.iso_week | `day.iso_week()` | the ISO 8601 week-numbering year and week, as `(year, week)`
+method:Date.add_years | `day.add_years(count)` | the date years later; a day the month lacks carries over (Feb 29 + 1 year is Mar 1)
+method:Date.add_months | `day.add_months(count)` | the date months later; a day the month lacks carries over (Jan 31 + 1 month is Mar 2 or 3)
+method:Date.add_days | `day.add_days(count)` | the date days later
+method:Date.days_until | `day.days_until(other)` | the number of days from one date to another
+method:Date.min | `day.min(other)` | the earlier of two dates
+method:Date.max | `day.max(other)` | the later of two dates
+method:Date.compare | `day.compare(other)` | `-1`, `0` or `1` as the date is earlier, the same or later
+method:Date.at | `day.at(hour, minute, second, zone)` | the time at which the wall clock of the zone (default UTC) shows that time on the day
+method:Date.format | `day.format(layout)` | the date as text in a `%d.%m.%Y` layout
+static:Duration.hours | `Duration.hours(count)` | a duration of whole hours
+static:Duration.minutes | `Duration.minutes(count)` | a duration of whole minutes
+static:Duration.seconds | `Duration.seconds(count)` | a duration of whole seconds
+static:Duration.ms | `Duration.ms(count)` | a duration of whole milliseconds
+static:Duration.micros | `Duration.micros(count)` | a duration of whole microseconds
+static:Duration.nanos | `Duration.nanos(count)` | a duration of whole nanoseconds
+static:Duration.parse | `Duration.parse(text)` | read a duration such as `1h30m`, `1.5s` or `-250ms`, as an optional
+method:Duration.hours | `span.hours()` | the duration in whole hours, cut toward zero
+method:Duration.minutes | `span.minutes()` | the duration in whole minutes, cut toward zero
+method:Duration.seconds | `span.seconds()` | the duration in whole seconds, cut toward zero
+method:Duration.ms | `span.ms()` | the duration in whole milliseconds, cut toward zero
+method:Duration.micros | `span.micros()` | the duration in whole microseconds, cut toward zero
+method:Duration.nanos | `span.nanos()` | the duration in nanoseconds
+method:Duration.abs | `span.abs()` | the duration without its sign
+method:Duration.min | `span.min(other)` | the shorter of two durations
+method:Duration.max | `span.max(other)` | the longer of two durations
+method:Duration.compare | `span.compare(other)` | `-1`, `0` or `1` as the duration is shorter, the same or longer
+method:Duration.truncate | `span.truncate(unit)` | the duration cut toward zero to a multiple of a unit
+method:Duration.round | `span.round(unit)` | the duration rounded to the nearest multiple of a unit, halves away from zero
+static:Zone.named | `Zone.named(name)` | the IANA time zone of a name such as `Europe/Berlin`, `None` when there is none
+static:Zone.utc | `Zone.utc()` | the zone UTC, which every zone parameter defaults to
+method:Zone.offset | `zone.offset(at)` | how far the wall clock of the zone is ahead of UTC at a time
+method:Html.render | `view.render()` | the HTML as a text
+
+# ---- List ----
+method:List.len | `items.len()` | the number of elements
+method:List.push | `items.push(x)` | add an element at the end of a `var` list
+method:List.pop | `items.pop()` | take the last element off a `var` list
+
+# ---- Map ----
+method:Map.len | `totals.len()` | the number of keys
+method:Map.remove | `totals.remove(k)` | take a key and its value out of a `var` map
+
+# ---- comments ----
+comment:line | `// note` | a note to the end of the line
+comment:block | `/* note */` | a note between two marks
+
+# ---- reserved words ----
+keyword:pub | `pub` | make a declaration, a field or a method visible outside its module
+keyword:fn | `fn` | starts a function, a closure or a function type
+keyword:struct | `struct` | starts a struct
+keyword:enum | `enum` | starts an enum
+keyword:interface | `interface` | starts an interface
+keyword:impl | `impl` | starts the methods of a type
+keyword:capability | `capability` | starts a capability
+keyword:const | `const` | starts a constant
+keyword:use | `use` | starts an import
+keyword:let | `let` | starts a binding that does not change
+keyword:var | `var` | starts a binding that may change
+keyword:if | `if` | starts a choice by a condition
+keyword:else | `else` | starts the other branch of `if` or `let`, or the message of `requires`
+keyword:for | `for` | starts a loop
+keyword:in | `in` | separates the binding of a loop, or the arms of a `mock`, from what follows
+keyword:continue | `continue` | goes to the next element
+keyword:break | `break` | leaves the loop
+keyword:return | `return` | leaves the function
+keyword:match | `match` | starts a choice by the shape of a value
+keyword:test | `test` | starts a test
+keyword:mock | `mock` | starts the replacement of a capability
+keyword:requires | `requires` | starts a condition on the arguments of a function, after its signature
+keyword:true | `true` | the truth value
+keyword:false | `false` | the other truth value
+keyword:self | `self` | the receiver of a method
+keyword:mut | `mut self` | marks a method that changes its receiver

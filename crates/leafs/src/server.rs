@@ -13,21 +13,58 @@ use rsc_vm::{EnumData, EnumVal, StructVal, Value, Vm};
 
 use crate::http::read_static_file;
 
+/// What turns the place of a runtime error into `file:line:col` for the
+/// log of the server; set once by the command that starts it.
+type ErrorLocator = Arc<dyn Fn(rsc_diagnostics::Span) -> Option<String> + Send + Sync>;
+
+static ERROR_LOCATOR: std::sync::OnceLock<ErrorLocator> = std::sync::OnceLock::new();
+
+/// Lets the server log where a runtime error of `routes` happened.
+pub fn set_error_locator(locate: ErrorLocator) {
+    let _ = ERROR_LOCATOR.set(locate);
+}
+
+/// What the client sees of an error inside `routes`: the details are in the
+/// log, never in the response, where they could show SQL or file paths.
+const INTERNAL_ERROR_BODY: &str = "internal error";
+
+fn log_route_error(method: &str, path: &str, message: &str, at: Option<rsc_diagnostics::Span>) {
+    let location = at.and_then(|span| ERROR_LOCATOR.get().and_then(|locate| locate(span)));
+    match location {
+        Some(location) => eprintln!("{method} {path}: runtime error: {message} at {location}"),
+        None => eprintln!("{method} {path}: {message}"),
+    }
+}
+
 struct ServerState {
     static_dir: Option<PathBuf>,
     make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>,
 }
 
 /// Starts a blocking Tokio + Axum HTTP server on `addr`, forwarding requests to `routes(req)`
-/// (or serving matching static files from `static_dir` when present).
+/// (or serving matching static files from `static_dir` when present). `announce` is called
+/// once the server listens, with the address it got (port 0 picks a free one).
 pub fn serve_http(
     addr: &str,
     static_dir: Option<PathBuf>,
     make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>,
+    announce: impl FnOnce(std::net::SocketAddr),
 ) -> Result<(), String> {
-    let rt = tokio::runtime::Runtime::new()
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(rsc_vm::VM_STACK_SIZE)
+        .build()
         .map_err(|e| format!("failed to initialize Tokio runtime: {e}"))?;
-    rt.block_on(serve_http_async(addr, static_dir, make_vm))
+    rt.block_on(async move {
+        let listener = tokio::net::TcpListener::bind(addr)
+            .await
+            .map_err(|e| format!("failed to bind HTTP listener on `{addr}`: {e}"))?;
+        let bound = listener
+            .local_addr()
+            .map_err(|e| format!("failed to read the address of the HTTP listener: {e}"))?;
+        announce(bound);
+        serve_http_on(listener, static_dir, make_vm).await
+    })
 }
 
 /// Async version of [`serve_http`] for callers already running inside a Tokio runtime.
@@ -36,17 +73,24 @@ pub async fn serve_http_async(
     static_dir: Option<PathBuf>,
     make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>,
 ) -> Result<(), String> {
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .map_err(|e| format!("failed to bind HTTP listener on `{addr}`: {e}"))?;
+    serve_http_on(listener, static_dir, make_vm).await
+}
+
+/// Serves on a listener the caller has bound, for a caller that needs the
+/// address before the server runs (port 0 picks a free one).
+pub async fn serve_http_on(
+    listener: tokio::net::TcpListener,
+    static_dir: Option<PathBuf>,
+    make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>,
+) -> Result<(), String> {
     let state = Arc::new(ServerState {
         static_dir,
         make_vm,
     });
-    let app = Router::new()
-        .fallback(handle_request)
-        .with_state(state);
-
-    let listener = tokio::net::TcpListener::bind(addr)
-        .await
-        .map_err(|e| format!("failed to bind HTTP listener on `{addr}`: {e}"))?;
+    let app = Router::new().fallback(handle_request).with_state(state);
 
     axum::serve(listener, app)
         .await
@@ -56,18 +100,26 @@ pub async fn serve_http_async(
 async fn handle_request(State(state): State<Arc<ServerState>>, req: AxumRequest) -> AxumResponse {
     let (parts, body) = req.into_parts();
     let req_path = parts.uri.path().to_string();
+    let Some(method_variant) = method_variant(&parts.method) else {
+        return AxumResponse::builder()
+            .status(StatusCode::METHOD_NOT_ALLOWED)
+            .header("allow", "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD")
+            .header("content-type", "application/json; charset=utf-8")
+            .body(Body::from(
+                serde_json::json!({ "error": "method not allowed" }).to_string(),
+            ))
+            .unwrap_or_else(|_| AxumResponse::new(Body::empty()));
+    };
     let is_get_or_head = matches!(parts.method, HttpMethod::GET | HttpMethod::HEAD);
 
-    if is_get_or_head {
-        if let Some(dir) = &state.static_dir {
-            // Only shadow `routes` when an actual static file matches (not SPA fallback for API paths).
-            if let Some((ctype, bytes)) = read_static_file(dir, &req_path, false) {
-                return AxumResponse::builder()
-                    .status(StatusCode::OK)
-                    .header("content-type", ctype)
-                    .body(Body::from(bytes))
-                    .unwrap_or_else(|_| AxumResponse::new(Body::empty()));
-            }
+    if is_get_or_head && let Some(dir) = &state.static_dir {
+        // Only shadow `routes` when an actual static file matches (not SPA fallback for API paths).
+        if let Some((ctype, bytes)) = read_static_file(dir, &req_path, false) {
+            return AxumResponse::builder()
+                .status(StatusCode::OK)
+                .header("content-type", ctype)
+                .body(Body::from(bytes))
+                .unwrap_or_else(|_| AxumResponse::new(Body::empty()));
         }
     }
 
@@ -91,20 +143,50 @@ async fn handle_request(State(state): State<Arc<ServerState>>, req: AxumRequest)
     );
 
     let make_vm = state.make_vm.clone();
-    let call_res = tokio::task::spawn_blocking(move || -> Result<Value, String> {
-        let mut vm = make_vm()?;
-        vm.call_named("routes", &[rsc_req])
+    let call_res = tokio::task::spawn_blocking(move || {
+        let mut vm = match make_vm() {
+            Ok(vm) => vm,
+            Err(e) => return (Err(e), None),
+        };
+        let result = vm.call_named("routes", &[rsc_req]);
+        (result, vm.error_span())
     })
     .await;
 
-    match call_res {
-        Ok(Ok(val)) => rsc_result_to_axum_with_vm(val, Some(state.make_vm.clone())),
-        Ok(Err(vm_err)) => json_error_response(StatusCode::INTERNAL_SERVER_ERROR, vm_err),
-        Err(join_err) => json_error_response(
+    let method = method_variant.to_ascii_uppercase();
+    let outcome = match call_res {
+        Ok((Ok(val), _)) => match client_error(&val) {
+            Some((status, message)) => {
+                eprintln!("{method} {req_path}: {status}: {message}");
+                return json_error_response(status, message);
+            }
+            None => rsc_result_to_axum_with_vm(val, Some(state.make_vm.clone())),
+        },
+        Ok((Err(vm_err), at)) => Err((vm_err, at)),
+        Err(join_err) => Err((format!("VM worker panicked: {join_err}"), None)),
+    };
+    outcome.unwrap_or_else(|(message, at)| {
+        log_route_error(&method, &req_path, &message, at);
+        json_error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
-            format!("VM worker panicked: {join_err}"),
-        ),
-    }
+            INTERNAL_ERROR_BODY.to_string(),
+        )
+    })
+}
+
+/// The variant of `Method` for an HTTP method; `None` for one that
+/// `routes` cannot match (`PROPFIND`, `TRACE`, ...).
+fn method_variant(method: &HttpMethod) -> Option<&'static str> {
+    Some(match *method {
+        HttpMethod::GET => "Get",
+        HttpMethod::POST => "Post",
+        HttpMethod::PUT => "Put",
+        HttpMethod::PATCH => "Patch",
+        HttpMethod::DELETE => "Delete",
+        HttpMethod::OPTIONS => "Options",
+        HttpMethod::HEAD => "Head",
+        _ => return None,
+    })
 }
 
 pub(crate) fn build_rsc_request(
@@ -114,16 +196,7 @@ pub(crate) fn build_rsc_request(
     body: String,
     raw_body: Vec<u8>,
 ) -> Value {
-    let method_variant = match *method {
-        HttpMethod::GET => "Get",
-        HttpMethod::POST => "Post",
-        HttpMethod::PUT => "Put",
-        HttpMethod::PATCH => "Patch",
-        HttpMethod::DELETE => "Delete",
-        HttpMethod::OPTIONS => "Options",
-        HttpMethod::HEAD => "Head",
-        _ => "Get",
-    };
+    let method_variant = method_variant(method).unwrap_or("Get");
     let method_val = Value::Enum(Arc::new(EnumVal {
         enum_name: "Method".to_string(),
         variant: method_variant.to_string(),
@@ -134,33 +207,34 @@ pub(crate) fn build_rsc_request(
     let segments: Vec<Value> = path
         .split('/')
         .filter(|s| !s.is_empty())
-        .map(|s| Value::String(Arc::new(s.to_string())))
+        .map(|s| Value::String(Arc::new(crate::http::decode_path_segment(s))))
         .collect();
 
-    let mut query_entries: Vec<(Value, Value)> = Vec::new();
-    if let Some(qs) = uri.query() {
-        for pair in qs.split('&') {
-            if pair.is_empty() {
-                continue;
+    let query = crate::http::query_map(uri.query().unwrap_or(""));
+
+    // A header sent more than once is one entry with the values joined, as
+    // HTTP allows: `, ` between them, `; ` for cookies.
+    let mut combined: Vec<(String, String)> = Vec::new();
+    for (k, v) in headers {
+        let Ok(value) = v.to_str() else {
+            continue;
+        };
+        let name = k.as_str().to_ascii_lowercase();
+        match combined.iter_mut().find(|(existing, _)| *existing == name) {
+            Some((_, joined)) => {
+                joined.push_str(if name == "cookie" { "; " } else { ", " });
+                joined.push_str(value);
             }
-            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-            if !k.is_empty() {
-                query_entries.push((
-                    Value::String(Arc::new(k.to_string())),
-                    Value::String(Arc::new(v.to_string())),
-                ));
-            }
+            None => combined.push((name, value.to_string())),
         }
     }
-
-    let hdr_entries: Vec<(Value, Value)> = headers
-        .iter()
-        .filter_map(|(k, v)| {
-            let vs = v.to_str().ok()?;
-            Some((
-                Value::String(Arc::new(k.as_str().to_ascii_lowercase())),
-                Value::String(Arc::new(vs.to_string())),
-            ))
+    let hdr_entries: Vec<(Value, Value)> = combined
+        .into_iter()
+        .map(|(name, value)| {
+            (
+                Value::String(Arc::new(name)),
+                Value::String(Arc::new(value)),
+            )
         })
         .collect();
 
@@ -170,10 +244,17 @@ pub(crate) fn build_rsc_request(
             ("method".to_string(), method_val),
             ("path".to_string(), Value::String(Arc::new(path))),
             ("segments".to_string(), Value::List(Arc::new(segments))),
-            ("query".to_string(), Value::Map(Arc::new(query_entries))),
-            ("headers".to_string(), Value::Map(Arc::new(hdr_entries))),
+            ("query".to_string(), query),
+            (
+                "headers".to_string(),
+                Value::Map(Arc::new(rsc_vm::map_keeping_first(hdr_entries))),
+            ),
             ("body".to_string(), Value::String(Arc::new(body))),
             ("raw_body".to_string(), Value::Bytes(Arc::new(raw_body))),
+            (
+                "query_all".to_string(),
+                Value::Map(Arc::new(crate::url::query_lists(uri.query().unwrap_or("")))),
+            ),
         ],
     }))
 }
@@ -191,71 +272,109 @@ impl futures_core::Stream for ReceiverStream {
     }
 }
 
+/// A failure inside `routes` or in what it answered: the message for the
+/// log and where it happened, if known.
+type RouteFailure = (String, Option<rsc_diagnostics::Span>);
+
 #[allow(dead_code)]
 pub(crate) fn rsc_result_to_axum(val: Value) -> AxumResponse {
-    rsc_result_to_axum_with_vm(val, None)
+    rsc_result_to_axum_with_vm(val, None).unwrap_or_else(|_| {
+        json_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            INTERNAL_ERROR_BODY.to_string(),
+        )
+    })
 }
 
 fn rsc_result_to_axum_with_vm(
     val: Value,
     make_vm: Option<Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>>,
-) -> AxumResponse {
+) -> Result<AxumResponse, RouteFailure> {
     match val {
         Value::Result { is_ok: true, val } => rsc_response_to_axum(&val, make_vm),
-        Value::Result { is_ok: false, val } => {
-            let msg = extract_error_message(&val);
-            json_error_response(StatusCode::INTERNAL_SERVER_ERROR, msg)
-        }
+        Value::Result { is_ok: false, val } => Err((
+            format!("`routes` returned Err: {}", extract_error_message(&val)),
+            None,
+        )),
         other @ Value::Struct(_) => rsc_response_to_axum(&other, make_vm),
-        other => json_error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
+        other => Err((
             format!("unexpected return value from `routes`: {other}"),
-        ),
+            None,
+        )),
     }
 }
 
 fn rsc_response_to_axum(
     val: &Value,
     make_vm: Option<Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>>,
-) -> AxumResponse {
+) -> Result<AxumResponse, RouteFailure> {
     let Value::Struct(s) = val else {
-        return json_error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("expected Response struct, got {val}"),
-        );
+        return Err((format!("expected Response struct, got {val}"), None));
     };
 
-    let status_code = s
-        .fields
-        .iter()
-        .find(|(k, _)| k == "status")
-        .and_then(|(_, v)| match v {
-            Value::Int(n) => u16::try_from(*n).ok(),
-            _ => None,
-        })
+    let status = match s.fields.iter().find(|(k, _)| k == "status") {
+        Some((_, Value::Int(n))) => *n,
+        _ => 200,
+    };
+    crate::http::check_status(status)
+        .map_err(|message| (format!("the response of `routes`: {message}"), None))?;
+    let status_code = u16::try_from(status)
+        .ok()
         .and_then(|code| StatusCode::from_u16(code).ok())
-        .unwrap_or(StatusCode::OK);
+        .ok_or_else(|| (format!("{status} is not an HTTP status"), None))?;
 
     let mut builder = AxumResponse::builder().status(status_code);
     if let Some((_, Value::Map(hdrs))) = s.fields.iter().find(|(k, _)| k == "headers") {
         for (k, v) in hdrs.iter() {
-            if let (Value::String(ks), Value::String(vs)) = (k, v) {
-                if let (Ok(hk), Ok(hv)) = (
-                    HeaderName::from_bytes(ks.as_bytes()),
-                    HeaderValue::from_str(vs),
-                ) {
-                    builder = builder.header(hk, hv);
-                }
-            }
+            let (Value::String(ks), Value::String(vs)) = (k, v) else {
+                continue;
+            };
+            let name = HeaderName::from_bytes(ks.as_bytes()).map_err(|_| {
+                (
+                    format!(
+                        "the response of `routes` has the header name {:?}, which HTTP does not allow; a name is letters, digits and `-`",
+                        ks.as_str()
+                    ),
+                    None,
+                )
+            })?;
+            let value = HeaderValue::from_str(vs).map_err(|_| {
+                (
+                    format!(
+                        "the response of `routes` has the header `{}` with the value {:?}, which HTTP does not allow; a value has no line breaks",
+                        ks.as_str(),
+                        vs.as_str()
+                    ),
+                    None,
+                )
+            })?;
+            builder = builder.header(name, value);
+        }
+    }
+    if let Some((_, Value::List(cookies))) = s.fields.iter().find(|(k, _)| k == "set_cookies") {
+        for cookie in cookies.iter() {
+            let Value::String(cookie) = cookie else {
+                continue;
+            };
+            let value = HeaderValue::from_str(cookie).map_err(|_| {
+                (
+                    format!(
+                        "the response of `routes` has the cookie {:?} in `set_cookies`, which HTTP does not allow; a cookie has no line breaks",
+                        cookie.as_str()
+                    ),
+                    None,
+                )
+            })?;
+            builder = builder.header(axum::http::header::SET_COOKIE, value);
         }
     }
 
     if let Some((_, Value::Closure(cl))) = s.fields.iter().find(|(k, _)| k == "__sse_stream") {
         let Some(make_vm) = make_vm else {
-            return json_error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
+            return Err((
                 "SSE stream requires an active server runtime".to_string(),
-            );
+                None,
+            ));
         };
         let cl = Arc::clone(cl);
         let (tx, rx) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(16);
@@ -280,21 +399,21 @@ fn rsc_response_to_axum(
                             }
                         }
                         Err(e) => {
-                            let frame =
-                                format!("event: error\ndata: {}\n\n", e.replace('\n', " "));
+                            eprintln!("SSE stream: {e}");
+                            let frame = format!("event: error\ndata: {}\n\n", e.replace('\n', " "));
                             let _ = tx.blocking_send(Ok(frame.into_bytes()));
                             break;
                         }
                     },
                     Ok(Value::Option(None)) => break,
                     Ok(other) => {
-                        let frame = format!(
-                            "event: error\ndata: expected SseEvent?, got {other}\n\n"
-                        );
+                        let frame =
+                            format!("event: error\ndata: expected SseEvent?, got {other}\n\n");
                         let _ = tx.blocking_send(Ok(frame.into_bytes()));
                         break;
                     }
                     Err(e) => {
+                        eprintln!("SSE stream: {e}");
                         let frame = format!("event: error\ndata: {}\n\n", e.replace('\n', " "));
                         let _ = tx.blocking_send(Ok(frame.into_bytes()));
                         break;
@@ -305,19 +424,15 @@ fn rsc_response_to_axum(
 
         return builder
             .body(Body::from_stream(ReceiverStream(rx)))
-            .unwrap_or_else(|e| {
-                json_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
-            });
+            .map_err(|e| (e.to_string(), None));
     }
 
-    if let Some((_, Value::Option(Some(inner)))) = s.fields.iter().find(|(k, _)| k == "raw_body") {
-        if let Value::Bytes(b) = inner.as_ref() {
-            return builder
-                .body(Body::from((**b).clone()))
-                .unwrap_or_else(|e| {
-                    json_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
-                });
-        }
+    if let Some((_, Value::Option(Some(inner)))) = s.fields.iter().find(|(k, _)| k == "raw_body")
+        && let Value::Bytes(b) = inner.as_ref()
+    {
+        return builder
+            .body(Body::from((**b).clone()))
+            .map_err(|e| (e.to_string(), None));
     }
 
     let body = s
@@ -332,7 +447,42 @@ fn rsc_response_to_axum(
 
     builder
         .body(Body::from(body))
-        .unwrap_or_else(|e| json_error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+        .map_err(|e| (e.to_string(), None))
+}
+
+/// The status and message of an `Err` of `routes` whose kind is the
+/// client's: `Invalid` is a 400, `NotFound` a 404 and `Conflict` a 409.
+/// `None` for anything else, which stays a 500 with its message in the log.
+fn client_error(val: &Value) -> Option<(StatusCode, String)> {
+    let Value::Result { is_ok: false, val } = val else {
+        return None;
+    };
+    let Value::Struct(error) = val.as_ref() else {
+        return None;
+    };
+    let field = |name: &str| {
+        error
+            .fields
+            .iter()
+            .find(|(field, _)| field == name)
+            .map(|(_, value)| value)
+    };
+    let Some(Value::Enum(kind)) = field("kind") else {
+        return None;
+    };
+    if kind.enum_name != "ErrorKind" {
+        return None;
+    }
+    let status = match kind.variant.as_str() {
+        rsc_vm::ERROR_KIND_INVALID => StatusCode::BAD_REQUEST,
+        rsc_vm::ERROR_KIND_NOT_FOUND => StatusCode::NOT_FOUND,
+        rsc_vm::ERROR_KIND_CONFLICT => StatusCode::CONFLICT,
+        _ => return None,
+    };
+    let Some(Value::String(message)) = field("message") else {
+        return None;
+    };
+    Some((status, (**message).clone()))
 }
 
 fn extract_error_message(val: &Value) -> String {

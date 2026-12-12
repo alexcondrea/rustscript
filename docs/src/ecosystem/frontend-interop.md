@@ -41,4 +41,4 @@ export type OrderStatus =
 
 ## Serving Static Assets
 
-Use `--static ./web/dist` with `rsc dev` or call `Http.static_file("./web/dist", req)` directly in your route handler for SPA fallback routing.
+Use `--static ./web/dist` with `rsc dev` or call `Http.static_file("./web/dist", req)` directly in your route handler for SPA fallback routing; it reads from disk, so the handler says `!Http`.

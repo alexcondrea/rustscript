@@ -2,16 +2,22 @@
 // Demonstrates structs, defaults, spread, CoW `var` + `mut self`, `Decimal`,
 // `for` list comprehensions, `let ... else`, `?`, `<Html>`, and `mock Sql`.
 
+use std/json
+use std/list
+use std/text
+
 pub capability Sql {
     fn query<T>(sql: String, params: List<Int> = []) -> Result<List<T>, String>
     fn query_optional<T>(sql: String, params: List<Int> = []) -> Result<T?, String>
 }
 
+const DEFAULT_YEARS: Int = 3
+
 pub struct DegreeRow {
     pub id: Int,
     pub code: String,
     pub tuition: Decimal = 0.00d,
-    pub years: Int = 3,
+    pub years: Int = DEFAULT_YEARS,
 }
 
 pub struct DegreeLabelRow {
@@ -60,19 +66,19 @@ pub fn DegreeCatalog(degrees: List<Degree>, lang: String) -> Html {
     </section>
 }
 
-pub fn list_degrees(min_years: Int = 3) -> Result<List<Degree>, String> !Sql {
+pub fn list_degrees(min_years: Int = DEFAULT_YEARS) -> Result<List<Degree>, String> !Sql {
     let rows = Sql.query<DegreeRow>(
         """
         SELECT id, code, tuition, years
         FROM degree
         ORDER BY id ASC
-        """
+        """,
     )?
     let label_rows = Sql.query<DegreeLabelRow>(
         """
         SELECT degree_id, lang, label
         FROM degree_label
-        """
+        """,
     )?
 
     let by_degree = label_rows.group_by(fn(r) { r.degree_id })
@@ -135,7 +141,7 @@ pub fn main() {
         years: 3,
         labels: {"en": "Computer Science", "ro": "Informatică"},
     }
-    var honors = Degree { ...base }
+    var honors = base
     honors.add_honors_year(300.25d)
 
     let html = DegreeCatalog([base, honors], "ro").render()
@@ -166,7 +172,7 @@ test "joins degrees & labels in code and preserves CoW value semantics" {
             }
         }
     } in {
-        let all = list_degrees(min_years: 2)?
+        let all = list_degrees(2)?
         assert_eq(all.len(), 2)
 
         let three_year = list_degrees()?
@@ -180,9 +186,9 @@ test "joins degrees & labels in code and preserves CoW value semantics" {
         assert_eq(upgraded.tuition, 1000.30d)
 
         let status = find_degree("bad")?
-        assert_eq(Json.encode(status), "{\"type\":\"InvalidId\",\"raw\":\"bad\"}")
+        assert_eq(json::encode(status), "{\"type\":\"InvalidId\",\"raw\":\"bad\"}")
 
         let missing = find_degree("99")?
-        assert_eq(Json.encode(missing), "{\"type\":\"Missing\",\"id\":99}")
+        assert_eq(json::encode(missing), "{\"type\":\"Missing\",\"id\":99}")
     }
 }

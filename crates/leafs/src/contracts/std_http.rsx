@@ -1,0 +1,171 @@
+use std/text
+
+pub enum ErrorKind {
+    Invalid,
+    NotFound,
+    Conflict,
+    Internal,
+}
+
+pub struct Error {
+    pub message: String,
+    pub kind: ErrorKind = ErrorKind::Internal,
+}
+
+pub enum Method {
+    Get,
+    Post,
+    Put,
+    Patch,
+    Delete,
+    Options,
+    Head,
+}
+
+pub struct Request {
+    pub method: Method,
+    pub path: String,
+    pub segments: List<String>,
+    // A key that comes more than once has its last value in `query` and
+    // every value, in order, in `query_all`.
+    pub query: Map<String, String>,
+    pub headers: Map<String, String>,
+    pub body: String = "",
+    pub raw_body: Bytes = Bytes.from_utf8(""),
+    pub query_all: Map<String, List<String>> = {},
+}
+
+impl Request {
+    pub fn get(url: String) -> Request {
+        let parts = url.split("?")
+        let path = parts[0] ?? "/"
+        var segments: List<String> = []
+        for seg in path.split("/") {
+            if !seg.is_empty() {
+                // Decoded like a query value, except that `+` stays a plus.
+                let escaped = seg.replace("+", "%2B").replace("&", "%26")
+                segments.push(http::parse_query("s=${escaped}")["s"] ?? seg)
+            }
+        }
+        var query_all: Map<String, List<String>> = {}
+        for pair in (parts[1] ?? "").split("&") {
+            for (key, value) in http::parse_query(pair) {
+                var values = query_all[key] ?? []
+                values.push(value)
+                query_all[key] = values
+            }
+        }
+        Request {
+            method: Method::Get,
+            path: path,
+            segments: segments,
+            query: http::parse_query(parts[1] ?? ""),
+            headers: {},
+            body: "",
+            query_all: query_all,
+        }
+    }
+
+    pub fn post(url: String, body: String = "") -> Request {
+        let base = Request.get(url)
+        Request { ...base, method: Method::Post, body: body, raw_body: Bytes.from_utf8(body) }
+    }
+
+    // Header names of a request are lowercase, as `rsc dev` gives them.
+    pub fn with_header(self, name: String, value: String) -> Request {
+        var next_headers = self.headers
+        next_headers[name.to_lower()] = value
+        Request { ...self, headers: next_headers }
+    }
+
+    pub fn accepts_html(self) -> Bool {
+        let accept = self.headers["accept"] ?? ""
+        accept.contains("text/html")
+    }
+}
+
+pub struct Response {
+    pub status: Int = 200,
+    pub headers: Map<String, String> = {},
+    pub body: String = "",
+    pub raw_body: Bytes? = None,
+    // The values of the `set-cookie` headers, one cookie each: a cookie's
+    // date holds a comma, so these cannot be joined into `headers`.
+    pub set_cookies: List<String> = [],
+}
+
+impl Response {
+    pub fn body_text(self) -> String {
+        self.body
+    }
+
+    // A `set-cookie` header is added to `set_cookies`, so a response can
+    // set several cookies.
+    pub fn with_header(self, name: String, value: String) -> Response {
+        if name.to_lower() == "set-cookie" {
+            var cookies = self.set_cookies
+            cookies.push(value)
+            return Response { ...self, set_cookies: cookies }
+        }
+        var next_headers = self.headers
+        next_headers[name] = value
+        Response { ...self, headers: next_headers }
+    }
+}
+
+pub struct SseEvent {
+    pub event: String = "message",
+    pub data: String,
+    pub id: String = "",
+}
+
+pub struct MultipartPart {
+    pub name: String,
+    pub filename: String? = None,
+    pub content_type: String = "text/plain",
+    pub text: String = "",
+    pub data: Bytes,
+}
+
+pub fn json<T>(data: T, status: Int = 200) -> Response
+pub fn html(markup: Html, status: Int = 200) -> Response
+pub fn text(body: String, status: Int = 200) -> Response
+pub fn bytes(data: Bytes, content_type: String = "application/octet-stream", status: Int = 200) -> Response
+pub fn sse(events: List<SseEvent>) -> Response
+pub fn sse_stream(producer: fn(Int) -> SseEvent?) -> Response
+pub fn parse_query(query: String) -> Map<String, String>
+pub fn parse_multipart(req: Request) -> Result<List<MultipartPart>, Error>
+// The content type and the body of a `multipart/form-data` upload of
+// `parts`, each sent with its `data`; the same parts give the same body.
+pub fn build_multipart(parts: List<MultipartPart>) -> (String, Bytes)
+// The content type of a file name by its extension: `report.pdf` gives
+// `application/pdf`; `None` for an extension without a known type.
+pub fn content_type_of(file_name: String) -> String?
+// The usual extension of a content type, without the dot and whatever
+// parameters follow `;`: `image/jpeg` gives `jpg`.
+pub fn extension_of(content_type: String) -> String?
+pub fn bad_request(message: String) -> Response
+pub fn not_found(message: String = "Not found") -> Response
+pub fn redirect(location: String, status: Int = 302) -> Response
+
+pub capability Http {
+    fn static_file(dir: String, req: Request) -> Response?
+    // Any status is an `Ok(Response)`; `Err` is a failed connection, a
+    // body that cannot be read or the timeout.
+    fn get(url: String, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<Response, Error>
+        requires timeout_ms > 0 else "a timeout is a positive number of milliseconds"
+    // The answer is decoded into `R`, so a status outside 200-299 is an
+    // `Err` whose message has the status and the body. An empty answer,
+    // such as a 204, is the `()` of `R = ()`, written or inferred.
+    fn post_json<T, R>(url: String, body: T, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<R, Error>
+        requires timeout_ms > 0 else "a timeout is a positive number of milliseconds"
+    // Like `post_json`, sent as a PUT.
+    fn put_json<T, R>(url: String, body: T, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<R, Error>
+        requires timeout_ms > 0 else "a timeout is a positive number of milliseconds"
+    // Like `post_json`, sent as a PATCH.
+    fn patch_json<T, R>(url: String, body: T, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<R, Error>
+        requires timeout_ms > 0 else "a timeout is a positive number of milliseconds"
+    // Like `get`: any status is an `Ok(Response)`.
+    fn delete(url: String, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<Response, Error>
+        requires timeout_ms > 0 else "a timeout is a positive number of milliseconds"
+}

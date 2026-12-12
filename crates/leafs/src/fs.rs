@@ -1,11 +1,25 @@
 //! Native Filesystem Capability Leaf (`std/fs`).
+//!
+//! An error names the path and has the kind of what went wrong: a missing
+//! file or folder is `NotFound`, one that is already there `Conflict`, a
+//! text file that is not UTF-8 `Invalid`, anything else `Internal`.
 
+use std::io::{ErrorKind, Write};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::UNIX_EPOCH;
 
-use rsc_vm::{CapabilityCallCtx, HostCapabilityHandler, Value};
+use rand::Rng;
+use rsc_vm::{
+    CapabilityCallCtx, ERROR_KIND_CONFLICT, ERROR_KIND_INTERNAL, ERROR_KIND_INVALID,
+    ERROR_KIND_NOT_FOUND, HostCapabilityHandler, StructVal, Value,
+};
 
-use crate::{make_error_result, make_ok_result};
+use crate::{make_ok_result, std_error_result_of_kind};
+
+/// How many names `create_temp_dir` and `create_temp_file` try before they
+/// give up.
+const TEMP_NAME_ATTEMPTS: usize = 100;
 
 /// Builds the host capability handler for `Fs`.
 pub fn make_fs_handler() -> HostCapabilityHandler {
@@ -13,98 +27,179 @@ pub fn make_fs_handler() -> HostCapabilityHandler {
 }
 
 fn handle_fs(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, String> {
-    match ctx.method {
+    let method = ctx.method;
+    let path = |index: usize| match args.get(index) {
+        Some(Value::String(path)) => Ok(path.as_str()),
+        _ => Err(format!("`Fs.{method}` expects a `String` path")),
+    };
+    match method {
         "read_text" => {
-            let Some(Value::String(path)) = args.first() else {
-                return Err("`Fs.read_text` expects `path: String`".into());
-            };
-            match std::fs::read_to_string(path.as_str()) {
-                Ok(text) => Ok(make_ok_result(Value::String(Arc::new(text)))),
-                Err(e) => Ok(make_error_result(ctx, e.to_string())),
-            }
+            let path = path(0)?;
+            Ok(match std::fs::read(path) {
+                Ok(data) => match String::from_utf8(data) {
+                    Ok(text) => make_ok_result(Value::String(Arc::new(text))),
+                    Err(_) => std_error_result_of_kind(
+                        format!("`{path}` is not UTF-8 text; read it with `Fs.read_bytes`"),
+                        ERROR_KIND_INVALID,
+                    ),
+                },
+                Err(e) => io_error(path, &e),
+            })
         }
         "read_bytes" => {
-            let Some(Value::String(path)) = args.first() else {
-                return Err("`Fs.read_bytes` expects `path: String`".into());
-            };
-            match std::fs::read(path.as_str()) {
-                Ok(bytes) => Ok(make_ok_result(Value::Bytes(Arc::new(bytes)))),
-                Err(e) => Ok(make_error_result(ctx, e.to_string())),
-            }
+            let path = path(0)?;
+            Ok(answer(path, std::fs::read(path), |data| {
+                Value::Bytes(Arc::new(data))
+            }))
         }
-        "write_text" => {
-            let (Some(Value::String(path)), Some(Value::String(content))) =
-                (args.first(), args.get(1))
-            else {
-                return Err("`Fs.write_text` expects `(path: String, content: String)`".into());
+        "write_text" | "write_bytes" => {
+            let path = path(0)?;
+            let data: &[u8] = match args.get(1) {
+                Some(Value::String(text)) => text.as_bytes(),
+                Some(Value::Bytes(data)) => data.as_slice(),
+                _ => return Err(format!("`Fs.{method}` expects the content to write")),
             };
-            match std::fs::write(path.as_str(), content.as_bytes()) {
-                Ok(()) => Ok(make_ok_result(Value::Unit)),
-                Err(e) => Ok(make_error_result(ctx, e.to_string())),
-            }
+            let append = matches!(args.get(2), Some(Value::Bool(true)));
+            Ok(answer(path, write(path, data, append), |()| Value::Unit))
         }
-        "write_bytes" => {
-            let (Some(Value::String(path)), Some(Value::Bytes(data))) =
-                (args.first(), args.get(1))
-            else {
-                return Err("`Fs.write_bytes` expects `(path: String, data: Bytes)`".into());
-            };
-            match std::fs::write(path.as_str(), data.as_slice()) {
-                Ok(()) => Ok(make_ok_result(Value::Unit)),
-                Err(e) => Ok(make_error_result(ctx, e.to_string())),
-            }
-        }
-        "exists" => {
-            let Some(Value::String(path)) = args.first() else {
-                return Err("`Fs.exists` expects `path: String`".into());
-            };
-            Ok(Value::Bool(Path::new(path.as_str()).exists()))
+        "exists" => Ok(Value::Bool(Path::new(path(0)?).exists())),
+        "metadata" => {
+            let path = path(0)?;
+            Ok(answer(path, std::fs::metadata(path), |meta| {
+                file_info(&meta)
+            }))
         }
         "list_dir" => {
-            let Some(Value::String(path)) = args.first() else {
-                return Err("`Fs.list_dir` expects `path: String`".into());
-            };
-            match read_sorted_dir(path.as_str()) {
-                Ok(names) => {
-                    let values = names
-                        .into_iter()
-                        .map(|n| Value::String(Arc::new(n)))
-                        .collect();
-                    Ok(make_ok_result(Value::List(Arc::new(values))))
-                }
-                Err(e) => Ok(make_error_result(ctx, e.to_string())),
-            }
+            let path = path(0)?;
+            Ok(answer(path, read_sorted_dir(path), texts))
+        }
+        "walk" => {
+            let path = path(0)?;
+            let mut found = Vec::new();
+            let walked = walk(Path::new(path), "", &mut found).map(|()| {
+                found.sort();
+                found
+            });
+            Ok(answer(path, walked, texts))
         }
         "create_dir_all" => {
-            let Some(Value::String(path)) = args.first() else {
-                return Err("`Fs.create_dir_all` expects `path: String`".into());
-            };
-            match std::fs::create_dir_all(path.as_str()) {
-                Ok(()) => Ok(make_ok_result(Value::Unit)),
-                Err(e) => Ok(make_error_result(ctx, e.to_string())),
-            }
+            let path = path(0)?;
+            Ok(answer(path, std::fs::create_dir_all(path), |()| {
+                Value::Unit
+            }))
         }
         "remove" => {
-            let Some(Value::String(path)) = args.first() else {
-                return Err("`Fs.remove` expects `path: String`".into());
-            };
-            let target = Path::new(path.as_str());
-            let res = match std::fs::symlink_metadata(target) {
+            let path = path(0)?;
+            let target = Path::new(path);
+            let removed = match std::fs::symlink_metadata(target) {
                 Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(target),
                 Ok(_) => std::fs::remove_file(target),
                 Err(e) => Err(e),
             };
-            match res {
-                Ok(()) => Ok(make_ok_result(Value::Unit)),
-                Err(e) => Ok(make_error_result(ctx, e.to_string())),
+            Ok(answer(path, removed, |()| Value::Unit))
+        }
+        "rename" => {
+            let (from, to) = (path(0)?, path(1)?);
+            Ok(answer(from, std::fs::rename(from, to), |()| Value::Unit))
+        }
+        "copy" => {
+            let (from, to) = (path(0)?, path(1)?);
+            if Path::new(from).is_dir() {
+                return Ok(std_error_result_of_kind(
+                    format!("`{from}` is a folder; `Fs.copy` copies a file"),
+                    ERROR_KIND_INVALID,
+                ));
             }
+            Ok(answer(from, std::fs::copy(from, to), |_| Value::Unit))
         }
-        "temp_dir" => {
-            let dir = std::env::temp_dir().to_string_lossy().into_owned();
-            Ok(Value::String(Arc::new(dir)))
-        }
+        "temp_dir" => Ok(text(std::env::temp_dir().to_string_lossy().into_owned())),
+        "create_temp_dir" => Ok(create_temp(|path| {
+            let mut builder = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+            builder.create(path)
+        })),
+        "create_temp_file" => Ok(create_temp(|path| {
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            options.open(path).map(|_| ())
+        })),
         other => Err(format!("unknown method `Fs.{other}`")),
     }
+}
+
+fn text(value: String) -> Value {
+    Value::String(Arc::new(value))
+}
+
+fn texts(values: Vec<String>) -> Value {
+    Value::List(Arc::new(values.into_iter().map(text).collect()))
+}
+
+/// `Ok` of what `ok` makes of the value, or the error about `path`.
+fn answer<T>(path: &str, result: std::io::Result<T>, ok: impl FnOnce(T) -> Value) -> Value {
+    match result {
+        Ok(value) => make_ok_result(ok(value)),
+        Err(e) => io_error(path, &e),
+    }
+}
+
+/// `Err(Error)` about `path`, with the kind of `error`.
+fn io_error(path: &str, error: &std::io::Error) -> Value {
+    let kind = match error.kind() {
+        ErrorKind::NotFound => ERROR_KIND_NOT_FOUND,
+        ErrorKind::AlreadyExists | ErrorKind::DirectoryNotEmpty => ERROR_KIND_CONFLICT,
+        ErrorKind::InvalidInput
+        | ErrorKind::InvalidFilename
+        | ErrorKind::NotADirectory
+        | ErrorKind::IsADirectory => ERROR_KIND_INVALID,
+        _ => ERROR_KIND_INTERNAL,
+    };
+    std_error_result_of_kind(format!("`{path}`: {}", describe(error)), kind)
+}
+
+/// The error without the number the operating system gives it.
+fn describe(error: &std::io::Error) -> String {
+    let full = error.to_string();
+    match full.find(" (os error") {
+        Some(at) => full[..at].to_string(),
+        None => full,
+    }
+}
+
+fn write(path: &str, data: &[u8], append: bool) -> std::io::Result<()> {
+    if !append {
+        return std::fs::write(path, data);
+    }
+    std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(path)?
+        .write_all(data)
+}
+
+fn file_info(meta: &std::fs::Metadata) -> Value {
+    let modified = meta
+        .modified()
+        .map(|at| match at.duration_since(UNIX_EPOCH) {
+            Ok(after) => after.as_nanos() as i128,
+            Err(before) => -(before.duration().as_nanos() as i128),
+        })
+        .unwrap_or(0);
+    let size = if meta.is_dir() { 0 } else { meta.len() };
+    Value::Struct(Arc::new(StructVal {
+        name: "FileInfo".to_string(),
+        fields: vec![
+            (
+                "size".to_string(),
+                Value::Int(i64::try_from(size).unwrap_or(i64::MAX)),
+            ),
+            ("modified".to_string(), Value::DateTime(modified)),
+            ("is_dir".to_string(), Value::Bool(meta.is_dir())),
+        ],
+    }))
 }
 
 fn read_sorted_dir(path: &str) -> std::io::Result<Vec<String>> {
@@ -115,4 +210,43 @@ fn read_sorted_dir(path: &str) -> std::io::Result<Vec<String>> {
     }
     names.sort();
     Ok(names)
+}
+
+/// Adds every path below `dir` to `found`, each after `prefix`. A link to
+/// a folder is listed and not followed, so a loop of links ends.
+fn walk(dir: &Path, prefix: &str, found: &mut Vec<String>) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let relative = format!("{prefix}{name}");
+        let is_dir = entry.file_type()?.is_dir();
+        found.push(relative.clone());
+        if is_dir {
+            walk(&entry.path(), &format!("{relative}/"), found)?;
+        }
+    }
+    Ok(())
+}
+
+/// A new path in the temporary folder, made by `create`, which fails when
+/// the path is already there.
+fn create_temp(create: impl Fn(&Path) -> std::io::Result<()>) -> Value {
+    let dir = std::env::temp_dir();
+    let mut rng = rand::thread_rng();
+    for _ in 0..TEMP_NAME_ATTEMPTS {
+        let name = format!("rsc-{:016x}", rng.r#gen::<u64>());
+        let path = dir.join(name);
+        match create(&path) {
+            Ok(()) => return make_ok_result(text(path.to_string_lossy().into_owned())),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => return io_error(&dir.to_string_lossy(), &e),
+        }
+    }
+    std_error_result_of_kind(
+        format!(
+            "no free name for a temporary file or folder in `{}`",
+            dir.display()
+        ),
+        ERROR_KIND_INTERNAL,
+    )
 }

@@ -17,15 +17,19 @@
 | **2** | **Applications-First** | Value semantics + automatic memory management. Built-in exact `Decimal`, `DateTime`, `Bytes`, and XSS-safe `<Html>`. |
 | **3** | **Instant Ecosystem** | Pure `.rsx` packages (zero ambient I/O) + **Capability Leafs** (`!Sql`, `!Http`, custom Rust crates via `rsc-leaf-sdk`). |
 | **4** | **Interpreted Feel, Static Safety** | `rsc run` lexes, parses, typechecks, and executes bytecode in memory in `<10ms`—and `rsc build` bundles into a single native binary. |
-| **5** | **Human + LLM Local Reasoning** | Every mutation (`var`), early exit (`?`, `let ... else`), and side effect (`!Sql, Http`) is visible right in the function signature. |
+| **5** | **Human + LLM Local Reasoning** | Every mutation (`var`), early exit (`?`, `let ... else`), and side effect (`!Sql, !Http`) is visible right in the function signature. |
 
 ---
 
-## A 25-Line Taste
+## A Short Taste
 
 ```rust
 use std/sql::{Sql}
 use std/http::{Http, Error}
+use std/list
+
+pub struct User { pub id: Int, pub email: String }
+pub struct Charge { pub id: String }
 
 pub struct OrderItem { pub sku: String, pub price: Decimal, pub qty: Int = 1 }
 
@@ -34,8 +38,8 @@ pub enum OrderStatus {
     Declined { reason: String },
 }
 
-pub fn checkout(cart: List<OrderItem>, user_id: Int) -> Result<OrderStatus, Error> !Sql, Http {
-    let Some(user) = Sql.query_optional("SELECT id, email FROM users WHERE id = ?", [user_id])? else {
+pub fn checkout(cart: List<OrderItem>, user_id: Int) -> Result<OrderStatus, Error> !Sql, !Http {
+    let Some(user) = Sql.query_optional<User>("SELECT id, email FROM users WHERE id = ?", [user_id])? else {
         return Ok(OrderStatus::Declined { reason: "Unknown user" })
     }
 
@@ -44,9 +48,9 @@ pub fn checkout(cart: List<OrderItem>, user_id: Int) -> Result<OrderStatus, Erro
         item.price * Decimal.from_int(item.qty)
     }
 
-    let charge = Http.post_json("https://pay.internal/charge", {
+    let charge: Charge = Http.post_json("https://pay.internal/charge", {
         "email": user.email,
-        "amount": subtotals.sum(),
+        "amount": "${subtotals.sum()}",
     })?
 
     Sql.execute("INSERT INTO receipts (user_id, tx_id) VALUES (?, ?)", [user.id, charge.id])?

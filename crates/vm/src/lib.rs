@@ -4,16 +4,57 @@
 //! and executes them with `Arc::make_mut` Copy-on-Write value semantics, XSS-safe
 //! `<Html>` rendering, zero-boilerplate JSON codecs, and deterministic `mock` dispatch.
 
-use std::collections::HashMap;
-use std::fmt;
-use std::sync::Arc;
+mod binary;
+mod bytes;
+mod encoding;
+mod math;
+mod text;
+pub mod time;
 
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::hash::{Hash, Hasher};
+
+use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use text::{is_text_method, text_method};
+use time::{duration_unit, is_time_method, parse_date, parse_date_time, time_method};
+
+use rsc_diagnostics::{
+    JSON_PATCH_ABSENT, JSON_PATCH_SET, display_name, is_json_patch, strip_module_prefixes,
+};
 use rsc_ir::{
     Decimal, FuncId, IrBinOp, IrEnumDef, IrEnumPatternPayload, IrEnumPayload, IrExpr, IrFunction,
     IrHtmlChild, IrLValue, IrMatchArm, IrPattern, IrProgram, IrStmt, IrStructDef, IrUnaryOp, Ty,
+    collect_free_vars, collect_written_vars, is_plain_number,
 };
 
 pub type Reg = u16;
+
+/// The entries of a `Map`, in insertion order and found by a hash of the key.
+pub type MapEntries = indexmap::IndexMap<Value, Value>;
+
+/// `data` in padded base64, as `data.to_base64()` writes it.
+pub fn encode_base64(data: &[u8]) -> String {
+    encoding::encode("to_base64", data, true)
+}
+
+/// The bytes of a base64 text, padded or not, as `Bytes.from_base64` reads
+/// them.
+pub fn decode_base64(text: &str) -> Option<Vec<u8>> {
+    encoding::decode("from_base64", text)
+}
+
+/// A `Map` of pairs read from outside (headers, a query, a JSON object):
+/// a key that comes again keeps its first value, which is the one a lookup
+/// found when the pairs were kept as they came.
+pub fn map_keeping_first(pairs: impl IntoIterator<Item = (Value, Value)>) -> MapEntries {
+    let mut entries = MapEntries::new();
+    for (key, value) in pairs {
+        entries.entry(key).or_insert(value);
+    }
+    entries
+}
 
 // ============================================================================
 // 1. Copy-on-Write Runtime Values (`Arc::make_mut` Value Semantics)
@@ -100,8 +141,49 @@ impl HtmlNode {
 fn is_void_tag(tag: &str) -> bool {
     matches!(
         tag,
-        "area" | "base" | "br" | "col" | "embed" | "hr" | "img" | "input" | "link" | "meta" | "source"
+        "area"
+            | "base"
+            | "br"
+            | "col"
+            | "embed"
+            | "hr"
+            | "img"
+            | "input"
+            | "link"
+            | "meta"
+            | "source"
     )
+}
+
+/// A URL that a program puts into an attribute stays as it is when it is
+/// relative or has the scheme `http`, `https`, `mailto` or `tel`; any other
+/// scheme (`javascript:`, `data:`, ...) becomes `#`. The scheme is read as a
+/// browser reads it: control characters and spaces around and inside are
+/// dropped and the case does not matter. Of a `srcset` the first URL decides.
+fn safe_url(raw: String) -> String {
+    let cleaned: String = raw.chars().filter(|c| !c.is_control()).collect();
+    let first = cleaned
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .find(|part| !part.is_empty())
+        .unwrap_or("");
+    let before_path = first.find(['/', '?', '#']).unwrap_or(first.len());
+    let Some(colon) = first[..before_path].find(':') else {
+        return raw;
+    };
+    let scheme = &first[..colon];
+    let is_scheme = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    if !is_scheme
+        || matches!(
+            scheme.to_ascii_lowercase().as_str(),
+            "http" | "https" | "mailto" | "tel"
+        )
+    {
+        return raw;
+    }
+    "#".to_string()
 }
 
 pub fn escape_html(raw: &str) -> String {
@@ -125,7 +207,7 @@ pub struct ClosureVal {
     pub captures: Vec<Value>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub enum Value {
     Unit,
     Bool(bool),
@@ -134,13 +216,18 @@ pub enum Value {
     Decimal(Decimal),
     String(Arc<String>),
     Bytes(Arc<Vec<u8>>),
-    /// UTC epoch seconds
-    DateTime(i64),
+    /// Nanoseconds since 1970-01-01T00:00:00Z
+    DateTime(i128),
+    /// Nanoseconds
+    Duration(i64),
+    /// Days since 1970-01-01
+    Date(i64),
+    Zone(Arc<time::ZoneVal>),
     Html(Arc<HtmlNode>),
     Tuple(Arc<Vec<Value>>),
     List(Arc<Vec<Value>>),
     /// Insertion-ordered deterministic Map
-    Map(Arc<Vec<(Value, Value)>>),
+    Map(Arc<MapEntries>),
     Option(Option<Box<Value>>),
     Result {
         is_ok: bool,
@@ -150,6 +237,110 @@ pub enum Value {
     Enum(Arc<EnumVal>),
     Closure(Arc<ClosureVal>),
 }
+
+impl PartialEq for Value {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Value::Unit, Value::Unit) => true,
+            (Value::Bool(a), Value::Bool(b)) => a == b,
+            (Value::Int(a), Value::Int(b)) => a == b,
+            (Value::Float(a), Value::Float(b)) => a == b,
+            (Value::Decimal(a), Value::Decimal(b)) => a == b,
+            (Value::String(a), Value::String(b)) => a == b,
+            (Value::Bytes(a), Value::Bytes(b)) => a == b,
+            (Value::DateTime(a), Value::DateTime(b)) => a == b,
+            (Value::Duration(a), Value::Duration(b)) => a == b,
+            (Value::Date(a), Value::Date(b)) => a == b,
+            (Value::Zone(a), Value::Zone(b)) => a == b,
+            (Value::Html(a), Value::Html(b)) => a == b,
+            (Value::Tuple(a), Value::Tuple(b)) => a == b,
+            (Value::List(a), Value::List(b)) => a == b,
+            (Value::Map(a), Value::Map(b)) => {
+                Arc::ptr_eq(a, b)
+                    || (a.len() == b.len()
+                        && a.iter().all(|(key, value)| b.get(key) == Some(value)))
+            }
+            (Value::Option(a), Value::Option(b)) => a == b,
+            (
+                Value::Result {
+                    is_ok: a_ok,
+                    val: a,
+                },
+                Value::Result {
+                    is_ok: b_ok,
+                    val: b,
+                },
+            ) => a_ok == b_ok && a == b,
+            (Value::Struct(a), Value::Struct(b)) => a == b,
+            (Value::Enum(a), Value::Enum(b)) => a == b,
+            (Value::Closure(a), Value::Closure(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+/// Equal values have the same hash, as a `Map` key needs: `0.0` and `-0.0`
+/// alike, a `Decimal` by its value whatever its scale, a `Map` whatever the
+/// order of its entries. Values that are never keys hash by their kind.
+impl Hash for Value {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        std::mem::discriminant(self).hash(state);
+        match self {
+            Value::Bool(b) => b.hash(state),
+            Value::Int(n) => n.hash(state),
+            Value::Float(v) => {
+                let v = if *v == 0.0 { 0.0 } else { *v };
+                v.to_bits().hash(state);
+            }
+            Value::Decimal(d) => d.normalized_parts().hash(state),
+            Value::String(s) => s.hash(state),
+            Value::Bytes(b) => b.hash(state),
+            Value::DateTime(ts) => ts.hash(state),
+            Value::Duration(d) | Value::Date(d) => d.hash(state),
+            Value::Tuple(items) | Value::List(items) => items.hash(state),
+            Value::Map(entries) => {
+                entries.len().hash(state);
+                let mut sum = 0u64;
+                for entry in entries.iter() {
+                    let mut entry_state = std::hash::DefaultHasher::new();
+                    entry.hash(&mut entry_state);
+                    sum = sum.wrapping_add(entry_state.finish());
+                }
+                sum.hash(state);
+            }
+            Value::Option(inner) => inner.hash(state),
+            Value::Result { is_ok, val } => {
+                is_ok.hash(state);
+                val.hash(state);
+            }
+            Value::Struct(s) => {
+                s.name.hash(state);
+                for (name, value) in &s.fields {
+                    name.hash(state);
+                    value.hash(state);
+                }
+            }
+            Value::Enum(e) => {
+                e.enum_name.hash(state);
+                e.variant.hash(state);
+                match &e.data {
+                    EnumData::Unit => {}
+                    EnumData::Tuple(values) => values.hash(state),
+                    EnumData::Struct(fields) => {
+                        for (name, value) in fields {
+                            name.hash(state);
+                            value.hash(state);
+                        }
+                    }
+                }
+            }
+            Value::Unit | Value::Zone(_) | Value::Html(_) | Value::Closure(_) => {}
+        }
+    }
+}
+
+/// A NaN `Float` key is never found again, as it is not equal to itself.
+impl Eq for Value {}
 
 impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -161,10 +352,13 @@ impl fmt::Display for Value {
             Value::Decimal(d) => write!(f, "{d}"),
             Value::String(s) => write!(f, "{s}"),
             Value::Bytes(b) => write!(f, "<Bytes len={}>", b.len()),
-            Value::DateTime(ts) => write!(f, "{}", format_unix_iso(*ts)),
+            Value::DateTime(ts) => write!(f, "{}", time::format_iso(*ts)),
+            Value::Duration(d) => write!(f, "{}", time::format_duration(*d)),
+            Value::Date(days) => write!(f, "{}", time::format_date(*days)),
+            Value::Zone(zone) => write!(f, "{}", zone.name),
             Value::Html(h) => write!(f, "{}", h.render()),
             Value::Tuple(ts) => {
-                let parts: Vec<_> = ts.iter().map(|v| format!("{v:?}")).collect();
+                let parts: Vec<_> = ts.iter().map(|v| v.debug_str()).collect();
                 write!(f, "({})", parts.join(", "))
             }
             Value::List(items) => {
@@ -188,22 +382,25 @@ impl fmt::Display for Value {
                     .iter()
                     .map(|(k, v)| format!("{k}: {}", v.debug_str()))
                     .collect();
-                write!(f, "{} {{ {} }}", s.name, fs.join(", "))
+                write!(f, "{} {{ {} }}", display_name(&s.name), fs.join(", "))
             }
-            Value::Enum(e) => match &e.data {
-                EnumData::Unit => write!(f, "{}::{}", e.enum_name, e.variant),
-                EnumData::Tuple(vs) => {
-                    let ps: Vec<_> = vs.iter().map(|v| v.debug_str()).collect();
-                    write!(f, "{}::{}({})", e.enum_name, e.variant, ps.join(", "))
+            Value::Enum(e) => {
+                let enum_name = display_name(&e.enum_name);
+                match &e.data {
+                    EnumData::Unit => write!(f, "{enum_name}::{}", e.variant),
+                    EnumData::Tuple(vs) => {
+                        let ps: Vec<_> = vs.iter().map(|v| v.debug_str()).collect();
+                        write!(f, "{enum_name}::{}({})", e.variant, ps.join(", "))
+                    }
+                    EnumData::Struct(fs) => {
+                        let ps: Vec<_> = fs
+                            .iter()
+                            .map(|(k, v)| format!("{k}: {}", v.debug_str()))
+                            .collect();
+                        write!(f, "{enum_name}::{} {{ {} }}", e.variant, ps.join(", "))
+                    }
                 }
-                EnumData::Struct(fs) => {
-                    let ps: Vec<_> = fs
-                        .iter()
-                        .map(|(k, v)| format!("{k}: {}", v.debug_str()))
-                        .collect();
-                    write!(f, "{}::{} {{ {} }}", e.enum_name, e.variant, ps.join(", "))
-                }
-            },
+            }
             Value::Closure(c) => write!(f, "<fn#{}>", c.func_id),
         }
     }
@@ -212,72 +409,197 @@ impl fmt::Display for Value {
 impl Value {
     pub fn debug_str(&self) -> String {
         match self {
-            Value::String(s) => format!("\"{s}\""),
+            Value::String(s) => quoted(s),
             other => other.to_string(),
         }
     }
 
-    /// Zero-boilerplate JSON encoder with flat `{ "type": "Variant", ... }` discriminated unions!
-    pub fn to_json(&self) -> String {
+    /// Zero-boilerplate JSON encoder with flat `{ "type": "Variant", ... }`
+    /// discriminated unions. A `Float` that is not a number has no JSON
+    /// form: the error says which one it met.
+    /// An enum whose variants carry no data, as `enums` declares it, is
+    /// written as the name of its variant (`"Active"`).
+    pub fn to_json(&self, enums: &HashMap<String, IrEnumDef>) -> Result<String, String> {
+        let mut out = String::new();
+        self.write_json(&mut out, enums)?;
+        Ok(out)
+    }
+
+    fn write_json(
+        &self,
+        out: &mut String,
+        enums: &HashMap<String, IrEnumDef>,
+    ) -> Result<(), String> {
         match self {
-            Value::Unit | Value::Option(None) => "null".into(),
-            Value::Option(Some(v)) => v.to_json(),
-            Value::Bool(b) => b.to_string(),
-            Value::Int(n) => n.to_string(),
-            Value::Float(n) => n.to_string(),
-            Value::Decimal(d) => format!("\"{d}\""),
-            Value::String(s) => json_quote(s),
-            Value::DateTime(ts) => json_quote(&format_unix_iso(*ts)),
-            Value::Html(h) => json_quote(&h.render()),
-            Value::Bytes(b) => format!("{b:?}"),
+            Value::Unit | Value::Option(None) => out.push_str("null"),
+            Value::Option(Some(v)) => v.write_json(out, enums)?,
+            Value::Bool(b) => out.push_str(&b.to_string()),
+            Value::Int(n) => out.push_str(&n.to_string()),
+            Value::Float(n) if !n.is_finite() => {
+                return Err(format!("cannot encode {n} as JSON"));
+            }
+            Value::Float(n) => out.push_str(&n.to_string()),
+            Value::Decimal(d) => out.push_str(&format!("\"{d}\"")),
+            Value::String(s) => json_quote_into(s, out),
+            Value::DateTime(ts) => json_quote_into(&time::format_iso(*ts), out),
+            Value::Duration(d) => json_quote_into(&time::format_duration(*d), out),
+            Value::Date(days) => json_quote_into(&time::format_date(*days), out),
+            Value::Zone(zone) => json_quote_into(&zone.name, out),
+            Value::Html(h) => json_quote_into(&h.render(), out),
+            Value::Bytes(b) => out.push_str(&format!("{b:?}")),
             Value::Tuple(vs) | Value::List(vs) => {
-                let inner: Vec<_> = vs.iter().map(|v| v.to_json()).collect();
-                format!("[{}]", inner.join(","))
+                out.push('[');
+                for (index, v) in vs.iter().enumerate() {
+                    if index > 0 {
+                        out.push(',');
+                    }
+                    v.write_json(out, enums)?;
+                }
+                out.push(']');
             }
             Value::Map(entries) => {
-                let inner: Vec<_> = entries
-                    .iter()
-                    .map(|(k, v)| format!("{}:{}", json_quote(&k.to_string()), v.to_json()))
-                    .collect();
-                format!("{{{}}}", inner.join(","))
+                out.push('{');
+                for (index, (k, v)) in entries.iter().enumerate() {
+                    if index > 0 {
+                        out.push(',');
+                    }
+                    json_quote_into(&k.to_string(), out);
+                    out.push(':');
+                    v.write_json(out, enums)?;
+                }
+                out.push('}');
             }
             Value::Struct(s) => {
-                let inner: Vec<_> = s
-                    .fields
-                    .iter()
-                    .map(|(k, v)| format!("{}:{}", json_quote(k), v.to_json()))
-                    .collect();
-                format!("{{{}}}", inner.join(","))
+                out.push('{');
+                write_json_fields(&s.fields, out, enums, true)?;
+                out.push('}');
             }
-            Value::Enum(e) => match &e.data {
-                EnumData::Unit => format!("{{\"type\":{}}}", json_quote(&e.variant)),
-                EnumData::Tuple(vs) => {
-                    let inner: Vec<_> = vs.iter().map(|v| v.to_json()).collect();
-                    format!(
-                        "{{\"type\":{},\"value\":[{}]}}",
-                        json_quote(&e.variant),
-                        inner.join(",")
-                    )
+            Value::Enum(e) if is_patch_value(e, enums) => match &e.data {
+                EnumData::Tuple(vs) if e.variant == JSON_PATCH_SET && vs.len() == 1 => {
+                    vs[0].write_json(out, enums)?;
                 }
-                EnumData::Struct(fs) => {
-                    let mut pairs = vec![format!("\"type\":{}", json_quote(&e.variant))];
-                    for (k, v) in fs {
-                        pairs.push(format!("{}:{}", json_quote(k), v.to_json()));
-                    }
-                    format!("{{{}}}", pairs.join(","))
-                }
+                _ => out.push_str("null"),
             },
+            Value::Enum(e) if enums.get(&e.enum_name).is_some_and(IrEnumDef::is_unit_only) => {
+                json_quote_into(&e.variant, out);
+            }
+            Value::Enum(e) => {
+                out.push_str("{\"type\":");
+                json_quote_into(&e.variant, out);
+                match &e.data {
+                    EnumData::Unit => {}
+                    EnumData::Tuple(vs) => {
+                        out.push_str(",\"value\":[");
+                        for (index, v) in vs.iter().enumerate() {
+                            if index > 0 {
+                                out.push(',');
+                            }
+                            v.write_json(out, enums)?;
+                        }
+                        out.push(']');
+                    }
+                    EnumData::Struct(fs) => write_json_fields(fs, out, enums, false)?,
+                }
+                out.push('}');
+            }
             Value::Result { is_ok, val } => {
                 let tag = if *is_ok { "Ok" } else { "Err" };
-                format!("{{\"type\":\"{tag}\",\"value\":{}}}", val.to_json())
+                out.push_str(&format!("{{\"type\":\"{tag}\",\"value\":"));
+                val.write_json(out, enums)?;
+                out.push('}');
             }
-            Value::Closure(_) => "\"<fn>\"".into(),
+            Value::Closure(_) => out.push_str("\"<fn>\""),
         }
+        Ok(())
     }
 }
 
-fn json_quote(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
+/// Whether `e` is a value of the `Patch<T>` of `std/json`.
+fn is_patch_value(e: &EnumVal, enums: &HashMap<String, IrEnumDef>) -> bool {
+    enums
+        .get(&e.enum_name)
+        .is_some_and(|def| is_json_patch(&e.enum_name, &def.variant_order))
+}
+
+/// The fields of an object, each behind a comma unless `first` and it is
+/// the first written. A `Patch::Absent` field is left out.
+fn write_json_fields(
+    fields: &[(String, Value)],
+    out: &mut String,
+    enums: &HashMap<String, IrEnumDef>,
+    mut first: bool,
+) -> Result<(), String> {
+    for (k, v) in fields {
+        if let Value::Enum(e) = v
+            && e.variant == JSON_PATCH_ABSENT
+            && is_patch_value(e, enums)
+        {
+            continue;
+        }
+        if !first {
+            out.push(',');
+        }
+        first = false;
+        json_quote_into(k, out);
+        out.push(':');
+        v.write_json(out, enums)?;
+    }
+    Ok(())
+}
+
+/// Whether `value` is a value of `ty`, as far as a value shows it: a
+/// generic argument, a function or an interface is taken as it is.
+fn value_has_type(value: &Value, ty: &Ty) -> bool {
+    match (ty, value) {
+        (Ty::Unit, Value::Unit)
+        | (Ty::Bool, Value::Bool(_))
+        | (Ty::Int, Value::Int(_))
+        | (Ty::Float, Value::Float(_))
+        | (Ty::Decimal, Value::Decimal(_))
+        | (Ty::String, Value::String(_))
+        | (Ty::Bytes, Value::Bytes(_))
+        | (Ty::DateTime, Value::DateTime(_))
+        | (Ty::Duration, Value::Duration(_))
+        | (Ty::Date, Value::Date(_))
+        | (Ty::Zone, Value::Zone(_))
+        | (Ty::Html, Value::Html(_)) => true,
+        (Ty::Json, Value::Enum(e)) => e.enum_name == "Json",
+        (Ty::Option(_), Value::Option(None)) => true,
+        (Ty::Option(inner), Value::Option(Some(v))) => value_has_type(v, inner),
+        (Ty::List(inner), Value::List(items)) => items.iter().all(|v| value_has_type(v, inner)),
+        (Ty::Map(key, val), Value::Map(entries)) => entries
+            .iter()
+            .all(|(k, v)| value_has_type(k, key) && value_has_type(v, val)),
+        (Ty::Tuple(parts), Value::Tuple(items)) => {
+            parts.len() == items.len()
+                && parts
+                    .iter()
+                    .zip(items.iter())
+                    .all(|(t, v)| value_has_type(v, t))
+        }
+        (Ty::Result(ok, err), Value::Result { is_ok, val }) => {
+            value_has_type(val, if *is_ok { ok } else { err })
+        }
+        (Ty::Struct { name, .. }, Value::Struct(s)) => s.name == *name,
+        (Ty::Enum { name, .. }, Value::Enum(e)) => e.enum_name == *name,
+        (
+            Ty::SqlParam
+            | Ty::Interface { .. }
+            | Ty::Fn { .. }
+            | Ty::Param(_)
+            | Ty::Dynamic
+            | Ty::Var(_)
+            | Ty::Never
+            | Ty::Error,
+            _,
+        ) => true,
+        _ => false,
+    }
+}
+
+/// `s` as a JSON string: `"`, `\\` and the common control characters with
+/// a backslash, every other control character as `\u00XX`.
+fn json_quote_into(s: &str, out: &mut String) {
     out.push('"');
     for c in s.chars() {
         match c {
@@ -286,11 +608,13 @@ fn json_quote(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
+            control if (control as u32) < 0x20 => {
+                out.push_str(&format!("\\u{:04x}", control as u32));
+            }
             other => out.push(other),
         }
     }
     out.push('"');
-    out
 }
 
 // ============================================================================
@@ -325,6 +649,26 @@ pub enum Instr {
         dst: Reg,
         srcs: Vec<Reg>,
     },
+    /// The value of `src` moved into `dst`, with `Unit` left behind: the
+    /// receiver of `x = x.method(...)`, which nothing reads before the call
+    /// writes `x` again.
+    TakeVar {
+        dst: Reg,
+        src: Reg,
+    },
+    /// The value at a field of a variable moved into `dst`: the receiver of
+    /// `x.f = x.f.method(...)`.
+    TakePlace {
+        dst: Reg,
+        root: Reg,
+        path: Vec<LValueStep>,
+    },
+    /// `text = "${text}..."`: the rest of the parts appended to the text in
+    /// `dst`, in place when no other value shares it.
+    AppendText {
+        dst: Reg,
+        srcs: Vec<Reg>,
+    },
     MakeTuple {
         dst: Reg,
         elems: Vec<Reg>,
@@ -332,6 +676,12 @@ pub enum Instr {
     MakeList {
         dst: Reg,
         elems: Vec<Reg>,
+    },
+    /// The `Int`s from `start` up to, not including, `end`, as a list.
+    MakeRange {
+        dst: Reg,
+        start: Reg,
+        end: Reg,
     },
     ListPush {
         list_reg: Reg,
@@ -373,7 +723,7 @@ pub enum Instr {
     MakeHtml {
         dst: Reg,
         tag: String,
-        attrs: Vec<(String, Reg)>,
+        attrs: Vec<(String, Reg, bool)>,
         children: Vec<CompiledHtmlChild>,
     },
     MakeClosure {
@@ -392,6 +742,11 @@ pub enum Instr {
         val: Reg,
     },
     Index {
+        dst: Reg,
+        base: Reg,
+        index: Reg,
+    },
+    IndexExisting {
         dst: Reg,
         base: Reg,
         index: Reg,
@@ -440,22 +795,50 @@ pub enum Instr {
         receiver: Reg,
         args: Vec<Reg>,
         writeback_reg: Option<(Reg, Vec<LValueStep>)>,
+        /// The receiver is not in `receiver` but taken out of the place
+        /// `writeback_reg` names for the call and put back after it.
+        in_place: bool,
     },
     CallCapability {
         dst: Reg,
         cap: String,
         method: String,
         type_arg: Option<Ty>,
+        ret_ty: Option<Ty>,
         args: Vec<Reg>,
     },
     PushMock {
         capability: String,
         handlers: Vec<(String, Reg)>,
+        /// Per handler, the register of this function that each of its
+        /// captures was copied from (`None` for a name without a register).
+        capture_sources: Vec<Vec<Option<Reg>>>,
+        /// Registers of this function that a handler changes.
+        shared: Vec<Reg>,
     },
     PopMock,
     Return {
         src: Reg,
     },
+}
+
+impl Instr {
+    /// For an instruction that may run other RustScript code (and with it a
+    /// mock handler): the registers it writes itself once that code is done.
+    fn registers_written_by_a_call(&self) -> Option<[Option<Reg>; 2]> {
+        match self {
+            Instr::CallFn { dst, .. }
+            | Instr::CallValue { dst, .. }
+            | Instr::CallCapability { dst, .. } => Some([Some(*dst), None]),
+            Instr::CallBuiltin {
+                dst, writeback_reg, ..
+            }
+            | Instr::CallMethodByName {
+                dst, writeback_reg, ..
+            } => Some([Some(*dst), writeback_reg.as_ref().map(|(reg, _)| *reg)]),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -485,6 +868,8 @@ pub struct BytecodeChunk {
     pub num_regs: usize,
     pub mutates_self: bool,
     pub code: Vec<Instr>,
+    /// Where each instruction stands in the source, where that is known.
+    pub spans: Vec<Option<rsc_diagnostics::Span>>,
 }
 
 #[derive(Debug, Clone)]
@@ -509,7 +894,21 @@ pub fn compile_program(ir: &IrProgram) -> CompiledProgram {
         }
     }
 
-    let chunks = ir.functions.iter().map(compile_function).collect();
+    let changing_methods: HashSet<String> = BUILTIN_CHANGING_METHODS
+        .iter()
+        .map(|name| (*name).to_string())
+        .chain(
+            method_lookup
+                .iter()
+                .filter(|(_, (_, mutates))| *mutates)
+                .map(|((_, name), _)| name.clone()),
+        )
+        .collect();
+    let chunks = ir
+        .functions
+        .iter()
+        .map(|func| compile_function(func, &changing_methods))
+        .collect();
     let tests = ir
         .tests
         .iter()
@@ -532,18 +931,26 @@ struct LoopPatch {
     continue_jumps: Vec<usize>,
 }
 
-struct FnCompiler {
+struct FnCompiler<'a> {
+    /// The names of the methods that may change their receiver: the
+    /// built-in ones of a list and a map, and every `mut self` method.
+    changing_methods: &'a HashSet<String>,
     next_reg: Reg,
     scopes: Vec<HashMap<String, Reg>>,
     code: Vec<Instr>,
+    spans: Vec<Option<rsc_diagnostics::Span>>,
+    current_span: Option<rsc_diagnostics::Span>,
     loops: Vec<LoopPatch>,
 }
 
-fn compile_function(func: &IrFunction) -> BytecodeChunk {
+fn compile_function(func: &IrFunction, changing_methods: &HashSet<String>) -> BytecodeChunk {
     let mut c = FnCompiler {
+        changing_methods,
         next_reg: 0,
         scopes: vec![HashMap::new()],
         code: Vec::new(),
+        spans: Vec::new(),
+        current_span: None,
         loops: Vec::new(),
     };
 
@@ -559,7 +966,7 @@ fn compile_function(func: &IrFunction) -> BytecodeChunk {
 
     let ret_reg = c.alloc_reg();
     c.compile_expr(&func.body, ret_reg);
-    c.code.push(Instr::Return { src: ret_reg });
+    c.emit(Instr::Return { src: ret_reg });
 
     BytecodeChunk {
         id: func.id,
@@ -568,10 +975,11 @@ fn compile_function(func: &IrFunction) -> BytecodeChunk {
         num_regs: c.next_reg as usize,
         mutates_self: func.mutates_self,
         code: c.code,
+        spans: c.spans,
     }
 }
 
-impl FnCompiler {
+impl FnCompiler<'_> {
     fn alloc_reg(&mut self) -> Reg {
         let r = self.next_reg;
         self.next_reg += 1;
@@ -604,6 +1012,7 @@ impl FnCompiler {
     fn emit(&mut self, instr: Instr) -> usize {
         let idx = self.code.len();
         self.code.push(instr);
+        self.spans.push(self.current_span);
         idx
     }
 
@@ -782,10 +1191,10 @@ impl FnCompiler {
                 children,
             } => {
                 let mut c_attrs = Vec::with_capacity(attrs.len());
-                for (k, e) in attrs {
+                for (k, e, checked_url) in attrs {
                     let r = self.alloc_reg();
                     self.compile_expr(e, r);
-                    c_attrs.push((k.clone(), r));
+                    c_attrs.push((k.clone(), r, *checked_url));
                 }
                 let mut c_children = Vec::with_capacity(children.len());
                 for ch in children {
@@ -823,6 +1232,22 @@ impl FnCompiler {
                     IrUnaryOp::Neg => self.emit(Instr::UnaryNeg { dst, src: sr }),
                     IrUnaryOp::Not => self.emit(Instr::UnaryNot { dst, src: sr }),
                 };
+            }
+            IrExpr::Range { start, end } => {
+                let start_reg = self.alloc_reg();
+                self.compile_expr(start, start_reg);
+                let end_reg = self.alloc_reg();
+                self.compile_expr(end, end_reg);
+                self.emit(Instr::MakeRange {
+                    dst,
+                    start: start_reg,
+                    end: end_reg,
+                });
+            }
+            IrExpr::Located { span, expr } => {
+                let outer = self.current_span.replace(*span);
+                self.compile_expr(expr, dst);
+                self.current_span = outer;
             }
             IrExpr::Binary { op, lhs, rhs } => {
                 // Short-circuit `&&` and `||`
@@ -876,8 +1301,7 @@ impl FnCompiler {
                 self.emit(Instr::Concat { dst, srcs });
             }
             IrExpr::GetField { base, field } => {
-                let br = self.alloc_reg();
-                self.compile_expr(base, br);
+                let br = self.read_in_place(base, &IrExpr::Unit);
                 self.emit(Instr::GetField {
                     dst,
                     base: br,
@@ -885,11 +1309,20 @@ impl FnCompiler {
                 });
             }
             IrExpr::Index { base, index } => {
-                let br = self.alloc_reg();
+                let br = self.read_in_place(base, index);
                 let ir = self.alloc_reg();
-                self.compile_expr(base, br);
                 self.compile_expr(index, ir);
                 self.emit(Instr::Index {
+                    dst,
+                    base: br,
+                    index: ir,
+                });
+            }
+            IrExpr::IndexExisting { base, index } => {
+                let br = self.read_in_place(base, index);
+                let ir = self.alloc_reg();
+                self.compile_expr(index, ir);
+                self.emit(Instr::IndexExisting {
                     dst,
                     base: br,
                     index: ir,
@@ -931,41 +1364,24 @@ impl FnCompiler {
                     writeback_reg: wb,
                 });
             }
+            // The lowering calls every method by name (`CallMethodByName`),
+            // which also writes a changed receiver back; this form is kept
+            // as a plain call of the method's function.
             IrExpr::CallMethod {
                 method_func_id,
-                mutates_self,
                 receiver,
-                writeback,
                 args,
+                ..
             } => {
                 let recv_reg = self.alloc_reg();
                 self.compile_expr(receiver, recv_reg);
                 let mut call_args = vec![recv_reg];
                 call_args.extend(self.compile_args(args));
-                let wb = if *mutates_self {
-                    writeback.as_ref().and_then(|lv| self.compile_lvalue(lv))
-                } else {
-                    None
-                };
                 self.emit(Instr::CallFn {
                     dst,
                     func_id: *method_func_id,
                     args: call_args,
                 });
-                if let Some((root_reg, steps)) = wb {
-                    if steps.is_empty() && root_reg != recv_reg {
-                        self.emit(Instr::Move {
-                            dst: root_reg,
-                            src: recv_reg,
-                        });
-                    } else if !steps.is_empty() {
-                        self.emit(Instr::SetField {
-                            obj_reg: root_reg,
-                            path: steps,
-                            val: recv_reg,
-                        });
-                    }
-                }
             }
             IrExpr::CallMethodByName {
                 method,
@@ -975,8 +1391,15 @@ impl FnCompiler {
                 ..
             } => {
                 let wb = writeback.as_ref().and_then(|lv| self.compile_lvalue(lv));
+                let in_place = wb.is_some()
+                    && self.changing_methods.contains(method)
+                    && writeback
+                        .as_ref()
+                        .is_some_and(|place| no_argument_assigns_the_place(place, args));
                 let recv_reg = self.alloc_reg();
-                self.compile_expr(receiver, recv_reg);
+                if !in_place {
+                    self.compile_expr(receiver, recv_reg);
+                }
                 let arg_regs = self.compile_args(args);
                 self.emit(Instr::CallMethodByName {
                     dst,
@@ -984,12 +1407,14 @@ impl FnCompiler {
                     receiver: recv_reg,
                     args: arg_regs,
                     writeback_reg: wb,
+                    in_place,
                 });
             }
             IrExpr::CallCapability {
                 cap,
                 method,
                 type_arg,
+                ret_ty,
                 args,
             } => {
                 let arg_regs = self.compile_args(args);
@@ -998,6 +1423,7 @@ impl FnCompiler {
                     cap: cap.clone(),
                     method: method.clone(),
                     type_arg: type_arg.clone(),
+                    ret_ty: ret_ty.clone(),
                     args: arg_regs,
                 });
             }
@@ -1012,8 +1438,73 @@ impl FnCompiler {
                         }
                         IrStmt::Assign { target, value } => {
                             if let Some((root_reg, steps)) = self.compile_lvalue(target) {
-                                if steps.is_empty() {
+                                if let Some(rest) = appended_parts(target, value) {
+                                    let srcs = rest
+                                        .iter()
+                                        .map(|part| {
+                                            let r = self.alloc_reg();
+                                            self.compile_expr(part, r);
+                                            r
+                                        })
+                                        .collect();
+                                    self.emit(Instr::AppendText {
+                                        dst: root_reg,
+                                        srcs,
+                                    });
+                                } else if steps.is_empty()
+                                    && let Some((span, method, args)) =
+                                        rebuilt_by_a_method(target, value)
+                                {
+                                    let outer = match span {
+                                        Some(span) => self.current_span.replace(span),
+                                        None => self.current_span,
+                                    };
+                                    let recv_reg = self.alloc_reg();
+                                    self.emit(Instr::TakeVar {
+                                        dst: recv_reg,
+                                        src: root_reg,
+                                    });
+                                    let arg_regs = self.compile_args(args);
+                                    self.emit(Instr::CallMethodByName {
+                                        dst: root_reg,
+                                        method: method.to_string(),
+                                        receiver: recv_reg,
+                                        args: arg_regs,
+                                        writeback_reg: None,
+                                        in_place: false,
+                                    });
+                                    self.current_span = outer;
+                                } else if steps.is_empty() {
                                     self.compile_expr(value, root_reg);
+                                } else if let Some((span, method, args)) =
+                                    rebuilt_by_a_method(target, value)
+                                {
+                                    let outer = match span {
+                                        Some(span) => self.current_span.replace(span),
+                                        None => self.current_span,
+                                    };
+                                    let recv_reg = self.alloc_reg();
+                                    self.emit(Instr::TakePlace {
+                                        dst: recv_reg,
+                                        root: root_reg,
+                                        path: steps.clone(),
+                                    });
+                                    let arg_regs = self.compile_args(args);
+                                    let val_reg = self.alloc_reg();
+                                    self.emit(Instr::CallMethodByName {
+                                        dst: val_reg,
+                                        method: method.to_string(),
+                                        receiver: recv_reg,
+                                        args: arg_regs,
+                                        writeback_reg: None,
+                                        in_place: false,
+                                    });
+                                    self.emit(Instr::SetField {
+                                        obj_reg: root_reg,
+                                        path: steps,
+                                        val: val_reg,
+                                    });
+                                    self.current_span = outer;
                                 } else {
                                     let val_reg = self.alloc_reg();
                                     self.compile_expr(value, val_reg);
@@ -1063,22 +1554,38 @@ impl FnCompiler {
             IrExpr::Mock {
                 capability,
                 handlers,
+                shared,
                 body,
             } => {
                 let mut h_regs = Vec::with_capacity(handlers.len());
+                let mut capture_sources = Vec::with_capacity(handlers.len());
                 for (m_name, cl_expr) in handlers {
                     let r = self.alloc_reg();
                     self.compile_expr(cl_expr, r);
                     h_regs.push((m_name.clone(), r));
+                    capture_sources.push(match cl_expr {
+                        IrExpr::MakeClosure { captures, .. } => {
+                            captures.iter().map(|name| self.lookup_var(name)).collect()
+                        }
+                        _ => Vec::new(),
+                    });
                 }
                 self.emit(Instr::PushMock {
                     capability: capability.clone(),
                     handlers: h_regs,
+                    capture_sources,
+                    shared: shared
+                        .iter()
+                        .filter_map(|name| self.lookup_var(name))
+                        .collect(),
                 });
                 self.compile_expr(body, dst);
                 self.emit(Instr::PopMock);
             }
-            IrExpr::Try { expr: inner, in_test } => {
+            IrExpr::Try {
+                expr: inner,
+                in_test,
+            } => {
                 let sr = self.alloc_reg();
                 self.compile_expr(inner, sr);
                 self.emit(Instr::TryUnwrap {
@@ -1107,6 +1614,22 @@ impl FnCompiler {
         }
     }
 
+    /// The register of `base` for an instruction that only reads it: the
+    /// variable's own register when `base` is a variable that `later` does
+    /// not assign, so no copy of the value stays behind in a register of its
+    /// own (a copy would make the next change of a list copy it whole).
+    fn read_in_place(&mut self, base: &IrExpr, later: &IrExpr) -> Reg {
+        if let IrExpr::Var(name) = base
+            && let Some(reg) = self.lookup_var(name)
+            && !collect_written_vars(later).contains(name)
+        {
+            return reg;
+        }
+        let reg = self.alloc_reg();
+        self.compile_expr(base, reg);
+        reg
+    }
+
     fn compile_args(&mut self, args: &[IrExpr]) -> Vec<Reg> {
         let mut out = Vec::with_capacity(args.len());
         for a in args {
@@ -1125,19 +1648,28 @@ impl FnCompiler {
         collect_list: bool,
         dst: Reg,
     ) {
+        // A loop over `start..end` counts from `start` to `end` itself, so no
+        // list is built however far apart the two are. Any other iterable is
+        // walked by index from 0 to its length.
         let iter_reg = self.alloc_reg();
-        self.compile_expr(iter, iter_reg);
         let len_reg = self.alloc_reg();
-        self.emit(Instr::ListLen {
-            dst: len_reg,
-            list_reg: iter_reg,
-        });
-
         let idx_reg = self.alloc_reg();
-        self.emit(Instr::LoadConst {
-            dst: idx_reg,
-            val: Value::Int(0),
-        });
+        let counts_a_range = if let IrExpr::Range { start, end } = iter {
+            self.compile_expr(start, idx_reg);
+            self.compile_expr(end, len_reg);
+            true
+        } else {
+            self.compile_expr(iter, iter_reg);
+            self.emit(Instr::ListLen {
+                dst: len_reg,
+                list_reg: iter_reg,
+            });
+            self.emit(Instr::LoadConst {
+                dst: idx_reg,
+                val: Value::Int(0),
+            });
+            false
+        };
         let one_reg = self.alloc_reg();
         self.emit(Instr::LoadConst {
             dst: one_reg,
@@ -1170,11 +1702,18 @@ impl FnCompiler {
         });
 
         let elem_reg = self.alloc_reg();
-        self.emit(Instr::ListGetRaw {
-            dst: elem_reg,
-            list_reg: iter_reg,
-            idx_reg,
-        });
+        if counts_a_range {
+            self.emit(Instr::Move {
+                dst: elem_reg,
+                src: idx_reg,
+            });
+        } else {
+            self.emit(Instr::ListGetRaw {
+                dst: elem_reg,
+                list_reg: iter_reg,
+                idx_reg,
+            });
+        }
 
         self.push_scope();
         let bind_names = pattern_bind_order(binding);
@@ -1286,13 +1825,8 @@ fn pattern_bind_order(pat: &IrPattern) -> Vec<String> {
                     rec(sub, out);
                 }
             }
-            IrPattern::OptionSome(sub)
-            | IrPattern::ResultOk(sub)
-            | IrPattern::ResultErr(sub) => rec(sub, out),
-            IrPattern::Struct { fields } => {
-                for (_, sub) in fields {
-                    rec(sub, out);
-                }
+            IrPattern::OptionSome(sub) | IrPattern::ResultOk(sub) | IrPattern::ResultErr(sub) => {
+                rec(sub, out)
             }
             IrPattern::Enum { payload, .. } => match payload {
                 IrEnumPatternPayload::Unit => {}
@@ -1323,17 +1857,221 @@ pub struct CapabilityCallCtx<'a> {
     pub method: &'a str,
     pub type_arg: Option<&'a Ty>,
     pub program: &'a CompiledProgram,
+    /// The defaults of every field with a default that a value of
+    /// `type_arg` can contain.
+    pub field_defaults: &'a FieldDefaults,
+    /// The transaction the call runs in: its body, or a `concurrent` task
+    /// started inside it.
+    pub transaction: Option<TransactionId>,
 }
+
+/// One run of a `transaction` body, the same for every task it starts.
+pub type TransactionId = u64;
+
+static NEXT_TRANSACTION: AtomicU64 = AtomicU64::new(1);
 
 pub type HostCapabilityHandler =
     Arc<dyn Fn(&CapabilityCallCtx<'_>, &[Value]) -> Result<Value, String> + Send + Sync>;
 
+/// A handler of an active `mock`, with the shared variables behind the
+/// captures it changes or that another handler changes: `(capture, variable)`.
+#[derive(Debug, Clone)]
+struct MockHandler {
+    closure: Value,
+    shared: Vec<(usize, SharedVarId)>,
+}
+
+type SharedVarId = u64;
+
+/// Variables that the handlers of a `mock` share with the function the
+/// `mock` is written in. A handler runs far down the call stack, so the
+/// current value lives here while either side runs.
+#[derive(Debug, Default)]
+struct SharedVars {
+    next_id: SharedVarId,
+    values: HashMap<SharedVarId, Value>,
+}
+
+/// The shared variables of one running function: which of its registers
+/// stand for one, and which of them it introduced itself.
+#[derive(Debug, Default)]
+struct FrameSharedVars {
+    bound: Vec<(Reg, SharedVarId)>,
+    introduced: Vec<SharedVarId>,
+    /// Set while a call runs: the registers the call itself writes, which
+    /// keep their value when the shared variables are read back afterwards.
+    reload_except: Option<[Option<Reg>; 2]>,
+}
+
 pub struct Vm {
     program: Arc<CompiledProgram>,
-    mock_stack: Vec<(String, HashMap<String, Value>)>,
+    mock_stack: Vec<(String, HashMap<String, MockHandler>)>,
+    shared_vars: Arc<Mutex<SharedVars>>,
+    /// Held while a handler that uses shared variables runs, so that two
+    /// `concurrent` tasks cannot both read a counter before either adds to it.
+    shared_handler_lock: Arc<Mutex<()>>,
+    in_shared_handler: bool,
     host_caps: HashMap<String, HostCapabilityHandler>,
     builtin_ext: Option<HostCapabilityHandler>,
+    call_depth: usize,
+    /// The `transaction` whose body runs, if one does.
+    transaction: Option<TransactionId>,
+    /// Where the first run-time error stood in the source: `None` until one
+    /// happened, then `Some` of the place, if it is known.
+    error_span: Arc<Mutex<Option<Option<rsc_diagnostics::Span>>>>,
+    /// The defaults of fields that a decoder has needed so far, computed
+    /// once per VM by the functions the IR made for them.
+    field_defaults: FieldDefaults,
     pub stdout: Vec<String>,
+}
+
+/// The default value of a field by type and field: `("Account", "status")`
+/// for a struct, `("Event", "Moved.status")` for a struct variant.
+pub type FieldDefaults = HashMap<(String, String), Value>;
+
+/// How deep RustScript calls may nest before the VM stops with a runtime
+/// error instead of overflowing the native stack.
+pub const MAX_CALL_DEPTH: usize = 1_000;
+
+/// How many elements a range may have when it is used as a list. A larger one
+/// stops the program with a runtime error instead of allocating until the
+/// machine is out of memory. A `for` loop over a range builds no list and has
+/// no such limit.
+pub const MAX_RANGE_LIST_LEN: i64 = 10_000_000;
+
+/// Native stack for a thread that runs a VM. One RustScript call takes up to
+/// about 35 KiB of native stack in a debug build (a method call; about 3 KiB
+/// in a release build), so `MAX_CALL_DEPTH` calls fit with room to spare. The
+/// 2 MiB of a default spawned thread would overflow after about 60 calls.
+pub const VM_STACK_SIZE: usize = 64 * 1024 * 1024;
+
+thread_local! {
+    /// Whether this thread was started with `VM_STACK_SIZE` of native stack.
+    static ON_VM_STACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `work` on a fresh thread with `VM_STACK_SIZE` of native stack.
+pub fn on_vm_stack<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    std::thread::Builder::new()
+        .stack_size(VM_STACK_SIZE)
+        .spawn(|| {
+            ON_VM_STACK.set(true);
+            work()
+        })
+        .expect("failed to spawn a VM thread")
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+/// A `Float` without a fraction as an `Int`; `None` for `NaN`, an infinity
+/// and a value outside the `Int` range.
+/// The parts after the first of `text = "${text}..."`, which can be appended
+/// to the text in place instead of copying it into a new one each time;
+/// `None` when one of them changes `text`, which must not reach the result.
+fn appended_parts<'a>(target: &IrLValue, value: &'a IrExpr) -> Option<&'a [IrExpr]> {
+    let (IrLValue::Var(name), IrExpr::Concat(parts)) = (target, value) else {
+        return None;
+    };
+    match parts.split_first() {
+        Some((IrExpr::Var(first), rest))
+            if first == name
+                && rest
+                    .iter()
+                    .all(|part| !collect_written_vars(part).contains(name)) =>
+        {
+            Some(rest)
+        }
+        _ => None,
+    }
+}
+
+fn float_to_int(whole: f64) -> Option<i64> {
+    // -2^63 and 2^63 are exact as `f64`; `i64::MAX as f64` is 2^63.
+    (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0)
+        .contains(&whole)
+        .then_some(whole as i64)
+}
+
+/// A transaction the leaf has begun. Dropped before it ended, when the body
+/// panicked, it is rolled back, so the database does not stay locked for the
+/// callers that wait for it.
+struct OpenTransaction {
+    cap: String,
+    id: TransactionId,
+    host: HostCapabilityHandler,
+    program: Arc<CompiledProgram>,
+    ended: bool,
+}
+
+impl OpenTransaction {
+    fn step(&self, step: &str) -> Result<Value, String> {
+        let ctx = CapabilityCallCtx {
+            cap: &self.cap,
+            method: step,
+            type_arg: None,
+            program: &self.program,
+            field_defaults: &FieldDefaults::new(),
+            transaction: Some(self.id),
+        };
+        (self.host)(&ctx, &[])
+    }
+
+    fn end(mut self, step: &str) -> Result<Value, String> {
+        self.ended = true;
+        self.step(step)
+    }
+
+    fn end_without_a_step(mut self) {
+        self.ended = true;
+    }
+}
+
+impl Drop for OpenTransaction {
+    fn drop(&mut self) {
+        if !self.ended {
+            let _ = self.step("transaction.rollback");
+        }
+    }
+}
+
+/// The variants of `ErrorKind`, the kind of the standard `Error`.
+pub const ERROR_KIND_INVALID: &str = "Invalid";
+pub const ERROR_KIND_NOT_FOUND: &str = "NotFound";
+pub const ERROR_KIND_CONFLICT: &str = "Conflict";
+pub const ERROR_KIND_INTERNAL: &str = "Internal";
+
+/// `Error { message, kind }`, the `Error` every standard module declares;
+/// `kind` is a variant of `ErrorKind`.
+pub fn std_error_value(message: String, kind: &str) -> Value {
+    Value::Struct(Arc::new(StructVal {
+        name: "Error".to_string(),
+        fields: vec![
+            ("message".to_string(), Value::String(Arc::new(message))),
+            (
+                "kind".to_string(),
+                Value::Enum(Arc::new(EnumVal {
+                    enum_name: "ErrorKind".to_string(),
+                    variant: kind.to_string(),
+                    data: EnumData::Unit,
+                })),
+            ),
+        ],
+    }))
+}
+
+/// `Err(Error { message })`, with the `Error` every standard module declares.
+fn error_result(message: String) -> Value {
+    Value::Result {
+        is_ok: false,
+        val: Box::new(std_error_value(message, ERROR_KIND_INTERNAL)),
+    }
+}
+
+fn call_depth_error(function: &str) -> String {
+    let function = strip_module_prefixes(function.to_string());
+    format!(
+        "call depth exceeded {MAX_CALL_DEPTH} nested calls in `{function}`; turn the recursion into a `for` loop or `.fold(...)`"
+    )
 }
 
 #[derive(Debug, Clone)]
@@ -1341,6 +2079,8 @@ pub struct TestOutcome {
     pub name: String,
     pub passed: bool,
     pub error: Option<String>,
+    /// Where the run-time error that failed the test stood, if known.
+    pub error_span: Option<rsc_diagnostics::Span>,
 }
 
 impl Vm {
@@ -1352,17 +2092,36 @@ impl Vm {
         Self {
             program,
             mock_stack: Vec::new(),
+            shared_vars: Arc::default(),
+            shared_handler_lock: Arc::default(),
+            in_shared_handler: false,
             host_caps: HashMap::new(),
             builtin_ext: None,
+            call_depth: 0,
+            transaction: None,
+            error_span: Arc::default(),
+            field_defaults: HashMap::new(),
             stdout: Vec::new(),
         }
+    }
+
+    /// The place in the source of the run-time error that stopped the program.
+    pub fn error_span(&self) -> Option<rsc_diagnostics::Span> {
+        self.error_span
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .flatten()
     }
 
     pub fn program(&self) -> &Arc<CompiledProgram> {
         &self.program
     }
 
-    pub fn register_capability(&mut self, cap_name: impl Into<String>, handler: HostCapabilityHandler) {
+    pub fn register_capability(
+        &mut self,
+        cap_name: impl Into<String>,
+        handler: HostCapabilityHandler,
+    ) {
         self.host_caps.insert(cap_name.into(), handler);
     }
 
@@ -1374,39 +2133,72 @@ impl Vm {
         self.program.fn_by_name.contains_key(name)
     }
 
+    /// Runs `work` where `MAX_CALL_DEPTH` nested calls fit on the native
+    /// stack: here when this thread was started for a VM, otherwise on a
+    /// thread of its own. Every way into the VM from outside goes through
+    /// this, so the call depth limit is reached before the stack ends no
+    /// matter which thread the caller is on.
+    fn on_a_stack_for_the_call_depth<T: Send>(
+        &mut self,
+        work: impl FnOnce(&mut Self) -> T + Send,
+    ) -> T {
+        if ON_VM_STACK.get() {
+            return work(self);
+        }
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(VM_STACK_SIZE)
+                .spawn_scoped(scope, || {
+                    ON_VM_STACK.set(true);
+                    work(self)
+                })
+                .expect("failed to spawn a VM thread")
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        })
+    }
+
     pub fn call_named(&mut self, name: &str, args: &[Value]) -> Result<Value, String> {
         let Some(&fid) = self.program.fn_by_name.get(name) else {
-            return Err(format!("function `{name}` is not defined"));
+            return Err(format!("function `{}` is not defined", display_name(name)));
         };
-        self.call_func(fid, args, &[])
+        self.on_a_stack_for_the_call_depth(|vm| vm.call_func(fid, args, &[]))
     }
 
     pub fn call_closure(&mut self, cl: &ClosureVal, args: &[Value]) -> Result<Value, String> {
-        self.call_func(cl.func_id, args, &cl.captures)
+        self.on_a_stack_for_the_call_depth(|vm| vm.call_func(cl.func_id, args, &cl.captures))
     }
 
     pub fn run_main(&mut self) -> Result<Value, String> {
         let Some(entry) = self.program.entry_fn else {
             return Ok(Value::Unit);
         };
-        self.call_func(entry, &[], &[])
+        *self.error_span.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.on_a_stack_for_the_call_depth(|vm| vm.call_func(entry, &[], &[]))
     }
 
     pub fn run_tests(&mut self) -> Vec<TestOutcome> {
+        self.on_a_stack_for_the_call_depth(Self::run_tests_here)
+    }
+
+    fn run_tests_here(&mut self) -> Vec<TestOutcome> {
         let tests = self.program.tests.clone();
         let mut results = Vec::with_capacity(tests.len());
         for (name, fid) in tests {
             self.mock_stack.clear();
+            *self.error_span.lock().unwrap_or_else(|e| e.into_inner()) = None;
             match self.call_func(fid, &[], &[]) {
                 Ok(_) => results.push(TestOutcome {
                     name,
                     passed: true,
                     error: None,
+                    error_span: None,
                 }),
                 Err(err) => results.push(TestOutcome {
                     name,
                     passed: false,
                     error: Some(err),
+                    error_span: self.error_span(),
                 }),
             }
         }
@@ -1419,37 +2211,164 @@ impl Vm {
         args: &[Value],
         captures: &[Value],
     ) -> Result<Value, String> {
-        let (_, ret) = self.call_func_with_self(func_id, args, captures)?;
+        let (_, ret) = self.call_func_with_self(func_id, args.to_vec(), captures)?;
         Ok(ret)
     }
 
     /// Executes `func_id`, returning `(final_r0_for_mut_self, return_value)`.
+    /// The arguments are moved into the frame, so a `mut self` receiver
+    /// handed over alone can be changed there without copying it.
     fn call_func_with_self(
         &mut self,
         func_id: FuncId,
-        args: &[Value],
+        args: Vec<Value>,
         captures: &[Value],
+    ) -> Result<(Option<Value>, Value), String> {
+        if self.call_depth >= MAX_CALL_DEPTH {
+            return Err(call_depth_error(&self.program.chunks[func_id].name));
+        }
+        self.call_depth += 1;
+        let result = self.run_chunk(func_id, args, captures);
+        self.call_depth -= 1;
+        result
+    }
+
+    fn run_chunk(
+        &mut self,
+        func_id: FuncId,
+        args: Vec<Value>,
+        captures: &[Value],
+    ) -> Result<(Option<Value>, Value), String> {
+        self.run_frame(func_id, args, captures, Vec::new())
+    }
+
+    /// Runs `func_id` with some of its registers standing for shared
+    /// variables (`bound`): they are read when the function starts and
+    /// written back when it ends, however it ends.
+    fn run_frame(
+        &mut self,
+        func_id: FuncId,
+        args: Vec<Value>,
+        captures: &[Value],
+        bound: Vec<(Reg, SharedVarId)>,
     ) -> Result<(Option<Value>, Value), String> {
         let chunk = self.program.chunks[func_id].clone();
         let cap_offset = chunk.param_count;
         let mut regs = vec![Value::Unit; chunk.num_regs.max(cap_offset + captures.len() + 1)];
-        for (i, v) in args.iter().take(cap_offset).enumerate() {
-            regs[i] = v.clone();
+        for (i, v) in args.into_iter().take(cap_offset).enumerate() {
+            regs[i] = v;
         }
         for (i, c) in captures.iter().enumerate() {
             regs[cap_offset + i] = c.clone();
         }
 
+        let mut shared = FrameSharedVars {
+            bound,
+            ..FrameSharedVars::default()
+        };
+        self.read_shared_vars(&shared.bound, &mut regs, [None, None]);
+        let result = self.run_code(&chunk, &mut regs, &mut shared);
+        if !shared.bound.is_empty() {
+            if let Some(except) = shared.reload_except.take() {
+                self.read_shared_vars(&shared.bound, &mut regs, except);
+            }
+            self.write_shared_vars(&shared.bound, &regs);
+            let mut store = self.shared_vars.lock().unwrap_or_else(|e| e.into_inner());
+            for id in &shared.introduced {
+                store.values.remove(id);
+            }
+        }
+        result
+    }
+
+    fn read_shared_vars(
+        &self,
+        bound: &[(Reg, SharedVarId)],
+        regs: &mut [Value],
+        except: [Option<Reg>; 2],
+    ) {
+        if bound.is_empty() {
+            return;
+        }
+        let store = self.shared_vars.lock().unwrap_or_else(|e| e.into_inner());
+        for (reg, id) in bound {
+            if !except.contains(&Some(*reg))
+                && let Some(value) = store.values.get(id)
+            {
+                regs[*reg as usize] = value.clone();
+            }
+        }
+    }
+
+    fn write_shared_vars(&self, bound: &[(Reg, SharedVarId)], regs: &[Value]) {
+        let mut store = self.shared_vars.lock().unwrap_or_else(|e| e.into_inner());
+        for (reg, id) in bound {
+            store.values.insert(*id, regs[*reg as usize].clone());
+        }
+    }
+
+    fn run_code(
+        &mut self,
+        chunk: &BytecodeChunk,
+        regs: &mut [Value],
+        shared: &mut FrameSharedVars,
+    ) -> Result<(Option<Value>, Value), String> {
+        let mut failed_at = 0usize;
+        let result = self.run_code_at(chunk, regs, shared, &mut failed_at);
+        if result.is_err() {
+            let mut slot = self.error_span.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.is_none() {
+                *slot = Some(chunk.spans.get(failed_at).copied().flatten());
+            }
+        }
+        result
+    }
+
+    fn run_code_at(
+        &mut self,
+        chunk: &BytecodeChunk,
+        regs: &mut [Value],
+        shared: &mut FrameSharedVars,
+        failed_at: &mut usize,
+    ) -> Result<(Option<Value>, Value), String> {
         let mock_depth_on_entry = self.mock_stack.len();
         let mut ip = 0usize;
 
         while ip < chunk.code.len() {
             let instr = &chunk.code[ip];
+            *failed_at = ip;
             ip += 1;
+
+            if !shared.bound.is_empty() {
+                if let Some(except) = shared.reload_except.take() {
+                    self.read_shared_vars(&shared.bound, regs, except);
+                }
+                if let Some(written) = instr.registers_written_by_a_call() {
+                    self.write_shared_vars(&shared.bound, regs);
+                    shared.reload_except = Some(written);
+                }
+            }
 
             match instr {
                 Instr::LoadConst { dst, val } => regs[*dst as usize] = val.clone(),
                 Instr::Move { dst, src } => regs[*dst as usize] = regs[*src as usize].clone(),
+                Instr::TakePlace { dst, root, path } => {
+                    let steps = resolve_steps(path, regs);
+                    regs[*dst as usize] = if shared.bound.iter().any(|(reg, _)| reg == root) {
+                        read_at_path(&regs[*root as usize], &steps)?
+                    } else {
+                        take_at_path(&mut regs[*root as usize], &steps)?
+                    };
+                }
+                Instr::TakeVar { dst, src } => {
+                    // A variable a mock handler shares is read by the handler
+                    // during the call, so it keeps its value.
+                    regs[*dst as usize] = if shared.bound.iter().any(|(reg, _)| reg == src) {
+                        regs[*src as usize].clone()
+                    } else {
+                        std::mem::replace(&mut regs[*src as usize], Value::Unit)
+                    };
+                }
                 Instr::UnaryNeg { dst, src } => {
                     regs[*dst as usize] = match &regs[*src as usize] {
                         Value::Int(n) => Value::Int(
@@ -1457,12 +2376,20 @@ impl Vm {
                                 .ok_or_else(|| "integer overflow in unary `-`".to_string())?,
                         ),
                         Value::Float(v) => Value::Float(-v),
-                        Value::Decimal(d) => Value::Decimal(d.neg()),
+                        Value::Duration(d) => Value::Duration(
+                            d.checked_neg()
+                                .ok_or_else(|| "Duration overflow in unary `-`".to_string())?,
+                        ),
+                        Value::Decimal(d) => Value::Decimal(
+                            d.checked_neg()
+                                .ok_or_else(|| "Decimal overflow in unary `-`".to_string())?,
+                        ),
                         other => return Err(format!("cannot negate `{other}`")),
                     };
                 }
                 Instr::UnaryNot { dst, src } => match &regs[*src as usize] {
                     Value::Bool(b) => regs[*dst as usize] = Value::Bool(!b),
+                    Value::Int(n) => regs[*dst as usize] = Value::Int(!n),
                     other => return Err(format!("expected Bool in `!`, got `{other}`")),
                 },
                 Instr::Binary { dst, op, lhs, rhs } => {
@@ -1476,6 +2403,19 @@ impl Vm {
                     }
                     regs[*dst as usize] = Value::String(Arc::new(out));
                 }
+                Instr::AppendText { dst, srcs } => {
+                    let mut tail = String::new();
+                    for &r in srcs {
+                        tail.push_str(&regs[r as usize].to_string());
+                    }
+                    match &mut regs[*dst as usize] {
+                        Value::String(text) => Arc::make_mut(text).push_str(&tail),
+                        other => {
+                            let joined = format!("{other}{tail}");
+                            *other = Value::String(Arc::new(joined));
+                        }
+                    }
+                }
                 Instr::MakeTuple { dst, elems } => {
                     let vs = elems.iter().map(|&r| regs[r as usize].clone()).collect();
                     regs[*dst as usize] = Value::Tuple(Arc::new(vs));
@@ -1483,6 +2423,22 @@ impl Vm {
                 Instr::MakeList { dst, elems } => {
                     let vs = elems.iter().map(|&r| regs[r as usize].clone()).collect();
                     regs[*dst as usize] = Value::List(Arc::new(vs));
+                }
+                Instr::MakeRange { dst, start, end } => {
+                    let (Value::Int(start), Value::Int(end)) =
+                        (&regs[*start as usize], &regs[*end as usize])
+                    else {
+                        return Err("expected Int range bounds".into());
+                    };
+                    let (start, end) = (*start, *end);
+                    let len = (end as i128 - start as i128).max(0);
+                    if len > MAX_RANGE_LIST_LEN as i128 {
+                        return Err(format!(
+                            "range `{start}..{end}` has {len} elements; as a list it may have at most {MAX_RANGE_LIST_LEN} (a `for` loop over a range builds no list)"
+                        ));
+                    }
+                    regs[*dst as usize] =
+                        Value::List(Arc::new((start..end).map(Value::Int).collect()));
                 }
                 Instr::ListPush { list_reg, val_reg } => {
                     let val = regs[*val_reg as usize].clone();
@@ -1509,30 +2465,27 @@ impl Vm {
                     regs[*dst as usize] = match &regs[*list_reg as usize] {
                         Value::List(vs) => vs[i as usize].clone(),
                         Value::Map(kvs) => {
-                            let (k, v) = &kvs[i as usize];
+                            let (k, v) = kvs
+                                .get_index(i as usize)
+                                .ok_or("map loop index out of range")?;
                             Value::Tuple(Arc::new(vec![k.clone(), v.clone()]))
                         }
                         _ => Value::Unit,
                     };
                 }
                 Instr::MakeMap { dst, entries } => {
-                    let mut map_vec: Vec<(Value, Value)> = Vec::with_capacity(entries.len());
+                    let mut map_vec = MapEntries::with_capacity(entries.len());
                     for &(kr, vr) in entries {
-                        let k = regs[kr as usize].clone();
-                        let v = regs[vr as usize].clone();
-                        if let Some(existing) = map_vec.iter_mut().find(|(ek, _)| ek == &k) {
-                            existing.1 = v;
-                        } else {
-                            map_vec.push((k, v));
-                        }
+                        map_vec.insert(regs[kr as usize].clone(), regs[vr as usize].clone());
                     }
                     regs[*dst as usize] = Value::Map(Arc::new(map_vec));
                 }
                 Instr::MakeStruct { dst, name, fields } => {
-                    let fs = fields
+                    let fs: Vec<(String, Value)> = fields
                         .iter()
                         .map(|(k, r)| (k.clone(), regs[*r as usize].clone()))
                         .collect();
+                    check_response_status(name, &fs)?;
                     regs[*dst as usize] = Value::Struct(Arc::new(StructVal {
                         name: name.clone(),
                         fields: fs,
@@ -1562,9 +2515,8 @@ impl Vm {
                     }));
                 }
                 Instr::MakeOption { dst, inner } => {
-                    regs[*dst as usize] = Value::Option(
-                        inner.map(|r| Box::new(regs[r as usize].clone())),
-                    );
+                    regs[*dst as usize] =
+                        Value::Option(inner.map(|r| Box::new(regs[r as usize].clone())));
                 }
                 Instr::MakeResult { dst, is_ok, val } => {
                     regs[*dst as usize] = Value::Result {
@@ -1579,12 +2531,17 @@ impl Vm {
                     children,
                 } => {
                     let mut r_attrs = Vec::new();
-                    for (k, r) in attrs {
+                    for (k, r, checked_url) in attrs {
+                        let url_safe = |text: String| {
+                            if *checked_url { safe_url(text) } else { text }
+                        };
                         match &regs[*r as usize] {
                             Value::Bool(false) | Value::Option(None) => {}
                             Value::Bool(true) => r_attrs.push((k.clone(), String::new())),
-                            Value::Option(Some(inner)) => r_attrs.push((k.clone(), inner.to_string())),
-                            other => r_attrs.push((k.clone(), other.to_string())),
+                            Value::Option(Some(inner)) => {
+                                r_attrs.push((k.clone(), url_safe(inner.to_string())))
+                            }
+                            other => r_attrs.push((k.clone(), url_safe(other.to_string()))),
                         }
                     }
                     let mut r_children = Vec::new();
@@ -1609,10 +2566,7 @@ impl Vm {
                     func_id,
                     captures,
                 } => {
-                    let caps = captures
-                        .iter()
-                        .map(|&r| regs[r as usize].clone())
-                        .collect();
+                    let caps = captures.iter().map(|&r| regs[r as usize].clone()).collect();
                     regs[*dst as usize] = Value::Closure(Arc::new(ClosureVal {
                         func_id: *func_id,
                         captures: caps,
@@ -1625,20 +2579,28 @@ impl Vm {
                             .iter()
                             .find(|(k, _)| k == field)
                             .map(|(_, v)| v.clone())
-                            .ok_or_else(|| format!("missing field `{field}` on `{}`", s.name))?,
+                            .ok_or_else(|| {
+                                format!("missing field `{field}` on `{}`", display_name(&s.name))
+                            })?,
                         other => return Err(format!("cannot read field `{field}` on `{other}`")),
                     };
                 }
                 Instr::SetField { obj_reg, path, val } => {
-                    let new_val = regs[*val as usize].clone();
+                    // The value register holds the value for this write alone.
+                    let new_val = std::mem::replace(&mut regs[*val as usize], Value::Unit);
                     let resolved_steps: Vec<ResolvedStep> = path
                         .iter()
                         .map(|s| match s {
                             LValueStep::Field(f) => ResolvedStep::Field(f.clone()),
-                            LValueStep::Index(ir) => ResolvedStep::Index(regs[*ir as usize].clone()),
+                            LValueStep::Index(ir) => {
+                                ResolvedStep::Index(regs[*ir as usize].clone())
+                            }
                         })
                         .collect();
                     mutate_cow_path(&mut regs[*obj_reg as usize], &resolved_steps, new_val)?;
+                    if let Value::Struct(changed) = &regs[*obj_reg as usize] {
+                        check_response_status(&changed.name, &changed.fields)?;
+                    }
                 }
                 Instr::Index { dst, base, index } => {
                     let idx_val = &regs[*index as usize];
@@ -1654,11 +2616,29 @@ impl Vm {
                                 Value::Option(None)
                             }
                         }
-                        Value::Map(entries) => entries
-                            .iter()
-                            .find(|(k, _)| k == idx_val)
-                            .map(|(_, v)| Value::Option(Some(Box::new(v.clone()))))
-                            .unwrap_or(Value::Option(None)),
+                        Value::Map(entries) => {
+                            Value::Option(entries.get(idx_val).map(|v| Box::new(v.clone())))
+                        }
+                        other => return Err(format!("cannot index into `{other}`")),
+                    };
+                }
+                Instr::IndexExisting { dst, base, index } => {
+                    let idx_val = &regs[*index as usize];
+                    regs[*dst as usize] = match &regs[*base as usize] {
+                        Value::List(items) => match idx_val {
+                            Value::Int(i) if *i >= 0 && (*i as usize) < items.len() => {
+                                items[*i as usize].clone()
+                            }
+                            other => {
+                                return Err(format!(
+                                    "index {other} is out of bounds for a list of length {}",
+                                    items.len()
+                                ));
+                            }
+                        },
+                        Value::Map(entries) => entries.get(idx_val).cloned().ok_or_else(|| {
+                            format!("key {} is not in the map", idx_val.debug_str())
+                        })?,
                         other => return Err(format!("cannot index into `{other}`")),
                     };
                 }
@@ -1676,7 +2656,7 @@ impl Vm {
                 } => {
                     let mut extracted = Vec::with_capacity(bind_regs.len());
                     if match_pattern(&regs[*scrut as usize], pattern, &mut extracted) {
-                        for (&r, v) in bind_regs.iter().zip(extracted.into_iter()) {
+                        for (&r, v) in bind_regs.iter().zip(extracted) {
                             regs[r as usize] = v;
                         }
                     } else {
@@ -1694,13 +2674,7 @@ impl Vm {
                         }
                         self.mock_stack.truncate(mock_depth_on_entry);
                         let self_out = chunk.mutates_self.then(|| regs[0].clone());
-                        return Ok((
-                            self_out,
-                            Value::Result {
-                                is_ok: false,
-                                val,
-                            },
-                        ));
+                        return Ok((self_out, Value::Result { is_ok: false, val }));
                     }
                     Value::Option(None) => {
                         if *in_test {
@@ -1714,16 +2688,14 @@ impl Vm {
                     other => return Err(format!("`?` applied to `{other}`")),
                 },
                 Instr::CallFn { dst, func_id, args } => {
-                    let call_args: Vec<Value> =
-                        args.iter().map(|&r| regs[r as usize].clone()).collect();
+                    let call_args = take_arguments(regs, args);
                     regs[*dst as usize] = self.call_func(*func_id, &call_args, &[])?;
                 }
                 Instr::CallValue { dst, callee, args } => {
                     let Value::Closure(cl) = regs[*callee as usize].clone() else {
                         return Err("attempted to call non-closure value".into());
                     };
-                    let call_args: Vec<Value> =
-                        args.iter().map(|&r| regs[r as usize].clone()).collect();
+                    let call_args = take_arguments(regs, args);
                     regs[*dst as usize] = self.call_func(cl.func_id, &call_args, &cl.captures)?;
                 }
                 Instr::CallBuiltin {
@@ -1745,33 +2717,48 @@ impl Vm {
                     receiver,
                     args,
                     writeback_reg,
+                    in_place,
                 } => {
-                    let mut recv_val = regs[*receiver as usize].clone();
                     let call_args: Vec<Value> =
                         args.iter().map(|&r| regs[r as usize].clone()).collect();
+                    // A method that changes a list or a map works on the value
+                    // taken out of its place: with the place still holding it,
+                    // every change would copy the whole value.
+                    if *in_place && let Some((root_reg, steps)) = writeback_reg {
+                        let resolved_steps = resolve_steps(steps, regs);
+                        let mut place_val =
+                            take_at_path(&mut regs[*root_reg as usize], &resolved_steps)?;
+                        let outcome = self.exec_method_by_name(&mut place_val, method, &call_args);
+                        mutate_cow_path(&mut regs[*root_reg as usize], &resolved_steps, place_val)?;
+                        regs[*dst as usize] = outcome?.1;
+                        continue;
+                    }
+                    // The receiver register belongs to this call alone, so the
+                    // value is taken out of it: a copy left behind would make
+                    // the next change of the same text or list copy it whole.
+                    let mut recv_val =
+                        std::mem::replace(&mut regs[*receiver as usize], Value::Unit);
                     let (mutated_recv, ret) =
                         self.exec_method_by_name(&mut recv_val, method, &call_args)?;
                     regs[*dst as usize] = ret;
-                    if mutated_recv {
-                        if let Some((root_reg, steps)) = writeback_reg {
-                            if steps.is_empty() {
-                                regs[*root_reg as usize] = recv_val;
-                            } else {
-                                let resolved_steps: Vec<ResolvedStep> = steps
-                                    .iter()
-                                    .map(|s| match s {
-                                        LValueStep::Field(f) => ResolvedStep::Field(f.clone()),
-                                        LValueStep::Index(ir) => {
-                                            ResolvedStep::Index(regs[*ir as usize].clone())
-                                        }
-                                    })
-                                    .collect();
-                                mutate_cow_path(
-                                    &mut regs[*root_reg as usize],
-                                    &resolved_steps,
-                                    recv_val,
-                                )?;
-                            }
+                    if mutated_recv && let Some((root_reg, steps)) = writeback_reg {
+                        if steps.is_empty() {
+                            regs[*root_reg as usize] = recv_val;
+                        } else {
+                            let resolved_steps: Vec<ResolvedStep> = steps
+                                .iter()
+                                .map(|s| match s {
+                                    LValueStep::Field(f) => ResolvedStep::Field(f.clone()),
+                                    LValueStep::Index(ir) => {
+                                        ResolvedStep::Index(regs[*ir as usize].clone())
+                                    }
+                                })
+                                .collect();
+                            mutate_cow_path(
+                                &mut regs[*root_reg as usize],
+                                &resolved_steps,
+                                recv_val,
+                            )?;
                         }
                     }
                 }
@@ -1780,20 +2767,57 @@ impl Vm {
                     cap,
                     method,
                     type_arg,
+                    ret_ty,
                     args,
                 } => {
                     let call_args: Vec<Value> =
                         args.iter().map(|&r| regs[r as usize].clone()).collect();
-                    regs[*dst as usize] =
-                        self.dispatch_capability(cap, method, type_arg.as_ref(), &call_args)?;
+                    regs[*dst as usize] = self.dispatch_capability(
+                        cap,
+                        method,
+                        type_arg.as_ref(),
+                        ret_ty.as_ref(),
+                        &call_args,
+                    )?;
                 }
                 Instr::PushMock {
                     capability,
                     handlers,
+                    capture_sources,
+                    shared: shared_regs,
                 } => {
+                    for reg in shared_regs {
+                        if shared.bound.iter().any(|(bound, _)| bound == reg) {
+                            continue;
+                        }
+                        let mut store = self.shared_vars.lock().unwrap_or_else(|e| e.into_inner());
+                        let id = store.next_id;
+                        store.next_id += 1;
+                        store.values.insert(id, regs[*reg as usize].clone());
+                        shared.bound.push((*reg, id));
+                        shared.introduced.push(id);
+                    }
                     let mut map = HashMap::new();
-                    for (m_name, r) in handlers {
-                        map.insert(m_name.clone(), regs[*r as usize].clone());
+                    for ((m_name, r), sources) in handlers.iter().zip(capture_sources) {
+                        let handler_shared = sources
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(capture, source)| {
+                                let source = (*source)?;
+                                shared
+                                    .bound
+                                    .iter()
+                                    .find(|(reg, _)| *reg == source)
+                                    .map(|(_, id)| (capture, *id))
+                            })
+                            .collect();
+                        map.insert(
+                            m_name.clone(),
+                            MockHandler {
+                                closure: regs[*r as usize].clone(),
+                                shared: handler_shared,
+                            },
+                        );
                     }
                     self.mock_stack.push((capability.clone(), map));
                 }
@@ -1818,31 +2842,244 @@ impl Vm {
         cap: &str,
         method: &str,
         type_arg: Option<&Ty>,
+        ret_ty: Option<&Ty>,
         args: &[Value],
     ) -> Result<Value, String> {
+        if cap == "Sql"
+            && method == "transaction"
+            && let [Value::Closure(body)] = args
+        {
+            return self.run_transaction(cap, body);
+        }
+        let mut mocked = false;
         for (mock_cap, handlers) in self.mock_stack.iter().rev() {
             if mock_cap == cap {
-                if let Some(Value::Closure(cl)) = handlers.get(method).cloned() {
-                    return self.call_func(cl.func_id, args, &cl.captures);
-                } else if !self.host_caps.contains_key(cap) {
-                    return Err(format!(
-                        "`mock {cap}` did not provide a handler for `{cap}.{method}`"
-                    ));
+                mocked = true;
+                if let Some(MockHandler {
+                    closure: Value::Closure(cl),
+                    shared,
+                }) = handlers.get(method).cloned()
+                {
+                    let answer = self.call_mock_handler(&cl, args, &shared)?;
+                    // The arm is checked against the method as declared, where
+                    // `T` can be anything; the call knows what `T` is.
+                    if let Some(expected) = ret_ty
+                        && !value_has_type(&answer, expected)
+                    {
+                        return Err(format!(
+                            "the `mock {cap}` arm `{method}` answered `{}`, but this call expects `{}`; answer with a value of that type",
+                            answer.debug_str(),
+                            display_name(&expected.display())
+                        ));
+                    }
+                    return Ok(answer);
                 }
             }
         }
+        // Inside a `mock` of the capability nothing real runs: a method the
+        // mock leaves out would otherwise write files or touch the database
+        // in the middle of a test.
+        if mocked {
+            return Err(format!(
+                "`{cap}.{method}` is not mocked in this `mock {cap}`; add an arm `{method}(...) => ...` to it"
+            ));
+        }
         if let Some(host_fn) = self.host_caps.get(cap).cloned() {
+            if let Some(ty) = type_arg {
+                self.compute_field_defaults(ty)?;
+            }
             let ctx = CapabilityCallCtx {
                 cap,
                 method,
                 type_arg,
                 program: &self.program,
+                field_defaults: &self.field_defaults,
+                transaction: self.transaction,
             };
             return host_fn(&ctx, args);
         }
         Err(format!(
             "capability `{cap}.{method}` called without an active `mock {cap}` or host provider"
         ))
+    }
+
+    /// `cap.transaction(body)`: the leaf begins a transaction, the body runs
+    /// here with the mocks and variables of the caller, and the leaf commits
+    /// it when the body returns `Ok` and rolls it back otherwise. Inside a
+    /// `mock` of the capability only the body runs: a transaction is
+    /// structure, the methods the body calls are the effects.
+    fn run_transaction(&mut self, cap: &str, body: &ClosureVal) -> Result<Value, String> {
+        if self.transaction.is_some() {
+            return Ok(error_result(format!(
+                "`{cap}.transaction` is already open; call the inner work directly"
+            )));
+        }
+        let mocked = self.mock_stack.iter().any(|(mock_cap, _)| mock_cap == cap);
+        let host = if mocked {
+            None
+        } else {
+            let Some(host) = self.host_caps.get(cap).cloned() else {
+                return Err(format!(
+                    "capability `{cap}.transaction` called without an active `mock {cap}` or host provider"
+                ));
+            };
+            Some(host)
+        };
+        let open = match host {
+            Some(host) => {
+                let open = OpenTransaction {
+                    cap: cap.to_string(),
+                    id: NEXT_TRANSACTION.fetch_add(1, Ordering::Relaxed),
+                    host,
+                    program: Arc::clone(&self.program),
+                    ended: false,
+                };
+                let began = open.step("transaction.begin")?;
+                if !matches!(began, Value::Result { is_ok: true, .. }) {
+                    open.end_without_a_step();
+                    return Ok(began);
+                }
+                Some(open)
+            }
+            None => None,
+        };
+        self.transaction = Some(open.as_ref().map_or_else(
+            || NEXT_TRANSACTION.fetch_add(1, Ordering::Relaxed),
+            |open| open.id,
+        ));
+        let outcome = self.call_func(body.func_id, &[], &body.captures);
+        self.transaction = None;
+        let Some(open) = open else {
+            return outcome;
+        };
+        match outcome {
+            Ok(answer @ Value::Result { is_ok: true, .. }) => {
+                let committed = open.end("transaction.commit")?;
+                if matches!(committed, Value::Result { is_ok: true, .. }) {
+                    Ok(answer)
+                } else {
+                    Ok(committed)
+                }
+            }
+            Ok(answer @ Value::Result { .. }) => {
+                open.end("transaction.rollback")?;
+                Ok(answer)
+            }
+            Ok(other) => {
+                open.end("transaction.rollback")?;
+                Err(format!(
+                    "the body of `{cap}.transaction` answered `{}`, not a `Result`",
+                    other.debug_str()
+                ))
+            }
+            Err(error) => {
+                let _ = open.end("transaction.rollback");
+                Err(error)
+            }
+        }
+    }
+
+    /// Computes the defaults of the fields of every struct and struct
+    /// variant that a value of `ty` can contain, once per VM.
+    fn compute_field_defaults(&mut self, ty: &Ty) -> Result<(), String> {
+        let mut pending = vec![ty.clone()];
+        let mut seen: HashSet<String> = HashSet::new();
+        while let Some(ty) = pending.pop() {
+            match ty {
+                Ty::List(inner) | Ty::Option(inner) => pending.push(*inner),
+                Ty::Map(key, value) | Ty::Result(key, value) => {
+                    pending.push(*key);
+                    pending.push(*value);
+                }
+                Ty::Tuple(parts) => pending.extend(parts),
+                Ty::Struct { name, args } => {
+                    pending.extend(args);
+                    if !seen.insert(name.clone()) {
+                        continue;
+                    }
+                    let program = Arc::clone(&self.program);
+                    let Some(def) = program.structs.get(&name) else {
+                        continue;
+                    };
+                    for field in &def.fields {
+                        pending.push(field.ty.clone());
+                        if let Some(func) = field.default_fn {
+                            self.compute_field_default(&name, field.name.clone(), func)?;
+                        }
+                    }
+                }
+                Ty::Enum { name, args } => {
+                    pending.extend(args);
+                    if !seen.insert(name.clone()) {
+                        continue;
+                    }
+                    let program = Arc::clone(&self.program);
+                    let Some(def) = program.enums.get(&name) else {
+                        continue;
+                    };
+                    for info in def.variants.values() {
+                        match info {
+                            rsc_ir::VariantInfo::Unit => {}
+                            rsc_ir::VariantInfo::Tuple(parts) => {
+                                pending.extend(parts.iter().cloned());
+                            }
+                            rsc_ir::VariantInfo::Struct(fields) => {
+                                pending.extend(fields.iter().map(|field| field.ty.clone()));
+                            }
+                        }
+                    }
+                    for ((variant, field), func) in &def.default_fns {
+                        self.compute_field_default(&name, format!("{variant}.{field}"), *func)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn compute_field_default(
+        &mut self,
+        owner: &str,
+        field: String,
+        func: FuncId,
+    ) -> Result<(), String> {
+        let key = (owner.to_string(), field);
+        if !self.field_defaults.contains_key(&key) {
+            let value = self.call_func(func, &[], &[])?;
+            self.field_defaults.insert(key, value);
+        }
+        Ok(())
+    }
+
+    fn call_mock_handler(
+        &mut self,
+        handler: &ClosureVal,
+        args: &[Value],
+        shared: &[(usize, SharedVarId)],
+    ) -> Result<Value, String> {
+        if shared.is_empty() {
+            return self.call_func(handler.func_id, args, &handler.captures);
+        }
+        if self.call_depth >= MAX_CALL_DEPTH {
+            return Err(call_depth_error(&self.program.chunks[handler.func_id].name));
+        }
+        let first_capture = self.program.chunks[handler.func_id].param_count;
+        let bound = shared
+            .iter()
+            .map(|(capture, id)| ((first_capture + capture) as Reg, *id))
+            .collect();
+
+        let lock = self.shared_handler_lock.clone();
+        let guard = (!self.in_shared_handler)
+            .then(|| lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+        let was_in_shared_handler = std::mem::replace(&mut self.in_shared_handler, true);
+        self.call_depth += 1;
+        let result = self.run_frame(handler.func_id, args.to_vec(), &handler.captures, bound);
+        self.call_depth -= 1;
+        self.in_shared_handler = was_in_shared_handler;
+        drop(guard);
+        result.map(|(_, value)| value)
     }
 
     fn exec_builtin(
@@ -1864,9 +3101,13 @@ impl Vm {
                 if args.first() == Some(&Value::Bool(true)) {
                     Ok(Value::Unit)
                 } else {
-                    Err("assertion failed: `assert(false)`".into())
+                    Err(rsc_diagnostics::ASSERT_FAILED.into())
                 }
             }
+            ("Core", "requires_failed") => Err(args
+                .first()
+                .map(|message| message.to_string())
+                .unwrap_or_default()),
             ("Core", "assert_eq") => {
                 if args.len() == 2 && args[0] == args[1] {
                     Ok(Value::Unit)
@@ -1899,34 +3140,26 @@ impl Vm {
                     return Ok(Value::Tuple(Arc::new(out)));
                 }
 
-                let prog = self.program.clone();
-                let mocks = self.mock_stack.clone();
-                let caps = self.host_caps.clone();
-                let ext = self.builtin_ext.clone();
-
                 let results: Vec<Result<Value, String>> = std::thread::scope(|s| {
                     let handles: Vec<_> = closures
                         .into_iter()
                         .map(|cl| {
-                            let prog = prog.clone();
-                            let mocks = mocks.clone();
-                            let caps = caps.clone();
-                            let ext = ext.clone();
-                            s.spawn(move || {
-                                let mut sub_vm = Vm {
-                                    program: prog,
-                                    mock_stack: mocks,
-                                    host_caps: caps,
-                                    builtin_ext: ext,
-                                    stdout: Vec::new(),
-                                };
-                                sub_vm.call_func(cl.func_id, &[], &cl.captures)
-                            })
+                            let mut sub_vm = self.task_vm();
+                            std::thread::Builder::new()
+                                .stack_size(VM_STACK_SIZE)
+                                .spawn_scoped(s, move || {
+                                    ON_VM_STACK.set(true);
+                                    sub_vm.call_func(cl.func_id, &[], &cl.captures)
+                                })
+                                .expect("failed to spawn a concurrent VM thread")
                         })
                         .collect();
                     handles
                         .into_iter()
-                        .map(|h| h.join().unwrap_or_else(|_| Err("concurrent task panicked".into())))
+                        .map(|h| {
+                            h.join()
+                                .unwrap_or_else(|_| Err("concurrent task panicked".into()))
+                        })
                         .collect()
                 });
 
@@ -1935,6 +3168,70 @@ impl Vm {
                     out.push(r?);
                 }
                 Ok(Value::Tuple(Arc::new(out)))
+            }
+            ("Core", "concurrent_each") => {
+                let (Some(Value::List(items)), Some(Value::Int(limit)), Some(Value::Closure(work))) =
+                    (args.first(), args.get(1), args.get(2))
+                else {
+                    return Err("concurrent_each expects a list, a limit and a function".into());
+                };
+                let limit = usize::try_from(*limit)
+                    .ok()
+                    .filter(|limit| *limit >= 1)
+                    .ok_or_else(|| {
+                        format!(
+                            "`concurrent_each` runs at least one call at a time, found a limit of {limit}; give a limit of 1 or more, such as the number of connections to use"
+                        )
+                    })?;
+                let items = items.clone();
+                let work = work.clone();
+                let next = std::sync::atomic::AtomicUsize::new(0);
+                let failed = std::sync::atomic::AtomicBool::new(false);
+                let results: Mutex<Vec<Option<Result<Value, String>>>> =
+                    Mutex::new(vec![None; items.len()]);
+                std::thread::scope(|s| {
+                    let workers: Vec<_> = (0..limit.min(items.len()))
+                        .map(|_| {
+                            let mut sub_vm = self.task_vm();
+                            let (items, work, next, failed, results) =
+                                (&items, &work, &next, &failed, &results);
+                            std::thread::Builder::new()
+                                .stack_size(VM_STACK_SIZE)
+                                .spawn_scoped(s, move || {
+                                    ON_VM_STACK.set(true);
+                                    while !failed.load(Ordering::SeqCst) {
+                                        let at = next.fetch_add(1, Ordering::SeqCst);
+                                        let Some(item) = items.get(at) else { break };
+                                        let result = sub_vm.call_func(
+                                            work.func_id,
+                                            std::slice::from_ref(item),
+                                            &work.captures,
+                                        );
+                                        if result.is_err() {
+                                            failed.store(true, Ordering::SeqCst);
+                                        }
+                                        results.lock().unwrap_or_else(|e| e.into_inner())[at] =
+                                            Some(result);
+                                    }
+                                })
+                                .expect("failed to spawn a concurrent VM thread")
+                        })
+                        .collect();
+                    for worker in workers {
+                        if worker.join().is_err() {
+                            failed.store(true, Ordering::SeqCst);
+                        }
+                    }
+                });
+                let results = results.into_inner().unwrap_or_else(|e| e.into_inner());
+                if let Some(error) = results.iter().flatten().find_map(|r| r.as_ref().err()) {
+                    return Err(error.clone());
+                }
+                let out = results
+                    .into_iter()
+                    .map(|r| r.unwrap_or_else(|| Err("concurrent task panicked".into())))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(Value::List(Arc::new(out)))
             }
             ("Tuple", "get") => {
                 if let (Some(Value::Tuple(ts)), Some(Value::Int(i))) = (args.first(), args.get(1)) {
@@ -1951,28 +3248,67 @@ impl Vm {
                 let Value::String(s) = &args[0] else {
                     return Ok(Value::Option(None));
                 };
+                let base = match args.get(1) {
+                    Some(Value::Int(base)) => text::checked_base(*base, "Int.parse")?,
+                    _ => 10,
+                };
                 Ok(Value::Option(
-                    s.trim().parse::<i64>().ok().map(|n| Box::new(Value::Int(n))),
+                    text::parse_int(s, base).map(|n| Box::new(Value::Int(n))),
                 ))
+            }
+            ("Bool", "parse") => {
+                let Value::String(s) = &args[0] else {
+                    return Ok(Value::Option(None));
+                };
+                let value = match s.as_str() {
+                    "true" => Some(true),
+                    "false" => Some(false),
+                    _ => None,
+                };
+                Ok(Value::Option(value.map(|b| Box::new(Value::Bool(b)))))
             }
             ("Float", "parse") => {
                 let Value::String(s) = &args[0] else {
                     return Ok(Value::Option(None));
                 };
-                Ok(Value::Option(
-                    s.trim()
-                        .parse::<f64>()
-                        .ok()
-                        .map(|n| Box::new(Value::Float(n))),
-                ))
+                let number = is_plain_number(s).then(|| s.parse::<f64>().ok()).flatten();
+                Ok(Value::Option(number.map(|n| Box::new(Value::Float(n)))))
             }
             ("Decimal", "parse") => {
                 let Value::String(s) = &args[0] else {
                     return Ok(Value::Option(None));
                 };
                 Ok(Value::Option(
-                    Decimal::parse(s).map(|d| Box::new(Value::Decimal(d))),
+                    Decimal::parse_text(s).map(|d| Box::new(Value::Decimal(d))),
                 ))
+            }
+            ("Int", "from_decimal") => {
+                let Value::Decimal(d) = args[0] else {
+                    return Err("Int.from_decimal expects Decimal".into());
+                };
+                d.trunc_to_int()
+                    .map(Value::Int)
+                    .ok_or_else(|| format!("`Int.from_decimal`: {d} does not fit into an `Int`"))
+            }
+            ("Int", "from_float") => {
+                let Value::Float(f) = args[0] else {
+                    return Err("Int.from_float expects Float".into());
+                };
+                float_to_int(f.trunc())
+                    .map(Value::Int)
+                    .ok_or_else(|| format!("`Int.from_float`: {f} does not fit into an `Int`"))
+            }
+            ("Float", "from_int") => {
+                let Value::Int(n) = args[0] else {
+                    return Err("Float.from_int expects Int".into());
+                };
+                Ok(Value::Float(n as f64))
+            }
+            ("Float", "from_decimal") => {
+                let Value::Decimal(d) = args[0] else {
+                    return Err("Float.from_decimal expects Decimal".into());
+                };
+                Ok(Value::Float(d.to_float()))
             }
             ("Decimal", "from_int") => {
                 let Value::Int(n) = args[0] else {
@@ -1980,39 +3316,240 @@ impl Vm {
                 };
                 Ok(Value::Decimal(Decimal::from_int(n)))
             }
+            ("String", "from_code_points") => {
+                let Value::List(points) = &args[0] else {
+                    return Err("String.from_code_points expects List<Int>".into());
+                };
+                Ok(Value::Option(
+                    text::from_code_points(points).map(|s| Box::new(Value::String(Arc::new(s)))),
+                ))
+            }
             ("Bytes", "from_utf8") => {
                 let Value::String(s) = &args[0] else {
                     return Err("Bytes.from_utf8 expects String".into());
                 };
                 Ok(Value::Bytes(Arc::new(s.as_bytes().to_vec())))
             }
+            ("Bytes", "from_int") => {
+                let (Value::Int(n), Value::Int(size)) = (&args[0], &args[1]) else {
+                    return Err("Bytes.from_int expects (Int, Int)".into());
+                };
+                let little_endian = matches!(args.get(2), Some(Value::Bool(true)));
+                Ok(Value::Bytes(Arc::new(binary::from_int(
+                    *n,
+                    *size,
+                    little_endian,
+                )?)))
+            }
+            ("Bytes", "from_varint") => {
+                let Value::Int(n) = args[0] else {
+                    return Err("Bytes.from_varint expects Int".into());
+                };
+                Ok(Value::Bytes(Arc::new(binary::from_uvarint(
+                    binary::zigzag(n),
+                ))))
+            }
+            ("Bytes", "from_uvarint") => {
+                let Value::Int(n) = args[0] else {
+                    return Err("Bytes.from_uvarint expects Int".into());
+                };
+                let n = u64::try_from(n).map_err(|_| {
+                    format!("`Bytes.from_uvarint` writes a number of 0 or more, found {n}; a negative one is `Bytes.from_varint(n)`")
+                })?;
+                Ok(Value::Bytes(Arc::new(binary::from_uvarint(n))))
+            }
+            (
+                "Bytes",
+                "from_base32"
+                | "from_base32_hex"
+                | "from_base64"
+                | "from_base64_url"
+                | "from_hex"
+                | "from_quoted_printable",
+            ) => {
+                let Value::String(s) = &args[0] else {
+                    return Err(format!("Bytes.{method} expects String"));
+                };
+                Ok(Value::Option(
+                    encoding::decode(method, s)
+                        .map(|bytes| Box::new(Value::Bytes(Arc::new(bytes)))),
+                ))
+            }
             ("DateTime", "from_unix") => {
                 let Value::Int(ts) = args[0] else {
                     return Err("DateTime.from_unix expects Int".into());
                 };
-                Ok(Value::DateTime(ts))
+                Ok(Value::DateTime(i128::from(ts) * time::NANOS_PER_SECOND))
             }
-            ("DateTime", "parse") => {
-                let Value::String(s) = &args[0] else {
-                    return Ok(Value::Option(None));
+            ("DateTime", "parse") => parse_date_time(args),
+            ("Date", "parse") => parse_date(args),
+            ("Date", "from_parts") => {
+                let (Some(Value::Int(year)), Some(Value::Int(month)), Some(Value::Int(day))) =
+                    (args.first(), args.get(1), args.get(2))
+                else {
+                    return Err("Date.from_parts expects year, month and day".into());
                 };
                 Ok(Value::Option(
-                    parse_iso_unix(s).map(|ts| Box::new(Value::DateTime(ts))),
+                    time::date_from_parts(*year, *month, *day).map(|d| Box::new(Value::Date(d))),
                 ))
             }
-            ("Json", "encode") => Ok(Value::String(Arc::new(args[0].to_json()))),
+            ("Duration", unit @ ("hours" | "minutes" | "seconds" | "ms" | "micros" | "nanos")) => {
+                let Some(Value::Int(count)) = args.first() else {
+                    return Err(format!("Duration.{unit} expects Int"));
+                };
+                count
+                    .checked_mul(duration_unit(unit))
+                    .map(Value::Duration)
+                    .ok_or_else(|| {
+                        format!(
+                            "`Duration.{unit}({count})` is longer than a Duration holds (about 292 years)"
+                        )
+                    })
+            }
+            ("Duration", "parse") => {
+                let Some(Value::String(text)) = args.first() else {
+                    return Err("Duration.parse expects String".into());
+                };
+                Ok(Value::Option(
+                    time::parse_duration(text).map(|d| Box::new(Value::Duration(d))),
+                ))
+            }
+            ("Zone", "named") => {
+                let Some(Value::String(name)) = args.first() else {
+                    return Err("Zone.named expects String".into());
+                };
+                Ok(Value::Option(
+                    time::zone_named(name).map(|zone| Box::new(Value::Zone(zone))),
+                ))
+            }
+            ("Zone", "utc") => Ok(Value::Zone(time::utc_zone())),
+            ("Json", "encode") => Ok(Value::String(Arc::new(
+                args[0].to_json(&self.program.enums)?,
+            ))),
             _ => {
                 if let Some(ext) = self.builtin_ext.clone() {
+                    if let Some(ty) = type_arg {
+                        self.compute_field_defaults(ty)?;
+                    }
                     let ctx = CapabilityCallCtx {
                         cap: group,
                         method,
                         type_arg,
                         program: &self.program,
+                        field_defaults: &self.field_defaults,
+                        transaction: self.transaction,
                     };
                     return ext(&ctx, args);
                 }
                 Err(format!("unknown builtin `{group}.{method}`"))
             }
+        }
+    }
+
+    /// `items` in the order of the comparator `cl` (negative, zero or
+    /// positive, as `a - b`): a stable merge sort, so equal elements keep
+    /// their order, with `n log n` calls of the comparator.
+    fn merge_sort_by(&mut self, cl: &ClosureVal, items: Vec<Value>) -> Result<Vec<Value>, String> {
+        let mut current = items;
+        let mut width = 1;
+        while width < current.len() {
+            let mut merged = Vec::with_capacity(current.len());
+            let mut rest = current.into_iter().peekable();
+            while rest.peek().is_some() {
+                let left: Vec<Value> = rest.by_ref().take(width).collect();
+                let right: Vec<Value> = rest.by_ref().take(width).collect();
+                let mut left = left.into_iter().peekable();
+                let mut right = right.into_iter().peekable();
+                while let (Some(a), Some(b)) = (left.peek(), right.peek()) {
+                    let order =
+                        self.call_func(cl.func_id, &[a.clone(), b.clone()], &cl.captures)?;
+                    let Value::Int(order) = order else {
+                        return Err("List.sort_by comparator must return Int".into());
+                    };
+                    let next = if order > 0 { right.next() } else { left.next() };
+                    merged.extend(next);
+                }
+                merged.extend(left);
+                merged.extend(right);
+            }
+            current = merged;
+            width *= 2;
+        }
+        Ok(current)
+    }
+
+    /// The key `key` gives an element of a heap.
+    fn heap_key(&mut self, key: &ClosureVal, item: &Value) -> Result<Value, String> {
+        self.call_func(key.func_id, std::slice::from_ref(item), &key.captures)
+    }
+
+    /// The last element of `heap` moved up to its place: no parent has a
+    /// greater key.
+    fn sift_up(&mut self, heap: &mut [Value], key: &ClosureVal) -> Result<(), String> {
+        let Some(mut at) = heap.len().checked_sub(1) else {
+            return Ok(());
+        };
+        let moving = self.heap_key(key, &heap[at])?;
+        while at > 0 {
+            let parent = (at - 1) / 2;
+            if compare_values_ord(&self.heap_key(key, &heap[parent])?, &moving).is_le() {
+                break;
+            }
+            heap.swap(parent, at);
+            at = parent;
+        }
+        Ok(())
+    }
+
+    /// The first element of `heap` moved down to its place: no child has a
+    /// smaller key.
+    fn sift_down(&mut self, heap: &mut [Value], key: &ClosureVal) -> Result<(), String> {
+        let Some(first) = heap.first() else {
+            return Ok(());
+        };
+        let moving = self.heap_key(key, first)?;
+        let mut at = 0;
+        loop {
+            let left = 2 * at + 1;
+            if left >= heap.len() {
+                return Ok(());
+            }
+            let mut child = left;
+            let mut child_key = self.heap_key(key, &heap[left])?;
+            if let Some(right) = heap.get(left + 1) {
+                let right_key = self.heap_key(key, right)?;
+                if compare_values_ord(&right_key, &child_key).is_lt() {
+                    child = left + 1;
+                    child_key = right_key;
+                }
+            }
+            if compare_values_ord(&moving, &child_key).is_le() {
+                return Ok(());
+            }
+            heap.swap(at, child);
+            at = child;
+        }
+    }
+
+    /// A VM for a task of `concurrent` or `concurrent_each`: it shares the
+    /// program, the mocks and the variables they share, the open
+    /// transaction and the host capabilities, and continues the call chain
+    /// of its parent, so recursion through tasks reaches the limit like any
+    /// other.
+    fn task_vm(&self) -> Vm {
+        Vm {
+            program: self.program.clone(),
+            mock_stack: self.mock_stack.clone(),
+            shared_vars: self.shared_vars.clone(),
+            shared_handler_lock: self.shared_handler_lock.clone(),
+            in_shared_handler: self.in_shared_handler,
+            host_caps: self.host_caps.clone(),
+            builtin_ext: self.builtin_ext.clone(),
+            call_depth: self.call_depth,
+            transaction: self.transaction,
+            error_span: self.error_span.clone(),
+            field_defaults: HashMap::new(),
+            stdout: Vec::new(),
         }
     }
 
@@ -2028,24 +3565,27 @@ impl Vm {
             Value::Enum(e) => Some(e.enum_name.clone()),
             _ => None,
         };
-        if let Some(ty_name) = user_type_name {
-            if let Some(&(fid, mutates)) = self
+        if let Some(ty_name) = user_type_name
+            && let Some(&(fid, mutates)) = self
                 .program
                 .method_lookup
                 .get(&(ty_name.clone(), method.to_string()))
-            {
-                let mut full_args = Vec::with_capacity(1 + args.len());
-                full_args.push(recv.clone());
-                full_args.extend_from_slice(args);
-                let (new_self, ret) = self.call_func_with_self(fid, &full_args, &[])?;
-                if mutates {
-                    if let Some(updated) = new_self {
-                        *recv = updated;
-                    }
-                    return Ok((true, ret));
+        {
+            let mut full_args = Vec::with_capacity(1 + args.len());
+            full_args.push(if mutates {
+                std::mem::replace(recv, Value::Unit)
+            } else {
+                recv.clone()
+            });
+            full_args.extend_from_slice(args);
+            let (new_self, ret) = self.call_func_with_self(fid, full_args, &[])?;
+            if mutates {
+                if let Some(updated) = new_self {
+                    *recv = updated;
                 }
-                return Ok((false, ret));
+                return Ok((true, ret));
             }
+            return Ok((false, ret));
         }
 
         if method == "clone" {
@@ -2053,70 +3593,188 @@ impl Vm {
         }
         // Built-in value methods
         match (recv, method) {
-            (v @ (Value::Int(_) | Value::Float(_) | Value::Decimal(_) | Value::Bool(_)), "to_string") => {
-                Ok((false, Value::String(Arc::new(v.to_string()))))
+            (
+                receiver @ (Value::Int(_)
+                | Value::Float(_)
+                | Value::Decimal(_)
+                | Value::Duration(_)
+                | Value::String(_)
+                | Value::Date(_)
+                | Value::DateTime(_)),
+                "compare",
+            ) => {
+                let other = args.first().ok_or("compare takes one value")?;
+                let order = compare_values_ord(receiver, other) as i64;
+                Ok((false, Value::Int(order)))
             }
-            (Value::Int(n), "abs") => Ok((false, Value::Int(n.abs()))),
-            (Value::Float(v), "round") => Ok((false, Value::Int(v.round() as i64))),
+            (
+                receiver @ (Value::Int(_)
+                | Value::Float(_)
+                | Value::Decimal(_)
+                | Value::Duration(_)
+                | Value::String(_)
+                | Value::Date(_)
+                | Value::DateTime(_)),
+                "min" | "max",
+            ) => {
+                let other = args.first().ok_or("min and max take one value")?;
+                let receiver_first = compare_values_ord(receiver, other).is_le();
+                let chosen = if receiver_first == (method == "min") {
+                    receiver.clone()
+                } else {
+                    other.clone()
+                };
+                Ok((false, chosen))
+            }
+            (Value::Int(n), "abs") => n
+                .checked_abs()
+                .map(|n| (false, Value::Int(n)))
+                .ok_or_else(|| "Int overflow in `abs`".to_string()),
+            (Value::Int(n), "wrapping_add" | "wrapping_sub" | "wrapping_mul") => {
+                let Some(Value::Int(other)) = args.first() else {
+                    return Err(format!("`{method}` expects an `Int`"));
+                };
+                let result = match method {
+                    "wrapping_add" => n.wrapping_add(*other),
+                    "wrapping_sub" => n.wrapping_sub(*other),
+                    _ => n.wrapping_mul(*other),
+                };
+                Ok((false, Value::Int(result)))
+            }
+            (Value::Int(n), "to_base") => {
+                let Some(Value::Int(base)) = args.first() else {
+                    return Err("to_base expects Int".into());
+                };
+                let base = text::checked_base(*base, "to_base")?;
+                Ok((false, Value::String(Arc::new(text::int_to_base(*n, base)))))
+            }
+            (Value::Float(v), "to_fixed" | "to_exponential") => {
+                let Some(Value::Int(places)) = args.first() else {
+                    return Err(format!("{method} expects Int"));
+                };
+                let digits = usize::try_from(*places)
+                    .ok()
+                    .filter(|digits| *digits <= 100)
+                    .ok_or_else(|| {
+                        format!(
+                            "`{method}` needs a number of fractional digits from 0 to 100, found {places}"
+                        )
+                    })?;
+                let written = if method == "to_fixed" {
+                    format!("{v:.digits$}")
+                } else {
+                    format!("{v:.digits$e}")
+                };
+                Ok((false, Value::String(Arc::new(written))))
+            }
+            (Value::Float(v), "abs") => Ok((false, Value::Float(v.abs()))),
+            (Value::Int(n), _) if math::is_int_method(method) => {
+                math::int_method(*n, method, args).map(|value| (false, value))
+            }
+            (Value::Float(v), _) if math::is_float_method(method) => {
+                math::float_method(*v, method, args).map(|value| (false, value))
+            }
+            (Value::Decimal(d), "abs") => {
+                let magnitude = if d.mantissa < 0 {
+                    d.checked_neg().ok_or("Decimal overflow in `abs`")?
+                } else {
+                    *d
+                };
+                Ok((false, Value::Decimal(magnitude)))
+            }
+            (Value::Float(v), "ceil" | "floor" | "round") => {
+                let whole = match method {
+                    "ceil" => v.ceil(),
+                    "floor" => v.floor(),
+                    _ => v.round(),
+                };
+                float_to_int(whole)
+                    .map(|n| (false, Value::Int(n)))
+                    .ok_or_else(|| format!("`{method}`: {v} does not fit into an `Int`"))
+            }
+            (Value::Decimal(d), "ceil" | "floor") => {
+                let whole = if method == "ceil" {
+                    d.ceil_to_int()
+                } else {
+                    d.floor_to_int()
+                };
+                whole
+                    .map(|n| (false, Value::Int(n)))
+                    .ok_or_else(|| format!("`{method}`: {d} does not fit into an `Int`"))
+            }
+            (Value::Decimal(d), "round") => {
+                let Value::Int(places) = args[0] else {
+                    return Err("round expects Int".into());
+                };
+                let digits = u8::try_from(places)
+                    .ok()
+                    .filter(|digits| *digits <= Decimal::MAX_ROUND_PLACES)
+                    .ok_or_else(|| {
+                        format!(
+                            "`round` needs a number of fractional digits from 0 to {}, found {places}",
+                            Decimal::MAX_ROUND_PLACES
+                        )
+                    })?;
+                let rounded = d.round(digits).ok_or("Decimal overflow in `round`")?;
+                Ok((false, Value::Decimal(rounded)))
+            }
 
             // String
-            (Value::String(s), "to_string") => Ok((false, Value::String(s.clone()))),
             (Value::String(s), "len") => Ok((false, Value::Int(s.chars().count() as i64))),
             (Value::String(s), "is_empty") => Ok((false, Value::Bool(s.is_empty()))),
-            (Value::String(s), "trim") => Ok((false, Value::String(Arc::new(s.trim().to_string())))),
-            (Value::String(s), "to_upper") => {
-                Ok((false, Value::String(Arc::new(s.to_uppercase()))))
-            }
-            (Value::String(s), "to_lower") => {
-                Ok((false, Value::String(Arc::new(s.to_lowercase()))))
-            }
-            (Value::String(s), "contains") => {
-                let Value::String(pat) = &args[0] else {
-                    return Ok((false, Value::Bool(false)));
-                };
-                Ok((false, Value::Bool(s.contains(pat.as_str()))))
-            }
-            (Value::String(s), "starts_with") => {
-                let Value::String(pat) = &args[0] else {
-                    return Ok((false, Value::Bool(false)));
-                };
-                Ok((false, Value::Bool(s.starts_with(pat.as_str()))))
-            }
-            (Value::String(s), "ends_with") => {
-                let Value::String(pat) = &args[0] else {
-                    return Ok((false, Value::Bool(false)));
-                };
-                Ok((false, Value::Bool(s.ends_with(pat.as_str()))))
-            }
-            (Value::String(s), "split") => {
-                let Value::String(sep) = &args[0] else {
-                    return Ok((false, Value::List(Arc::new(Vec::new()))));
-                };
-                let parts = s
-                    .split(sep.as_str())
-                    .map(|p| Value::String(Arc::new(p.to_string())))
-                    .collect();
-                Ok((false, Value::List(Arc::new(parts))))
-            }
-            (Value::String(s), "replace") => {
-                let (Value::String(from), Value::String(to)) = (&args[0], &args[1]) else {
-                    return Ok((false, Value::String(s.clone())));
-                };
-                Ok((
-                    false,
-                    Value::String(Arc::new(s.replace(from.as_str(), to.as_str()))),
-                ))
+            (Value::String(s), _) if is_text_method(method) => {
+                text_method(s, method, args).map(|value| (false, value))
             }
 
             // Bytes, DateTime, Html
+            (Value::Bytes(b), "is_utf8") => {
+                Ok((false, Value::Bool(std::str::from_utf8(b).is_ok())))
+            }
             (Value::Bytes(b), "len") => Ok((false, Value::Int(b.len() as i64))),
+            (Value::Bytes(b), _) if bytes::METHODS.contains(&method) => {
+                bytes::method(b, method, args).map(|value| (false, value))
+            }
+            (Value::Bytes(b), "read_int" | "read_uint") => {
+                let (Some(Value::Int(offset)), Some(Value::Int(size))) =
+                    (args.first(), args.get(1))
+                else {
+                    return Err(format!("`{method}` expects (Int, Int)"));
+                };
+                let little_endian = matches!(args.get(2), Some(Value::Bool(true)));
+                let read = binary::read(b, method, *offset, *size, little_endian)?;
+                Ok((false, Value::Option(read.map(|n| Box::new(Value::Int(n))))))
+            }
+            (Value::Bytes(b), "read_varint" | "read_uvarint") => {
+                let Some(Value::Int(offset)) = args.first() else {
+                    return Err(format!("`{method}` expects Int"));
+                };
+                Ok((false, binary::read_varint_value(b, method, *offset)))
+            }
+            (Value::Bytes(b), _) if encoding::ENCODE_METHODS.contains(&method) => {
+                let padded = !matches!(args.first(), Some(Value::Bool(false)));
+                Ok((
+                    false,
+                    Value::String(Arc::new(encoding::encode(method, b, padded))),
+                ))
+            }
             (Value::Bytes(b), "to_utf8") => Ok((
                 false,
                 Value::String(Arc::new(String::from_utf8_lossy(b).into_owned())),
             )),
-            (Value::DateTime(ts), "unix") => Ok((false, Value::Int(*ts))),
+            (Value::DateTime(ts), "unix") => i64::try_from(ts.div_euclid(time::NANOS_PER_SECOND))
+                .map(|seconds| (false, Value::Int(seconds)))
+                .map_err(|_| "DateTime is too far from 1970 for `unix`".to_string()),
             (Value::DateTime(ts), "to_iso") => {
-                Ok((false, Value::String(Arc::new(format_unix_iso(*ts)))))
+                Ok((false, Value::String(Arc::new(time::format_iso(*ts)))))
+            }
+            (
+                receiver @ (Value::DateTime(_)
+                | Value::Date(_)
+                | Value::Duration(_)
+                | Value::Zone(_)),
+                _,
+            ) if is_time_method(receiver, method) => {
+                time_method(receiver, method, args).map(|value| (false, value))
             }
             (Value::Html(h), "render") => Ok((false, Value::String(Arc::new(h.render())))),
 
@@ -2180,46 +3838,16 @@ impl Vm {
                     other => Err(format!("cannot call sum() on list of `{other}`")),
                 }
             }
-            (Value::List(items), "map") => {
-                let Value::Closure(cl) = &args[0] else {
-                    return Err("List.map expects a closure".into());
-                };
-                let snapshot = items.clone();
-                let mut out = Vec::with_capacity(snapshot.len());
-                for item in snapshot.iter() {
-                    out.push(self.call_func(cl.func_id, std::slice::from_ref(item), &cl.captures)?);
-                }
-                Ok((false, Value::List(Arc::new(out))))
-            }
-            (Value::List(items), "filter") => {
-                let Value::Closure(cl) = &args[0] else {
-                    return Err("List.filter expects a closure".into());
-                };
-                let snapshot = items.clone();
-                let mut out = Vec::new();
-                for item in snapshot.iter() {
-                    if self.call_func(cl.func_id, std::slice::from_ref(item), &cl.captures)?
-                        == Value::Bool(true)
-                    {
-                        out.push(item.clone());
-                    }
-                }
-                Ok((false, Value::List(Arc::new(out))))
-            }
             (Value::List(items), "group_by") => {
                 let Value::Closure(cl) = &args[0] else {
                     return Err("List.group_by expects a closure".into());
                 };
                 let snapshot = items.clone();
-                let mut groups: Vec<(Value, Vec<Value>)> = Vec::new();
+                let mut groups: indexmap::IndexMap<Value, Vec<Value>> = indexmap::IndexMap::new();
                 for item in snapshot.iter() {
                     let key =
                         self.call_func(cl.func_id, std::slice::from_ref(item), &cl.captures)?;
-                    if let Some((_, bucket)) = groups.iter_mut().find(|(k, _)| k == &key) {
-                        bucket.push(item.clone());
-                    } else {
-                        groups.push((key, vec![item.clone()]));
-                    }
+                    groups.entry(key).or_default().push(item.clone());
                 }
                 let entries = groups
                     .into_iter()
@@ -2231,27 +3859,7 @@ impl Vm {
                 let Value::Closure(cl) = &args[0] else {
                     return Err("List.sort_by expects a closure".into());
                 };
-                let mut sorted: Vec<Value> = (**items).clone();
-                // Insertion/merge sort propagating VM errors cleanly
-                for i in 1..sorted.len() {
-                    let mut j = i;
-                    while j > 0 {
-                        let cmp_val = self.call_func(
-                            cl.func_id,
-                            &[sorted[j - 1].clone(), sorted[j].clone()],
-                            &cl.captures,
-                        )?;
-                        let Value::Int(ord) = cmp_val else {
-                            return Err("List.sort_by comparator must return Int".into());
-                        };
-                        if ord > 0 {
-                            sorted.swap(j - 1, j);
-                            j -= 1;
-                        } else {
-                            break;
-                        }
-                    }
-                }
+                let sorted = self.merge_sort_by(cl, (**items).clone())?;
                 Ok((false, Value::List(Arc::new(sorted))))
             }
             (Value::List(items), "sort_by_key") => {
@@ -2321,83 +3929,119 @@ impl Vm {
                 Ok((false, acc))
             }
 
+            (Value::List(items), "index_of") => Ok((
+                false,
+                Value::Option(
+                    items
+                        .iter()
+                        .position(|x| x == &args[0])
+                        .map(|at| Box::new(Value::Int(at as i64))),
+                ),
+            )),
+            (Value::List(items), "reverse") => {
+                let mut reversed = std::mem::take(Arc::make_mut(items));
+                reversed.reverse();
+                Ok((false, Value::List(Arc::new(reversed))))
+            }
+            (Value::List(items), "slice") => {
+                let (Some(Value::Int(start)), Some(Value::Int(end))) = (args.first(), args.get(1))
+                else {
+                    return Err("List.slice expects Int positions".into());
+                };
+                let from = usize::try_from(*start).unwrap_or(0).min(items.len());
+                let to = usize::try_from(*end)
+                    .unwrap_or(usize::MAX)
+                    .min(items.len())
+                    .max(from);
+                Ok((false, Value::List(Arc::new(items[from..to].to_vec()))))
+            }
+            (Value::List(items), "dedupe") => {
+                let mut kept = std::mem::take(Arc::make_mut(items));
+                kept.dedup();
+                Ok((false, Value::List(Arc::new(kept))))
+            }
+            (Value::List(items), "chunk") => {
+                let Some(Value::Int(size)) = args.first() else {
+                    return Err("List.chunk expects an Int size".into());
+                };
+                let size = usize::try_from(*size)
+                    .ok()
+                    .filter(|size| *size >= 1)
+                    .ok_or("a chunk holds one element or more")?;
+                let chunks = items
+                    .chunks(size)
+                    .map(|chunk| Value::List(Arc::new(chunk.to_vec())))
+                    .collect();
+                Ok((false, Value::List(Arc::new(chunks))))
+            }
+            (Value::List(items), "binary_search") => {
+                let at = items.partition_point(|x| compare_values_ord(x, &args[0]).is_lt());
+                let found = items
+                    .get(at)
+                    .is_some_and(|x| compare_values_ord(x, &args[0]).is_eq());
+                Ok((
+                    false,
+                    Value::Tuple(Arc::new(vec![Value::Int(at as i64), Value::Bool(found)])),
+                ))
+            }
+            (Value::List(items), "is_sorted") => Ok((
+                false,
+                Value::Bool(items.is_sorted_by(|a, b| compare_values_ord(a, b).is_le())),
+            )),
+            (Value::List(items), "min" | "max") => {
+                let extreme = if method == "min" {
+                    items.iter().min_by(|a, b| compare_values_ord(a, b))
+                } else {
+                    items.iter().max_by(|a, b| compare_values_ord(a, b))
+                };
+                Ok((false, Value::Option(extreme.cloned().map(Box::new))))
+            }
+            (Value::List(items), "heap_push" | "heap_pop") => {
+                let Some(Value::Closure(key)) = args.last() else {
+                    return Err(format!("List.{method} expects a key function"));
+                };
+                let key = key.clone();
+                let mut heap = std::mem::take(Arc::make_mut(items));
+                if method == "heap_push" {
+                    heap.push(args[0].clone());
+                    self.sift_up(&mut heap, &key)?;
+                } else if heap.len() > 1 {
+                    let last = heap.len() - 1;
+                    heap.swap(0, last);
+                    heap.pop();
+                    self.sift_down(&mut heap, &key)?;
+                } else {
+                    heap.clear();
+                }
+                Ok((false, Value::List(Arc::new(heap))))
+            }
+
             // Map<K, V>
             (Value::Map(entries), "len") => Ok((false, Value::Int(entries.len() as i64))),
             (Value::Map(entries), "is_empty") => Ok((false, Value::Bool(entries.is_empty()))),
-            (Value::Map(entries), "get") => {
-                let found = entries
-                    .iter()
-                    .find(|(k, _)| k == &args[0])
-                    .map(|(_, v)| Box::new(v.clone()));
-                Ok((false, Value::Option(found)))
-            }
             (Value::Map(entries), "contains_key") => {
-                Ok((false, Value::Bool(entries.iter().any(|(k, _)| k == &args[0]))))
+                Ok((false, Value::Bool(entries.contains_key(&args[0]))))
             }
             (Value::Map(entries), "keys") => {
-                let ks = entries.iter().map(|(k, _)| k.clone()).collect();
+                let ks = entries.keys().cloned().collect();
                 Ok((false, Value::List(Arc::new(ks))))
             }
+            (Value::Map(entries), "merge") => {
+                let Some(Value::Map(other)) = args.first() else {
+                    return Err("Map.merge expects a Map".into());
+                };
+                let mut merged = std::mem::take(Arc::make_mut(entries));
+                merged.extend(other.iter().map(|(k, v)| (k.clone(), v.clone())));
+                Ok((false, Value::Map(Arc::new(merged))))
+            }
             (Value::Map(entries), "values") => {
-                let vs = entries.iter().map(|(_, v)| v.clone()).collect();
+                let vs = entries.values().cloned().collect();
                 Ok((false, Value::List(Arc::new(vs))))
             }
-            (Value::Map(entries), "insert") => {
-                let vec_mut = Arc::make_mut(entries);
-                let k = args[0].clone();
-                let v = args[1].clone();
-                if let Some(existing) = vec_mut.iter_mut().find(|(ek, _)| ek == &k) {
-                    existing.1 = v;
-                } else {
-                    vec_mut.push((k, v));
-                }
-                Ok((true, Value::Unit))
-            }
             (Value::Map(entries), "remove") => {
-                let vec_mut = Arc::make_mut(entries);
-                if let Some(pos) = vec_mut.iter().position(|(k, _)| k == &args[0]) {
-                    let (_, v) = vec_mut.remove(pos);
-                    Ok((true, Value::Option(Some(Box::new(v)))))
-                } else {
-                    Ok((true, Value::Option(None)))
-                }
+                let removed = Arc::make_mut(entries).shift_remove(&args[0]);
+                Ok((true, Value::Option(removed.map(Box::new))))
             }
-
-            // Option & Result
-            (Value::Option(opt), "is_some") => Ok((false, Value::Bool(opt.is_some()))),
-            (Value::Option(opt), "is_none") => Ok((false, Value::Bool(opt.is_none()))),
-            (Value::Option(opt), "unwrap_or") => Ok((
-                false,
-                opt.as_ref()
-                    .map(|v| *v.clone())
-                    .unwrap_or_else(|| args[0].clone()),
-            )),
-            (Value::Option(opt), "ok_or") => match opt {
-                Some(v) => Ok((
-                    false,
-                    Value::Result {
-                        is_ok: true,
-                        val: v.clone(),
-                    },
-                )),
-                None => Ok((
-                    false,
-                    Value::Result {
-                        is_ok: false,
-                        val: Box::new(args[0].clone()),
-                    },
-                )),
-            },
-            (Value::Result { is_ok, .. }, "is_ok") => Ok((false, Value::Bool(*is_ok))),
-            (Value::Result { is_ok, .. }, "is_err") => Ok((false, Value::Bool(!*is_ok))),
-            (Value::Result { is_ok, val }, "unwrap_or") => Ok((
-                false,
-                if *is_ok {
-                    *val.clone()
-                } else {
-                    args[0].clone()
-                },
-            )),
 
             (other, _) => Err(format!("no method `{method}` on value `{other}`")),
         }
@@ -2409,14 +4053,165 @@ enum ResolvedStep {
     Index(Value),
 }
 
+/// The values of the argument registers of a call, moved out of them: they
+/// belong to the call alone, and a copy left behind would make the next
+/// change of a list passed as an argument copy it whole.
+fn take_arguments(regs: &mut [Value], args: &[Reg]) -> Vec<Value> {
+    args.iter()
+        .map(|&r| std::mem::replace(&mut regs[r as usize], Value::Unit))
+        .collect()
+}
+
+fn resolve_steps(steps: &[LValueStep], regs: &[Value]) -> Vec<ResolvedStep> {
+    steps
+        .iter()
+        .map(|s| match s {
+            LValueStep::Field(f) => ResolvedStep::Field(f.clone()),
+            LValueStep::Index(ir) => ResolvedStep::Index(regs[*ir as usize].clone()),
+        })
+        .collect()
+}
+
+/// `x = x.method(args)` (or `x.f = x.f.method(args)`) where no argument
+/// reads `x`: the method, its
+/// arguments and the span of the call. The receiver can be moved out of
+/// `x` for the call, so a method that builds a new list from it reuses it.
+fn rebuilt_by_a_method<'a>(
+    target: &IrLValue,
+    value: &'a IrExpr,
+) -> Option<(Option<rsc_diagnostics::Span>, &'a str, &'a [IrExpr])> {
+    let mut root = target;
+    while let IrLValue::Field { base, .. } = root {
+        root = base;
+    }
+    let IrLValue::Var(name) = root else {
+        return None;
+    };
+    let (span, call) = match value {
+        IrExpr::Located { span, expr } => (Some(*span), &**expr),
+        other => (None, other),
+    };
+    let IrExpr::CallMethodByName {
+        method,
+        receiver,
+        args,
+        ..
+    } = call
+    else {
+        return None;
+    };
+    let mut read = BTreeSet::new();
+    for arg in args {
+        collect_free_vars(arg, &mut read);
+    }
+    (reads_the_place(target, receiver) && !read.contains(name)).then_some((
+        span,
+        method.as_str(),
+        args.as_slice(),
+    ))
+}
+
+/// Whether `read` reads the variable or field `place` names.
+fn reads_the_place(place: &IrLValue, read: &IrExpr) -> bool {
+    match (place, read) {
+        (IrLValue::Var(name), IrExpr::Var(read)) => name == read,
+        (
+            IrLValue::Field { base, field },
+            IrExpr::GetField {
+                base: read,
+                field: read_field,
+            },
+        ) => field == read_field && reads_the_place(base, read),
+        _ => false,
+    }
+}
+
+/// The value at a place, read without changing it.
+fn read_at_path(target: &Value, steps: &[ResolvedStep]) -> Result<Value, String> {
+    let mut value = target.clone();
+    for step in steps {
+        value = match (&value, step) {
+            (Value::Struct(s), ResolvedStep::Field(fname)) => s
+                .fields
+                .iter()
+                .find(|(k, _)| k == fname)
+                .map(|(_, v)| v.clone())
+                .ok_or_else(|| format!("missing field `{fname}`"))?,
+            _ => return Err("invalid mutation target".into()),
+        };
+    }
+    Ok(value)
+}
+
+/// The built-in methods that change the list or the map they are called on.
+const BUILTIN_CHANGING_METHODS: &[&str] = &["pop", "push", "remove"];
+
+/// Whether `place.method(args)` can take the receiver out of its place for
+/// the call: no argument assigns to the place's variable, which would
+/// otherwise see the receiver as it was before the arguments ran.
+fn no_argument_assigns_the_place(place: &IrLValue, args: &[IrExpr]) -> bool {
+    let mut root = place;
+    while let IrLValue::Field { base, .. } | IrLValue::Index { base, .. } = root {
+        root = base;
+    }
+    let IrLValue::Var(name) = root else {
+        return false;
+    };
+    args.iter()
+        .all(|arg| !collect_written_vars(arg).contains(name))
+}
+
+/// The value at a place, taken out of it (`Unit` is left behind), copying
+/// only the containers on the way that another value still shares.
+fn take_at_path(target: &mut Value, steps: &[ResolvedStep]) -> Result<Value, String> {
+    let Some((first, rest)) = steps.split_first() else {
+        return Ok(std::mem::replace(target, Value::Unit));
+    };
+    match (target, first) {
+        (Value::Struct(arc_s), ResolvedStep::Field(fname)) => {
+            let (_, slot) = Arc::make_mut(arc_s)
+                .fields
+                .iter_mut()
+                .find(|(k, _)| k == fname)
+                .ok_or_else(|| format!("missing field `{fname}`"))?;
+            take_at_path(slot, rest)
+        }
+        (Value::Map(arc_m), ResolvedStep::Index(key)) => {
+            let slot = Arc::make_mut(arc_m)
+                .get_mut(key)
+                .ok_or_else(|| format!("key {} is not in the map", key.debug_str()))?;
+            take_at_path(slot, rest)
+        }
+        (Value::List(arc_l), ResolvedStep::Index(Value::Int(idx))) => {
+            let l_mut = Arc::make_mut(arc_l);
+            let len = l_mut.len();
+            let slot = usize::try_from(*idx)
+                .ok()
+                .and_then(|i| l_mut.get_mut(i))
+                .ok_or_else(|| {
+                    format!("index {idx} is out of bounds for a list of length {len}")
+                })?;
+            take_at_path(slot, rest)
+        }
+        _ => Err("invalid mutation target".into()),
+    }
+}
+
 fn compare_values_ord(a: &Value, b: &Value) -> std::cmp::Ordering {
     match (a, b) {
         (Value::Int(x), Value::Int(y)) => x.cmp(y),
-        (Value::Float(x), Value::Float(y)) => x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal),
+        (Value::Float(x), Value::Float(y)) => match (x.is_nan(), y.is_nan()) {
+            (true, true) => std::cmp::Ordering::Equal,
+            (true, false) => std::cmp::Ordering::Greater,
+            (false, true) => std::cmp::Ordering::Less,
+            (false, false) => x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal),
+        },
         (Value::Decimal(x), Value::Decimal(y)) => x.cmp(y),
         (Value::String(x), Value::String(y)) => x.cmp(y),
         (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
         (Value::DateTime(x), Value::DateTime(y)) => x.cmp(y),
+        (Value::Duration(x), Value::Duration(y)) => x.cmp(y),
+        (Value::Date(x), Value::Date(y)) => x.cmp(y),
         _ => a.to_string().cmp(&b.to_string()),
     }
 }
@@ -2443,17 +4238,12 @@ fn mutate_cow_path(
         (Value::Map(arc_m), ResolvedStep::Index(key)) => {
             let m_mut = Arc::make_mut(arc_m);
             if rest.is_empty() {
-                if let Some(existing) = m_mut.iter_mut().find(|(k, _)| k == key) {
-                    existing.1 = new_val;
-                } else {
-                    m_mut.push((key.clone(), new_val));
-                }
+                m_mut.insert(key.clone(), new_val);
                 Ok(())
             } else {
-                let (_, slot) = m_mut
-                    .iter_mut()
-                    .find(|(k, _)| k == key)
-                    .ok_or_else(|| format!("missing map key `{key}`"))?;
+                let slot = m_mut
+                    .get_mut(key)
+                    .ok_or_else(|| format!("key {} is not in the map", key.debug_str()))?;
                 mutate_cow_path(slot, rest, new_val)
             }
         }
@@ -2461,7 +4251,10 @@ fn mutate_cow_path(
             let l_mut = Arc::make_mut(arc_l);
             let i = *idx as usize;
             if i >= l_mut.len() {
-                return Err(format!("list index {idx} out of bounds (len {})", l_mut.len()));
+                return Err(format!(
+                    "index {idx} is out of bounds for a list of length {}",
+                    l_mut.len()
+                ));
             }
             mutate_cow_path(&mut l_mut[i], rest, new_val)
         }
@@ -2530,27 +4323,23 @@ fn match_pattern(val: &Value, pat: &IrPattern, out: &mut Vec<Value>) -> bool {
             }
         }
         IrPattern::ResultOk(sub) => {
-            if let Value::Result { is_ok: true, val: inner } = val {
+            if let Value::Result {
+                is_ok: true,
+                val: inner,
+            } = val
+            {
                 match_pattern(inner, sub, out)
             } else {
                 false
             }
         }
         IrPattern::ResultErr(sub) => {
-            if let Value::Result { is_ok: false, val: inner } = val {
+            if let Value::Result {
+                is_ok: false,
+                val: inner,
+            } = val
+            {
                 match_pattern(inner, sub, out)
-            } else {
-                false
-            }
-        }
-        IrPattern::Struct { fields } => {
-            if let Value::Struct(s) = val {
-                fields.iter().all(|(fname, sub_pat)| {
-                    s.fields
-                        .iter()
-                        .find(|(k, _)| k == fname)
-                        .is_some_and(|(_, fv)| match_pattern(fv, sub_pat, out))
-                })
             } else {
                 false
             }
@@ -2561,8 +4350,7 @@ fn match_pattern(val: &Value, pat: &IrPattern, out: &mut Vec<Value>) -> bool {
             payload,
         } => {
             if let Value::Enum(e) = val {
-                if enum_name.as_ref().is_some_and(|en| en != &e.enum_name)
-                    || &e.variant != variant
+                if enum_name.as_ref().is_some_and(|en| en != &e.enum_name) || &e.variant != variant
                 {
                     false
                 } else {
@@ -2602,58 +4390,100 @@ fn eval_binary(op: IrBinOp, lhs: &Value, rhs: &Value) -> Result<Value, String> {
         IrBinOp::Eq => Ok(Value::Bool(lhs == rhs)),
         IrBinOp::NotEq => Ok(Value::Bool(lhs != rhs)),
         IrBinOp::Add => match (lhs, rhs) {
-            (Value::Int(a), Value::Int(b)) => Ok(Value::Int(
-                a.checked_add(*b).ok_or("Int overflow in `+`")?,
-            )),
+            (Value::Int(a), Value::Int(b)) => {
+                Ok(Value::Int(a.checked_add(*b).ok_or("Int overflow in `+`")?))
+            }
             (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a + b)),
             (Value::Decimal(a), Value::Decimal(b)) => Ok(Value::Decimal(
                 a.checked_add(*b).ok_or("Decimal overflow in `+`")?,
             )),
-            (Value::String(a), Value::String(b)) => {
-                Ok(Value::String(Arc::new(format!("{a}{b}"))))
+            (Value::String(a), Value::String(b)) => Ok(Value::String(Arc::new(format!("{a}{b}")))),
+            (Value::Bytes(a), Value::Bytes(b)) => {
+                let mut combined = Vec::with_capacity(a.len() + b.len());
+                combined.extend_from_slice(a);
+                combined.extend_from_slice(b);
+                Ok(Value::Bytes(Arc::new(combined)))
             }
             (Value::List(a), Value::List(b)) => {
                 let mut combined = (**a).clone();
                 combined.extend(b.iter().cloned());
                 Ok(Value::List(Arc::new(combined)))
             }
+            (Value::Duration(a), Value::Duration(b)) => Ok(Value::Duration(
+                a.checked_add(*b).ok_or("Duration overflow in `+`")?,
+            )),
+            (Value::DateTime(a), Value::Duration(b)) => Ok(Value::DateTime(
+                a.checked_add(i128::from(*b)).ok_or("DateTime overflow in `+`")?,
+            )),
             _ => Err(format!("invalid `+` between `{lhs}` and `{rhs}`")),
         },
         IrBinOp::Sub => match (lhs, rhs) {
-            (Value::Int(a), Value::Int(b)) => Ok(Value::Int(
-                a.checked_sub(*b).ok_or("Int overflow in `-`")?,
-            )),
+            (Value::Int(a), Value::Int(b)) => {
+                Ok(Value::Int(a.checked_sub(*b).ok_or("Int overflow in `-`")?))
+            }
             (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a - b)),
             (Value::Decimal(a), Value::Decimal(b)) => Ok(Value::Decimal(
                 a.checked_sub(*b).ok_or("Decimal overflow in `-`")?,
             )),
+            (Value::Duration(a), Value::Duration(b)) => Ok(Value::Duration(
+                a.checked_sub(*b).ok_or("Duration overflow in `-`")?,
+            )),
+            (Value::DateTime(a), Value::Duration(b)) => Ok(Value::DateTime(
+                a.checked_sub(i128::from(*b)).ok_or("DateTime overflow in `-`")?,
+            )),
+            (Value::DateTime(a), Value::DateTime(b)) => a
+                .checked_sub(*b)
+                .and_then(|d| i64::try_from(d).ok())
+                .map(Value::Duration)
+                .ok_or_else(|| {
+                    "the time between the two DateTimes is longer than a Duration holds (about 292 years)"
+                        .to_string()
+                }),
             _ => Err(format!("invalid `-` between `{lhs}` and `{rhs}`")),
         },
         IrBinOp::Mul => match (lhs, rhs) {
-            (Value::Int(a), Value::Int(b)) => Ok(Value::Int(
-                a.checked_mul(*b).ok_or("Int overflow in `*`")?,
-            )),
+            (Value::Int(a), Value::Int(b)) => {
+                Ok(Value::Int(a.checked_mul(*b).ok_or("Int overflow in `*`")?))
+            }
             (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a * b)),
             (Value::Decimal(a), Value::Decimal(b)) => Ok(Value::Decimal(
                 a.checked_mul(*b).ok_or("Decimal overflow in `*`")?,
+            )),
+            (Value::Duration(a), Value::Int(b)) => Ok(Value::Duration(
+                a.checked_mul(*b).ok_or("Duration overflow in `*`")?,
             )),
             _ => Err(format!("invalid `*` between `{lhs}` and `{rhs}`")),
         },
         IrBinOp::Div => match (lhs, rhs) {
             (Value::Int(_), Value::Int(0)) => Err("division by zero".into()),
-            (Value::Int(a), Value::Int(b)) => Ok(Value::Int(
-                a.checked_div(*b).ok_or("Int overflow in `/`")?,
-            )),
+            (Value::Int(a), Value::Int(b)) => {
+                Ok(Value::Int(a.checked_div(*b).ok_or("Int overflow in `/`")?))
+            }
             (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a / b)),
+            (Value::Decimal(_), Value::Decimal(b)) if *b == Decimal::from_int(0) => {
+                Err("division by zero".into())
+            }
             (Value::Decimal(a), Value::Decimal(b)) => Ok(Value::Decimal(
-                a.checked_div(*b).ok_or("Decimal division by zero or overflow")?,
+                a.checked_div(*b).ok_or("Decimal overflow in `/`")?,
+            )),
+            (Value::Duration(_), Value::Int(0)) => Err("division by zero".into()),
+            (Value::Duration(a), Value::Int(b)) => Ok(Value::Duration(
+                a.checked_div(*b).ok_or("Duration overflow in `/`")?,
             )),
             _ => Err(format!("invalid `/` between `{lhs}` and `{rhs}`")),
         },
         IrBinOp::Rem => match (lhs, rhs) {
             (Value::Int(_), Value::Int(0)) => Err("remainder by zero".into()),
-            (Value::Int(a), Value::Int(b)) => Ok(Value::Int(a % b)),
+            // `wrapping_rem` only differs for the smallest `Int` and `-1`,
+            // where the remainder is 0 and the plain `%` would panic.
+            (Value::Int(a), Value::Int(b)) => Ok(Value::Int(a.wrapping_rem(*b))),
             (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a % b)),
+            (Value::Decimal(_), Value::Decimal(b)) if *b == Decimal::from_int(0) => {
+                Err("division by zero".into())
+            }
+            (Value::Decimal(a), Value::Decimal(b)) => Ok(Value::Decimal(
+                a.checked_rem(*b).ok_or("Decimal overflow in `%`")?,
+            )),
             _ => Err(format!("invalid `%` between `{lhs}` and `{rhs}`")),
         },
         IrBinOp::Lt | IrBinOp::LtEq | IrBinOp::Gt | IrBinOp::GtEq => {
@@ -2663,6 +4493,8 @@ fn eval_binary(op: IrBinOp, lhs: &Value, rhs: &Value) -> Result<Value, String> {
                 (Value::Decimal(a), Value::Decimal(b)) => a.partial_cmp(b),
                 (Value::String(a), Value::String(b)) => a.partial_cmp(b),
                 (Value::DateTime(a), Value::DateTime(b)) => a.partial_cmp(b),
+                (Value::Duration(a), Value::Duration(b)) => a.partial_cmp(b),
+                (Value::Date(a), Value::Date(b)) => a.partial_cmp(b),
                 _ => None,
             }
             .ok_or_else(|| format!("cannot order `{lhs}` and `{rhs}`"))?;
@@ -2676,53 +4508,63 @@ fn eval_binary(op: IrBinOp, lhs: &Value, rhs: &Value) -> Result<Value, String> {
             };
             Ok(Value::Bool(res))
         }
+        IrBinOp::BitAnd | IrBinOp::BitOr | IrBinOp::BitXor | IrBinOp::Shl | IrBinOp::Shr => {
+            let (Value::Int(a), Value::Int(b)) = (lhs, rhs) else {
+                return Err(format!("invalid bit operation between `{lhs}` and `{rhs}`"));
+            };
+            Ok(Value::Int(match op {
+                IrBinOp::BitAnd => a & b,
+                IrBinOp::BitOr => a | b,
+                IrBinOp::BitXor => a ^ b,
+                IrBinOp::Shl => math::shift_left(*a, *b, "<<")?,
+                _ => math::shift_right(*a, *b, false, ">>")?,
+            }))
+        }
         IrBinOp::And | IrBinOp::Or => unreachable!("short-circuited in bytecode compiler"),
     }
 }
 
 /// Minimal civil-calendar UTC ISO-8601 formatter (`YYYY-MM-DDTHH:MM:SSZ`) with zero external crates.
-fn format_unix_iso(secs: i64) -> String {
-    let days = secs.div_euclid(86_400);
-    let rem = secs.rem_euclid(86_400);
-    let hour = rem / 3600;
-    let min = (rem % 3600) / 60;
-    let sec = rem % 60;
-
-    // Howard Hinnant civil_from_days algorithm
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if m <= 2 { y + 1 } else { y };
-    format!("{year:04}-{m:02}-{d:02}T{hour:02}:{min:02}:{sec:02}Z")
+/// A text as a string literal: quotes, backslashes, line breaks, other
+/// control characters and `${` escaped.
+pub(crate) fn quoted(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '$' if chars.peek() == Some(&'{') => out.push_str("\\$"),
+            control if control.is_control() => {
+                out.push_str(&format!("\\u{{{:x}}}", u32::from(control)));
+            }
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+    out
 }
 
-fn parse_iso_unix(raw: &str) -> Option<i64> {
-    let s = raw.trim().strip_suffix('Z')?;
-    let (date_s, time_s) = s.split_once('T')?;
-    let mut dp = date_s.split('-');
-    let year: i64 = dp.next()?.parse().ok()?;
-    let month: i64 = dp.next()?.parse().ok()?;
-    let day: i64 = dp.next()?.parse().ok()?;
-    let mut tp = time_s.split(':');
-    let hour: i64 = tp.next()?.parse().ok()?;
-    let min: i64 = tp.next()?.parse().ok()?;
-    let sec_str = tp.next()?.split('.').next()?;
-    let sec: i64 = sec_str.parse().ok()?;
-
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let m_adj = if month > 2 { month - 3 } else { month + 9 };
-    let doy = (153 * m_adj + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    Some(days * 86_400 + hour * 3600 + min * 60 + sec)
+/// A `Response` of `std/http` is built only with a status it can be sent
+/// with, so the error names the place it is built at, not the server.
+fn check_response_status(name: &str, fields: &[(String, Value)]) -> Result<(), String> {
+    if name != "Response" {
+        return Ok(());
+    }
+    let field = |wanted: &str| fields.iter().find(|(field, _)| field == wanted);
+    if field("headers").is_none() || field("raw_body").is_none() {
+        return Ok(());
+    }
+    match field("status") {
+        Some((_, Value::Int(status))) if !(100..=599).contains(status) => Err(format!(
+            "{status} is not an HTTP status; use one from 100 to 599, such as 200, 404 or 500"
+        )),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -2732,9 +4574,71 @@ mod tests {
     use rsc_parser::parse_source;
     use rsc_typeck::check_module;
 
+    /// What the pass over the standard modules does with `json::name(...)`
+    /// before the type checker sees a program.
+    fn call_json_functions(module: &mut rsc_parser::ast::Module) {
+        use rsc_parser::ast::Expr;
+        for item in &mut module.items {
+            rsc_parser::visit::for_each_expr_mut(item, &mut |expr| {
+                let Expr::Call {
+                    callee,
+                    type_args,
+                    args,
+                    span,
+                } = expr
+                else {
+                    return;
+                };
+                let Expr::Path(segments, _) = callee.as_ref() else {
+                    return;
+                };
+                let [module, function] = segments.as_slice() else {
+                    return;
+                };
+                if module != "json" {
+                    return;
+                }
+                *expr = Expr::MethodCall {
+                    receiver: Box::new(Expr::Ident(
+                        rsc_diagnostics::JSON_FUNCTIONS.to_string(),
+                        *span,
+                    )),
+                    method: function.clone(),
+                    optional: false,
+                    type_args: std::mem::take(type_args),
+                    args: std::mem::take(args),
+                    span: *span,
+                };
+            });
+        }
+    }
+
+    /// The methods of `std/list`, `std/map` and `std/text`, which the VM
+    /// provides; the checker takes them from the standard modules, which this
+    /// crate does not depend on, so the tests read the files the contracts of
+    /// those modules are made of.
+    const STD_COLLECTION_METHODS: &str = concat!(
+        include_str!("../../leafs/src/contracts/std_list.rsx"),
+        include_str!("../../leafs/src/contracts/std_map.rsx"),
+        include_str!("../../leafs/src/contracts/std_text.rsx"),
+    );
+
     fn run_rsx_tests(src: &str) -> Vec<TestOutcome> {
-        let (module, p_diags) = parse_source(0, src);
+        let (mut module, p_diags) = parse_source(0, src);
         assert!(p_diags.is_empty(), "parse errors: {p_diags:#?}");
+        let (std_methods, _) = parse_source(1, STD_COLLECTION_METHODS);
+        for item in std_methods.items {
+            if let rsc_parser::ast::Item::Impl(mut decl) = item {
+                decl.module = match decl.target.as_str() {
+                    "List" => "std/list",
+                    "Map" => "std/map",
+                    _ => "std/text",
+                }
+                .to_string();
+                module.items.push(rsc_parser::ast::Item::Impl(decl));
+            }
+        }
+        call_json_functions(&mut module);
         let (env, t_diags) = check_module(&module);
         assert!(t_diags.is_empty(), "type errors: {t_diags:#?}");
         let ir = lower_module(&module, &env);
@@ -2743,9 +4647,140 @@ mod tests {
         vm.run_tests()
     }
 
+    fn run_rsx_tests_on_vm_stack(src: &'static str) -> Vec<TestOutcome> {
+        on_vm_stack(move || run_rsx_tests(src))
+    }
+
+    fn first_error(outcomes: &[TestOutcome]) -> String {
+        outcomes[0].error.clone().unwrap_or_default()
+    }
+
+    #[test]
+    fn runaway_recursion_ends_with_a_call_depth_error() {
+        let outcomes = run_rsx_tests_on_vm_stack(
+            "fn depth(n: Int) -> Int { if n == 0 { 0 } else { 1 + depth(n - 1) } }\ntest \"t\" { assert_eq(depth(1000000), 1000000) }",
+        );
+
+        assert!(
+            first_error(&outcomes).contains("call depth exceeded"),
+            "{outcomes:?}"
+        );
+    }
+
+    #[test]
+    fn recursion_through_a_method_reaches_the_limit_without_overflowing() {
+        let outcomes = run_rsx_tests_on_vm_stack(
+            "pub struct S { pub k: Int }\nimpl S { pub fn d(self, n: Int) -> Int { if n == 0 { 0 } else { 1 + self.d(n - 1) } } }\ntest \"t\" { assert_eq(S { k: 1 }.d(1000000), 0) }",
+        );
+
+        assert!(
+            first_error(&outcomes).contains("call depth exceeded"),
+            "{outcomes:?}"
+        );
+    }
+
+    #[test]
+    fn recursion_through_a_closure_reaches_the_limit_without_overflowing() {
+        let outcomes = run_rsx_tests_on_vm_stack(
+            "use std/list\n\nfn depth(n: Int) -> Int { if n == 0 { 0 } else { [n].fold(0, fn(sum, x) { sum + 1 + depth(x - 1) }) } }\ntest \"t\" { assert_eq(depth(1000000), 0) }",
+        );
+
+        assert!(
+            first_error(&outcomes).contains("call depth exceeded"),
+            "{outcomes:?}"
+        );
+    }
+
+    const RUNAWAY: &str = "fn depth(n: Int) -> Int { if n == 0 { 0 } else { 1 + depth(n - 1) } }\npub fn main() { let _ = depth(1000000) }\npub fn routes(n: Int) -> Int { depth(n) }\ntest \"t\" { assert_eq(depth(1000000), 0) }";
+
+    /// What a caller that knows nothing about the VM gives it: the stack of
+    /// an ordinary spawned thread, far too small for 1000 nested calls.
+    fn on_a_small_stack<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(work)
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    fn compiled(src: &str) -> CompiledProgram {
+        let (module, _) = parse_source(0, src);
+        let (env, _) = check_module(&module);
+        compile_program(&lower_module(&module, &env))
+    }
+
+    #[test]
+    fn runaway_recursion_in_main_ends_with_an_error_on_a_small_stack() {
+        let outcome = on_a_small_stack(|| Vm::new(compiled(RUNAWAY)).run_main());
+
+        assert!(
+            outcome.clone().unwrap_err().contains("call depth exceeded"),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn runaway_recursion_in_a_test_ends_with_an_error_on_a_small_stack() {
+        let outcomes = on_a_small_stack(|| Vm::new(compiled(RUNAWAY)).run_tests());
+
+        assert!(
+            first_error(&outcomes).contains("call depth exceeded"),
+            "{outcomes:?}"
+        );
+    }
+
+    #[test]
+    fn runaway_recursion_in_a_called_function_ends_with_an_error_on_a_small_stack() {
+        let outcome = on_a_small_stack(|| {
+            Vm::new(compiled(RUNAWAY)).call_named("routes", &[Value::Int(1_000_000)])
+        });
+
+        assert!(
+            outcome.clone().unwrap_err().contains("call depth exceeded"),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn recursion_through_concurrent_tasks_reaches_the_limit() {
+        let outcome = on_a_small_stack(|| {
+            Vm::new(compiled(
+                "fn idle() -> Int { 0 }\nfn chain(n: Int) -> Int { let pair = concurrent(chain(n + 1), idle())\n n }\npub fn main() { let _ = chain(0) }",
+            ))
+            .run_main()
+        });
+
+        assert!(
+            outcome.clone().unwrap_err().contains("call depth exceeded"),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn recursion_below_the_limit_completes() {
+        let outcomes = run_rsx_tests_on_vm_stack(
+            "fn depth(n: Int) -> Int { if n == 0 { 0 } else { 1 + depth(n - 1) } }\ntest \"t\" { assert_eq(depth(990), 990) }",
+        );
+
+        assert!(outcomes[0].passed, "{outcomes:?}");
+    }
+
+    #[test]
+    fn call_depth_starts_over_after_a_test_hit_the_limit() {
+        let outcomes = run_rsx_tests_on_vm_stack(
+            "fn depth(n: Int) -> Int { if n == 0 { 0 } else { 1 + depth(n - 1) } }\ntest \"a\" { assert_eq(depth(1000000), 0) }\ntest \"b\" { assert_eq(depth(990), 990) }",
+        );
+
+        assert!(outcomes[1].passed, "{outcomes:?}");
+    }
+
     #[test]
     fn executes_cow_value_semantics_spread_enums_for_comprehensions_html_and_mocks() {
-        let src = r#"
+        let src = r#"use std/list
+use std/text
+
+
 pub capability Sql {
     fn query<T>(sql: String, params: List<Int> = []) -> Result<List<T>, String>
 }
@@ -2829,11 +4864,11 @@ test "CoW value semantics never mutate original value" {
 }
 
 test "Decimal exact money math and flat TS discriminated union JSON" {
-    let total = (0.10d + 0.20d) * Decimal.from_int(3)
+    let total = (0.10d + 0.20d) * 3d
     assert_eq(total, 0.90d)
 
     let st = OrderStatus::Paid { receipt_id: "rcpt_42" }
-    assert_eq(Json.encode(st), "{\"type\":\"Paid\",\"receipt_id\":\"rcpt_42\"}")
+    assert_eq(json::encode(st), "{\"type\":\"Paid\",\"receipt_id\":\"rcpt_42\"}")
 }
 
 test "in-code SQL join, mut self, and XSS-safe <Html> rendering" {
@@ -2876,7 +4911,7 @@ test "in-code SQL join, mut self, and XSS-safe <Html> rendering" {
     fn executes_interfaces_and_pure_test_fakes_polymorphically() {
         let src = r#"
 pub capability Http {
-    fn post(url: String, body: String) -> Result<Int, String> !Http
+    fn post(url: String, body: String) -> Result<Int, String>
 }
 
 pub interface Mailer {
@@ -2888,7 +4923,7 @@ pub struct Postmark {
 }
 
 impl Mailer for Postmark {
-    pub fn send(self, to: String, body: Html) -> Result<String, String> !Http {
+    fn send(self, to: String, body: Html) -> Result<String, String> !Http {
         let code = Http.post("https://api.postmarkapp.com/email", body.render())?
         Ok("postmark:${self.sender}->${to}:${code}")
     }
@@ -2900,7 +4935,7 @@ pub struct FakeMailer {
 
 // Pure fake (0 capabilities!) satisfies effectful `Mailer` (`!Http`) cleanly!
 impl Mailer for FakeMailer {
-    pub fn send(self, to: String, body: Html) -> Result<String, String> {
+    fn send(self, to: String, body: Html) -> Result<String, String> {
         Ok("fake(${self.tag})->${to}:${body.render()}")
     }
 }
@@ -2934,7 +4969,7 @@ test "polymorphic interface dispatch works for both !Http impl and pure FakeMail
     fn executes_closures_higher_order_list_ops_and_parallel_concurrent() {
         let src = r#"
 pub capability Http {
-    fn fetch_tag(key: String) -> String !Http
+    fn fetch_tag(key: String) -> String
 }
 
 pub struct Player {

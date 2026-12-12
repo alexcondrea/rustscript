@@ -36,9 +36,9 @@
       "\tmatch (req.method, req.segments) {",
       "\t\t(Method::Get, [\"${2:items}\"]) => {",
       "\t\t\t$0",
-      "\t\t\tOk(Http.json([]))",
+      "\t\t\tOk(http::json([]))",
       "\t\t}",
-      "\t\t_ => Ok(Http.not_found(\"Not found\")),",
+      "\t\t_ => Ok(http::not_found(\"Not found\")),",
       "\t}",
       "}"
     ],

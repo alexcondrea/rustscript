@@ -1,0 +1,198 @@
+pub enum ErrorKind {
+    Invalid,
+    NotFound,
+    Conflict,
+    Internal,
+}
+
+pub struct Error {
+    pub message: String,
+    pub kind: ErrorKind = ErrorKind::Internal,
+}
+
+// The hash functions `hash` and `hmac` compute: SHA-2 (FIPS 180-4), SHA-3
+// (FIPS 202), and SHA-1 and MD5, which are broken for signatures and kept
+// for checksums and old protocols.
+pub enum Hash {
+    Md5,
+    Sha1,
+    Sha224,
+    Sha256,
+    Sha384,
+    Sha512,
+    Sha3_224,
+    Sha3_256,
+    Sha3_384,
+    Sha3_512,
+}
+
+// The digest of `data`: 32 bytes for `Hash::Sha256`.
+pub fn hash(data: Bytes, algorithm: Hash = Hash::Sha256) -> Bytes
+// HMAC (RFC 2104) of `message` under `key`, as long as the hash's digest.
+pub fn hmac(key: Bytes, message: Bytes, algorithm: Hash = Hash::Sha256) -> Bytes
+// `length` bytes of SHAKE128 or SHAKE256 (FIPS 202) of `data`.
+pub fn shake(data: Bytes, length: Int, strength: Int = 256) -> Bytes
+    requires length >= 0 && length <= 1073741824 else "`length` is the number of bytes to make, from 0 up to 1073741824 (1 GiB)"
+    requires strength == 128 || strength == 256 else "the strength is 128 (SHAKE128) or 256 (SHAKE256)"
+// Whether `a` and `b` are the same bytes, in a time that depends only on
+// their lengths: compare a secret (a MAC, a token) this way, never with
+// `==`, which stops at the first difference and tells an attacker where.
+pub fn constant_time_equal(a: Bytes, b: Bytes) -> Bool
+
+// Checksums for errors in transmission and storage, and hashes for hash
+// tables, not for secrets: CRC-32 (IEEE, as in gzip, zip and PNG), CRC-32C
+// (Castagnoli, as in iSCSI and ext4), CRC-64 (ISO and ECMA), Adler-32 (as
+// in zlib), and FNV-1 and FNV-1a with 32 and 64 bits.
+pub enum Checksum {
+    Crc32,
+    Crc32c,
+    Crc64Iso,
+    Crc64Ecma,
+    Adler32,
+    Fnv32,
+    Fnv32a,
+    Fnv64,
+    Fnv64a,
+}
+
+// The checksum of `data`; a 32-bit one is its value from 0 up, a 64-bit
+// one its 64 bits as an `Int`, negative when the highest bit is set.
+pub fn checksum(data: Bytes, algorithm: Checksum = Checksum::Crc32) -> Int
+
+// `length` bytes of key material derived from `secret` with HKDF (RFC
+// 5869); `salt` and `info` may be empty. `Invalid` for more than 255
+// digests of the hash.
+pub fn hkdf(secret: Bytes, salt: Bytes, info: Bytes, length: Int, algorithm: Hash = Hash::Sha256) -> Result<Bytes, Error>
+    requires length >= 0 else "`length` is the number of bytes to derive, 0 or more"
+// `length` bytes of a key derived from a password with PBKDF2 (RFC 8018)
+// over HMAC. For storing passwords `Crypto.hash_password` is the one to
+// use; PBKDF2 is for formats and protocols that prescribe it.
+pub fn pbkdf2(password: Bytes, salt: Bytes, iterations: Int, length: Int, algorithm: Hash = Hash::Sha256) -> Bytes
+    requires iterations >= 1 else "PBKDF2 runs at least one iteration; formats ask for 600000 with SHA-256"
+    requires length >= 0 && length <= 1048576 else "`length` is the number of bytes to derive, from 0 up to 1048576 (1 MiB)"
+// The authenticated ciphers `Crypto.seal` and `crypto::open` use: AES in
+// GCM mode (NIST SP 800-38D) with a key of 16, 24 or 32 bytes, and
+// ChaCha20-Poly1305 (RFC 8439) with a key of 32 bytes.
+pub enum Cipher {
+    AesGcm,
+    ChaCha20Poly1305,
+}
+
+// The plaintext of bytes `Crypto.seal` made with the same key, cipher and
+// associated data. `Invalid` for a key of the wrong length, and for bytes
+// sealed with another key or associated data, or changed since.
+pub fn open(key: Bytes, sealed: Bytes, associated: Bytes = Bytes.from_utf8(""), cipher: Cipher = Cipher::AesGcm) -> Result<Bytes, Error>
+// The kinds of public-key pairs: Ed25519 signs (RFC 8032), X25519 agrees
+// on secrets (RFC 7748), P-256 and P-384 (FIPS 186-5) do both, signing
+// with ECDSA, and RSA (RFC 8017) signs and encrypts.
+pub enum KeyKind {
+    Ed25519,
+    X25519,
+    P256,
+    P384,
+    Rsa,
+}
+
+// How RSA pads a signature: PSS, or PKCS #1 v1.5, which older protocols
+// and JWT's RS256 use.
+pub enum RsaPadding {
+    Pss,
+    Pkcs1v15,
+}
+
+// A private key as its PKCS#8 DER bytes (RFC 5208): kept as a value,
+// stored as bytes, written to PEM with `encoding::build_pem` and the label
+// `PRIVATE KEY`.
+pub struct PrivateKey {
+    pub kind: KeyKind,
+    pub der: Bytes,
+}
+
+// A public key as its SubjectPublicKeyInfo DER bytes (RFC 5280), in PEM
+// with the label `PUBLIC KEY`.
+pub struct PublicKey {
+    pub kind: KeyKind,
+    pub der: Bytes,
+}
+
+// The private key in DER bytes: PKCS#8 (`PRIVATE KEY`), SEC1 (`EC PRIVATE
+// KEY`) or PKCS#1 (`RSA PRIVATE KEY`), whose `der` is then PKCS#8. `Invalid` for anything else,
+// and for an algorithm or curve other than those of `KeyKind`.
+pub fn parse_private_key(der: Bytes) -> Result<PrivateKey, Error>
+// The public key in SubjectPublicKeyInfo (`PUBLIC KEY`) or PKCS#1 (`RSA
+// PUBLIC KEY`) DER bytes.
+pub fn parse_public_key(der: Bytes) -> Result<PublicKey, Error>
+// The public half of a private key. `Invalid` when `der` does not hold a
+// key of its `kind`.
+pub fn public_key(key: PrivateKey) -> Result<PublicKey, Error>
+// Whether `signature` is one `Crypto.sign` made of `message` with the
+// private half of `key`; `false` for a key that does not sign. An ECDSA
+// signature may also be in ASN.1 DER, as OpenSSL makes it. `hash` and
+// `padding` are those of an RSA signature; a PSS one may have a salt as
+// long as the hash or as long as the key allows.
+pub fn verify(key: PublicKey, message: Bytes, signature: Bytes, hash: Hash = Hash::Sha256, padding: RsaPadding = RsaPadding::Pss) -> Bool
+// The plaintext of RSA-OAEP `ciphertext` that `Crypto.encrypt` made for
+// the public half of `key` with the same hash. `Invalid` for another key,
+// hash or changed bytes, and for a key other than RSA.
+pub fn decrypt(key: PrivateKey, ciphertext: Bytes, hash: Hash = Hash::Sha256) -> Result<Bytes, Error>
+// The secret `key` and the peer's public key agree on (ECDH): 32 bytes on
+// X25519, the x-coordinate on P-256 and P-384. Hash it, or derive keys
+// from it with `hkdf`, before using it as a key. `Invalid` for keys of two
+// kinds, an Ed25519 key, and a peer key of small order.
+pub fn shared_secret(key: PrivateKey, peer: PublicKey) -> Result<Bytes, Error>
+// What an X.509 certificate (RFC 5280) says. `subject` and `issuer` are
+// distinguished names as text (RFC 4514, `CN=example.com,O=Example`);
+// `serial` is the serial number in hex; the names are those of the
+// subject alternative name extension; `public_key` is `None` for a key of
+// a kind `KeyKind` does not have; `der` is the whole certificate.
+pub struct Certificate {
+    pub subject: String,
+    pub issuer: String,
+    pub serial: String,
+    pub not_before: DateTime,
+    pub not_after: DateTime,
+    pub dns_names: List<String>,
+    pub email_addresses: List<String>,
+    pub ip_addresses: List<String>,
+    pub uris: List<String>,
+    pub is_ca: Bool,
+    pub public_key: PublicKey?,
+    pub der: Bytes,
+}
+
+// The certificate in DER bytes (a `CERTIFICATE` block of PEM). `Invalid`
+// for bytes that hold no certificate.
+pub fn parse_certificate(der: Bytes) -> Result<Certificate, Error>
+// Whether `issuer` issued `certificate`: `certificate` names it as its
+// issuer, `issuer` is a CA, and its key made the signature (RSA PKCS #1
+// v1.5, ECDSA or Ed25519; `false` for RSA-PSS). It checks no dates, host
+// names or revocation; a chain is checked link by link, with the dates of
+// each, up to a certificate the program trusts.
+pub fn issued_by(certificate: Certificate, issuer: Certificate) -> Bool
+// Whether `password` is the one an Argon2id `hash` was made from.
+pub fn verify_password(password: String, hash: String) -> Bool
+
+pub capability Crypto {
+    fn hash_password(password: String) -> Result<String, Error>
+    fn random_token(bytes: Int = 32) -> String
+    // A new key pair of `kind`; `bits` is the size of an RSA key.
+    fn generate_key(kind: KeyKind, bits: Int = 2048) -> PrivateKey
+        requires bits >= 2048 && bits <= 16384 else "an RSA key has 2048 to 16384 bits; 2048 and 3072 are usual"
+    // The signature of `message`: Ed25519, or ECDSA with the curve's own
+    // hash (SHA-256 on P-256, SHA-384 on P-384) as `r` and `s` side by
+    // side, 64 or 96 bytes, the form JWT (ES256, ES384) and WebCrypto use.
+    // RSA signs the `hash` of the message with `padding`, PSS with a salt
+    // as long as the hash. `Invalid` for an X25519 key, and for RSA with a
+    // hash other than SHA-1 and SHA-2.
+    fn sign(key: PrivateKey, message: Bytes, hash: Hash = Hash::Sha256, padding: RsaPadding = RsaPadding::Pss) -> Result<Bytes, Error>
+    // `message` encrypted for the RSA `key` with OAEP and `hash`, at most
+    // the key's bytes less twice the hash and 2 long (190 bytes for 2048
+    // bits and SHA-256); for more, seal it with a random key and encrypt
+    // the key. `Invalid` for a longer message and a key other than RSA.
+    fn encrypt(key: PublicKey, message: Bytes, hash: Hash = Hash::Sha256) -> Result<Bytes, Error>
+    // `plaintext` encrypted and authenticated together with `associated`,
+    // which is not encrypted but must be the same to open it: a fresh
+    // random 12-byte nonce, the ciphertext and a 16-byte tag. `Invalid`
+    // for a key of the wrong length.
+    fn seal(key: Bytes, plaintext: Bytes, associated: Bytes = Bytes.from_utf8(""), cipher: Cipher = Cipher::AesGcm) -> Result<Bytes, Error>
+}

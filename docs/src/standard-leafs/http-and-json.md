@@ -2,11 +2,14 @@
 
 ## `std/http`
 
-Response builders (`Http.json`, `Http.html`, `Http.text`, `Http.bytes`, `Http.bad_request`, `Http.not_found`, `Http.redirect`, `Http.static_file`, `Http.parse_multipart`, `Http.sse`, `Http.sse_stream`) are **pure** and do **not** require `!Http`. Outbound network requests (`Http.get`, `Http.post_json`) require `!Http`.
+What builds a response or reads a request has no effect and is a **function of the module**, called as `http::name(...)`: `http::json`, `http::html`, `http::text`, `http::bytes`, `http::bad_request`, `http::not_found`, `http::redirect`, `http::sse`, `http::sse_stream`, `http::parse_query`, `http::parse_multipart`. What touches the outside world is a **method of the capability `Http`**: the client (`Http.get`, `Http.post_json`, `Http.put_json`, `Http.patch_json`, `Http.delete`) and `Http.static_file`, which reads a file. Each of them requires `!Http`.
+
+`use std/http` makes `http::` usable. The braces list the types and the capability a file names, never a function: `use std/http::{Request, Response, Error}`, and `Http` only in a file that calls a method of it, such as `Http.get` or `Http.static_file`. `Http.json(body)` is one error whose help says to write `http::json(body)`.
 
 ### Contract
 
-```rust
+<!-- ignore: the contract of std/http, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
 use std/http::{Http, Method, Request, Response, SseEvent, MultipartPart, Error}
 
 pub enum Method { Get, Post, Put, Patch, Delete, Options, Head }
@@ -19,16 +22,26 @@ pub struct Request {
     pub headers: Map<String, String>,
     pub body: String = "",
     pub raw_body: Bytes = Bytes.from_utf8(""),
+    pub query_all: Map<String, List<String>> = {},
 }
 // Helpers: Request.get(url), Request.post(url, body = ""), req.with_header(k, v), req.accepts_html()
+// `query` is URL-decoded in tests and in `rsc dev` alike: `?q=a+b&l=Sci%20ence` gives "a b" and "Sci ence".
+// A key that comes more than once has its last value in `query` and every value in `query_all`:
+// `?tag=a&tag=b` gives query["tag"] == "b" and query_all["tag"] == ["a", "b"].
+// `segments` are percent-decoded after the path is split at `/`: `/items/a%20b+c%2Fd` gives ["items", "a b+c/d"].
+// Header names are lowercase: `rsc dev` gives them so, and `with_header("Authorization", v)` stores "authorization".
+// `http::parse_query(raw)` decodes a form body (`application/x-www-form-urlencoded`) the same way.
 
 pub struct Response {
     pub status: Int = 200,
     pub headers: Map<String, String> = {},
     pub body: String = "",
     pub raw_body: Bytes? = None,
+    pub set_cookies: List<String> = [],
 }
 // Helpers: res.body_text(), res.with_header(k, v)
+// `set_cookies` holds one `set-cookie` value per cookie, sent and received as one header line each;
+// `with_header("set-cookie", v)` adds `v` to it, and a received response has no "set-cookie" in `headers`.
 
 pub struct SseEvent {
     pub event: String = "message",
@@ -44,32 +57,122 @@ pub struct MultipartPart {
     pub data: Bytes,
 }
 
+// Functions of the module: no effect, called as `http::json(...)`
+pub fn json<T>(data: T, status: Int = 200) -> Response
+pub fn html(markup: Html, status: Int = 200) -> Response
+pub fn text(body: String, status: Int = 200) -> Response
+pub fn bytes(data: Bytes, content_type: String = "application/octet-stream", status: Int = 200) -> Response
+pub fn sse(events: List<SseEvent>) -> Response
+pub fn sse_stream(producer: fn(Int) -> SseEvent?) -> Response
+pub fn parse_query(query: String) -> Map<String, String>
+pub fn parse_multipart(req: Request) -> Result<List<MultipartPart>, Error>
+pub fn build_multipart(parts: List<MultipartPart>) -> (String, Bytes)
+pub fn content_type_of(file_name: String) -> String?
+pub fn extension_of(content_type: String) -> String?
+pub fn bad_request(message: String) -> Response
+pub fn not_found(message: String = "Not found") -> Response
+pub fn redirect(location: String, status: Int = 302) -> Response
+
+// Methods of the capability: called as `Http.get(...)`
 pub capability Http {
-    // Pure builders
-    fn json<T>(data: T, status: Int = 200) -> Response
-    fn html(markup: Html, status: Int = 200) -> Response
-    fn text(body: String, status: Int = 200) -> Response
-    fn bytes(data: Bytes, content_type: String = "application/octet-stream", status: Int = 200) -> Response
-    fn sse(events: List<SseEvent>) -> Response
-    fn sse_stream(producer: fn(Int) -> SseEvent?) -> Response
-    fn parse_multipart(req: Request) -> Result<List<MultipartPart>, Error>
-    fn bad_request(message: String) -> Response
-    fn not_found(message: String = "Not found") -> Response
-    fn redirect(location: String, status: Int = 302) -> Response
     fn static_file(dir: String, req: Request) -> Response?
 
     // Outbound network (!Http required)
-    fn get(url: String, headers: Map<String, String> = {}) -> Result<Response, Error> !Http
-    fn post_json<T, R>(url: String, body: T) -> Result<R, Error> !Http
+    fn get(url: String, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<Response, Error>
+    fn post_json<T, R>(url: String, body: T, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<R, Error>
+    fn put_json<T, R>(url: String, body: T, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<R, Error>
+    fn patch_json<T, R>(url: String, body: T, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<R, Error>
+    fn delete(url: String, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<Response, Error>
+}
+```
+
+### The Client: `Http.get`, `Http.delete` and the `_json` Methods
+
+- **`Http.get` and `Http.delete` answer with the response, whatever its status.** A `404` is `Ok(Response { status: 404, ... })`; the caller looks at `status`. `Err` means no response: the connection failed, the body could not be read to its end, or the timeout passed.
+- **`Http.post_json`, `Http.put_json` and `Http.patch_json` send `body` as JSON and answer with the body decoded into `R`.** Only a `2xx` response has an `R`, so any other status is an `Err` whose message has the status and the body: `HTTP 422: {"error":"invalid"}`. A `Patch<T>` field that is `Patch::Absent` is left out of the body, as `json::encode` leaves it out.
+- **An answer without a body**, such as `204 No Content`, is `Ok(())` when `R` is `()`, written as in `Http.put_json<Change, ()>(url, change)` or inferred, as in a function `-> Result<(), Error>` whose last expression is `Http.put_json(url, change)`. For any other `R` it is an `Err`.
+- **The type arguments can be left out** where the program fixes them: `let degree: Degree = Http.post_json(url, change)?` decodes into `Degree` as `Http.post_json<Change, Degree>(url, change)?` does. An `R` that nothing fixes is a compile error whose help writes the call with its types.
+- **All take `headers`**, sent as given (`{ "authorization": "Bearer ${token}" }`); the `_json` methods send `content-type: application/json` unless `headers` names another.
+- **All give up after `timeout_ms`** (30 seconds unless given) for connecting, sending and reading each: `Err` with the message `timeout after 30000 ms`. A timeout of `0` or less is refused.
+- **A body that is not UTF-8** is in `raw_body` as it came; `body` has it with the bad bytes replaced.
+
+```rust
+use std/http::{Http, Error}
+use std/json::{Patch}
+
+pub struct DegreeChange { pub title: Patch<String>, pub note: Patch<String> }
+pub struct Degree { pub code: String, pub title: String }
+
+// Sends `{"title":"..."}`: `note` is `Absent`, so it is left out.
+pub fn rename(base: String, code: String, title: String) -> Result<Degree, Error> !Http {
+    let change = DegreeChange { title: Patch::Set(title), note: Patch::Absent }
+    Http.patch_json<DegreeChange, Degree>("${base}/degrees/${code}", change)
+}
+
+// The server answers `204 No Content`.
+pub fn archive(base: String, code: String) -> Result<(), Error> !Http {
+    Http.put_json<Map<String, Bool>, ()>("${base}/degrees/${code}/archived", { "archived": true })
+}
+
+pub fn remove(base: String, code: String) -> Result<Bool, Error> !Http {
+    let res = Http.delete("${base}/degrees/${code}")?
+    Ok(res.status == 204 || res.status == 404)
+}
+```
+
+### What `rsc dev` Sends for What `routes` Answers
+
+- **A status from 100 to 599 only.** `http::text("x", 42)` is a runtime error at the call, and so is building `Response { status: 1000 }` or `Response { ...base, status: code }` with such a status, or assigning one to `.status`; the error names that place. Inside `routes` it becomes a `500`.
+- **Header names and values as HTTP allows them.** A name with a space or a value with a line break becomes a `500`.
+- **An `Err` from `routes` whose `kind` is the client's is sent with its message.** `ErrorKind::Invalid` is a `400`, `ErrorKind::NotFound` a `404` and `ErrorKind::Conflict` a `409`, each with the body `{"error":"<message>"}`; the log of the server gets the method, the path, the status and the message: ``POST /degrees: 400 Bad Request: field `code` is missing``. A `json::decode` error is `Invalid`, so a body that does not decode is a `400` when `routes` passes the error on with `?`.
+- **An `Err` of kind `Internal` and a runtime error become a `500` whose body is `{"error":"internal error"}`.** `Internal` is the kind of an `Error { message }` that names none and of every other error of a standard module. The message, which can hold SQL or file paths, goes to the log of the server with the method, the path and, for a runtime error, the place: `GET /x: runtime error: ... at app.rsx:12:9`.
+- **A method that `Method` has no variant for** (`PROPFIND`, `TRACE`) is answered with `405` without calling `routes`.
+- **A header sent more than once** is one entry with the values joined by `, ` (by `; ` for `cookie`). The client joins a repeated header of a response the same way.
+- **Every cookie of `set_cookies` is its own `set-cookie` line**, since a cookie's date holds a comma: `http::text("in").with_header("set-cookie", "a=1").with_header("set-cookie", "b=2")` sends two lines, and `Http.get` reads both back into `res.set_cookies`.
+
+A handler that answers with a client error names its kind:
+
+```rust
+use std/http::{Response, Error, ErrorKind}
+use std/sql::{Sql}
+
+pub struct Degree { pub id: String, pub title: String }
+
+fn get_degree(id: String) -> Result<Response, Error> !Sql {
+    let degree = Sql.query_optional<Degree>("SELECT id, title FROM degree WHERE id = ?", [id])?
+    match degree {
+        Some(d) => Ok(http::json(d)),
+        None => Err(Error { message: "degree ${id} not found", kind: ErrorKind::NotFound }),
+    }
+}
+```
+
+### Content Types & Building Multipart Bodies
+
+- **`http::content_type_of(file_name)`** is the content type of a file by its extension, in any case: `"Report.PDF"` gives `Some("application/pdf")`, a text type has `; charset=utf-8`, an unknown extension is `None`. `Http.static_file` answers with the same types.
+- **`http::extension_of(content_type)`** is the usual extension, without the dot: `"image/jpeg"` gives `Some("jpg")`; parameters after `;` are ignored.
+- **`http::build_multipart(parts)`** gives the `content-type` (with its boundary) and the body of a `multipart/form-data` upload, each part sent with its `name`, `filename`, `content_type` and `data`; `text` is not read. The boundary is made from the parts, so the same parts give the same body, and `http::parse_multipart` reads it back.
+
+```rust
+use std/http::{MultipartPart}
+
+fn upload(name: String, data: Bytes) -> (String, Bytes) {
+    let content_type = http::content_type_of(name) ?? "application/octet-stream"
+    http::build_multipart([MultipartPart { name: "file", filename: Some(name), content_type: content_type, data: data }])
 }
 ```
 
 ### Server-Sent Events (SSE) & Multipart Uploads
 
+`data` is sent line by line; `event` and `id` are one line each, so a line break in them is a runtime error instead of a forged line. A stream stays with its response through `with_header` and through `Response { ...res, status: 201 }`.
+
 ```rust
+# use std/http::{Method, Request, Response, SseEvent, Error}
+# fn route(req: Request) -> Result<Response, Error> {
+# match (req.method, req.segments) {
 // Streaming SSE endpoint
 (Method::Get, ["events"]) => {
-    Ok(Http.sse_stream(fn(tick: Int) -> SseEvent? {
+    Ok(http::sse_stream(fn(tick: Int) -> SseEvent? {
         if tick >= 5 { return None }
         Some(SseEvent { event: "tick", data: "event #${tick}", id: "${tick}" })
     }))
@@ -77,23 +180,84 @@ pub capability Http {
 
 // Multipart file upload
 (Method::Post, ["upload"]) => {
-    let parts = Http.parse_multipart(req)?
-    Ok(Http.json({ "uploaded": parts.len() }))
+    let parts = http::parse_multipart(req)?
+    Ok(http::json({ "uploaded": parts.len() }))
 }
+# _ => Ok(http::not_found()),
+# }
+# }
 ```
 
 ---
 
-## `std/json` (Pure)
+## `std/json`
 
-Zero-boilerplate JSON serialization for any `struct`, `enum` (flat `{ "type": "Variant", ... }`), `List`, `Map`, and `Decimal`:
+Zero-boilerplate JSON serialization for any `struct`, `enum` (flat `{ "type": "Variant", ... }`; an enum whose variants all carry no data is the text of the variant name), `List`, `Map`, and `Decimal`:
 
-```rust
-use std/json::{Json}
+JSON keys are the field names exactly as written. For a camelCase API, name the field in camelCase (`pub isActive: Bool`); it is encoded and decoded as `isActive`, `rsc types` exports it as `isActive`, and SQL rows fill it from a column alias (`SELECT is_active AS isActive ...`).
 
-pub capability Json {
-    fn encode<T>(val: T) -> String
-    fn decode<T>(raw: String) -> Result<T, String>
-    fn parse(raw: String) -> Result<Json, String>
+<!-- ignore: the contract of std/json, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
+use std/json::{Json, Error}
+
+// Functions of the module: no effect, called as `json::encode(...)`
+pub fn encode<T>(val: T) -> String
+pub fn decode<T>(raw: String) -> Result<T, Error>
+pub fn parse(raw: String) -> Result<Json, Error>
+
+// A field of a JSON Merge Patch body
+pub enum Patch<T> {
+    Absent,
+    Null,
+    Set(T),
 }
 ```
+
+`std/json` has no capability. `Json` is the built-in type of a JSON value whose shape is not known in advance; it is a type of this module and is imported by name, `use std/json::{Json}`; without that line the compiler gives one error that names it.
+
+`json::decode` and `json::parse` fail with the `Error` that every standard module returns (`pub struct Error { pub message: String, pub kind: ErrorKind = ErrorKind::Internal }`), so `?` passes their error on in a function that returns `Result<T, Error>`. A `json::decode` error has the kind `ErrorKind::Invalid`, whether the text is no JSON or does not fit `T`; a `json::parse` error and the decode errors of `Http.post_json` and the other client methods stay `Internal`:
+
+```rust
+# use std/json::{Error}
+# struct Degree { code: String }
+# fn roundtrip(degree: Degree) -> Result<Degree, Error> {
+let raw = json::encode(degree)
+let back = json::decode<Degree>(raw)?
+# Ok(back)
+# }
+```
+
+- **A `json::decode` error names the field it is about** by its path from the top, in `message`: `` field `items[0].owner.name`: expected String, got 5 ``. A list item is `[1]`, a map value `["eur"]`, and a required field that is absent is `` field `owner.name` is missing ``. A value that is not inside a field (`json::decode<Int>("\"b\"")`) has no `field` part: `expected Int, got "b"`. The answer of `Http.post_json` is decoded the same way.
+- **`<T>` can be left out** where the program fixes `T`: `let back: Degree = json::decode(raw)?`, a function that returns `Result<Degree, Error>` or an argument of type `Degree` decode into `Degree` as `json::decode<Degree>(raw)` does. A `T` that nothing fixes, as in `let back = json::decode(raw)?` with no later use that names it, is a compile error.
+- **Text** is escaped as JSON requires: `"`, `\`, `\n`, `\r`, `\t` with a backslash, every other control character as `\u00XX`. `http::json` writes its body the same way.
+- **A `Float` that is not a number** (`NaN`, `inf`, `-inf`) has no JSON form: `json::encode` and `http::json` stop the program with a runtime error (`cannot encode NaN as JSON`) at the call.
+- **An enum whose variants all carry no data is its variant name**, as written and as SQL stores it: `Status::Active` → `"Active"`, in `json::encode` and `http::json` alike. `json::decode<T>` reads the text back where `T` expects the enum, in the same case; any other text, a number or an object is an `Err`: `` field `status`: `actv` is not a `Status` (Draft, Active) ``. `json::parse` keeps the text a `String`. An enum with a variant that carries data is a flat `{ "type": "Variant", ... }` object for every variant, `Shape::Dot` → `{"type":"Dot"}`.
+- **A missing field with a default** gets its default, whatever the default is: `status: Status = Status::Active` and `raw: Bytes = Bytes.from_utf8("")` alike. A missing `T?` field is `None`.
+- **A key that comes twice in one object keeps its last value**: `{"a":1,"a":2}` decodes as `{"a": 2}`, for a `Map`, a struct field and `json::parse` alike.
+- **`json::parse`** keeps a whole number that fits an `Int` as an `Int` (`9007199254740993` stays exact); any other number is a `Float`.
+
+### PATCH bodies: `Patch<T>`
+
+A `T?` field reads `{}` and `{"note": null}` both as `None`. A PATCH body under JSON Merge Patch (RFC 7386) needs the difference: an absent field leaves the value alone, `null` clears it. A `Patch<T>` field keeps the three apart:
+
+```rust
+use std/json::{Patch, Error}
+
+pub struct DegreePatch { pub title: Patch<String>, pub note: Patch<String> }
+
+pub fn note_after(raw: String, note: String?) -> Result<String?, Error> {
+    let patch = json::decode<DegreePatch>(raw)?
+    let next = match patch.note {
+        Patch::Absent => note,
+        Patch::Null => None,
+        Patch::Set(value) => Some(value),
+    }
+    Ok(next)
+}
+```
+
+- **Decoded**, a missing field is `Patch::Absent`, `null` is `Patch::Null` and any other value is `Patch::Set(value)`; a value of the wrong type is an `Err` with its path, `` field `note`: expected String, got 5 ``. A `Patch<T>` field is never missing.
+- **Encoded**, an `Absent` field is left out of its object, `Null` is `null` and `Set(value)` is `value`: `DegreePatch { title: Patch::Absent, note: Patch::Null }` → `{"note":null}`.
+- **Outside a field** (the whole body, a list item, a map value) `null` is `Null` and a value is `Set`; `Absent` cannot come out of `json::decode` there and is encoded as `null`.
+- **`Patch<String?>` is a compile error**: `null` already is `Patch::Null`. `Patch` is not a `SqlParam`: `match` it and pass the value.
+- **`rsc types`** writes a `Patch<T>` field as `field?: T | null`.

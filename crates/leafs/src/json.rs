@@ -1,34 +1,38 @@
-//! Typed JSON decoder (`Json.decode<T>`) & dynamic JSON parser (`Json.parse`).
+//! Typed JSON decoder (`json::decode<T>`) & dynamic JSON parser (`json::parse`).
 
 use std::sync::Arc;
 
-use rsc_ir::{Decimal, IrExpr, IrUnaryOp, Ty};
-use rsc_parser::ast::Expr as AstExpr;
+use rsc_diagnostics::{
+    JSON_PATCH, JSON_PATCH_ABSENT, JSON_PATCH_NULL, JSON_PATCH_SET, display_name, is_json_patch,
+};
+use rsc_ir::{Decimal, Ty};
 use rsc_typeck::VariantInfo;
-use rsc_vm::{CapabilityCallCtx, CompiledProgram, EnumData, EnumVal, StructVal, Value};
+use rsc_vm::{
+    CapabilityCallCtx, CompiledProgram, EnumData, EnumVal, FieldDefaults, StructVal, Value,
+};
 
-/// Handles `Json.decode<T>` and `Json.parse` VM builtin extension calls.
+/// Handles `json::decode<T>` and `json::parse` VM builtin extension calls.
 pub fn handle_json_builtin(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, String> {
     match (ctx.cap, ctx.method) {
         ("Json", "decode") => {
             let Some(Value::String(raw)) = args.first() else {
-                return Err("Json.decode expects a String argument".into());
+                return Err("json::decode expects a String argument".into());
             };
             let parsed: serde_json::Value = match serde_json::from_str(raw) {
                 Ok(v) => v,
-                Err(e) => return Ok(err_string(format!("invalid JSON: {e}"))),
+                Err(e) => return Ok(invalid(format!("invalid JSON: {e}"))),
             };
             let Some(target_ty) = ctx.type_arg else {
                 return Ok(ok_val(json_to_dynamic_value(&parsed)));
             };
-            match json_value_to_rsc(&parsed, target_ty, ctx.program) {
+            match json_value_to_rsc(&parsed, target_ty, ctx.program, ctx.field_defaults) {
                 Ok(v) => Ok(ok_val(v)),
-                Err(e) => Ok(err_string(e)),
+                Err(e) => Ok(invalid(e)),
             }
         }
         ("Json", "parse") => {
             let Some(Value::String(raw)) = args.first() else {
-                return Err("Json.parse expects a String argument".into());
+                return Err("json::parse expects a String argument".into());
             };
             match serde_json::from_str::<serde_json::Value>(raw) {
                 Ok(v) => Ok(ok_val(json_to_dynamic_value(&v))),
@@ -47,22 +51,29 @@ fn ok_val(val: Value) -> Value {
 }
 
 fn err_string(msg: String) -> Value {
-    Value::Result {
-        is_ok: false,
-        val: Box::new(Value::String(Arc::new(msg))),
-    }
+    crate::std_error_result(msg)
+}
+
+/// What `json::decode` returns for a text that is not the type it asks for:
+/// the error of whoever sent the text.
+fn invalid(msg: String) -> Value {
+    crate::std_error_result_of_kind(msg, rsc_vm::ERROR_KIND_INVALID)
 }
 
 /// Converts any `serde_json::Value` into the dynamic `Json` enum value
 /// (`Json::Null`, `Json::Bool`, `Json::Number`, `Json::Str`, `Json::Arr`, `Json::Obj`).
+/// A whole number that fits an `Int` is held as an `Int`, any other as a `Float`.
 pub fn json_to_dynamic_value(val: &serde_json::Value) -> Value {
     let (variant, data) = match val {
         serde_json::Value::Null => ("Null", EnumData::Unit),
         serde_json::Value::Bool(b) => ("Bool", EnumData::Tuple(vec![Value::Bool(*b)])),
-        serde_json::Value::Number(n) => (
-            "Number",
-            EnumData::Tuple(vec![Value::Float(n.as_f64().unwrap_or(0.0))]),
-        ),
+        serde_json::Value::Number(n) => {
+            let number = match n.as_i64() {
+                Some(whole) => Value::Int(whole),
+                None => Value::Float(n.as_f64().unwrap_or(0.0)),
+            };
+            ("Number", EnumData::Tuple(vec![number]))
+        }
         serde_json::Value::String(s) => (
             "Str",
             EnumData::Tuple(vec![Value::String(Arc::new(s.clone()))]),
@@ -92,7 +103,141 @@ pub fn json_value_to_rsc(
     val: &serde_json::Value,
     ty: &Ty,
     program: &CompiledProgram,
+    defaults: &FieldDefaults,
 ) -> Result<Value, String> {
+    decode_value(val, ty, program, defaults).map_err(DecodeError::render)
+}
+
+/// One step from a JSON value into one of its parts.
+enum Step {
+    Field(String),
+    Index(usize),
+    Key(String),
+}
+
+enum Problem {
+    Missing,
+    Wrong(String),
+}
+
+/// A decode failure and the path to the value it is about; the path is
+/// gathered on the way out, so its innermost step comes first.
+struct DecodeError {
+    path: Vec<Step>,
+    problem: Problem,
+}
+
+impl DecodeError {
+    fn missing(field: &str) -> Self {
+        Self {
+            path: vec![Step::Field(field.to_string())],
+            problem: Problem::Missing,
+        }
+    }
+
+    fn at(mut self, step: Step) -> Self {
+        self.path.push(step);
+        self
+    }
+
+    fn render(self) -> String {
+        let mut path = String::new();
+        for step in self.path.iter().rev() {
+            match step {
+                Step::Field(name) if path.is_empty() => path.push_str(name),
+                Step::Field(name) => {
+                    path.push('.');
+                    path.push_str(name);
+                }
+                Step::Index(index) => path.push_str(&format!("[{index}]")),
+                Step::Key(key) => {
+                    path.push_str(&format!("[{}]", serde_json::Value::from(key.as_str())))
+                }
+            }
+        }
+        match self.problem {
+            Problem::Missing => format!("field `{path}` is missing"),
+            Problem::Wrong(message) if path.is_empty() => message,
+            Problem::Wrong(message) => format!("field `{path}`: {message}"),
+        }
+    }
+}
+
+impl From<String> for DecodeError {
+    fn from(message: String) -> Self {
+        Self {
+            path: Vec::new(),
+            problem: Problem::Wrong(message),
+        }
+    }
+}
+
+fn decode_value(
+    val: &serde_json::Value,
+    ty: &Ty,
+    program: &CompiledProgram,
+    defaults: &FieldDefaults,
+) -> Result<Value, DecodeError> {
+    if let Some(inner) = patch_inner(ty, program) {
+        let patch = match val {
+            serde_json::Value::Null => patch_value(JSON_PATCH_NULL, EnumData::Unit),
+            other => patch_value(
+                JSON_PATCH_SET,
+                EnumData::Tuple(vec![decode_value(other, inner, program, defaults)?]),
+            ),
+        };
+        return Ok(patch);
+    }
+    match ty {
+        Ty::List(_)
+        | Ty::Tuple(_)
+        | Ty::Map(..)
+        | Ty::Result(..)
+        | Ty::Option(_)
+        | Ty::Struct { .. }
+        | Ty::Enum { .. } => decode_container(val, ty, program, defaults),
+        _ => Ok(decode_scalar(val, ty)?),
+    }
+}
+
+/// The `T` of `ty` when `ty` is the `Patch<T>` of `std/json`.
+fn patch_inner<'a>(ty: &'a Ty, program: &CompiledProgram) -> Option<&'a Ty> {
+    let Ty::Enum { name, args } = ty else {
+        return None;
+    };
+    let def = program.enums.get(name)?;
+    match args.as_slice() {
+        [inner] if is_json_patch(name, &def.variant_order) => Some(inner),
+        _ => None,
+    }
+}
+
+fn patch_value(variant: &str, data: EnumData) -> Value {
+    Value::Enum(Arc::new(EnumVal {
+        enum_name: JSON_PATCH.to_string(),
+        variant: variant.to_string(),
+        data,
+    }))
+}
+
+/// The value of a field that the JSON object does not have: `Absent` for a
+/// `Patch<T>`, `None` for a `T?`, else the declared default under `key`.
+fn absent_field(
+    ty: &Ty,
+    key: (String, String),
+    program: &CompiledProgram,
+    defaults: &FieldDefaults,
+) -> Option<Value> {
+    if patch_inner(ty, program).is_some() {
+        Some(patch_value(JSON_PATCH_ABSENT, EnumData::Unit))
+    } else if matches!(ty, Ty::Option(_)) {
+        Some(Value::Option(None))
+    } else {
+        defaults.get(&key).cloned()
+    }
+}
+
+fn decode_scalar(val: &serde_json::Value, ty: &Ty) -> Result<Value, String> {
     match ty {
         Ty::Unit => match val {
             serde_json::Value::Null => Ok(Value::Unit),
@@ -145,37 +290,86 @@ pub fn json_value_to_rsc(
             other => Err(format!("expected Bytes array or string, got {other}")),
         },
         Ty::DateTime => match val {
-            serde_json::Value::String(s) => parse_iso_unix(s)
+            serde_json::Value::String(s) => parse_iso_instant(s)
                 .map(Value::DateTime)
                 .ok_or_else(|| format!("invalid ISO-8601 DateTime string `{s}`")),
             serde_json::Value::Number(n) => n
                 .as_i64()
-                .map(Value::DateTime)
+                .map(instant_of_unix)
                 .ok_or_else(|| format!("invalid unix timestamp `{n}`")),
-            other => Err(format!("expected DateTime ISO string or unix int, got {other}")),
+            other => Err(format!(
+                "expected DateTime ISO string or unix int, got {other}"
+            )),
+        },
+        Ty::Duration => match val {
+            serde_json::Value::String(s) => rsc_vm::time::parse_duration(s)
+                .map(Value::Duration)
+                .ok_or_else(|| {
+                    format!("invalid Duration `{s}`, expected such as `1h30m` or `250ms`")
+                }),
+            other => Err(format!(
+                "expected Duration string such as `1h30m`, got {other}"
+            )),
+        },
+        Ty::Date => match val {
+            serde_json::Value::String(s) => parse_ymd(s)
+                .and_then(|(year, month, day)| rsc_vm::time::date_from_parts(year, month, day))
+                .map(Value::Date)
+                .ok_or_else(|| format!("invalid Date `{s}`, expected `YYYY-MM-DD`")),
+            other => Err(format!("expected Date string `YYYY-MM-DD`, got {other}")),
+        },
+        Ty::Zone => match val {
+            serde_json::Value::String(s) => {
+                rsc_vm::time::zone_named(s).map(Value::Zone).ok_or_else(|| {
+                    format!("unknown time zone `{s}`, expected such as `Europe/Berlin`")
+                })
+            }
+            other => Err(format!(
+                "expected time zone name such as `Europe/Berlin`, got {other}"
+            )),
         },
         Ty::Json | Ty::Dynamic => Ok(json_to_dynamic_value(val)),
+        other => Err(format!(
+            "cannot decode JSON into unsupported type `{}`",
+            other.display()
+        )),
+    }
+}
+
+fn decode_container(
+    val: &serde_json::Value,
+    ty: &Ty,
+    program: &CompiledProgram,
+    defaults: &FieldDefaults,
+) -> Result<Value, DecodeError> {
+    match ty {
         Ty::Option(inner) => match val {
             serde_json::Value::Null => Ok(Value::Option(None)),
-            other => Ok(Value::Option(Some(Box::new(json_value_to_rsc(
-                other, inner, program,
+            other => Ok(Value::Option(Some(Box::new(decode_value(
+                other, inner, program, defaults,
             )?)))),
         },
         Ty::List(inner) => match val {
             serde_json::Value::Array(arr) => {
                 let mut out = Vec::with_capacity(arr.len());
-                for item in arr {
-                    out.push(json_value_to_rsc(item, inner, program)?);
+                for (index, item) in arr.iter().enumerate() {
+                    out.push(
+                        decode_value(item, inner, program, defaults)
+                            .map_err(|e| e.at(Step::Index(index)))?,
+                    );
                 }
                 Ok(Value::List(Arc::new(out)))
             }
-            other => Err(format!("expected JSON array for List, got {other}")),
+            other => Err(format!("expected JSON array for List, got {other}").into()),
         },
         Ty::Tuple(elems) => match val {
             serde_json::Value::Array(arr) if arr.len() == elems.len() => {
                 let mut out = Vec::with_capacity(elems.len());
-                for (item, elem_ty) in arr.iter().zip(elems.iter()) {
-                    out.push(json_value_to_rsc(item, elem_ty, program)?);
+                for (index, (item, elem_ty)) in arr.iter().zip(elems.iter()).enumerate() {
+                    out.push(
+                        decode_value(item, elem_ty, program, defaults)
+                            .map_err(|e| e.at(Step::Index(index)))?,
+                    );
                 }
                 Ok(Value::Tuple(Arc::new(out)))
             }
@@ -183,20 +377,22 @@ pub fn json_value_to_rsc(
                 "expected tuple of length {}, got array of length {}",
                 elems.len(),
                 arr.len()
-            )),
-            other => Err(format!("expected JSON array for tuple, got {other}")),
+            )
+            .into()),
+            other => Err(format!("expected JSON array for tuple, got {other}").into()),
         },
         Ty::Map(k_ty, v_ty) => match val {
             serde_json::Value::Object(obj) => {
                 let mut entries = Vec::with_capacity(obj.len());
                 for (k, v) in obj {
                     let key_val = parse_map_key(k, k_ty)?;
-                    let val_rsc = json_value_to_rsc(v, v_ty, program)?;
+                    let val_rsc = decode_value(v, v_ty, program, defaults)
+                        .map_err(|e| e.at(Step::Key(k.clone())))?;
                     entries.push((key_val, val_rsc));
                 }
-                Ok(Value::Map(Arc::new(entries)))
+                Ok(Value::Map(Arc::new(rsc_vm::map_keeping_first(entries))))
             }
-            other => Err(format!("expected JSON object for Map, got {other}")),
+            other => Err(format!("expected JSON object for Map, got {other}").into()),
         },
         Ty::Result(ok_ty, err_ty) => match val {
             serde_json::Value::Object(obj) => {
@@ -210,23 +406,30 @@ pub fn json_value_to_rsc(
                 match tag {
                     "Ok" => Ok(Value::Result {
                         is_ok: true,
-                        val: Box::new(json_value_to_rsc(inner_val, ok_ty, program)?),
+                        val: Box::new(
+                            decode_value(inner_val, ok_ty, program, defaults)
+                                .map_err(|e| e.at(Step::Field("value".into())))?,
+                        ),
                     }),
                     "Err" => Ok(Value::Result {
                         is_ok: false,
-                        val: Box::new(json_value_to_rsc(inner_val, err_ty, program)?),
+                        val: Box::new(
+                            decode_value(inner_val, err_ty, program, defaults)
+                                .map_err(|e| e.at(Step::Field("value".into())))?,
+                        ),
                     }),
-                    other => Err(format!("invalid Result tag `{other}`")),
+                    other => Err(format!("invalid Result tag `{other}`").into()),
                 }
             }
-            other => Err(format!("expected JSON object for Result, got {other}")),
+            other => Err(format!("expected JSON object for Result, got {other}").into()),
         },
-        Ty::Struct { name, .. } => decode_struct(val, name, program),
-        Ty::Enum { name, .. } => decode_enum(val, name, program),
+        Ty::Struct { name, .. } => decode_struct(val, name, program, defaults),
+        Ty::Enum { name, .. } => decode_enum(val, name, program, defaults),
         other => Err(format!(
             "cannot decode JSON into unsupported type `{}`",
             other.display()
-        )),
+        )
+        .into()),
     }
 }
 
@@ -252,26 +455,27 @@ fn decode_struct(
     val: &serde_json::Value,
     name: &str,
     program: &CompiledProgram,
-) -> Result<Value, String> {
+    defaults: &FieldDefaults,
+) -> Result<Value, DecodeError> {
+    let shown = display_name(name);
     let Some(struct_def) = program.structs.get(name) else {
-        return Err(format!("unknown struct `{name}`"));
+        return Err(format!("unknown struct `{shown}`").into());
     };
     let serde_json::Value::Object(obj) = val else {
-        return Err(format!("expected JSON object for struct `{name}`, got {val}"));
+        return Err(format!("expected JSON object for struct `{shown}`, got {val}").into());
     };
 
     let mut fields = Vec::with_capacity(struct_def.fields.len());
     for f in &struct_def.fields {
         let fv = if let Some(json_v) = obj.get(&f.name) {
-            json_value_to_rsc(json_v, &f.ty, program)?
-        } else if matches!(f.ty, Ty::Option(_)) {
-            Value::Option(None)
-        } else if let Some(def_expr) = &f.default {
-            eval_simple_ir_default(def_expr).ok_or_else(|| {
-                format!("missing field `{}` on struct `{name}`", f.name)
-            })?
+            decode_value(json_v, &f.ty, program, defaults)
+                .map_err(|e| e.at(Step::Field(f.name.clone())))?
+        } else if let Some(absent) =
+            absent_field(&f.ty, (name.to_string(), f.name.clone()), program, defaults)
+        {
+            absent
         } else {
-            return Err(format!("missing required field `{}` on struct `{name}`", f.name));
+            return Err(DecodeError::missing(&f.name));
         };
         fields.push((f.name.clone(), fv));
     }
@@ -286,52 +490,69 @@ fn decode_enum(
     val: &serde_json::Value,
     name: &str,
     program: &CompiledProgram,
-) -> Result<Value, String> {
+    defaults: &FieldDefaults,
+) -> Result<Value, DecodeError> {
+    if let Some(def) = crate::unit_enum(name, program) {
+        let shown = match val {
+            serde_json::Value::String(text) => text.clone(),
+            other => other.to_string(),
+        };
+        return Ok(crate::unit_enum_from_text(def, val.as_str(), &shown, None)?);
+    }
+    let shown = display_name(name);
     let Some(enum_def) = program.enums.get(name) else {
-        return Err(format!("unknown enum `{name}`"));
+        return Err(format!("unknown enum `{shown}`").into());
     };
     let serde_json::Value::Object(obj) = val else {
         return Err(format!(
-            "expected JSON object with `\"type\"` tag for enum `{name}`, got {val}"
-        ));
+            "expected JSON object with `\"type\"` tag for enum `{shown}`, got {val}"
+        )
+        .into());
     };
     let variant = obj
         .get("type")
         .and_then(|v| v.as_str())
-        .ok_or_else(|| format!("missing `\"type\"` discriminator for enum `{name}`"))?;
+        .ok_or_else(|| format!("missing `\"type\"` discriminator for enum `{shown}`"))?;
 
     let Some(v_info) = enum_def.variants.get(variant) else {
-        return Err(format!("enum `{name}` has no variant `{variant}`"));
+        return Err(format!("enum `{shown}` has no variant `{variant}`").into());
     };
 
     let data = match v_info {
         VariantInfo::Unit => EnumData::Unit,
         VariantInfo::Tuple(tys) => {
             let raw_val = obj.get("value").ok_or_else(|| {
-                format!("missing `\"value\"` field for tuple variant `{name}::{variant}`")
+                format!("missing `\"value\"` field for tuple variant `{shown}::{variant}`")
             })?;
             let items = match raw_val {
                 serde_json::Value::Array(arr) => {
                     if arr.len() != tys.len() {
                         return Err(format!(
-                            "variant `{name}::{variant}` expected {} payload items, got {}",
+                            "variant `{shown}::{variant}` expected {} payload items, got {}",
                             tys.len(),
                             arr.len()
-                        ));
+                        )
+                        .into());
                     }
                     let mut out = Vec::with_capacity(tys.len());
-                    for (item, ty) in arr.iter().zip(tys.iter()) {
-                        out.push(json_value_to_rsc(item, ty, program)?);
+                    for (index, (item, ty)) in arr.iter().zip(tys.iter()).enumerate() {
+                        out.push(decode_value(item, ty, program, defaults).map_err(|e| {
+                            e.at(Step::Index(index)).at(Step::Field("value".into()))
+                        })?);
                     }
                     out
                 }
                 single if tys.len() == 1 => {
-                    vec![json_value_to_rsc(single, &tys[0], program)?]
+                    vec![
+                        decode_value(single, &tys[0], program, defaults)
+                            .map_err(|e| e.at(Step::Field("value".into())))?,
+                    ]
                 }
                 other => {
                     return Err(format!(
-                        "expected array payload for `{name}::{variant}`, got {other}"
-                    ));
+                        "expected array payload for `{shown}::{variant}`, got {other}"
+                    )
+                    .into());
                 }
             };
             EnumData::Tuple(items)
@@ -340,21 +561,17 @@ fn decode_enum(
             let mut fs = Vec::with_capacity(field_infos.len());
             for fi in field_infos {
                 let fv = if let Some(json_v) = obj.get(&fi.name) {
-                    json_value_to_rsc(json_v, &fi.ty, program)?
-                } else if matches!(fi.ty, Ty::Option(_)) {
-                    Value::Option(None)
-                } else if let Some(def_ast) = &fi.default_expr {
-                    eval_simple_ast_default(def_ast).ok_or_else(|| {
-                        format!(
-                            "missing field `{}` on variant `{name}::{variant}`",
-                            fi.name
-                        )
-                    })?
+                    decode_value(json_v, &fi.ty, program, defaults)
+                        .map_err(|e| e.at(Step::Field(fi.name.clone())))?
+                } else if let Some(absent) = absent_field(
+                    &fi.ty,
+                    (name.to_string(), format!("{variant}.{}", fi.name)),
+                    program,
+                    defaults,
+                ) {
+                    absent
                 } else {
-                    return Err(format!(
-                        "missing required field `{}` on variant `{name}::{variant}`",
-                        fi.name
-                    ));
+                    return Err(DecodeError::missing(&fi.name));
                 };
                 fs.push((fi.name.clone(), fv));
             }
@@ -369,115 +586,39 @@ fn decode_enum(
     })))
 }
 
-/// Evaluates simple literal defaults from lowered IR (`IrFieldDef.default`).
-pub fn eval_simple_ir_default(expr: &IrExpr) -> Option<Value> {
-    match expr {
-        IrExpr::Unit => Some(Value::Unit),
-        IrExpr::Bool(b) => Some(Value::Bool(*b)),
-        IrExpr::Int(n) => Some(Value::Int(*n)),
-        IrExpr::Float(f) => Some(Value::Float(*f)),
-        IrExpr::Decimal(d) => Some(Value::Decimal(*d)),
-        IrExpr::String(s) => Some(Value::String(Arc::new(s.clone()))),
-        IrExpr::MakeOption(None) => Some(Value::Option(None)),
-        IrExpr::MakeOption(Some(inner)) => {
-            Some(Value::Option(Some(Box::new(eval_simple_ir_default(inner)?))))
-        }
-        IrExpr::MakeList(elems) => {
-            let mut out = Vec::with_capacity(elems.len());
-            for e in elems {
-                out.push(eval_simple_ir_default(e)?);
-            }
-            Some(Value::List(Arc::new(out)))
-        }
-        IrExpr::MakeTuple(elems) => {
-            let mut out = Vec::with_capacity(elems.len());
-            for e in elems {
-                out.push(eval_simple_ir_default(e)?);
-            }
-            Some(Value::Tuple(Arc::new(out)))
-        }
-        IrExpr::MakeMap(entries) => {
-            let mut out = Vec::with_capacity(entries.len());
-            for (k, v) in entries {
-                out.push((eval_simple_ir_default(k)?, eval_simple_ir_default(v)?));
-            }
-            Some(Value::Map(Arc::new(out)))
-        }
-        IrExpr::MakeStruct { name, fields } => {
-            let mut fs = Vec::with_capacity(fields.len());
-            for (k, v) in fields {
-                fs.push((k.clone(), eval_simple_ir_default(v)?));
-            }
-            Some(Value::Struct(Arc::new(StructVal {
-                name: name.clone(),
-                fields: fs,
-            })))
-        }
-        IrExpr::Unary {
-            op: IrUnaryOp::Neg,
-            expr: inner,
-        } => match eval_simple_ir_default(inner)? {
-            Value::Int(n) => n.checked_neg().map(Value::Int),
-            Value::Float(f) => Some(Value::Float(-f)),
-            Value::Decimal(d) => Some(Value::Decimal(d.neg())),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-fn eval_simple_ast_default(expr: &AstExpr) -> Option<Value> {
-    match expr {
-        AstExpr::Unit(_) => Some(Value::Unit),
-        AstExpr::Bool(b, _) => Some(Value::Bool(*b)),
-        AstExpr::Int(n, _) => Some(Value::Int(*n)),
-        AstExpr::Float(f, _) => Some(Value::Float(*f)),
-        AstExpr::Decimal(raw, _) => Decimal::parse(raw).map(Value::Decimal),
-        AstExpr::String(s, _) => Some(Value::String(Arc::new(s.clone()))),
-        AstExpr::List(elems, _) => {
-            let mut out = Vec::with_capacity(elems.len());
-            for e in elems {
-                out.push(eval_simple_ast_default(e)?);
-            }
-            Some(Value::List(Arc::new(out)))
-        }
-        AstExpr::Map(entries, _) => {
-            let mut out = Vec::with_capacity(entries.len());
-            for (k, v) in entries {
-                out.push((eval_simple_ast_default(k)?, eval_simple_ast_default(v)?));
-            }
-            Some(Value::Map(Arc::new(out)))
-        }
-        _ => None,
-    }
-}
-
-/// Minimal civil-calendar UTC ISO-8601 parser (`YYYY-MM-DDTHH:MM:SSZ` or `+00:00` or `YYYY-MM-DD`).
-pub fn parse_iso_unix(raw: &str) -> Option<i64> {
+/// An RFC 3339 time with `Z` or an offset (`+02:00`, converted to UTC), a
+/// time without a zone (read as UTC) or a date `YYYY-MM-DD`, as nanoseconds
+/// since 1970.
+pub fn parse_iso_instant(raw: &str) -> Option<i128> {
     let trimmed = raw.trim();
-    if let Some(date_only) = trimmed.strip_suffix('Z').or_else(|| trimmed.strip_suffix("+00:00")) {
-        let (date_s, time_s) = date_only.split_once('T')?;
-        let (year, month, day) = parse_ymd(date_s)?;
-        let mut tp = time_s.split(':');
-        let hour: i64 = tp.next()?.parse().ok()?;
-        let min: i64 = tp.next()?.parse().ok()?;
-        let sec_str = tp.next()?.split('.').next()?;
-        let sec: i64 = sec_str.parse().ok()?;
-        return Some(days_from_civil(year, month, day) * 86_400 + hour * 3600 + min * 60 + sec);
+    if let Some(zoned) = rsc_vm::time::parse_iso(trimmed) {
+        return Some(zoned);
     }
+    let day = rsc_vm::time::NANOS_PER_SECOND * 86_400;
     if let Some((date_s, time_s)) = trimmed.split_once('T') {
-        let (year, month, day) = parse_ymd(date_s)?;
+        let (year, month, day_of_month) = parse_ymd(date_s)?;
         let mut tp = time_s.split(':');
         let hour: i64 = tp.next()?.parse().ok()?;
         let min: i64 = tp.next()?.parse().ok()?;
-        let sec_str = tp.next()?.split('.').next()?;
+        let written = tp.next()?;
+        let (sec_str, fraction) = written.split_once('.').unwrap_or((written, ""));
         let sec: i64 = sec_str.parse().ok()?;
-        return Some(days_from_civil(year, month, day) * 86_400 + hour * 3600 + min * 60 + sec);
+        let nanos = rsc_vm::time::parse_fraction(fraction)?;
+        return Some(
+            i128::from(days_from_civil(year, month, day_of_month)) * day
+                + i128::from(hour * 3600 + min * 60 + sec) * rsc_vm::time::NANOS_PER_SECOND
+                + i128::from(nanos),
+        );
     }
-    if let Some((year, month, day)) = parse_ymd(trimmed) {
-        return Some(days_from_civil(year, month, day) * 86_400);
+    if let Some((year, month, day_of_month)) = parse_ymd(trimmed) {
+        return Some(i128::from(days_from_civil(year, month, day_of_month)) * day);
     }
     None
+}
+
+/// Seconds since 1970 as a `DateTime`.
+pub fn instant_of_unix(seconds: i64) -> Value {
+    Value::DateTime(i128::from(seconds) * rsc_vm::time::NANOS_PER_SECOND)
 }
 
 fn parse_ymd(date_s: &str) -> Option<(i64, i64, i64)> {

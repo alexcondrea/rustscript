@@ -4,6 +4,7 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+use rsc_ir::Ty;
 use rsc_vm::{CapabilityCallCtx, HostCapabilityHandler, StructVal, Value};
 
 use crate::json::{json_to_dynamic_value, json_value_to_rsc};
@@ -17,26 +18,20 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
     match ctx.method {
         "json" => {
             let Some(data) = args.first() else {
-                return Err("`Http.json` expects data argument".into());
+                return Err("`http::json` expects data argument".into());
             };
-            let status = match args.get(1) {
-                Some(Value::Int(s)) => *s,
-                _ => 200,
-            };
+            let status = status_arg(args.get(1), 200, "http::json")?;
             Ok(make_response(
                 status,
                 vec![("content-type", "application/json; charset=utf-8")],
-                data.to_json(),
+                data.to_json(&ctx.program.enums)?,
             ))
         }
         "html" => {
             let Some(markup) = args.first() else {
-                return Err("`Http.html` expects markup argument".into());
+                return Err("`http::html` expects markup argument".into());
             };
-            let status = match args.get(1) {
-                Some(Value::Int(s)) => *s,
-                _ => 200,
-            };
+            let status = status_arg(args.get(1), 200, "http::html")?;
             let body = match markup {
                 Value::Html(h) => h.render(),
                 other => other.to_string(),
@@ -49,12 +44,9 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
         }
         "text" => {
             let Some(Value::String(body)) = args.first() else {
-                return Err("`Http.text` expects String body".into());
+                return Err("`http::text` expects String body".into());
             };
-            let status = match args.get(1) {
-                Some(Value::Int(s)) => *s,
-                _ => 200,
-            };
+            let status = status_arg(args.get(1), 200, "http::text")?;
             Ok(make_response(
                 status,
                 vec![("content-type", "text/plain; charset=utf-8")],
@@ -63,16 +55,13 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
         }
         "bytes" => {
             let Some(Value::Bytes(data)) = args.first() else {
-                return Err("`Http.bytes` expects `data: Bytes`".into());
+                return Err("`http::bytes` expects `data: Bytes`".into());
             };
             let content_type = match args.get(1) {
                 Some(Value::String(ct)) => ct.as_str(),
                 _ => "application/octet-stream",
             };
-            let status = match args.get(2) {
-                Some(Value::Int(s)) => *s,
-                _ => 200,
-            };
+            let status = status_arg(args.get(2), 200, "http::bytes")?;
             Ok(make_response_with_raw(
                 status,
                 vec![("content-type", content_type)],
@@ -82,7 +71,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
         }
         "sse" => {
             let Some(Value::List(events)) = args.first() else {
-                return Err("`Http.sse` expects `events: List<SseEvent>`".into());
+                return Err("`http::sse` expects `events: List<SseEvent>`".into());
             };
             let mut body = String::new();
             for ev in events.iter() {
@@ -100,7 +89,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
         }
         "sse_stream" => {
             let Some(Value::Closure(cl)) = args.first() else {
-                return Err("`Http.sse_stream` expects `producer: fn(Int) -> SseEvent?`".into());
+                return Err("`http::sse_stream` expects `producer: fn(Int) -> SseEvent?`".into());
             };
             let hdr_entries = vec![
                 (
@@ -120,25 +109,58 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
                 name: "Response".to_string(),
                 fields: vec![
                     ("status".to_string(), Value::Int(200)),
-                    ("headers".to_string(), Value::Map(Arc::new(hdr_entries))),
+                    (
+                        "headers".to_string(),
+                        Value::Map(Arc::new(rsc_vm::map_keeping_first(hdr_entries))),
+                    ),
                     ("body".to_string(), Value::String(Arc::new(String::new()))),
                     ("raw_body".to_string(), Value::Option(None)),
+                    ("set_cookies".to_string(), no_cookies()),
                     ("__sse_stream".to_string(), Value::Closure(Arc::clone(cl))),
                 ],
             })))
         }
+        "parse_query" => {
+            let Some(Value::String(raw)) = args.first() else {
+                return Err("`http::parse_query` expects `query: String`".into());
+            };
+            Ok(query_map(raw))
+        }
+        "build_multipart" => {
+            let Some(Value::List(parts)) = args.first() else {
+                return Err("`http::build_multipart` expects `parts: List<MultipartPart>`".into());
+            };
+            let (content_type, body) = build_multipart(parts);
+            Ok(Value::Tuple(Arc::new(vec![
+                Value::String(Arc::new(content_type)),
+                Value::Bytes(Arc::new(body)),
+            ])))
+        }
+        "content_type_of" | "extension_of" => {
+            let Some(Value::String(text)) = args.first() else {
+                return Err(format!("`http::{}` expects a `String`", ctx.method));
+            };
+            let found = if ctx.method == "content_type_of" {
+                content_type_of(text)
+            } else {
+                extension_of(text)
+            };
+            Ok(Value::Option(found.map(|found| {
+                Box::new(Value::String(Arc::new(found.to_string())))
+            })))
+        }
         "parse_multipart" => {
             let Some(Value::Struct(req)) = args.first() else {
-                return Err("`Http.parse_multipart` expects `req: Request`".into());
+                return Err("`http::parse_multipart` expects `req: Request`".into());
             };
             match parse_multipart_request(req) {
                 Ok(parts) => Ok(make_http_ok(Value::List(Arc::new(parts)))),
-                Err(msg) => Ok(make_http_err(ctx, msg)),
+                Err(msg) => Ok(make_http_err(msg)),
             }
         }
         "bad_request" => {
             let Some(Value::String(msg)) = args.first() else {
-                return Err("`Http.bad_request` expects String message".into());
+                return Err("`http::bad_request` expects String message".into());
             };
             let body = serde_json::json!({ "error": msg.as_str() }).to_string();
             Ok(make_response(
@@ -161,12 +183,9 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
         }
         "redirect" => {
             let Some(Value::String(location)) = args.first() else {
-                return Err("`Http.redirect` expects location String".into());
+                return Err("`http::redirect` expects location String".into());
             };
-            let status = match args.get(1) {
-                Some(Value::Int(s)) => *s,
-                _ => 302,
-            };
+            let status = status_arg(args.get(1), 302, "http::redirect")?;
             Ok(make_response(
                 status,
                 vec![("location", location.as_str())],
@@ -190,97 +209,290 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
                 })
                 .unwrap_or("/");
             Ok(Value::Option(
-                serve_static_file_response(Path::new(dir.as_str()), req_path, true)
-                    .map(Box::new),
+                serve_static_file_response(Path::new(dir.as_str()), req_path, true).map(Box::new),
             ))
         }
-        "get" => {
+        "get" | "delete" => {
             let Some(Value::String(url)) = args.first() else {
-                return Err("`Http.get` expects `url: String`".into());
+                return Err(format!("`Http.{}` expects `url: String`", ctx.method));
             };
-            let mut req = ureq::get(url);
-            if let Some(Value::Map(headers)) = args.get(1) {
-                for (k, v) in headers.iter() {
-                    if let (Value::String(ks), Value::String(vs)) = (k, v) {
-                        req = req.set(ks, vs);
-                    }
+            let timeout_ms = timeout_arg(args.get(2));
+            let verb = ctx.method.to_ascii_uppercase();
+            match request(&verb, url, args.get(1), false, timeout_ms).call() {
+                Ok(resp) | Err(ureq::Error::Status(_, resp)) => match ureq_resp_to_value(resp) {
+                    Ok(value) => Ok(make_http_ok(value)),
+                    Err(e) => Ok(make_http_err(transport_message(&e, timeout_ms))),
+                },
+                Err(ureq::Error::Transport(t)) => {
+                    Ok(make_http_err(transport_message(&t, timeout_ms)))
                 }
-            }
-            match req.call() {
-                Ok(resp) | Err(ureq::Error::Status(_, resp)) => {
-                    Ok(make_http_ok(ureq_resp_to_value(resp)))
-                }
-                Err(ureq::Error::Transport(t)) => Ok(make_http_err(ctx, t.to_string())),
             }
         }
-        "post_json" => {
+        "post_json" | "put_json" | "patch_json" => {
             let Some(Value::String(url)) = args.first() else {
-                return Err("`Http.post_json` expects `url: String`".into());
+                return Err(format!("`Http.{}` expects `url: String`", ctx.method));
             };
             let Some(body_val) = args.get(1) else {
-                return Err("`Http.post_json` expects `body` argument".into());
+                return Err(format!("`Http.{}` expects `body` argument", ctx.method));
             };
-            let payload = body_val.to_json();
-            let resp = match ureq::post(url)
-                .set("content-type", "application/json")
-                .send_string(&payload)
-            {
-                Ok(r) => r,
-                Err(ureq::Error::Status(code, r)) => {
-                    let body_txt = r.into_string().unwrap_or_default();
-                    return Ok(make_http_err(
-                        ctx,
-                        format!("HTTP {code}: {body_txt}"),
-                    ));
-                }
-                Err(ureq::Error::Transport(t)) => {
-                    return Ok(make_http_err(ctx, t.to_string()));
-                }
-            };
-            let raw = match resp.into_string() {
-                Ok(s) => s,
-                Err(e) => return Ok(make_http_err(ctx, format!("failed reading HTTP body: {e}"))),
-            };
-            let parsed: serde_json::Value = match serde_json::from_str(&raw) {
-                Ok(v) => v,
-                Err(e) => return Ok(make_http_err(ctx, format!("invalid JSON response: {e}"))),
-            };
-            let val = match ctx.type_arg {
-                Some(ty) => match json_value_to_rsc(&parsed, ty, ctx.program) {
-                    Ok(v) => v,
-                    Err(e) => return Ok(make_http_err(ctx, e)),
-                },
-                None => json_to_dynamic_value(&parsed),
-            };
-            Ok(make_http_ok(val))
+            let payload = body_val.to_json(&ctx.program.enums)?;
+            let timeout_ms = timeout_arg(args.get(3));
+            let verb = ctx.method.trim_end_matches("_json").to_ascii_uppercase();
+            Ok(send_json(
+                ctx,
+                &verb,
+                url,
+                &payload,
+                args.get(2),
+                timeout_ms,
+            ))
         }
         other => Err(format!("unknown method `Http.{other}`")),
     }
 }
 
-fn ureq_resp_to_value(resp: ureq::Response) -> Value {
+/// A request of `verb` to `url` with `headers`; one with a JSON body sends
+/// `content-type: application/json` unless `headers` names another.
+fn request(
+    verb: &str,
+    url: &str,
+    headers: Option<&Value>,
+    json_body: bool,
+    timeout_ms: u64,
+) -> ureq::Request {
+    let mut req = agent_with_timeout(timeout_ms).request(verb, url);
+    if json_body {
+        req = req.set("content-type", "application/json");
+    }
+    if let Some(Value::Map(headers)) = headers {
+        for (k, v) in headers.iter() {
+            if let (Value::String(ks), Value::String(vs)) = (k, v) {
+                req = req.set(ks, vs);
+            }
+        }
+    }
+    req
+}
+
+/// A JSON request whose `2xx` answer is decoded into the type argument; any
+/// other status is an `Err` with the status and the body.
+fn send_json(
+    ctx: &CapabilityCallCtx<'_>,
+    verb: &str,
+    url: &str,
+    payload: &str,
+    headers: Option<&Value>,
+    timeout_ms: u64,
+) -> Value {
+    let resp = match request(verb, url, headers, true, timeout_ms).send_string(payload) {
+        Ok(r) => r,
+        Err(ureq::Error::Status(code, r)) => {
+            return match read_body(r) {
+                Ok((text, _)) => make_http_err(format!("HTTP {code}: {text}")),
+                Err(e) => make_http_err(transport_message(&e, timeout_ms)),
+            };
+        }
+        Err(ureq::Error::Transport(t)) => {
+            return make_http_err(transport_message(&t, timeout_ms));
+        }
+    };
+    let raw = match read_body(resp) {
+        Ok((text, _)) => text,
+        Err(e) => return make_http_err(transport_message(&e, timeout_ms)),
+    };
+    // An answer without a body (`204 No Content`) is the `()` of an `R`
+    // that is `()`; any other `R` needs a JSON body.
+    if matches!(ctx.type_arg, Some(Ty::Unit)) && raw.trim().is_empty() {
+        return make_http_ok(Value::Unit);
+    }
+    let parsed: serde_json::Value = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(e) => return make_http_err(format!("invalid JSON response: {e}")),
+    };
+    match ctx.type_arg {
+        Some(ty) => match json_value_to_rsc(&parsed, ty, ctx.program, ctx.field_defaults) {
+            Ok(v) => make_http_ok(v),
+            Err(e) => make_http_err(e),
+        },
+        None => make_http_ok(json_to_dynamic_value(&parsed)),
+    }
+}
+
+/// Decodes a URL query string (`a=1&b=x+y`, without the `?`) into a
+/// `Map<String, String>`. Keys and values are percent-decoded and `+` is a
+/// space; a malformed escape stays as written. A repeated key keeps its last
+/// value.
+pub(crate) fn query_map(raw: &str) -> Value {
+    let mut entries: Vec<(Value, Value)> = Vec::new();
+    for pair in raw.split('&').filter(|pair| !pair.is_empty()) {
+        let (raw_key, raw_value) = pair.split_once('=').unwrap_or((pair, ""));
+        let key = decode_query_component(raw_key);
+        if key.is_empty() {
+            continue;
+        }
+        let key = Value::String(Arc::new(key));
+        let value = Value::String(Arc::new(decode_query_component(raw_value)));
+        match entries.iter_mut().find(|(existing, _)| *existing == key) {
+            Some(entry) => entry.1 = value,
+            None => entries.push((key, value)),
+        }
+    }
+    Value::Map(Arc::new(rsc_vm::map_keeping_first(entries)))
+}
+
+/// A segment of a request path (`a%20b` → `a b`): percent escapes are
+/// decoded, `+` stays a plus, a malformed escape stays as written.
+pub(crate) fn decode_path_segment(raw: &str) -> String {
+    percent_decode(raw, false)
+}
+
+pub(crate) fn decode_query_component(raw: &str) -> String {
+    percent_decode(raw, true)
+}
+
+fn percent_decode(raw: &str, plus_is_space: bool) -> String {
+    let bytes = raw.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let escaped = (bytes[i] == b'%')
+            .then(|| raw.get(i + 1..i + 3))
+            .flatten()
+            .filter(|hex| hex.bytes().all(|digit| digit.is_ascii_hexdigit()))
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        match (bytes[i], escaped) {
+            (_, Some(byte)) => {
+                decoded.push(byte);
+                i += 3;
+            }
+            (b'+', None) if plus_is_space => {
+                decoded.push(b' ');
+                i += 1;
+            }
+            (byte, None) => {
+                decoded.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&decoded).into_owned()
+}
+
+/// The default of `timeout_ms` when the argument is missing.
+const DEFAULT_TIMEOUT_MS: u64 = 30_000;
+
+fn timeout_arg(arg: Option<&Value>) -> u64 {
+    match arg {
+        Some(Value::Int(ms)) => u64::try_from(*ms).unwrap_or(DEFAULT_TIMEOUT_MS),
+        _ => DEFAULT_TIMEOUT_MS,
+    }
+}
+
+/// An agent whose connect, read and write each give up after `timeout_ms`.
+fn agent_with_timeout(timeout_ms: u64) -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_millis(timeout_ms))
+        .build()
+}
+
+/// What went wrong on the way, with a timeout said as one.
+fn transport_message(error: &(dyn std::error::Error + 'static), timeout_ms: u64) -> String {
+    let mut cause: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(current) = cause {
+        if let Some(io) = current.downcast_ref::<std::io::Error>()
+            && matches!(
+                io.kind(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+            )
+        {
+            return format!("timeout after {timeout_ms} ms");
+        }
+        cause = current.source();
+    }
+    error.to_string()
+}
+
+/// The body as text, and as bytes when it is not UTF-8.
+fn read_body(resp: ureq::Response) -> Result<(String, Option<Vec<u8>>), std::io::Error> {
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut resp.into_reader(), &mut bytes)?;
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok((text, None)),
+        Err(not_text) => {
+            let bytes = not_text.into_bytes();
+            Ok((String::from_utf8_lossy(&bytes).into_owned(), Some(bytes)))
+        }
+    }
+}
+
+fn ureq_resp_to_value(resp: ureq::Response) -> Result<Value, std::io::Error> {
     let status = resp.status() as i64;
-    let headers: Vec<(Value, Value)> = resp
-        .headers_names()
-        .into_iter()
-        .filter_map(|name| {
-            let val = resp.header(&name)?.to_string();
-            Some((
-                Value::String(Arc::new(name.to_ascii_lowercase())),
-                Value::String(Arc::new(val)),
-            ))
-        })
-        .collect();
-    let body = resp.into_string().unwrap_or_default();
-    Value::Struct(Arc::new(StructVal {
+    let mut names: Vec<String> = Vec::new();
+    for name in resp.headers_names() {
+        let name = name.to_ascii_lowercase();
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    let mut headers: Vec<(Value, Value)> = Vec::new();
+    let mut cookies: Vec<Value> = Vec::new();
+    for name in names {
+        let values = resp.all(&name);
+        if name == "set-cookie" {
+            cookies.extend(
+                values
+                    .into_iter()
+                    .map(|value| Value::String(Arc::new(value.to_string()))),
+            );
+            continue;
+        }
+        headers.push((
+            Value::String(Arc::new(name)),
+            Value::String(Arc::new(values.join(", "))),
+        ));
+    }
+    let (body, raw) = read_body(resp)?;
+    Ok(Value::Struct(Arc::new(StructVal {
         name: "Response".to_string(),
         fields: vec![
             ("status".to_string(), Value::Int(status)),
-            ("headers".to_string(), Value::Map(Arc::new(headers))),
+            (
+                "headers".to_string(),
+                Value::Map(Arc::new(rsc_vm::map_keeping_first(headers))),
+            ),
             ("body".to_string(), Value::String(Arc::new(body))),
-            ("raw_body".to_string(), Value::Option(None)),
+            (
+                "raw_body".to_string(),
+                Value::Option(raw.map(|bytes| Box::new(Value::Bytes(Arc::new(bytes))))),
+            ),
+            ("set_cookies".to_string(), Value::List(Arc::new(cookies))),
         ],
-    }))
+    })))
+}
+
+fn no_cookies() -> Value {
+    Value::List(Arc::new(Vec::new()))
+}
+
+/// The status argument of a response builder: one from 100 to 599.
+fn status_arg(arg: Option<&Value>, default: i64, builder: &str) -> Result<i64, String> {
+    let status = match arg {
+        Some(Value::Int(status)) => *status,
+        _ => default,
+    };
+    check_status(status).map_err(|message| format!("`{builder}`: {message}"))?;
+    Ok(status)
+}
+
+/// A status a response can be sent with: 100 to 599.
+pub(crate) fn check_status(status: i64) -> Result<(), String> {
+    if (100..=599).contains(&status) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{status} is not an HTTP status; use one from 100 to 599, such as 200, 404 or 500"
+        ))
+    }
 }
 
 pub(crate) fn make_response(status: i64, headers: Vec<(&str, &str)>, body: String) -> Value {
@@ -307,9 +519,13 @@ pub(crate) fn make_response_with_raw(
         name: "Response".to_string(),
         fields: vec![
             ("status".to_string(), Value::Int(status)),
-            ("headers".to_string(), Value::Map(Arc::new(hdr_entries))),
+            (
+                "headers".to_string(),
+                Value::Map(Arc::new(rsc_vm::map_keeping_first(hdr_entries))),
+            ),
             ("body".to_string(), Value::String(Arc::new(body))),
             ("raw_body".to_string(), raw_val),
+            ("set_cookies".to_string(), no_cookies()),
         ],
     }))
 }
@@ -331,6 +547,13 @@ pub(crate) fn format_sse_event(val: &Value) -> Result<String, String> {
     let event = get_str("event");
     let data = get_str("data");
     let id = get_str("id");
+    for (field, value) in [("event", event), ("id", id)] {
+        if value.contains(['\n', '\r']) {
+            return Err(format!(
+                "the `{field}` of an `SseEvent` cannot contain a line break: {value:?}; put lines into `data`, which is sent line by line"
+            ));
+        }
+    }
 
     let mut out = String::new();
     if !event.is_empty() {
@@ -396,10 +619,7 @@ fn parse_multipart_request(req: &StructVal) -> Result<Vec<Value>, String> {
 
 fn extract_multipart_boundary(content_type: &str) -> Result<String, String> {
     let segments = split_semicolon_params(content_type);
-    let media_type = segments
-        .first()
-        .map(|s| s.trim())
-        .unwrap_or_default();
+    let media_type = segments.first().map(|s| s.trim()).unwrap_or_default();
     if !media_type.eq_ignore_ascii_case("multipart/form-data") {
         return Err(format!(
             "expected multipart/form-data Content-Type, got `{content_type}`"
@@ -407,12 +627,12 @@ fn extract_multipart_boundary(content_type: &str) -> Result<String, String> {
     }
 
     for param in segments.iter().skip(1) {
-        if let Some((k, v)) = param.split_once('=') {
-            if k.trim().eq_ignore_ascii_case("boundary") {
-                let boundary = unquote_param(v.trim());
-                if !boundary.is_empty() {
-                    return Ok(boundary.to_string());
-                }
+        if let Some((k, v)) = param.split_once('=')
+            && k.trim().eq_ignore_ascii_case("boundary")
+        {
+            let boundary = unquote_param(v.trim());
+            if !boundary.is_empty() {
+                return Ok(boundary);
             }
         }
     }
@@ -444,11 +664,21 @@ fn split_semicolon_params(input: &str) -> Vec<&str> {
     out
 }
 
-fn unquote_param(val: &str) -> &str {
+/// A parameter value, with the quotes of a quoted string taken off and its
+/// `\"` and `\\` read back.
+fn unquote_param(val: &str) -> String {
     if val.len() >= 2 && val.starts_with('"') && val.ends_with('"') {
-        &val[1..val.len() - 1]
+        let mut out = String::with_capacity(val.len());
+        let mut chars = val[1..val.len() - 1].chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' => out.extend(chars.next()),
+                c => out.push(c),
+            }
+        }
+        out
     } else {
-        val
+        val.to_string()
     }
 }
 
@@ -500,7 +730,7 @@ fn find_next_part_boundary(
             if pos >= body_start + 2 && &raw[pos - 2..pos] == b"\r\n" {
                 return Some((pos - 2, pos));
             }
-            if pos >= body_start + 1 && raw[pos - 1] == b'\n' {
+            if pos > body_start && raw[pos - 1] == b'\n' {
                 return Some((pos - 1, pos));
             }
         }
@@ -515,7 +745,7 @@ fn parse_content_disposition(cd: &str) -> Result<(String, Option<String>), Strin
     for param in split_semicolon_params(cd).into_iter().skip(1) {
         if let Some((k, v)) = param.split_once('=') {
             let key = k.trim();
-            let val = unquote_param(v.trim()).to_string();
+            let val = unquote_param(v.trim());
             if key.eq_ignore_ascii_case("name") {
                 name = Some(val);
             } else if key.eq_ignore_ascii_case("filename") {
@@ -523,7 +753,8 @@ fn parse_content_disposition(cd: &str) -> Result<(String, Option<String>), Strin
             }
         }
     }
-    let name = name.ok_or_else(|| "multipart part missing Content-Disposition `name`".to_string())?;
+    let name =
+        name.ok_or_else(|| "multipart part missing Content-Disposition `name`".to_string())?;
     Ok((name, filename))
 }
 
@@ -579,8 +810,7 @@ fn parse_multipart_bytes(raw: &[u8], boundary: &str) -> Result<Vec<Value>, Strin
         }
 
         let body_start = cursor;
-        let Some((body_end, next_pos)) =
-            find_next_part_boundary(raw, body_start, &dash_boundary)
+        let Some((body_end, next_pos)) = find_next_part_boundary(raw, body_start, &dash_boundary)
         else {
             return Err("unterminated multipart part: missing closing boundary".to_string());
         };
@@ -625,19 +855,8 @@ fn make_http_ok(val: Value) -> Value {
     }
 }
 
-fn make_http_err(ctx: &CapabilityCallCtx<'_>, msg: String) -> Value {
-    let err_val = if ctx.program.structs.contains_key("Error") {
-        Value::Struct(Arc::new(StructVal {
-            name: "Error".to_string(),
-            fields: vec![("message".to_string(), Value::String(Arc::new(msg)))],
-        }))
-    } else {
-        Value::String(Arc::new(msg))
-    };
-    Value::Result {
-        is_ok: false,
-        val: Box::new(err_val),
-    }
+fn make_http_err(msg: String) -> Value {
+    crate::std_error_result(msg)
 }
 
 /// Safely resolves `req_path` under `dir`, rejecting `..` traversal, and returns a
@@ -656,20 +875,22 @@ pub(crate) fn read_static_file(
         canon_dir.join(&clean_rel)
     };
 
-    if let Ok(canon_target) = std::fs::canonicalize(&candidate) {
-        if canon_target.starts_with(&canon_dir) && canon_target.is_file() {
-            let bytes = std::fs::read(&canon_target).ok()?;
-            return Some((guess_content_type(&canon_target), bytes));
-        }
+    if let Ok(canon_target) = std::fs::canonicalize(&candidate)
+        && canon_target.starts_with(&canon_dir)
+        && canon_target.is_file()
+    {
+        let bytes = std::fs::read(&canon_target).ok()?;
+        return Some((guess_content_type(&canon_target), bytes));
     }
 
     if spa_fallback && !clean_rel.to_string_lossy().contains('.') {
         let index = canon_dir.join("index.html");
-        if let Ok(canon_index) = std::fs::canonicalize(&index) {
-            if canon_index.starts_with(&canon_dir) && canon_index.is_file() {
-                let bytes = std::fs::read(&canon_index).ok()?;
-                return Some((guess_content_type(&canon_index), bytes));
-            }
+        if let Ok(canon_index) = std::fs::canonicalize(&index)
+            && canon_index.starts_with(&canon_dir)
+            && canon_index.is_file()
+        {
+            let bytes = std::fs::read(&canon_index).ok()?;
+            return Some((guess_content_type(&canon_index), bytes));
         }
     }
 
@@ -705,23 +926,165 @@ fn sanitize_rel_path(req_path: &str) -> Option<PathBuf> {
 }
 
 pub(crate) fn guess_content_type(path: &Path) -> &'static str {
-    match path
-        .extension()
+    path.extension()
         .and_then(|e| e.to_str())
-        .map(|s| s.to_ascii_lowercase())
-        .as_deref()
-    {
-        Some("html" | "htm") => "text/html; charset=utf-8",
-        Some("js" | "mjs") => "application/javascript; charset=utf-8",
-        Some("css") => "text/css; charset=utf-8",
-        Some("svg") => "image/svg+xml",
-        Some("json") => "application/json; charset=utf-8",
-        Some("png") => "image/png",
-        Some("jpg" | "jpeg") => "image/jpeg",
-        Some("webp") => "image/webp",
-        Some("ico") => "image/x-icon",
-        Some("wasm") => "application/wasm",
-        Some("txt") => "text/plain; charset=utf-8",
-        _ => "application/octet-stream",
+        .and_then(content_type_of_extension)
+        .unwrap_or("application/octet-stream")
+}
+
+/// Extensions and their content types; the first extension of a type is
+/// the one `http::extension_of` gives.
+const CONTENT_TYPES: &[(&str, &str)] = &[
+    ("html", "text/html; charset=utf-8"),
+    ("htm", "text/html; charset=utf-8"),
+    ("css", "text/css; charset=utf-8"),
+    ("js", "text/javascript; charset=utf-8"),
+    ("mjs", "text/javascript; charset=utf-8"),
+    ("json", "application/json; charset=utf-8"),
+    ("xml", "text/xml; charset=utf-8"),
+    ("txt", "text/plain; charset=utf-8"),
+    ("csv", "text/csv; charset=utf-8"),
+    ("md", "text/markdown; charset=utf-8"),
+    ("ics", "text/calendar; charset=utf-8"),
+    ("svg", "image/svg+xml"),
+    ("png", "image/png"),
+    ("jpg", "image/jpeg"),
+    ("jpeg", "image/jpeg"),
+    ("gif", "image/gif"),
+    ("webp", "image/webp"),
+    ("avif", "image/avif"),
+    ("ico", "image/x-icon"),
+    ("bmp", "image/bmp"),
+    ("tiff", "image/tiff"),
+    ("tif", "image/tiff"),
+    ("pdf", "application/pdf"),
+    ("zip", "application/zip"),
+    ("gz", "application/gzip"),
+    ("tar", "application/x-tar"),
+    ("wasm", "application/wasm"),
+    ("rtf", "application/rtf"),
+    ("doc", "application/msword"),
+    (
+        "docx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ),
+    ("xls", "application/vnd.ms-excel"),
+    (
+        "xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ),
+    ("ppt", "application/vnd.ms-powerpoint"),
+    (
+        "pptx",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ),
+    ("odt", "application/vnd.oasis.opendocument.text"),
+    ("ods", "application/vnd.oasis.opendocument.spreadsheet"),
+    ("mp3", "audio/mpeg"),
+    ("wav", "audio/wav"),
+    ("ogg", "audio/ogg"),
+    ("mp4", "video/mp4"),
+    ("webm", "video/webm"),
+    ("woff", "font/woff"),
+    ("woff2", "font/woff2"),
+    ("ttf", "font/ttf"),
+    ("otf", "font/otf"),
+];
+
+fn content_type_of_extension(extension: &str) -> Option<&'static str> {
+    CONTENT_TYPES
+        .iter()
+        .find(|(known, _)| known.eq_ignore_ascii_case(extension))
+        .map(|(_, content_type)| *content_type)
+}
+
+/// The content type of a file name by its extension (`report.PDF`,
+/// `.pdf` and `pdf` alike).
+fn content_type_of(file_name: &str) -> Option<&'static str> {
+    let extension = file_name.rsplit_once('.').map_or(file_name, |(_, ext)| ext);
+    content_type_of_extension(extension)
+}
+
+/// The extension of a content type, without parameters such as
+/// `charset`.
+fn extension_of(content_type: &str) -> Option<&'static str> {
+    let media_type = content_type.split(';').next().unwrap_or("").trim();
+    CONTENT_TYPES
+        .iter()
+        .find(|(_, known)| {
+            known
+                .split(';')
+                .next()
+                .is_some_and(|known| known.eq_ignore_ascii_case(media_type))
+        })
+        .map(|(extension, _)| *extension)
+}
+
+/// `multipart/form-data` with its boundary, and the body that holds
+/// `parts`. The boundary is made from the parts, so the same parts give
+/// the same body, and it occurs in none of them.
+fn build_multipart(parts: &[Value]) -> (String, Vec<u8>) {
+    use sha2::{Digest, Sha256};
+    let mut written: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut digest = Sha256::new();
+    for part in parts {
+        let Value::Struct(part) = part else {
+            continue;
+        };
+        let field = |name: &str| {
+            part.fields
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, v)| v)
+        };
+        let text = |name: &str| match field(name) {
+            Some(Value::String(text)) => text.to_string(),
+            _ => String::new(),
+        };
+        let quoted = |value: &str| {
+            value
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace(['\r', '\n'], " ")
+        };
+        let mut head = format!(
+            "Content-Disposition: form-data; name=\"{}\"",
+            quoted(&text("name"))
+        );
+        if let Some(Value::Option(Some(file_name))) = field("filename")
+            && let Value::String(file_name) = &**file_name
+        {
+            head.push_str(&format!("; filename=\"{}\"", quoted(file_name)));
+        }
+        let content_type = text("content_type").replace(['\r', '\n'], " ");
+        head.push_str(&format!("\r\nContent-Type: {content_type}\r\n\r\n"));
+        let data = match field("data") {
+            Some(Value::Bytes(data)) => data.to_vec(),
+            _ => Vec::new(),
+        };
+        digest.update(head.as_bytes());
+        digest.update(&data);
+        written.push((head, data));
     }
+    let hash = digest.finalize();
+    let mut boundary: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+    boundary.truncate(32);
+    let mut boundary = format!("rsc-{boundary}");
+    while written.iter().any(|(head, data)| {
+        head.contains(&boundary)
+            || data
+                .windows(boundary.len())
+                .any(|window| window == boundary.as_bytes())
+    }) {
+        boundary.push('x');
+    }
+    let mut body = Vec::new();
+    for (head, data) in written {
+        body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+        body.extend_from_slice(head.as_bytes());
+        body.extend_from_slice(&data);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    (format!("multipart/form-data; boundary={boundary}"), body)
 }

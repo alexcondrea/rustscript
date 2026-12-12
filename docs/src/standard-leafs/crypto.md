@@ -1,0 +1,290 @@
+# Cryptography (`std/crypto`)
+
+What only computes is a **function of the module**: hashes, HMAC, checks of passwords. It takes and gives `Bytes` (`Bytes.from_utf8(text)` turns a text into bytes, `digest.to_hex()` and `digest.to_base64()` write them as text) and needs no `!`. What draws on the system's randomness is a **method of the capability `Crypto`** and requires `!Crypto`, so a test fixes it with `mock Crypto`.
+
+```rust
+use std/crypto::{Hash}
+
+pub fn etag(body: String) -> String {
+    crypto::hash(Bytes.from_utf8(body)).to_hex()
+}
+
+pub fn signature(secret: Bytes, payload: Bytes) -> String {
+    crypto::hmac(secret, payload, Hash::Sha512).to_base64_url(false)
+}
+```
+
+## Hashes
+
+<!-- ignore: part of the contract of std/crypto, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
+// SHA-2 (FIPS 180-4), SHA-3 (FIPS 202), and SHA-1 and MD5, which are
+// broken for signatures and kept for checksums and old protocols.
+pub enum Hash {
+    Md5,
+    Sha1,
+    Sha224,
+    Sha256,
+    Sha384,
+    Sha512,
+    Sha3_224,
+    Sha3_256,
+    Sha3_384,
+    Sha3_512,
+}
+
+// The digest of `data`: 32 bytes for `Hash::Sha256`.
+pub fn hash(data: Bytes, algorithm: Hash = Hash::Sha256) -> Bytes
+// HMAC (RFC 2104) of `message` under `key`, as long as the hash's digest.
+pub fn hmac(key: Bytes, message: Bytes, algorithm: Hash = Hash::Sha256) -> Bytes
+// `length` bytes, up to 1 GiB, of SHAKE128 or SHAKE256 (FIPS 202);
+// another strength is a compile error where it is a literal.
+pub fn shake(data: Bytes, length: Int, strength: Int = 256) -> Bytes
+```
+
+## Checksums and comparing secrets
+
+<!-- ignore: part of the contract of std/crypto, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
+// Checksums for errors in transmission and storage, and hashes for hash
+// tables, not for secrets: CRC-32 (IEEE, as in gzip, zip and PNG), CRC-32C
+// (Castagnoli, as in iSCSI and ext4), CRC-64 (ISO and ECMA), Adler-32 (as
+// in zlib), and FNV-1 and FNV-1a with 32 and 64 bits.
+pub enum Checksum {
+    Crc32,
+    Crc32c,
+    Crc64Iso,
+    Crc64Ecma,
+    Adler32,
+    Fnv32,
+    Fnv32a,
+    Fnv64,
+    Fnv64a,
+}
+
+// The checksum of `data`; a 32-bit one is its value from 0 up, a 64-bit
+// one its 64 bits as an `Int`, negative when the highest bit is set.
+pub fn checksum(data: Bytes, algorithm: Checksum = Checksum::Crc32) -> Int
+
+// Whether `a` and `b` are the same bytes, in a time that depends only on
+// their lengths: compare a secret (a MAC, a token) this way, never with
+// `==`, which stops at the first difference and tells an attacker where.
+pub fn constant_time_equal(a: Bytes, b: Bytes) -> Bool
+```
+
+A signed webhook is checked by making the tag again and comparing it in constant time:
+
+```rust
+use std/crypto
+
+pub fn is_signed(secret: Bytes, body: Bytes, signature: String) -> Bool {
+    let expected = crypto::hmac(secret, body).to_hex()
+    crypto::constant_time_equal(Bytes.from_utf8(expected), Bytes.from_utf8(signature))
+}
+```
+
+## Deriving keys
+
+<!-- ignore: part of the contract of std/crypto, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
+// `length` bytes of key material derived from `secret` with HKDF (RFC
+// 5869); `salt` and `info` may be empty. `Invalid` for more than 255
+// digests of the hash.
+pub fn hkdf(secret: Bytes, salt: Bytes, info: Bytes, length: Int, algorithm: Hash = Hash::Sha256) -> Result<Bytes, Error>
+// `length` bytes, up to 1 MiB, of a key derived from a password with
+// PBKDF2 (RFC 8018) over HMAC; fewer than one iteration is a compile error
+// where it is a literal.
+pub fn pbkdf2(password: Bytes, salt: Bytes, iterations: Int, length: Int, algorithm: Hash = Hash::Sha256) -> Bytes
+```
+
+For storing passwords `Crypto.hash_password` (Argon2id) is the one to use; PBKDF2 is for formats and protocols that prescribe it.
+
+## Encrypting
+
+`Crypto.seal` encrypts and authenticates in one step, with a cipher that tells when the bytes were changed (AEAD): it draws a fresh random nonce for every call and puts it in front of the ciphertext, so there is no nonce to keep or to reuse by mistake. `crypto::open` reads it back. Raw block modes (CBC, CTR) without authentication are not offered: bytes changed on the way would decrypt to garbage instead of an error.
+
+<!-- ignore: part of the contract of std/crypto, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
+// AES in GCM mode (NIST SP 800-38D) with a key of 16, 24 or 32 bytes,
+// and ChaCha20-Poly1305 (RFC 8439) with a key of 32 bytes.
+pub enum Cipher {
+    AesGcm,
+    ChaCha20Poly1305,
+}
+
+// The plaintext of bytes `Crypto.seal` made with the same key, cipher and
+// associated data. `Invalid` for a key of the wrong length, and for bytes
+// sealed with another key or associated data, or changed since.
+pub fn open(key: Bytes, sealed: Bytes, associated: Bytes = Bytes.from_utf8(""), cipher: Cipher = Cipher::AesGcm) -> Result<Bytes, Error>
+
+pub capability Crypto {
+    // `plaintext` encrypted and authenticated together with `associated`,
+    // which is not encrypted but must be the same to open it: a fresh
+    // random 12-byte nonce, the ciphertext and a 16-byte tag.
+    fn seal(key: Bytes, plaintext: Bytes, associated: Bytes = Bytes.from_utf8(""), cipher: Cipher = Cipher::AesGcm) -> Result<Bytes, Error>
+}
+```
+
+```rust
+use std/crypto::{Crypto, Error}
+
+pub fn store_note(key: Bytes, owner: String, note: String) -> Result<String, Error> !Crypto {
+    // The owner is bound to the note: opened under another owner, it fails.
+    Ok(Crypto.seal(key, Bytes.from_utf8(note), Bytes.from_utf8(owner))?.to_base64())
+}
+
+pub fn read_note(key: Bytes, owner: String, stored: String) -> Result<String, Error> {
+    let sealed = Bytes.from_base64(stored) ?? Bytes.from_utf8("")
+    Ok(crypto::open(key, sealed, Bytes.from_utf8(owner))?.to_utf8())
+}
+```
+
+A key is 32 random bytes: `Bytes.from_hex(Crypto.random_token(32))`, or `crypto::hkdf` of a longer secret.
+
+## Signing and agreeing on secrets
+
+A key is a value: the kind and the DER bytes of the key, PKCS#8 for a private key and SubjectPublicKeyInfo for a public one. It is stored as bytes, and written to and read from PEM with `std/encoding`, so a key from OpenSSL or another language reads as it is. Generating a key and signing are methods of `Crypto`; checking a signature and agreeing on a secret only compute.
+
+<!-- ignore: part of the contract of std/crypto, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
+// Ed25519 signs (RFC 8032), X25519 agrees on secrets (RFC 7748), P-256
+// and P-384 (FIPS 186-5) do both, signing with ECDSA, and RSA (RFC 8017)
+// signs and encrypts.
+pub enum KeyKind {
+    Ed25519,
+    X25519,
+    P256,
+    P384,
+    Rsa,
+}
+
+// How RSA pads a signature: PSS, or PKCS #1 v1.5 (JWT's RS256).
+pub enum RsaPadding {
+    Pss,
+    Pkcs1v15,
+}
+
+// PKCS#8 DER (RFC 5208), in PEM with the label `PRIVATE KEY`.
+pub struct PrivateKey {
+    pub kind: KeyKind,
+    pub der: Bytes,
+}
+
+// SubjectPublicKeyInfo DER (RFC 5280), in PEM with the label `PUBLIC KEY`.
+pub struct PublicKey {
+    pub kind: KeyKind,
+    pub der: Bytes,
+}
+
+// PKCS#8 (`PRIVATE KEY`), SEC1 (`EC PRIVATE KEY`) or PKCS#1 (`RSA PRIVATE
+// KEY`); `der` is PKCS#8 then.
+pub fn parse_private_key(der: Bytes) -> Result<PrivateKey, Error>
+// SubjectPublicKeyInfo (`PUBLIC KEY`) or PKCS#1 (`RSA PUBLIC KEY`).
+pub fn parse_public_key(der: Bytes) -> Result<PublicKey, Error>
+pub fn public_key(key: PrivateKey) -> Result<PublicKey, Error>
+// `false` for a wrong signature and for a key that does not sign; `hash`
+// and `padding` are those of an RSA signature, whose PSS salt may be as
+// long as the hash or as long as the key allows.
+pub fn verify(key: PublicKey, message: Bytes, signature: Bytes, hash: Hash = Hash::Sha256, padding: RsaPadding = RsaPadding::Pss) -> Bool
+// The plaintext of RSA-OAEP bytes `Crypto.encrypt` made with the same hash.
+pub fn decrypt(key: PrivateKey, ciphertext: Bytes, hash: Hash = Hash::Sha256) -> Result<Bytes, Error>
+// ECDH: 32 bytes on X25519, the x-coordinate on P-256 and P-384; derive
+// keys from it with `hkdf`.
+pub fn shared_secret(key: PrivateKey, peer: PublicKey) -> Result<Bytes, Error>
+
+pub capability Crypto {
+    // `bits` is the size of an RSA key, 2048 to 16384.
+    fn generate_key(kind: KeyKind, bits: Int = 2048) -> PrivateKey
+    // Ed25519; ECDSA with the curve's own hash (SHA-256 on P-256, SHA-384
+    // on P-384) as `r` and `s` side by side, 64 or 96 bytes; RSA over
+    // `hash` (SHA-1 or SHA-2) with `padding`, PSS with a salt as long as
+    // the hash.
+    fn sign(key: PrivateKey, message: Bytes, hash: Hash = Hash::Sha256, padding: RsaPadding = RsaPadding::Pss) -> Result<Bytes, Error>
+    // RSA-OAEP: at most the key's bytes less twice the hash and 2 (190
+    // bytes for 2048 bits and SHA-256).
+    fn encrypt(key: PublicKey, message: Bytes, hash: Hash = Hash::Sha256) -> Result<Bytes, Error>
+}
+```
+
+`hash` and `padding` matter only to RSA: Ed25519 and ECDSA have their own, so there is one `sign` for every kind of key. RSA encrypts only a short message; for more, seal it with a random key and encrypt that key. `sign` gives an ECDSA signature as `r` and `s` side by side, the form JWT (ES256, ES384) and WebCrypto use; `verify` reads that form and the ASN.1 DER one OpenSSL and X.509 use. A key read from a file:
+
+```rust
+use std/crypto::{Crypto, PrivateKey, Error}
+use std/encoding
+
+pub fn signing_key(pem: String) -> Result<PrivateKey, Error> {
+    match encoding::parse_pem(pem)?[0] {
+        Some(block) => crypto::parse_private_key(block.data),
+        None => Err(Error { message: "no PEM block" }),
+    }
+}
+
+pub fn signed(pem: String, body: Bytes) -> Result<String, Error> !Crypto {
+    Ok(Crypto.sign(signing_key(pem)?, body)?.to_base64_url(false))
+}
+```
+
+## Certificates
+
+<!-- ignore: part of the contract of std/crypto, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
+// What an X.509 certificate (RFC 5280) says. `subject` and `issuer` are
+// distinguished names as text (RFC 4514, `CN=example.com,O=Example`);
+// `serial` is the serial number in hex; the names are those of the
+// subject alternative name extension; `public_key` is `None` for a key of
+// a kind `KeyKind` does not have; `der` is the whole certificate.
+pub struct Certificate {
+    pub subject: String,
+    pub issuer: String,
+    pub serial: String,
+    pub not_before: DateTime,
+    pub not_after: DateTime,
+    pub dns_names: List<String>,
+    pub email_addresses: List<String>,
+    pub ip_addresses: List<String>,
+    pub uris: List<String>,
+    pub is_ca: Bool,
+    pub public_key: PublicKey?,
+    pub der: Bytes,
+}
+
+// The certificate in DER bytes (a `CERTIFICATE` block of PEM).
+pub fn parse_certificate(der: Bytes) -> Result<Certificate, Error>
+// Whether `issuer` issued `certificate`: `certificate` names it as its
+// issuer, `issuer` is a CA, and its key made the signature (RSA PKCS #1
+// v1.5, ECDSA or Ed25519; `false` for RSA-PSS).
+pub fn issued_by(certificate: Certificate, issuer: Certificate) -> Bool
+```
+
+`issued_by` checks one link. A chain is checked link by link up to a certificate the program trusts, each within its dates; there is no store of system roots, no revocation and no host name matching here, which belong to TLS:
+
+```rust
+use std/crypto::{Certificate}
+use std/list
+
+// `chain` runs from the server's certificate up to the one `root` issued.
+pub fn chain_holds(chain: List<Certificate>, root: Certificate, now: DateTime) -> Bool {
+    var issuer = root
+    var holds = true
+    for certificate in chain.reverse() {
+        holds = holds && crypto::issued_by(certificate, issuer) && certificate.not_before <= now && now <= certificate.not_after
+        issuer = certificate
+    }
+    holds
+}
+```
+
+## Passwords and tokens
+
+<!-- ignore: part of the contract of std/crypto, which the compiler already defines, so a copy is defined twice -->
+```rust,ignore
+// Whether `password` is the one an Argon2id `hash` was made from.
+pub fn verify_password(password: String, hash: String) -> Bool
+
+pub capability Crypto {
+    // An Argon2id hash with a fresh salt, in the PHC text format.
+    fn hash_password(password: String) -> Result<String, Error>
+    // `bytes` random bytes as hex text; `Bytes.from_hex` reads them back.
+    fn random_token(bytes: Int = 32) -> String
+}
+```
