@@ -282,7 +282,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_bundled_root_reads_as_a_ca() {
+    fn every_bundled_root_parses() {
         let Value::List(roots) = system_roots() else {
             panic!("`system_roots` is a list");
         };
