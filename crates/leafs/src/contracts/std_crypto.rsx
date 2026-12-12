@@ -169,6 +169,11 @@ pub fn parse_certificate(der: Bytes) -> Result<Certificate, Error>
 // v1.5, ECDSA or Ed25519; `false` for RSA-PSS). One link only, with no
 // dates or host names: `verify_chain` checks a whole chain.
 pub fn issued_by(certificate: Certificate, issuer: Certificate) -> Bool
+// The root CAs Mozilla trusts for TLS servers, bundled with `rsc` (the
+// same set every run and every system; the operating system's store is
+// not read). Each one is a `Certificate` as `parse_certificate` gives it,
+// to pass as `roots` to `verify_chain`.
+pub fn system_roots() -> List<Certificate>
 // `Ok` when a chain runs from `leaf` through some of `intermediates` (in
 // any order) up to one of `roots`, every certificate in it valid at `at`,
 // the CAs allowed to issue and `leaf` meant for a server, and `leaf` names

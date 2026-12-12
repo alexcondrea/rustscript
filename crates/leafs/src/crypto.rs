@@ -235,6 +235,7 @@ fn handle_crypto(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, S
                 _ => false,
             }))
         }
+        "system_roots" => Ok(crypto_certificate::system_roots()),
         "verify_chain" => {
             let leaf = crypto_certificate::of_value(arg.value(0)?)?;
             let intermediates = certificates(arg.value(1)?)?;

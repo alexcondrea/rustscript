@@ -258,9 +258,11 @@ pub fn issued_by(certificate: Certificate, issuer: Certificate) -> Bool
 // one of `roots`, each certificate valid at `at`, and `leaf` names `host`
 // when given; `Invalid` with what failed.
 pub fn verify_chain(leaf: Certificate, intermediates: List<Certificate>, roots: List<Certificate>, at: DateTime, host: String? = None) -> Result<(), Error>
+// The root CAs Mozilla trusts for TLS servers, bundled with `rsc`.
+pub fn system_roots() -> List<Certificate>
 ```
 
-`verify_chain` checks a whole chain the way a TLS client checks a server: the intermediates may come in any order, every CA must be allowed to issue, `leaf` must be a certificate for a server (not a CA, and with `serverAuth` among its extended key usages when it lists any), and `host` is matched against its DNS and IP subject alternative names, not its common name. The roots are the ones the program passes; there is no store of built-in roots and no revocation check. The time is an argument, so the check is a plain function and a test pins it:
+`verify_chain` checks a whole chain the way a TLS client checks a server: the intermediates may come in any order, every CA must be allowed to issue, `leaf` must be a certificate for a server (not a CA, and with `serverAuth` among its extended key usages when it lists any), and `host` is matched against its DNS and IP subject alternative names, not its common name. The roots are the ones the program passes: its own CA, or `crypto::system_roots()`, the root CAs Mozilla trusts for TLS servers. That set is bundled with `rsc`, so it is the same on every system and in every run, and the operating system's store is not read. There is no revocation check. The time is an argument, so the check is a plain function and a test pins it:
 
 ```rust
 use std/crypto::{Certificate, Error}
@@ -271,6 +273,14 @@ use std/list
 pub fn check_server(chain: List<Certificate>, root: Certificate, now: DateTime, host: String) -> Result<(), Error> {
     match chain[0] {
         Some(leaf) => crypto::verify_chain(leaf, chain.slice(1), [root], now, Some(host)),
+        None => Err(Error { message: "the server sent no certificate" }),
+    }
+}
+
+// The same chain checked against the roots a browser trusts.
+pub fn check_public_server(chain: List<Certificate>, now: DateTime, host: String) -> Result<(), Error> {
+    match chain[0] {
+        Some(leaf) => crypto::verify_chain(leaf, chain.slice(1), crypto::system_roots(), now, Some(host)),
         None => Err(Error { message: "the server sent no certificate" }),
     }
 }

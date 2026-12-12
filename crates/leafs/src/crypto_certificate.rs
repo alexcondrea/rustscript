@@ -1,7 +1,7 @@
 //! X.509 certificates (RFC 5280) in `std/crypto`: what a certificate says
 //! as a `Certificate` value, and whether one issued another.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use der::{Decode, Encode, Header, Reader, SliceReader};
 use rsc_vm::{StructVal, Value};
@@ -180,6 +180,23 @@ fn hex(bytes: &[u8]) -> String {
     bytes[start..].iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// The Mozilla root CAs bundled by `webpki-root-certs` as a
+/// `List<Certificate>`, read once per process.
+pub(crate) fn system_roots() -> Value {
+    static ROOTS: OnceLock<Value> = OnceLock::new();
+    ROOTS
+        .get_or_init(|| {
+            Value::List(Arc::new(
+                webpki_root_certs::TLS_SERVER_ROOT_CERTS
+                    .iter()
+                    .filter_map(|der| parse(der).ok())
+                    .map(|root| root.to_value())
+                    .collect(),
+            ))
+        })
+        .clone()
+}
+
 /// Whether a chain runs from `leaf` through `intermediates` up to one of
 /// `roots`, each certificate valid at `at` (nanoseconds since 1970) and
 /// meant for a server, and `leaf` names `host` when one is given.
@@ -258,4 +275,21 @@ pub(crate) fn verify_chain(
         rustls::client::verify_server_name(&parsed, &name).map_err(failure)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_bundled_root_reads_as_a_ca() {
+        let Value::List(roots) = system_roots() else {
+            panic!("`system_roots` is a list");
+        };
+        assert_eq!(
+            roots.len(),
+            webpki_root_certs::TLS_SERVER_ROOT_CERTS.len(),
+            "a bundled root does not parse"
+        );
+    }
 }

@@ -860,6 +860,7 @@ mod tests {
                         "public_key",
                         "shake",
                         "shared_secret",
+                        "system_roots",
                         "verify",
                         "verify_chain",
                         "verify_password"

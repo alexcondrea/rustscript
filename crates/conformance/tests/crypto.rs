@@ -734,6 +734,34 @@ fn a_ca_is_no_leaf_of_a_chain() {
 }
 
 #[test]
+fn the_system_roots_are_more_than_a_hundred_cas() {
+    assert_eq!(
+        certificates(
+            "    let roots = crypto::system_roots()\n    var cas = 0\n    for r in roots {\n        if r.is_ca { cas += 1 }\n    }\n    println(\"${roots.len() > 100} ${cas == roots.len()}\")"
+        ),
+        "true true"
+    );
+}
+
+#[test]
+fn the_system_roots_hold_isrg_root_x1() {
+    assert_eq!(
+        certificates(
+            "    for r in crypto::system_roots() {\n        if r.subject.starts_with(\"CN=ISRG Root X1,\") { println(r.subject) }\n    }"
+        ),
+        "CN=ISRG Root X1,O=Internet Security Research Group,C=US"
+    );
+}
+
+#[test]
+fn a_chain_under_a_private_root_reaches_none_of_the_system_roots() {
+    assert_eq!(
+        verified("crypto::verify_chain(server, [intermediate], crypto::system_roots(), at)"),
+        "true no chain leads from the certificate to one of `roots`"
+    );
+}
+
+#[test]
 fn hkdf_asked_for_any_length_answers_without_running_out_of_memory() {
     assert_eq!(
         printed(
