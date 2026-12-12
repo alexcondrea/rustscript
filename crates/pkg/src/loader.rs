@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use libloading::Library;
 use rsc_diagnostics::{Diagnostic, MODULE_SEPARATOR, SourceMap, Span};
 use rsc_ir::{Ty, lower_module};
-use rsc_leaf_sdk::{LEAF_INTERFACE, RscBuf};
-use rsc_leafs::json::json_value_to_rsc;
+use rsc_leaf_sdk::{LEAF_INTERFACE, LEAF_WIRE, LeafError, RscBuf, wire};
+use rsc_leafs::json::{json_value_to_rsc, leaf_value_to_rsc};
 use rsc_leafs::{
     ERROR_DECL, STD_MODULES_WITH_ERROR, SqlState, parse_std_preamble, preamble_for_imports,
 };
@@ -37,7 +37,20 @@ type LeafInterfaceFn = unsafe extern "C" fn() -> u32;
 struct NativeLeafHandle {
     _lib: Library,
     invoke: LeafInvokeFn,
+    /// `rsc_leaf_invoke_wire`, for a library that speaks the wire format.
+    invoke_wire: Option<LeafInvokeFn>,
     free: LeafFreeFn,
+}
+
+/// How the values of a call cross into a leaf library and back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeafTransport {
+    /// UTF-8 JSON through `rsc_leaf_invoke`: a library built before the
+    /// wire format.
+    Json,
+    /// The binary wire format of `rsc-leaf-sdk` through
+    /// `rsc_leaf_invoke_wire`.
+    Wire,
 }
 
 // SAFETY: `libloading::Library` is `Send + Sync` on supported platforms, and
@@ -59,6 +72,8 @@ pub struct LoadedLeaf {
     pub library_path: PathBuf,
     /// Which interface of `rsc-leaf-sdk` the library speaks.
     pub interface: u32,
+    /// How values cross into the library.
+    pub transport: LeafTransport,
     /// What a VM calls into the library: one handler per capability, and one
     /// per module with plain functions, under the internal name of the
     /// native side of that module.
@@ -82,6 +97,7 @@ impl std::fmt::Debug for LoadedLeaf {
             .field("capabilities", &self.capabilities)
             .field("library_path", &self.library_path)
             .field("interface", &self.interface)
+            .field("transport", &self.transport)
             .finish()
     }
 }
@@ -952,6 +968,11 @@ pub fn load_project(project_dir: &Path) -> Result<LoadedProject, String> {
         let library_path =
             resolve_or_build_leaf_library(&pending.pkg.dir, &pending.pkg.manifest, &leaf_cfg)?;
         let (handle, interface) = open_leaf_library(&library_path, &leaf_name)?;
+        let transport = if handle.invoke_wire.is_some() {
+            LeafTransport::Wire
+        } else {
+            LeafTransport::Json
+        };
         check_leaf_interface(&leaf_name, &pending, &library_path, interface)?;
 
         let capabilities = pending
@@ -995,6 +1016,7 @@ pub fn load_project(project_dir: &Path) -> Result<LoadedProject, String> {
             contracts: pending.contracts,
             library_path,
             interface,
+            transport,
             handlers,
             load_time_ms,
         });
@@ -1363,6 +1385,8 @@ fn build_augmented_path() -> Option<std::ffi::OsString> {
 
 /// Loads the library of the leaf `leaf_name` and asks which interface of
 /// `rsc-leaf-sdk` it speaks: 1 for a library without `rsc_leaf_interface`.
+/// A library whose `rsc_leaf_wire` names the wire format of this `rsc` is
+/// called through `rsc_leaf_invoke_wire`; any other through JSON.
 fn open_leaf_library(
     library_path: &Path,
     leaf_name: &str,
@@ -1376,7 +1400,7 @@ fn open_leaf_library(
     })?;
 
     // SAFETY: Verify symbol signatures at load time and retain `lib` in `NativeLeafHandle`.
-    let (invoke, free, interface) = unsafe {
+    let (invoke, invoke_wire, free, interface) = unsafe {
         let invoke_sym = lib.get::<LeafInvokeFn>(b"rsc_leaf_invoke\0").map_err(|e| {
             format!(
                 "leaf `{}` is missing `rsc_leaf_invoke` symbol: {e}",
@@ -1393,13 +1417,24 @@ fn open_leaf_library(
             Ok(interface_sym) => (*interface_sym)(),
             Err(_) => 1,
         };
-        (*invoke_sym, *free_sym, interface)
+        let speaks_wire = lib
+            .get::<LeafInterfaceFn>(b"rsc_leaf_wire\0")
+            .is_ok_and(|wire_sym| (*wire_sym)() == LEAF_WIRE);
+        let invoke_wire = if speaks_wire {
+            lib.get::<LeafInvokeFn>(b"rsc_leaf_invoke_wire\0")
+                .ok()
+                .map(|sym| *sym)
+        } else {
+            None
+        };
+        (*invoke_sym, invoke_wire, *free_sym, interface)
     };
 
     Ok((
         Arc::new(NativeLeafHandle {
             _lib: lib,
             invoke,
+            invoke_wire,
             free,
         }),
         interface,
@@ -1478,39 +1513,6 @@ fn native_leaf_handler(
             ),
         };
 
-        let mut json_args = String::from("[");
-        for (i, arg) in args.iter().enumerate() {
-            if i > 0 {
-                json_args.push(',');
-            }
-            json_args.push_str(&arg.to_json(&ctx.program.enums)?);
-        }
-        json_args.push(']');
-
-        // SAFETY: `target` and `json_args` remain valid for the duration of the call,
-        // and `buf` is immediately copied and freed via `handle.free`.
-        let out_bytes = unsafe {
-            let buf = (handle.invoke)(
-                target.as_ptr(),
-                target.len(),
-                json_args.as_ptr(),
-                json_args.len(),
-            );
-            let copied = if buf.ptr.is_null() || buf.len == 0 {
-                Vec::new()
-            } else {
-                std::slice::from_raw_parts(buf.ptr, buf.len).to_vec()
-            };
-            (handle.free)(buf);
-            copied
-        };
-
-        let envelope: serde_json::Value = serde_json::from_slice(&out_bytes)
-            .map_err(|e| format!("leaf `{shown}` returned invalid JSON envelope: {e}"))?;
-        let Some(obj) = envelope.as_object() else {
-            return Err(format!("leaf `{shown}` returned non-object JSON envelope"));
-        };
-
         let raw_ret_ty = method_ret_tys.get(ctx.method);
         let resolved_ret_ty = raw_ret_ty.map(|t| substitute_type_arg(t, ctx.type_arg));
         let is_result_method = resolved_ret_ty
@@ -1522,49 +1524,163 @@ fn native_leaf_handler(
                     .copied()
                     .unwrap_or(fallback_returns_result)
             });
+        let target_ty = match &resolved_ret_ty {
+            Some(Ty::Result(ok_ty, _)) => ok_ty.as_ref().clone(),
+            Some(other) => other.clone(),
+            None => Ty::Dynamic,
+        };
 
-        if let Some(ok_json) = obj.get("ok") {
-            let target_ty = match &resolved_ret_ty {
-                Some(Ty::Result(ok_ty, _)) => ok_ty.as_ref().clone(),
-                Some(other) => other.clone(),
-                None => Ty::Dynamic,
-            };
-            let decoded =
-                json_value_to_rsc(ok_json, &target_ty, ctx.program, ctx.field_defaults)
+        let reply = match handle.invoke_wire {
+            Some(invoke_wire) => call_over_wire(&handle, invoke_wire, &target, args, ctx, &shown)?
+                .map(|value| {
+                    leaf_value_to_rsc(&value, &target_ty, ctx.program, ctx.field_defaults)
+                }),
+            None => call_over_json(&handle, &target, args, ctx, &shown)?.map(|value| {
+                json_value_to_rsc(&value, &target_ty, ctx.program, ctx.field_defaults)
+            }),
+        };
+
+        match reply {
+            Ok(decoded) => {
+                let decoded = decoded
                     .map_err(|e| format!("failed to decode return value from `{shown}`: {e}"))?;
-            if is_result_method {
-                Ok(Value::Result {
-                    is_ok: true,
-                    val: Box::new(decoded),
-                })
-            } else {
-                Ok(decoded)
+                if is_result_method {
+                    Ok(Value::Result {
+                        is_ok: true,
+                        val: Box::new(decoded),
+                    })
+                } else {
+                    Ok(decoded)
+                }
             }
-        } else if let Some(err_json) = obj.get("err") {
-            let msg = err_json
-                .as_str()
-                .map(str::to_string)
-                .unwrap_or_else(|| err_json.to_string());
-            if is_result_method {
-                let err_val = match &resolved_ret_ty {
-                    Some(Ty::Result(_, err_ty)) if matches!(err_ty.as_ref(), Ty::String) => {
-                        Value::String(Arc::new(msg))
-                    }
-                    _ => rsc_vm::std_error_value(msg, reply_error_kind(obj)),
-                };
-                Ok(Value::Result {
-                    is_ok: false,
-                    val: Box::new(err_val),
-                })
-            } else {
-                Err(format!("{shown}: {msg}"))
+            Err((msg, kind)) => {
+                if is_result_method {
+                    let err_val = match &resolved_ret_ty {
+                        Some(Ty::Result(_, err_ty)) if matches!(err_ty.as_ref(), Ty::String) => {
+                            Value::String(Arc::new(msg))
+                        }
+                        _ => rsc_vm::std_error_value(msg, kind),
+                    };
+                    Ok(Value::Result {
+                        is_ok: false,
+                        val: Box::new(err_val),
+                    })
+                } else {
+                    Err(format!("{shown}: {msg}"))
+                }
             }
-        } else {
-            Err(format!(
-                "leaf `{shown}` JSON envelope missing `ok` or `err` key"
-            ))
         }
     })
+}
+
+/// What the library answered: its value, or the message and `ErrorKind` of
+/// its error.
+type LeafReply<T> = Result<T, (String, &'static str)>;
+
+/// Calls the library through `rsc_leaf_invoke_wire`. The reply is read from
+/// the buffer of the library before it is freed.
+fn call_over_wire(
+    handle: &NativeLeafHandle,
+    invoke_wire: LeafInvokeFn,
+    target: &str,
+    args: &[Value],
+    ctx: &rsc_vm::CapabilityCallCtx<'_>,
+    shown: &str,
+) -> Result<LeafReply<rsc_leaf_sdk::LeafValue>, String> {
+    let mut writer = wire::Writer::new();
+    writer.list(args.len());
+    for arg in args {
+        arg.write_wire(&mut writer, &ctx.program.enums)?;
+    }
+    let wire_args = writer.into_bytes();
+
+    // SAFETY: `target` and `wire_args` remain valid for the duration of the
+    // call, and `buf` is read before it is freed via `handle.free`.
+    let reply = unsafe {
+        let buf = invoke_wire(
+            target.as_ptr(),
+            target.len(),
+            wire_args.as_ptr(),
+            wire_args.len(),
+        );
+        let bytes = if buf.ptr.is_null() || buf.len == 0 {
+            &[][..]
+        } else {
+            std::slice::from_raw_parts(buf.ptr, buf.len)
+        };
+        let reply = wire::decode_reply(bytes);
+        (handle.free)(buf);
+        reply
+    };
+    match reply.map_err(|e| format!("leaf `{shown}` returned an invalid wire reply: {e}"))? {
+        Ok(value) => Ok(Ok(value)),
+        Err(LeafError { message, kind }) => Ok(Err((message, wire_error_kind(kind)))),
+    }
+}
+
+/// Calls a library built before the wire format through `rsc_leaf_invoke`,
+/// with JSON.
+fn call_over_json(
+    handle: &NativeLeafHandle,
+    target: &str,
+    args: &[Value],
+    ctx: &rsc_vm::CapabilityCallCtx<'_>,
+    shown: &str,
+) -> Result<LeafReply<serde_json::Value>, String> {
+    let mut json_args = String::from("[");
+    for (i, arg) in args.iter().enumerate() {
+        if i > 0 {
+            json_args.push(',');
+        }
+        json_args.push_str(&arg.to_json(&ctx.program.enums)?);
+    }
+    json_args.push(']');
+
+    // SAFETY: `target` and `json_args` remain valid for the duration of the
+    // call, and `buf` is read before it is freed via `handle.free`.
+    let envelope = unsafe {
+        let buf = (handle.invoke)(
+            target.as_ptr(),
+            target.len(),
+            json_args.as_ptr(),
+            json_args.len(),
+        );
+        let bytes = if buf.ptr.is_null() || buf.len == 0 {
+            &[][..]
+        } else {
+            std::slice::from_raw_parts(buf.ptr, buf.len)
+        };
+        let envelope = serde_json::from_slice::<serde_json::Value>(bytes);
+        (handle.free)(buf);
+        envelope
+    }
+    .map_err(|e| format!("leaf `{shown}` returned invalid JSON envelope: {e}"))?;
+    let Some(obj) = envelope.as_object() else {
+        return Err(format!("leaf `{shown}` returned non-object JSON envelope"));
+    };
+    if let Some(ok_json) = obj.get("ok") {
+        Ok(Ok(ok_json.clone()))
+    } else if let Some(err_json) = obj.get("err") {
+        let msg = err_json
+            .as_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| err_json.to_string());
+        Ok(Err((msg, reply_error_kind(obj))))
+    } else {
+        Err(format!(
+            "leaf `{shown}` JSON envelope missing `ok` or `err` key"
+        ))
+    }
+}
+
+/// The `ErrorKind` of the VM for one of a wire reply.
+fn wire_error_kind(kind: rsc_leaf_sdk::ErrorKind) -> &'static str {
+    match kind {
+        rsc_leaf_sdk::ErrorKind::Invalid => rsc_vm::ERROR_KIND_INVALID,
+        rsc_leaf_sdk::ErrorKind::NotFound => rsc_vm::ERROR_KIND_NOT_FOUND,
+        rsc_leaf_sdk::ErrorKind::Conflict => rsc_vm::ERROR_KIND_CONFLICT,
+        rsc_leaf_sdk::ErrorKind::Internal => rsc_vm::ERROR_KIND_INTERNAL,
+    }
 }
 
 /// The `ErrorKind` of an `err` reply: its `kind`, or `Internal` for a reply

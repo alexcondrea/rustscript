@@ -745,6 +745,8 @@ macro_rules! __export_leaf_entry_points {
             $crate::LEAF_WIRE
         }
 
+        // The pointers come from `rsc`, which keeps them valid for the call.
+        #[allow(clippy::not_unsafe_ptr_arg_deref)]
         #[unsafe(no_mangle)]
         pub extern "C" fn rsc_leaf_invoke(
             target_ptr: *const u8,
@@ -759,6 +761,8 @@ macro_rules! __export_leaf_entry_points {
             }
         }
 
+        // The pointers come from `rsc`, which keeps them valid for the call.
+        #[allow(clippy::not_unsafe_ptr_arg_deref)]
         #[unsafe(no_mangle)]
         pub extern "C" fn rsc_leaf_invoke_wire(
             target_ptr: *const u8,

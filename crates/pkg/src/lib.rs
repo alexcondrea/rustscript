@@ -5,8 +5,9 @@ pub mod manifest;
 mod modules;
 
 pub use loader::{
-    CheckedLoose, CheckedProject, LoadedLeaf, LoadedProject, PackageLayout, check_loose_source,
-    check_loose_structured, check_project_structured, find_project_root, load_project,
+    CheckedLoose, CheckedProject, LeafTransport, LoadedLeaf, LoadedProject, PackageLayout,
+    check_loose_source, check_loose_structured, check_project_structured, find_project_root,
+    load_project,
 };
 pub use manifest::{
     DependencySpec, DetailedDependency, LeafConfig, LockedPackage, Lockfile, Manifest, PackageKind,
