@@ -1879,13 +1879,15 @@ impl TypeChecker {
             ) if p1.len() == p2.len() => {
                 let mut ok = true;
                 for (x, y) in p1.iter().zip(p2.iter()) {
-                    ok &= self.unify(x, y, span);
+                    // A parameter is handed in, so the expected function's
+                    // parameter must fit the one the actual function takes.
+                    ok &= self.unify(y, x, span);
                 }
                 ok &= self.unify(r1, r2, span);
-                for c in c2 {
-                    if !c1.contains(c) {
-                        self.require_capability(c, span);
-                    }
+                let missing: Vec<&String> = c2.difference(c1).collect();
+                if !missing.is_empty() {
+                    self.report_capability_smuggled(&exp, c1, &missing, span);
+                    ok = false;
                 }
                 return ok;
             }
@@ -1939,6 +1941,83 @@ impl TypeChecker {
 
     /// `unify` for the type of `value`. When an `Int` stands where a
     /// `Decimal` is needed, the help shows the conversion of `value` itself.
+    /// A function value whose effects the expected function type does not
+    /// list: calling it through that type would run the effect in a place
+    /// that never declared it.
+    fn report_capability_smuggled(
+        &mut self,
+        expected: &Ty,
+        allowed: &BTreeSet<String>,
+        missing: &[&String],
+        span: Span,
+    ) {
+        let names: Vec<String> = missing.iter().map(|c| format!("`{c}`")).collect();
+        let (noun, list) = match names.as_slice() {
+            [one] => ("capability", one.clone()),
+            [init @ .., last] => ("capabilities", format!("{} and {last}", init.join(", "))),
+            [] => return,
+        };
+        let shown = expected.display();
+        let widened = match expected {
+            Ty::Fn { params, ret, .. } => Ty::Fn {
+                params: params.clone(),
+                ret: ret.clone(),
+                caps: allowed
+                    .iter()
+                    .cloned()
+                    .chain(missing.iter().map(|c| (*c).clone()))
+                    .collect(),
+            }
+            .display(),
+            _ => shown.clone(),
+        };
+        let bangs: Vec<String> = missing.iter().map(|c| format!("!{c}")).collect();
+        self.diagnostics.push(
+            Diagnostic::error(
+                "capability",
+                format!(
+                    "this function uses {noun} {list}, which the function type `{shown}` does not allow"
+                ),
+                span,
+            )
+            .with_help(format!(
+                "add `{}` to the function type, as in `{widened}`, so whoever calls it must have the effect too",
+                bangs.join(", ")
+            )),
+        );
+    }
+
+    /// An argument of a capability method or of a function or method of a
+    /// standard module or leaf. Their code is native: it calls a function
+    /// argument itself (while the call runs, or for `http::sse_stream` while
+    /// the response is sent) and never hands it to RustScript code, so the
+    /// effects of that function are the caller's: they are required where
+    /// the call is written, as if the caller called the function itself.
+    fn check_argument_of_native_call(&mut self, expected: &Ty, arg: &CallArg) {
+        let actual = self.check_expr(&arg.value, Some(expected));
+        let expected = match (self.resolve(expected), self.resolve(&actual)) {
+            (
+                Ty::Fn { params, ret, caps },
+                Ty::Fn {
+                    caps: used,
+                    params: used_params,
+                    ..
+                },
+            ) if params.len() == used_params.len() && !used.is_subset(&caps) => {
+                for cap in used.difference(&caps) {
+                    self.require_capability(cap, arg.span);
+                }
+                Ty::Fn {
+                    params,
+                    ret,
+                    caps: caps.union(&used).cloned().collect(),
+                }
+            }
+            _ => expected.clone(),
+        };
+        self.unify_value(&expected, &actual, &arg.value, arg.span);
+    }
+
     fn unify_value(&mut self, expected: &Ty, actual: &Ty, value: &Expr, span: Span) -> bool {
         let int_for_decimal =
             self.resolve(expected) == Ty::Decimal && self.resolve(actual) == Ty::Int;
@@ -4182,7 +4261,12 @@ impl TypeChecker {
 
         let body_ty = self.check_block(&decl.body, Some(&info.ret));
         let expected_ret = info.ret.clone();
-        self.unify(&expected_ret, &body_ty, decl.body.span);
+        let returned_at = decl
+            .body
+            .tail
+            .as_ref()
+            .map_or(decl.body.span, |tail| tail.span());
+        self.unify(&expected_ret, &body_ty, returned_at);
         self.pop_scope();
         self.report_pending_bounds_of_function();
 
@@ -7238,7 +7322,7 @@ impl TypeChecker {
         args: &[CallArg],
         span: Span,
     ) -> Ty {
-        self.check_fn_info_call_mapped(fn_info, callee, type_args, args, span)
+        self.check_fn_info_call_mapped(fn_info, callee, type_args, args, span, false)
             .0
     }
 
@@ -7250,6 +7334,7 @@ impl TypeChecker {
         type_args: &[TypeExpr],
         args: &[CallArg],
         span: Span,
+        native: bool,
     ) -> (Ty, HashMap<String, Ty>) {
         for c in &fn_info.caps {
             self.require_capability(c, span);
@@ -7284,8 +7369,12 @@ impl TypeChecker {
 
         for (arg, p) in args.iter().zip(&fn_info.params) {
             let exp_t = self.instantiate(&p.ty, &mapping);
-            let act_t = self.check_expr(&arg.value, Some(&exp_t));
-            self.unify_value(&exp_t, &act_t, &arg.value, arg.span);
+            if native {
+                self.check_argument_of_native_call(&exp_t, arg);
+            } else {
+                let act_t = self.check_expr(&arg.value, Some(&exp_t));
+                self.unify_value(&exp_t, &act_t, &arg.value, arg.span);
+            }
         }
 
         self.check_call_requirements(fn_info, None, args, span);
@@ -7794,8 +7883,12 @@ impl TypeChecker {
         self.report_named_method_arguments(receiver_expr, method, &m_info.params, args, span);
         for (a, p) in args.iter().zip(&m_info.params) {
             let exp_t = self.instantiate(&p.ty, &mapping);
-            let act_t = self.check_expr(&a.value, Some(&exp_t));
-            self.unify_value(&exp_t, &act_t, &a.value, a.span);
+            if found.is_native {
+                self.check_argument_of_native_call(&exp_t, a);
+            } else {
+                let act_t = self.check_expr(&a.value, Some(&exp_t));
+                self.unify_value(&exp_t, &act_t, &a.value, a.span);
+            }
         }
         self.check_call_requirements(m_info, Some(receiver_expr), args, span);
         if found.is_native {
@@ -7964,8 +8057,8 @@ impl TypeChecker {
             if let Some(cap_methods) = self.env.capabilities.get(type_or_cap).cloned() {
                 if let Some(m_info) = cap_methods.get(method) {
                     let callee = self.method_callee_text(receiver, method);
-                    let (returned, mapping) =
-                        self.check_fn_info_call_mapped(m_info, &callee, type_args, args, span);
+                    let (returned, mapping) = self
+                        .check_fn_info_call_mapped(m_info, &callee, type_args, args, span, true);
                     if !m_info.type_params.is_empty() {
                         let types = m_info
                             .type_params

@@ -45,6 +45,30 @@ pub fn echo(req: Request) -> Response {
 - If `fn a()` calls `fn b() !Sql`, then `a` must either declare `!Sql` or discharge `Sql` with a `mock Sql { ... } in { ... }` block.
 - Missing capabilities produce actionable diagnostics with exact spans—and `rsc fix` automatically adds missing `!Capabilities` for you.
 
+### A Function Type Lists Its Effects
+
+A function value carries its effects in its type: `fn(String) -> Bool !Fs`. It fits a function type only when the type lists all of them, otherwise a function without `!Fs` could read files by calling a value it was handed:
+
+```rust,compile_fail
+use std/fs::{Fs}
+
+fn first(paths: List<String>, present: fn(String) -> Bool) -> String? {
+    for path in paths {
+        if present(path) {
+            return Some(path)
+        }
+    }
+    None
+}
+
+pub fn config() -> String? !Fs {
+    first(["app.toml", "rsc.toml"], fn(path) { Fs.exists(path) })
+}
+```
+<!-- error: this function uses capability `Fs`, which the function type `fn(String) -> Bool` does not allow -->
+
+Write the effect into the parameter's type, `present: fn(String) -> Bool !Fs`, and `first` declares `!Fs` as it calls `present`. A function or method of a standard module or a capability method is different: its native code calls the function itself, so `paths.find(fn(path) { Fs.exists(path) })` or `Sql.transaction(fn() { ... })` asks the caller for the effects of the function.
+
 ---
 
 ## Inline `test "..."` Blocks & `mock`

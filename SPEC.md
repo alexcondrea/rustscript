@@ -557,7 +557,7 @@ pub capability Sql {
 }
 ```
 
-`Sql.transaction(body)` runs `body` between `BEGIN` and `COMMIT`: `Ok(v)` commits and is `Ok(v)` (a failing commit is an `Err` with the SQLite message, after a rollback); `Err(e)`, also from `?`, rolls back and is `Err(e)` unchanged; a runtime error rolls back and then propagates. The effects of the body are required of the caller as for any closure. While a body runs, `Sql` calls from outside it (other requests of `rsc dev`) wait until it ends; the `concurrent` tasks the body starts belong to it. A `Sql.transaction` inside a body is ``Err("`Sql.transaction` is already open; call the inner work directly")`` and leaves the open one alone. `Sql.execute_batch` inside a body is part of the transaction. This structure belongs to `Sql.transaction` alone: a method named `transaction` of any other capability is called and mocked like every other method.
+`Sql.transaction(body)` runs `body` between `BEGIN` and `COMMIT`: `Ok(v)` commits and is `Ok(v)` (a failing commit is an `Err` with the SQLite message, after a rollback); `Err(e)`, also from `?`, rolls back and is `Err(e)` unchanged; a runtime error rolls back and then propagates. The effects of the body are required of the caller, as for every function passed to native code (see "A Function Type Lists Its Effects" below). While a body runs, `Sql` calls from outside it (other requests of `rsc dev`) wait until it ends; the `concurrent` tasks the body starts belong to it. A `Sql.transaction` inside a body is ``Err("`Sql.transaction` is already open; call the inner work directly")`` and leaves the open one alone. `Sql.execute_batch` inside a body is part of the transaction. This structure belongs to `Sql.transaction` alone: a method named `transaction` of any other capability is called and mocked like every other method.
 
 Any function calling `Sql.*` (or calling another `!Sql` function) must declare `!Sql` in its signature:
 
@@ -571,6 +571,12 @@ pub fn count_degrees() -> Result<Int, Error> !Sql {
     Ok(n)
 }
 ```
+
+#### A Function Type Lists Its Effects
+
+A function type lists the effects of calling it after its result, as a signature does: `fn(String) -> Bool !Fs`. A named function used as a value has the effects of its signature, a closure those of the capabilities its body uses. A function value fits a function type only when the type lists every effect the function has, so a function without `!Fs` can never read a file through a value it was handed. Assigning a `!Fs` function to a `let f: fn() -> Bool`, passing it to a parameter `fn() -> Bool`, storing it in such a field or returning it from `-> fn() -> Bool` is the error "this function uses capability `Fs`, which the function type `fn() -> Bool` does not allow" (help: add `!Fs` to the function type, as in `fn() -> Bool !Fs`, so whoever calls it must have the effect too). Calling a value of type `fn() -> Bool !Fs` needs `!Fs`, so a function that takes one declares the effect too. A pure function fits every function type. A function type that takes a function is checked the other way round for that parameter: a `fn(fn() -> Bool) -> Bool` cannot stand for a `fn(fn() -> Bool !Fs) -> Bool`, since it would call the `!Fs` function it is handed as a pure one.
+
+Native code is the one place a function argument keeps effects its parameter type does not list: a function passed to a method of a capability or to a function or method of a standard module (`Sql.transaction`, `State.update`, `Net.serve_tcp`, `http::sse_stream`, `items.find(...)`, `items.sort_by_key(...)`) is called by that code itself and never handed to other RustScript code, so its effects are required of the caller, where the call is written. `concurrent`, `concurrent_each` and `fuzz` do the same.
 
 #### A Call Says Whether It Has an Effect
 
