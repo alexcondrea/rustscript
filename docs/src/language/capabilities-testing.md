@@ -231,7 +231,7 @@ coverage:
 
 - A statement is every statement and the last expression of a block, and the body of every `match` arm; a statement over several lines is listed at its first line.
 - A line is covered when any statement on it ran; `if ok { a } else { b }` written on one line lowers the share when one branch never runs but lists no uncovered line.
-- A range of uncovered lines spans the lines without statements between them (blank lines, `}`), so `5-6` can also cover the closing brace after line 6.
+- A range runs from one uncovered statement line to the last: the lines between them hold no statement that ran, only uncovered ones or none at all (blank lines, `}`, a declaration, a `test` block).
 - Only the project's own files count: not the standard modules, not its dependencies, not the code inside `test` blocks. A file without other statements is not listed.
 - Without `--cover` nothing is recorded and the program runs exactly as before.
 
