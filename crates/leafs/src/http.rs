@@ -145,6 +145,12 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
             };
             forward(request, base_url)
         }
+        "dump_client_request" => {
+            let Some(Value::Struct(request)) = args.first() else {
+                return Err("`http::dump_client_request` expects a `ClientRequest`".into());
+            };
+            Ok(Value::String(Arc::new(dump_client_request(request)?)))
+        }
         "dump_request" | "dump_response" => {
             let Some(Value::Struct(message)) = args.first() else {
                 return Err(format!(
@@ -322,16 +328,7 @@ fn send(args: &[Value]) -> Result<Value, String> {
             .find(|(k, _)| k == name)
             .map(|(_, v)| v)
     };
-    let Some(Value::Enum(method)) = field("method") else {
-        return Err("`Http.send` expects `method: Method`".into());
-    };
-    let Some(Value::String(url)) = field("url") else {
-        return Err("`Http.send` expects `url: String`".into());
-    };
-    let body: &[u8] = match field("body") {
-        Some(Value::Bytes(body)) => body.as_slice(),
-        _ => &[],
-    };
+    let body = client_body(request);
     let timeout_ms = timeout_arg(field("timeout_ms"));
     let redirects = match field("redirects") {
         Some(Value::Int(n)) => u32::try_from(*n).unwrap_or(u32::MAX),
@@ -340,6 +337,7 @@ fn send(args: &[Value]) -> Result<Value, String> {
     let tls = TlsOptions::from_value(field("tls"));
     let mut builder = ureq::AgentBuilder::new()
         .timeout(std::time::Duration::from_millis(timeout_ms))
+        .user_agent(USER_AGENT)
         .redirects(redirects);
     if !tls.is_default() {
         match tls.client_config() {
@@ -352,17 +350,7 @@ fn send(args: &[Value]) -> Result<Value, String> {
             }
         }
     }
-    let mut req = builder
-        .build()
-        .request(&method.variant.to_ascii_uppercase(), url);
-    if let Some(Value::Map(headers)) = field("headers") {
-        for (name, value) in headers.iter() {
-            if let (Value::String(name), Value::String(value)) = (name, value) {
-                req = req.set(name, value);
-            }
-        }
-    }
-    let req = accept_gzip(req);
+    let req = client_call(&builder.build(), request, "Http.send")?;
     let sent = if body.is_empty() {
         req.call()
     } else {
@@ -375,6 +363,119 @@ fn send(args: &[Value]) -> Result<Value, String> {
         },
         Err(ureq::Error::Transport(t)) => make_http_err(transport_message(&t, timeout_ms)),
     })
+}
+
+/// The `user-agent` of a client call that sets none.
+const USER_AGENT: &str = concat!("rsc/", env!("CARGO_PKG_VERSION"));
+
+/// The body of a `ClientRequest`.
+fn client_body(request: &StructVal) -> &[u8] {
+    match request.fields.iter().find(|(k, _)| k == "body") {
+        Some((_, Value::Bytes(body))) => body.as_slice(),
+        _ => &[],
+    }
+}
+
+/// The call `agent` makes for `request`: its method, URL and headers, and
+/// `accept-encoding: gzip` unless it names an encoding or a range.
+fn client_call(
+    agent: &ureq::Agent,
+    request: &StructVal,
+    caller: &str,
+) -> Result<ureq::Request, String> {
+    let field = |name: &str| {
+        request
+            .fields
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v)
+    };
+    let Some(Value::Enum(method)) = field("method") else {
+        return Err(format!("`{caller}` expects `method: Method`"));
+    };
+    let Some(Value::String(url)) = field("url") else {
+        return Err(format!("`{caller}` expects `url: String`"));
+    };
+    let mut req = agent.request(&method.variant.to_ascii_uppercase(), url);
+    if let Some(Value::Map(headers)) = field("headers") {
+        for (name, value) in headers.iter() {
+            if let (Value::String(name), Value::String(value)) = (name, value) {
+                req = req.set(name, value);
+            }
+        }
+    }
+    Ok(accept_gzip(req))
+}
+
+/// The HTTP/1.1 text `Http.send` writes for `request`, as Go's
+/// `httputil.DumpRequestOut` gives it: request line, the `host`,
+/// `user-agent` and `accept` the client adds unless the request sets them,
+/// its headers, `accept-encoding`, `content-length` of a body, an empty
+/// line and the body as UTF-8. Names are lowercase; a URL that does not
+/// parse stands in the request line as it is.
+fn dump_client_request(request: &StructVal) -> Result<String, String> {
+    let req = client_call(&ureq::agent(), request, "http::dump_client_request")?;
+    let body = client_body(request);
+    let parsed = req.request_url().ok();
+    let url = parsed.as_ref().map(ureq::RequestUrl::as_url);
+    let mut text = format!(
+        "{} {}",
+        req.method(),
+        url.map_or(req.url(), |url| url.path())
+    );
+    if let Some(query) = url.and_then(|url| url.query()) {
+        text.push('?');
+        text.push_str(query);
+    }
+    text.push_str(" HTTP/1.1\r\n");
+    let mut lines: Vec<(String, String)> = Vec::new();
+    if let Some(url) = url
+        && !req.has("host")
+    {
+        let host = url.host_str().unwrap_or_default();
+        lines.push((
+            "host".to_string(),
+            match url.port() {
+                Some(port) => format!("{host}:{port}"),
+                None => host.to_string(),
+            },
+        ));
+    }
+    if !req.has("user-agent") {
+        lines.push(("user-agent".to_string(), USER_AGENT.to_string()));
+    }
+    if !req.has("accept") {
+        lines.push(("accept".to_string(), "*/*".to_string()));
+    }
+    for name in req.header_names() {
+        let value = req.header(&name).unwrap_or_default().to_string();
+        lines.push((name, value));
+    }
+    let chunked = req
+        .header("transfer-encoding")
+        .and_then(|encoding| encoding.split(',').next_back())
+        .is_some_and(|last| last.trim() == "chunked");
+    if !body.is_empty() && !chunked && !req.has("content-length") {
+        lines.push(("content-length".to_string(), body.len().to_string()));
+    }
+    let (user, password) = url.map_or(("", ""), |url| {
+        (url.username(), url.password().unwrap_or_default())
+    });
+    if (!user.is_empty() || !password.is_empty()) && !req.has("authorization") {
+        lines.push((
+            "authorization".to_string(),
+            format!(
+                "Basic {}",
+                rsc_vm::encode_base64(format!("{user}:{password}").as_bytes())
+            ),
+        ));
+    }
+    for (name, value) in lines {
+        text.push_str(&format!("{name}: {value}\r\n"));
+    }
+    text.push_str("\r\n");
+    text.push_str(&String::from_utf8_lossy(body));
+    Ok(text)
 }
 
 /// Headers that describe one connection, not the message, and do not
@@ -851,6 +952,7 @@ fn timeout_arg(arg: Option<&Value>) -> u64 {
 fn agent_with_timeout(timeout_ms: u64) -> ureq::Agent {
     ureq::AgentBuilder::new()
         .timeout(std::time::Duration::from_millis(timeout_ms))
+        .user_agent(USER_AGENT)
         .build()
 }
 

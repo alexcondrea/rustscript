@@ -2495,3 +2495,73 @@ pub fn main() !Http {
 
     assert_eq!(client(src, &addr).await, "hello, compressed world none");
 }
+
+/// A server that answers its first request `200` and hands what it
+/// received over `received`, header names lowercase.
+fn recording_server() -> (String, std::sync::mpsc::Receiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let (sender, received) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut request = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            let n = stream.read(&mut chunk).unwrap_or(0);
+            request.extend_from_slice(&chunk[..n]);
+            let text = String::from_utf8_lossy(&request).into_owned();
+            if let Some(end) = text.find("\r\n\r\n") {
+                let length = text[..end]
+                    .lines()
+                    .find_map(|line| {
+                        line.to_ascii_lowercase()
+                            .strip_prefix("content-length: ")
+                            .map(|n| n.trim().parse::<usize>().unwrap())
+                    })
+                    .unwrap_or(0);
+                if n == 0 || request.len() >= end + 4 + length {
+                    break;
+                }
+            } else if n == 0 {
+                break;
+            }
+        }
+        let _ =
+            stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+        let text = String::from_utf8_lossy(&request).into_owned();
+        let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+        let mut lines = head.split("\r\n");
+        let mut normalized = format!("{}\r\n", lines.next().unwrap_or_default());
+        for line in lines {
+            let (name, value) = line.split_once(": ").unwrap_or((line, ""));
+            normalized.push_str(&format!("{}: {value}\r\n", name.to_ascii_lowercase()));
+        }
+        normalized.push_str("\r\n");
+        normalized.push_str(body);
+        let _ = sender.send(normalized);
+    });
+    (addr, received)
+}
+
+#[tokio::test]
+async fn dump_client_request_is_what_send_writes() {
+    let (addr, received) = recording_server();
+    let src = r#"
+use std/http::{Http, ClientRequest, Method}
+use std/text
+
+pub fn main() !Http {
+    let req = ClientRequest { method: Method::Put, url: "http://user:pw@ADDR/items?q=a%20b", body: Bytes.from_utf8("hello"), headers: { "x-trace": "7" } }
+    print(http::dump_client_request(req))
+    let _ = Http.send(req)
+}
+"#;
+
+    let dumped = client(src, &addr).await;
+    let sent = received.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    assert_eq!(dumped, sent);
+}

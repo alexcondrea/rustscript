@@ -421,6 +421,45 @@ pub fn main() {
 }
 
 #[test]
+fn dump_client_request_writes_the_headers_the_client_adds() {
+    assert_eq!(
+        run_source(
+            r#"
+use std/http::{ClientRequest, Method}
+use std/text
+
+pub fn main() {
+    let req = ClientRequest { method: Method::Post, url: "http://api.test:8080/items?q=1", body: Bytes.from_utf8("hi"), headers: { "x-a": "1" } }
+    print(http::dump_client_request(req).replace("\r\n", "|"))
+}
+"#
+        ),
+        Ok(format!(
+            "POST /items?q=1 HTTP/1.1|host: api.test:8080|user-agent: rsc/{}|accept: */*|x-a: 1|accept-encoding: gzip|content-length: 2||hi",
+            env!("CARGO_PKG_VERSION")
+        ))
+    );
+}
+
+#[test]
+fn dump_client_request_keeps_the_headers_the_request_sets() {
+    assert_eq!(
+        run_source(
+            r#"
+use std/http::{ClientRequest}
+use std/text
+
+pub fn main() {
+    let req = ClientRequest { url: "https://api.test/", headers: { "host": "other.test", "user-agent": "me", "accept": "text/plain", "accept-encoding": "identity" } }
+    print(http::dump_client_request(req).replace("\r\n", "|"))
+}
+"#
+        ),
+        Ok("GET / HTTP/1.1|host: other.test|user-agent: me|accept: text/plain|accept-encoding: identity||".into())
+    );
+}
+
+#[test]
 fn dump_response_writes_one_line_per_cookie_and_the_length() {
     assert_eq!(
         run_source(
