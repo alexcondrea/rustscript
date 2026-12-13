@@ -1627,6 +1627,58 @@ async fn server_without_client_cas_hands_no_client_certificate_to_routes() {
     );
 }
 
+/// What `Http.send` to the TLS server at `addr` prints when it trusts only
+/// the certificates in the PEM file `root`.
+async fn send_trusting(addr: &str, root: &str) -> String {
+    let src = format!(
+        r#"
+use std/http::{{Http, ClientRequest, Tls, Error}}
+use std/fs::{{Fs}}
+
+pub fn main() -> Result<(), Error> !Http, !Fs {{
+    let tls = Tls {{ root_certificates: Fs.read_text("{root}")? }}
+    match Http.send(ClientRequest {{ url: "https://localhost:{port}/", tls: tls, timeout_ms: 5000 }}) {{
+        Ok(res) => println("${{res.status}}"),
+        Err(_) => println("error"),
+    }}
+    Ok(())
+}}
+"#,
+        port = addr.rsplit(':').next().unwrap(),
+    );
+    client(&src, addr).await
+}
+
+#[tokio::test]
+async fn server_takes_a_renewed_certificate_without_a_restart() {
+    let dir = std::env::temp_dir().join(format!("rsc_cert_reload_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (certificate, key) = (dir.join("cert.pem"), dir.join("key.pem"));
+    std::fs::copy(testdata("server.pem"), &certificate).unwrap();
+    std::fs::copy(testdata("server.key"), &key).unwrap();
+    let addr = serve_with(crate::ServerSettings {
+        tls: Some(crate::ServerTls {
+            certificate: certificate.clone(),
+            key: key.clone(),
+            client_ca: None,
+        }),
+        ..crate::ServerSettings::default()
+    })
+    .await;
+    let before = send_trusting(&addr, &testdata("ca.pem")).await;
+    std::fs::write(&certificate, b"being renewed").unwrap();
+    let while_broken = send_trusting(&addr, &testdata("ca.pem")).await;
+    std::fs::copy(testdata("other.pem"), &certificate).unwrap();
+    std::fs::copy(testdata("other.key"), &key).unwrap();
+    let after = send_trusting(&addr, &testdata("other.pem")).await;
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(
+        (before, while_broken, after),
+        ("200".into(), "200".into(), "200".into())
+    );
+}
+
 #[test]
 fn client_cas_without_a_certificate_are_refused() {
     let args = ["--tls-client-ca".to_string(), "ca.pem".to_string()];

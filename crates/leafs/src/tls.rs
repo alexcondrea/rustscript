@@ -160,9 +160,10 @@ impl TlsOptions {
 }
 
 /// The configuration of a server that answers HTTPS with the certificate
-/// chain and private key in the PEM files `certificate` and `key`; with
-/// `client_ca`, a PEM file of certificate authorities, it takes only a
-/// client that proves itself with a certificate one of them signed.
+/// chain and private key in the PEM files `certificate` and `key`, read
+/// again once they change; with `client_ca`, a PEM file of certificate
+/// authorities, it takes only a client that proves itself with a
+/// certificate one of them signed.
 pub(crate) fn server_config(
     certificate: &std::path::Path,
     key: &std::path::Path,
@@ -176,13 +177,92 @@ pub(crate) fn server_config(
         Some(path) => Some(client_roots(&read(path)?, &path.display().to_string())?),
         None => None,
     };
-    let chain = certificates(&read(certificate)?, &certificate.display().to_string())?;
-    let key = private_key(&read(key)?, &key.display().to_string())?;
-    let mut config = server_builder(client_roots)?
-        .with_single_cert(chain, key)
-        .map_err(|e| format!("the TLS certificate and key do not fit: {e}"))?;
+    let resolver = ReloadingCertificate::new(
+        certificate,
+        key,
+        Arc::new(rustls::crypto::ring::default_provider()),
+    )?;
+    let mut config = server_builder(client_roots)?.with_cert_resolver(Arc::new(resolver));
     config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     Ok(Arc::new(config))
+}
+
+/// The certificate and key a server answers with, read again from their
+/// files at the first handshake after either file changed (its time or
+/// size), so a renewed certificate is served without a restart. A new pair
+/// that cannot be read or does not fit is logged and the previous one kept.
+#[derive(Debug)]
+struct ReloadingCertificate {
+    certificate: std::path::PathBuf,
+    key: std::path::PathBuf,
+    provider: Arc<CryptoProvider>,
+    current: std::sync::Mutex<(FileStamps, Arc<rustls::sign::CertifiedKey>)>,
+}
+
+/// When and how large the certificate and key file were last seen.
+type FileStamps = [Option<(std::time::SystemTime, u64)>; 2];
+
+impl ReloadingCertificate {
+    fn new(
+        certificate: &std::path::Path,
+        key: &std::path::Path,
+        provider: Arc<CryptoProvider>,
+    ) -> Result<Self, String> {
+        let stamps = file_stamps(certificate, key);
+        let loaded = certified_key(certificate, key, &provider)?;
+        Ok(Self {
+            certificate: certificate.to_path_buf(),
+            key: key.to_path_buf(),
+            provider,
+            current: std::sync::Mutex::new((stamps, loaded)),
+        })
+    }
+}
+
+impl rustls::server::ResolvesServerCert for ReloadingCertificate {
+    fn resolve(
+        &self,
+        _hello: rustls::server::ClientHello<'_>,
+    ) -> Option<Arc<rustls::sign::CertifiedKey>> {
+        let stamps = file_stamps(&self.certificate, &self.key);
+        let mut current = self.current.lock().unwrap_or_else(|e| e.into_inner());
+        if stamps != current.0 {
+            current.0 = stamps;
+            match certified_key(&self.certificate, &self.key, &self.provider) {
+                Ok(loaded) => current.1 = loaded,
+                Err(message) => crate::log::emit(
+                    crate::log::Level::Error,
+                    "the changed TLS certificate is not taken; the previous one is served",
+                    &[("error".to_string(), message)],
+                ),
+            }
+        }
+        Some(Arc::clone(&current.1))
+    }
+}
+
+fn file_stamps(certificate: &std::path::Path, key: &std::path::Path) -> FileStamps {
+    let stamp = |path: &std::path::Path| {
+        let meta = std::fs::metadata(path).ok()?;
+        Some((meta.modified().ok()?, meta.len()))
+    };
+    [stamp(certificate), stamp(key)]
+}
+
+fn certified_key(
+    certificate: &std::path::Path,
+    key: &std::path::Path,
+    provider: &CryptoProvider,
+) -> Result<Arc<rustls::sign::CertifiedKey>, String> {
+    let read = |path: &std::path::Path| {
+        std::fs::read_to_string(path)
+            .map_err(|e| format!("cannot read the TLS file `{}`: {e}", path.display()))
+    };
+    let chain = certificates(&read(certificate)?, &certificate.display().to_string())?;
+    let key = private_key(&read(key)?, &key.display().to_string())?;
+    rustls::sign::CertifiedKey::from_der(chain, key, provider)
+        .map(Arc::new)
+        .map_err(|e| format!("the TLS certificate and key do not fit: {e}"))
 }
 
 /// The configuration of a server that answers TLS with the certificate
