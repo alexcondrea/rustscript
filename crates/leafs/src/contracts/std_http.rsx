@@ -34,6 +34,9 @@ pub struct Request {
     pub body: String = "",
     pub raw_body: Bytes = Bytes.from_utf8(""),
     pub query_all: Map<String, List<String>> = {},
+    // The DER certificate the client proved itself with, on a server
+    // started with `--tls-client-ca`; `None` without one.
+    pub client_cert: Bytes? = None,
 }
 
 impl Request {

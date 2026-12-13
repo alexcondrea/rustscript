@@ -23,7 +23,10 @@ pub struct Request {
     pub body: String = "",
     pub raw_body: Bytes = Bytes.from_utf8(""),
     pub query_all: Map<String, List<String>> = {},
+    pub client_cert: Bytes? = None,
 }
+// `client_cert` is the DER certificate the client proved itself with on a server started with
+// `--tls-client-ca` (mutual TLS); `None` otherwise. `crypto_pki::parse_certificate` of the leaf `crypto_pki` reads it.
 // Helpers: Request.get(url), Request.post(url, body = ""), req.with_header(k, v), req.accepts_html()
 // `query` is URL-decoded in tests and in `rsc dev` alike: `?q=a+b&l=Sci%20ence` gives "a b" and "Sci ence".
 // A key that comes more than once has its last value in `query` and every value in `query_all`:

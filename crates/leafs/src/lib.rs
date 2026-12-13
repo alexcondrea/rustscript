@@ -634,6 +634,7 @@ pub fn static_files_are_served_safely() -> Bool !Http {{
             &axum::http::HeaderMap::new(),
             "{\"ok\":true}".to_string(),
             b"{\"ok\":true}".to_vec(),
+            None,
         );
         let Value::Struct(s) = req else {
             panic!("expected Request struct");
@@ -902,6 +903,7 @@ test "http::parse_multipart rejects missing or invalid content-type" {
             &hdrs,
             body_str,
             payload,
+            None,
         );
 
         let res = vm

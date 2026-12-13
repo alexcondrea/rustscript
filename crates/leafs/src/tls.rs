@@ -160,21 +160,27 @@ impl TlsOptions {
 }
 
 /// The configuration of a server that answers HTTPS with the certificate
-/// chain and private key in the PEM files `certificate` and `key`.
+/// chain and private key in the PEM files `certificate` and `key`; with
+/// `client_ca`, a PEM file of certificate authorities, it takes only a
+/// client that proves itself with a certificate one of them signed.
 pub(crate) fn server_config(
     certificate: &std::path::Path,
     key: &std::path::Path,
+    client_ca: Option<&std::path::Path>,
 ) -> Result<Arc<rustls::ServerConfig>, String> {
     let read = |path: &std::path::Path| {
         std::fs::read_to_string(path)
             .map_err(|e| format!("cannot read the TLS file `{}`: {e}", path.display()))
     };
-    let mut config = server_config_of_pem(
-        &read(certificate)?,
-        &certificate.display().to_string(),
-        &read(key)?,
-        &key.display().to_string(),
-    )?;
+    let client_roots = match client_ca {
+        Some(path) => Some(client_roots(&read(path)?, &path.display().to_string())?),
+        None => None,
+    };
+    let chain = certificates(&read(certificate)?, &certificate.display().to_string())?;
+    let key = private_key(&read(key)?, &key.display().to_string())?;
+    let mut config = server_builder(client_roots)?
+        .with_single_cert(chain, key)
+        .map_err(|e| format!("the TLS certificate and key do not fit: {e}"))?;
     config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     Ok(Arc::new(config))
 }
@@ -189,16 +195,46 @@ pub(crate) fn server_config_of_pem(
     key_name: &str,
 ) -> Result<rustls::ServerConfig, String> {
     let chain = certificates(certificate, certificate_name)?;
-    let key = PrivateKeyDer::from_pem_slice(key.as_bytes()).map_err(|_| {
-        format!("`{key_name}` holds no PEM private key (`-----BEGIN PRIVATE KEY-----`)")
-    })?;
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    rustls::ServerConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .map_err(|e| format!("TLS cannot be set up: {e}"))?
-        .with_no_client_auth()
+    let key = private_key(key, key_name)?;
+    server_builder(None)?
         .with_single_cert(chain, key)
         .map_err(|e| format!("the TLS certificate and key do not fit: {e}"))
+}
+
+/// The certificate authorities in the PEM text `pem`, which messages call
+/// `name`, that a client certificate must be signed by.
+fn client_roots(pem: &str, name: &str) -> Result<RootCertStore, String> {
+    let mut roots = RootCertStore::empty();
+    for certificate in certificates(pem, name)? {
+        roots
+            .add(certificate)
+            .map_err(|e| format!("a certificate of `{name}` cannot be trusted: {e}"))?;
+    }
+    Ok(roots)
+}
+
+fn private_key(pem: &str, name: &str) -> Result<PrivateKeyDer<'static>, String> {
+    PrivateKeyDer::from_pem_slice(pem.as_bytes())
+        .map_err(|_| format!("`{name}` holds no PEM private key (`-----BEGIN PRIVATE KEY-----`)"))
+}
+
+/// A server configuration that still needs its certificate, asking every
+/// client for a certificate signed by `client_roots` when they are given.
+fn server_builder(
+    client_roots: Option<RootCertStore>,
+) -> Result<rustls::ConfigBuilder<rustls::ServerConfig, rustls::server::WantsServerCert>, String> {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let builder = rustls::ServerConfig::builder_with_provider(Arc::clone(&provider))
+        .with_safe_default_protocol_versions()
+        .map_err(|e| format!("TLS cannot be set up: {e}"))?;
+    Ok(match client_roots {
+        None => builder.with_no_client_auth(),
+        Some(roots) => builder.with_client_cert_verifier(
+            rustls::server::WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider)
+                .build()
+                .map_err(|e| format!("client certificates cannot be checked: {e}"))?,
+        ),
+    })
 }
 
 fn certificates(pem: &str, name: &str) -> Result<Vec<CertificateDer<'static>>, String> {

@@ -94,15 +94,19 @@ impl Default for ServerSettings {
 pub struct ServerTls {
     pub certificate: PathBuf,
     pub key: PathBuf,
+    /// PEM file of the certificate authorities a client certificate must
+    /// be signed by; with it every client has to prove itself.
+    pub client_ca: Option<PathBuf>,
 }
 
 impl ServerSettings {
-    /// Reads `--tls-cert <file>`, `--tls-key <file>`, `--body-limit
-    /// <bytes>` and `--request-timeout <ms>` from `args`, each falling back
-    /// to `RSC_TLS_CERT`, `RSC_TLS_KEY`, `RSC_BODY_LIMIT` and
-    /// `RSC_REQUEST_TIMEOUT`. A certificate without a key, or the other way
-    /// round, a limit that is not a number and a time limit of zero are
-    /// errors.
+    /// Reads `--tls-cert <file>`, `--tls-key <file>`, `--tls-client-ca
+    /// <file>`, `--body-limit <bytes>` and `--request-timeout <ms>` from
+    /// `args`, each falling back to `RSC_TLS_CERT`, `RSC_TLS_KEY`,
+    /// `RSC_TLS_CLIENT_CA`, `RSC_BODY_LIMIT` and `RSC_REQUEST_TIMEOUT`. A
+    /// certificate without a key, or the other way round, client CAs
+    /// without a certificate, a limit that is not a number and a time limit
+    /// of zero are errors.
     pub fn from_args_and_env(args: &[String]) -> Result<Self, String> {
         let flag = |name: &str, variable: &str| -> Result<Option<String>, String> {
             match args.iter().position(|arg| arg == name) {
@@ -113,6 +117,7 @@ impl ServerSettings {
                 None => Ok(std::env::var(variable).ok().filter(|v| !v.is_empty())),
             }
         };
+        let client_ca = flag("--tls-client-ca", "RSC_TLS_CLIENT_CA")?.map(PathBuf::from);
         let tls = match (
             flag("--tls-cert", "RSC_TLS_CERT")?,
             flag("--tls-key", "RSC_TLS_KEY")?,
@@ -120,7 +125,13 @@ impl ServerSettings {
             (Some(certificate), Some(key)) => Some(ServerTls {
                 certificate: PathBuf::from(certificate),
                 key: PathBuf::from(key),
+                client_ca,
             }),
+            (None, None) if client_ca.is_some() => {
+                return Err(
+                    "`--tls-client-ca` needs `--tls-cert` and `--tls-key`: client certificates are checked over HTTPS only".into(),
+                );
+            }
             (None, None) => None,
             (Some(_), None) => {
                 return Err(
@@ -192,7 +203,10 @@ pub fn serve_http(
 
 fn tls_config(settings: &ServerSettings) -> Result<Option<Arc<rustls::ServerConfig>>, String> {
     match &settings.tls {
-        Some(files) => crate::tls::server_config(&files.certificate, &files.key).map(Some),
+        Some(files) => {
+            crate::tls::server_config(&files.certificate, &files.key, files.client_ca.as_deref())
+                .map(Some)
+        }
         None => Ok(None),
     }
 }
@@ -303,8 +317,14 @@ async fn serve(
     Ok(())
 }
 
-/// A connection ready for HTTP and whether its client chose HTTP/2.
-type Accepted<Io> = (Io, bool);
+/// A connection ready for HTTP, whether its client chose HTTP/2 and the
+/// certificate it proved itself with.
+type Accepted<Io> = (Io, bool, Option<ClientCert>);
+
+/// The DER certificate a client proved itself with in the TLS handshake,
+/// which every request of its connection carries.
+#[derive(Clone)]
+struct ClientCert(Arc<Vec<u8>>);
 
 /// Serves every connection `connections` hands over until `stop` completes,
 /// then takes no new one and answers the requests already running. A
@@ -320,14 +340,18 @@ async fn serve_connections<Io>(
     let graceful = hyper_util::server::graceful::GracefulShutdown::new();
     let mut stop = std::pin::pin!(stop);
     loop {
-        let (io, http2) = tokio::select! {
+        let (io, http2, client_cert) = tokio::select! {
             next = connections.recv() => match next {
                 Some(connection) => connection,
                 None => break,
             },
             () = &mut stop => break,
         };
-        let service = hyper_util::service::TowerToHyperService::new(app.clone());
+        let app = match client_cert {
+            Some(cert) => app.clone().layer(axum::Extension(cert)),
+            None => app.clone(),
+        };
+        let service = hyper_util::service::TowerToHyperService::new(app);
         let watcher = graceful.watcher();
         tokio::spawn(async move {
             let builder =
@@ -358,7 +382,7 @@ fn plain_connections(
             };
             match accepted {
                 Ok((stream, _)) => {
-                    if sender.send((stream, false)).await.is_err() {
+                    if sender.send((stream, false, None)).await.is_err() {
                         return;
                     }
                 }
@@ -399,8 +423,13 @@ fn tls_connections(
                 if let Ok(Ok(tls)) =
                     tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await
                 {
-                    let http2 = tls.get_ref().1.alpn_protocol() == Some(b"h2".as_slice());
-                    let _ = sender.send((tls, http2)).await;
+                    let session = tls.get_ref().1;
+                    let http2 = session.alpn_protocol() == Some(b"h2".as_slice());
+                    let client_cert = session
+                        .peer_certificates()
+                        .and_then(|chain| chain.first())
+                        .map(|cert| ClientCert(Arc::new(cert.to_vec())));
+                    let _ = sender.send((tls, http2, client_cert)).await;
                 }
             });
         }
@@ -443,6 +472,10 @@ async fn answer_request(
     deadline: Option<std::time::Instant>,
 ) -> AxumResponse {
     let (parts, body) = req.into_parts();
+    let client_cert = parts
+        .extensions
+        .get::<ClientCert>()
+        .map(|cert| cert.0.clone());
     let req_path = parts.uri.path().to_string();
     let Some(method_variant) = method_variant(&parts.method) else {
         return AxumResponse::builder()
@@ -484,6 +517,7 @@ async fn answer_request(
         &parts.headers,
         body_str,
         raw_body,
+        client_cert.as_deref().map(Vec::as_slice),
     );
 
     let make_vm = state.make_vm.clone();
@@ -551,6 +585,7 @@ pub(crate) fn build_rsc_request(
     headers: &axum::http::HeaderMap,
     body: String,
     raw_body: Vec<u8>,
+    client_cert: Option<&[u8]>,
 ) -> Value {
     let method_variant = method_variant(method).unwrap_or("Get");
     let method_val = Value::Enum(Arc::new(EnumVal {
@@ -616,6 +651,12 @@ pub(crate) fn build_rsc_request(
             (
                 "query_all".to_string(),
                 Value::Map(Arc::new(crate::url::query_lists(uri.query().unwrap_or("")))),
+            ),
+            (
+                "client_cert".to_string(),
+                Value::Option(
+                    client_cert.map(|der| Box::new(Value::Bytes(Arc::new(der.to_vec())))),
+                ),
             ),
         ],
     }))

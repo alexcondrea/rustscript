@@ -622,7 +622,8 @@ fn execute_extracted_bundle(bundle_root: &Path) -> ExitCode {
                     }
                     i += 2;
                 }
-                "--tls-cert" | "--tls-key" | "--body-limit" | "--request-timeout" => i += 2,
+                "--tls-cert" | "--tls-key" | "--tls-client-ca" | "--body-limit"
+                | "--request-timeout" => i += 2,
                 _ => i += 1,
             }
         }

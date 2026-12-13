@@ -113,6 +113,7 @@ fn print_usage() {
            --db <PATH>         SQLite database path or `:memory:` (default: RSC_DATABASE_URL or ./app.db)\n  \
            --tls-cert <FILE>   PEM certificate chain: serve HTTPS, HTTP/2 or 1.1 (default: RSC_TLS_CERT; plain HTTP/1.1 without)\n  \
            --tls-key <FILE>    PEM private key of the certificate (default: RSC_TLS_KEY)\n  \
+           --tls-client-ca <FILE>  PEM CAs: require a client certificate they signed (default: RSC_TLS_CLIENT_CA)\n  \
            --body-limit <N>    Largest request body in bytes (default: RSC_BODY_LIMIT or 10485760)\n  \
            --request-timeout <MS>  Longest a request may run, then 503 (default: RSC_REQUEST_TIMEOUT or no limit)\n  \
            --dts <PATH>        Output path for synced TypeScript definitions (default: ./.rsc/types.d.ts)",
@@ -1256,7 +1257,8 @@ fn cmd_dev(args: &[String]) -> ExitCode {
                 }
                 i += 2;
             }
-            "--tls-cert" | "--tls-key" | "--body-limit" | "--request-timeout" => i += 2,
+            "--tls-cert" | "--tls-key" | "--tls-client-ca" | "--body-limit"
+            | "--request-timeout" => i += 2,
             other if !other.starts_with('-') => {
                 target = PathBuf::from(other);
                 i += 1;

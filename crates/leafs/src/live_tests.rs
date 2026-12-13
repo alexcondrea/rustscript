@@ -1552,6 +1552,7 @@ fn https_settings() -> crate::ServerSettings {
         tls: Some(crate::ServerTls {
             certificate: testdata("server.pem").into(),
             key: testdata("server.key").into(),
+            client_ca: None,
         }),
         ..crate::ServerSettings::default()
     }
@@ -1565,6 +1566,72 @@ async fn server_with_a_certificate_answers_https() {
         send_over_tls(&addr, "Tls { root_certificates: root }").await,
         "200 got 0"
     );
+}
+
+/// Answers with the size of the client certificate, `none` without one.
+const CLIENT_CERT_SIZE: &str = r#"
+use std/http::{Request, Response, Error}
+
+pub fn routes(req: Request) -> Result<Response, Error> {
+    match req.client_cert {
+        Some(der) => Ok(Response { status: 200, body: "${der.len()}" }),
+        None => Ok(Response { status: 200, body: "none" }),
+    }
+}
+"#;
+
+fn mutual_tls_settings() -> crate::ServerSettings {
+    let mut settings = https_settings();
+    if let Some(tls) = settings.tls.as_mut() {
+        tls.client_ca = Some(testdata("ca.pem").into());
+    }
+    settings
+}
+
+#[tokio::test]
+async fn server_with_client_cas_hands_the_client_certificate_to_routes() {
+    let addr = serve_program_with(CLIENT_CERT_SIZE, mutual_tls_settings()).await;
+    let expected = certificates("client.pem")[0].len();
+
+    assert_eq!(
+        send_over_tls(
+            &addr,
+            "Tls { root_certificates: root, client_certificate: certificate, client_key: key }"
+        )
+        .await,
+        format!("200 {expected}")
+    );
+}
+
+#[tokio::test]
+async fn server_with_client_cas_refuses_a_client_without_a_certificate() {
+    let addr = serve_program_with(CLIENT_CERT_SIZE, mutual_tls_settings()).await;
+
+    assert_eq!(
+        send_over_tls(&addr, "Tls { root_certificates: root }").await,
+        "error"
+    );
+}
+
+#[tokio::test]
+async fn server_without_client_cas_hands_no_client_certificate_to_routes() {
+    let addr = serve_program_with(CLIENT_CERT_SIZE, https_settings()).await;
+
+    assert_eq!(
+        send_over_tls(
+            &addr,
+            "Tls { root_certificates: root, client_certificate: certificate, client_key: key }"
+        )
+        .await,
+        "200 none"
+    );
+}
+
+#[test]
+fn client_cas_without_a_certificate_are_refused() {
+    let args = ["--tls-client-ca".to_string(), "ca.pem".to_string()];
+
+    assert!(crate::ServerSettings::from_args_and_env(&args).is_err());
 }
 
 #[tokio::test]
