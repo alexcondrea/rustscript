@@ -317,14 +317,19 @@ async fn serve(
     Ok(())
 }
 
-/// A connection ready for HTTP, whether its client chose HTTP/2 and the
-/// certificate it proved itself with.
-type Accepted<Io> = (Io, bool, Option<ClientCert>);
+/// A connection ready for HTTP, whether its client chose HTTP/2 and who
+/// is at its other end.
+type Accepted<Io> = (Io, bool, Peer);
 
-/// The DER certificate a client proved itself with in the TLS handshake,
-/// which every request of its connection carries.
-#[derive(Clone)]
-struct ClientCert(Arc<Vec<u8>>);
+/// The other end of a connection, which every request of it carries: its
+/// address, whether it came over TLS and the DER certificate it proved
+/// itself with in the handshake.
+#[derive(Clone, Default)]
+pub(crate) struct Peer {
+    pub(crate) remote_addr: String,
+    pub(crate) secure: bool,
+    pub(crate) client_cert: Option<Arc<Vec<u8>>>,
+}
 
 /// Serves every connection `connections` hands over until `stop` completes,
 /// then takes no new one and answers the requests already running. A
@@ -340,18 +345,15 @@ async fn serve_connections<Io>(
     let graceful = hyper_util::server::graceful::GracefulShutdown::new();
     let mut stop = std::pin::pin!(stop);
     loop {
-        let (io, http2, client_cert) = tokio::select! {
+        let (io, http2, peer) = tokio::select! {
             next = connections.recv() => match next {
                 Some(connection) => connection,
                 None => break,
             },
             () = &mut stop => break,
         };
-        let app = match client_cert {
-            Some(cert) => app.clone().layer(axum::Extension(cert)),
-            None => app.clone(),
-        };
-        let service = hyper_util::service::TowerToHyperService::new(app);
+        let service =
+            hyper_util::service::TowerToHyperService::new(app.clone().layer(axum::Extension(peer)));
         let watcher = graceful.watcher();
         tokio::spawn(async move {
             let builder =
@@ -381,8 +383,12 @@ fn plain_connections(
                 () = sender.closed() => return,
             };
             match accepted {
-                Ok((stream, _)) => {
-                    if sender.send((stream, false, None)).await.is_err() {
+                Ok((stream, address)) => {
+                    let peer = Peer {
+                        remote_addr: address.to_string(),
+                        ..Peer::default()
+                    };
+                    if sender.send((stream, false, peer)).await.is_err() {
                         return;
                     }
                 }
@@ -411,8 +417,8 @@ fn tls_connections(
                 accepted = listener.accept() => accepted,
                 () = sender.closed() => return,
             };
-            let stream = match accepted {
-                Ok((stream, _)) => stream,
+            let (stream, address) = match accepted {
+                Ok(accepted) => accepted,
                 Err(_) => {
                     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                     continue;
@@ -425,11 +431,15 @@ fn tls_connections(
                 {
                     let session = tls.get_ref().1;
                     let http2 = session.alpn_protocol() == Some(b"h2".as_slice());
-                    let client_cert = session
-                        .peer_certificates()
-                        .and_then(|chain| chain.first())
-                        .map(|cert| ClientCert(Arc::new(cert.to_vec())));
-                    let _ = sender.send((tls, http2, client_cert)).await;
+                    let peer = Peer {
+                        remote_addr: address.to_string(),
+                        secure: true,
+                        client_cert: session
+                            .peer_certificates()
+                            .and_then(|chain| chain.first())
+                            .map(|cert| Arc::new(cert.to_vec())),
+                    };
+                    let _ = sender.send((tls, http2, peer)).await;
                 }
             });
         }
@@ -472,10 +482,7 @@ async fn answer_request(
     deadline: Option<std::time::Instant>,
 ) -> AxumResponse {
     let (parts, body) = req.into_parts();
-    let client_cert = parts
-        .extensions
-        .get::<ClientCert>()
-        .map(|cert| cert.0.clone());
+    let peer = parts.extensions.get::<Peer>().cloned();
     let req_path = parts.uri.path().to_string();
     let Some(method_variant) = method_variant(&parts.method) else {
         return AxumResponse::builder()
@@ -517,7 +524,7 @@ async fn answer_request(
         &parts.headers,
         body_str,
         raw_body,
-        client_cert.as_deref().map(Vec::as_slice),
+        peer.as_ref(),
     );
 
     let make_vm = state.make_vm.clone();
@@ -585,7 +592,7 @@ pub(crate) fn build_rsc_request(
     headers: &axum::http::HeaderMap,
     body: String,
     raw_body: Vec<u8>,
-    client_cert: Option<&[u8]>,
+    peer: Option<&Peer>,
 ) -> Value {
     let method_variant = method_variant(method).unwrap_or("Get");
     let method_val = Value::Enum(Arc::new(EnumVal {
@@ -655,8 +662,20 @@ pub(crate) fn build_rsc_request(
             (
                 "client_cert".to_string(),
                 Value::Option(
-                    client_cert.map(|der| Box::new(Value::Bytes(Arc::new(der.to_vec())))),
+                    peer.and_then(|peer| peer.client_cert.as_ref())
+                        .map(|der| Box::new(Value::Bytes(Arc::clone(der)))),
                 ),
+            ),
+            (
+                "remote_addr".to_string(),
+                Value::String(Arc::new(
+                    peer.map(|peer| peer.remote_addr.clone())
+                        .unwrap_or_default(),
+                )),
+            ),
+            (
+                "secure".to_string(),
+                Value::Bool(peer.is_some_and(|peer| peer.secure)),
             ),
         ],
     }))

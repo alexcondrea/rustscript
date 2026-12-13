@@ -380,6 +380,60 @@ pub fn main() {
 }
 "#
         ),
-        Ok(r#"true http://api:8080/v1/items?q=a+b&q=c {"x-a": "1"} hi 0"#.into())
+        Ok(r#"true http://api:8080/v1/items?q=a+b&q=c {"x-a": "1", "x-forwarded-host": "proxy.test", "x-forwarded-proto": "http"} hi 0"#.into())
+    );
+}
+
+#[test]
+fn forward_tells_the_next_server_who_asked() {
+    assert_eq!(
+        run_source(
+            r#"
+use std/http::{Request}
+
+pub fn main() {
+    let req = Request { ...Request.get("/a").with_header("host", "shop.test").with_header("x-forwarded-for", "203.0.113.9"), remote_addr: "10.0.0.7:51000", secure: true }
+    let sent = http::forward(req, "http://api:8080")
+    println("${sent.headers["x-forwarded-for"] ?? "-"} | ${sent.headers["x-forwarded-host"] ?? "-"} | ${sent.headers["x-forwarded-proto"] ?? "-"}")
+}
+"#
+        ),
+        Ok("203.0.113.9, 10.0.0.7 | shop.test | https".into())
+    );
+}
+
+#[test]
+fn dump_request_writes_the_wire_text_with_the_host_first() {
+    assert_eq!(
+        run_source(
+            r#"
+use std/http::{Request}
+use std/text
+
+pub fn main() {
+    let req = Request.post("/items?q=a+b", "hi").with_header("x-a", "1").with_header("host", "shop.test")
+    print(http::dump_request(req).replace("\r\n", "|"))
+}
+"#
+        ),
+        Ok("POST /items?q=a+b HTTP/1.1|host: shop.test|x-a: 1||hi".into())
+    );
+}
+
+#[test]
+fn dump_response_writes_one_line_per_cookie_and_the_length() {
+    assert_eq!(
+        run_source(
+            r#"
+use std/http::{Response}
+use std/text
+
+pub fn main() {
+    let res = http::text("ok", 404).with_header("set-cookie", "a=1").with_header("set-cookie", "b=2")
+    print(http::dump_response(res).replace("\r\n", "|"))
+}
+"#
+        ),
+        Ok("HTTP/1.1 404 Not Found|content-type: text/plain; charset=utf-8|set-cookie: a=1|set-cookie: b=2|content-length: 2||ok".into())
     );
 }

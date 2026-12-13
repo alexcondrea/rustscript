@@ -37,6 +37,10 @@ pub struct Request {
     // The DER certificate the client proved itself with, on a server
     // started with `--tls-client-ca`; `None` without one.
     pub client_cert: Bytes? = None,
+    // The address of the client, `ip:port`, and whether it came over TLS;
+    // `""` and `false` for a request a test builds.
+    pub remote_addr: String = "",
+    pub secure: Bool = false,
 }
 
 impl Request {
@@ -212,7 +216,21 @@ pub fn extension_of(content_type: String) -> String?
 // `connection` names) stay behind, and a redirect is not followed but comes
 // back as the answer. A route answering `Http.send(http::forward(req,
 // base_url))` is the whole proxy; change the fields with `{ ...request, timeout_ms: 5000 }`.
+//
+// The headers `x-forwarded-for` (the client IP of `req.remote_addr` added
+// to the one `req` came with), `x-forwarded-host` (its `host`) and
+// `x-forwarded-proto` (`https` when `req.secure`, else `http`) tell the
+// next server who asked. Bodies go on whole, in both directions: a body
+// is a `String` or `Bytes` value, never a stream.
 pub fn forward(req: Request, base_url: String) -> ClientRequest
+// The HTTP/1.1 text of a request as it came in: request line, `host`
+// first, the headers, an empty line and the body as UTF-8 (Go's
+// `httputil.DumpRequest`), for a log or a test.
+pub fn dump_request(req: Request) -> String
+// The HTTP/1.1 text of a response: status line, headers, a `set-cookie`
+// line per cookie, `content-length` unless a header gives it, an empty
+// line and the body as UTF-8 (Go's `httputil.DumpResponse`).
+pub fn dump_response(res: Response) -> String
 // `jar` with the cookies the `set_cookies` of `res`, the answer to a
 // request to `url` at `now_ms` (`Clock.unix_ms()`), set: a `Domain` the
 // host of `url` is not in is refused, a cookie without `Path` gets the

@@ -145,6 +145,19 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
             };
             forward(request, base_url)
         }
+        "dump_request" | "dump_response" => {
+            let Some(Value::Struct(message)) = args.first() else {
+                return Err(format!(
+                    "`http::{}` expects a `Request` or `Response`",
+                    ctx.method
+                ));
+            };
+            Ok(Value::String(Arc::new(if ctx.method == "dump_request" {
+                dump_request(message)
+            } else {
+                dump_response(message)
+            })))
+        }
         "store_cookies" => {
             let (Some(jar), Some(Value::String(url)), Some(response), Some(Value::Int(now_ms))) =
                 (args.first(), args.get(1), args.get(2), args.get(3))
@@ -377,6 +390,178 @@ fn stays_behind(name: &str, connection: &str) -> bool {
             .any(|listed| listed.trim().eq_ignore_ascii_case(name))
 }
 
+/// The HTTP/1.1 text of `request` as it came over the wire, as Go's
+/// `httputil.DumpRequest` writes it: request line, `host` first, the other
+/// headers, an empty line and the body, which is read as UTF-8.
+fn dump_request(request: &StructVal) -> String {
+    let field = |name: &str| {
+        request
+            .fields
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v)
+    };
+    let method = match field("method") {
+        Some(Value::Enum(method)) => method.variant.to_ascii_uppercase(),
+        _ => "GET".to_string(),
+    };
+    let path = match field("path") {
+        Some(Value::String(path)) => path.to_string(),
+        _ => "/".to_string(),
+    };
+    let query = match field("query_all") {
+        Some(Value::Map(query)) => crate::url::build_query(query),
+        _ => String::new(),
+    };
+    let mut text = format!("{method} {path}");
+    if !query.is_empty() {
+        text.push('?');
+        text.push_str(&query);
+    }
+    text.push_str(" HTTP/1.1\r\n");
+    let mut lines = header_lines(field("headers"));
+    lines.sort_by_key(|(name, _)| !name.eq_ignore_ascii_case("host"));
+    for (name, value) in lines {
+        text.push_str(&format!("{name}: {value}\r\n"));
+    }
+    text.push_str("\r\n");
+    text.push_str(&body_text(field("raw_body"), field("body")));
+    text
+}
+
+/// The HTTP/1.1 text of `response` as a server sends it, as Go's
+/// `httputil.DumpResponse` writes it: status line, the headers, one
+/// `set-cookie` line per cookie, `content-length` unless a header gives
+/// it, an empty line and the body, which is read as UTF-8.
+fn dump_response(response: &StructVal) -> String {
+    let field = |name: &str| {
+        response
+            .fields
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v)
+    };
+    let status = match field("status") {
+        Some(Value::Int(status)) => *status,
+        _ => 200,
+    };
+    let reason = u16::try_from(status)
+        .ok()
+        .and_then(|code| axum::http::StatusCode::from_u16(code).ok())
+        .and_then(|code| code.canonical_reason())
+        .unwrap_or("");
+    let mut text = format!("HTTP/1.1 {status} {reason}").trim_end().to_string();
+    text.push_str("\r\n");
+    let lines = header_lines(field("headers"));
+    let body = match field("raw_body") {
+        Some(Value::Option(Some(raw))) => match raw.as_ref() {
+            Value::Bytes(raw) => raw.to_vec(),
+            _ => Vec::new(),
+        },
+        _ => match field("body") {
+            Some(Value::String(body)) => body.as_bytes().to_vec(),
+            _ => Vec::new(),
+        },
+    };
+    let has_length = lines
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("content-length"));
+    for (name, value) in lines {
+        text.push_str(&format!("{name}: {value}\r\n"));
+    }
+    if let Some(Value::List(cookies)) = field("set_cookies") {
+        for cookie in cookies.iter() {
+            if let Value::String(cookie) = cookie {
+                text.push_str(&format!("set-cookie: {cookie}\r\n"));
+            }
+        }
+    }
+    if !has_length {
+        text.push_str(&format!("content-length: {}\r\n", body.len()));
+    }
+    text.push_str("\r\n");
+    text.push_str(&String::from_utf8_lossy(&body));
+    text
+}
+
+fn header_lines(headers: Option<&Value>) -> Vec<(String, String)> {
+    match headers {
+        Some(Value::Map(headers)) => headers
+            .iter()
+            .filter_map(|(name, value)| match (name, value) {
+                (Value::String(name), Value::String(value)) => {
+                    Some((name.to_string(), value.to_string()))
+                }
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The body of a request: its bytes read as UTF-8, or its text.
+fn body_text(raw: Option<&Value>, body: Option<&Value>) -> String {
+    match (raw, body) {
+        (Some(Value::Bytes(raw)), _) if !raw.is_empty() => {
+            String::from_utf8_lossy(raw).into_owned()
+        }
+        (_, Some(Value::String(body))) => body.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// Tells the next server who asked, as Go's `httputil.ReverseProxy` does:
+/// the client IP added to `x-forwarded-for`, the host it asked for in
+/// `x-forwarded-host` and `http` or `https` in `x-forwarded-proto`.
+fn add_forwarded_headers(
+    headers: &mut Vec<(Value, Value)>,
+    host: Option<String>,
+    remote_addr: &Option<Value>,
+    secure: &Option<Value>,
+) {
+    let text = |text: &str| Value::String(Arc::new(text.to_string()));
+    let client_ip = match remote_addr {
+        Some(Value::String(address)) if !address.is_empty() => Some(
+            address
+                .parse::<std::net::SocketAddr>()
+                .map(|address| address.ip().to_string())
+                .unwrap_or_else(|_| address.to_string()),
+        ),
+        _ => None,
+    };
+    let before = headers
+        .iter()
+        .find_map(|(name, value)| match (name, value) {
+            (Value::String(name), Value::String(value))
+                if name.eq_ignore_ascii_case("x-forwarded-for") =>
+            {
+                Some(value.to_string())
+            }
+            _ => None,
+        });
+    let forwarded_for = match (before, client_ip) {
+        (Some(before), Some(ip)) => Some(format!("{before}, {ip}")),
+        (before, ip) => before.or(ip),
+    };
+    let proto = if matches!(secure, Some(Value::Bool(true))) {
+        "https"
+    } else {
+        "http"
+    };
+    headers.retain(|(name, _)| {
+        !matches!(name, Value::String(name) if name.eq_ignore_ascii_case("x-forwarded-for")
+            || name.eq_ignore_ascii_case("x-forwarded-host")
+            || name.eq_ignore_ascii_case("x-forwarded-proto"))
+    });
+    if let Some(forwarded_for) = forwarded_for {
+        headers.push((text("x-forwarded-for"), text(&forwarded_for)));
+    }
+    if let Some(host) = host {
+        headers.push((text("x-forwarded-host"), text(&host)));
+    }
+    headers.push((text("x-forwarded-proto"), text(proto)));
+}
+
 /// The `ClientRequest` that sends `request` on to `base_url`: its method,
 /// path below the path of `base_url`, query, body and end-to-end headers,
 /// without following redirects, which go back to the caller.
@@ -401,7 +586,7 @@ fn forward(request: &StructVal, base_url: &str) -> Result<Value, String> {
         url.push('?');
         url.push_str(&query);
     }
-    let headers = match field("headers") {
+    let mut headers: Vec<(Value, Value)> = match field("headers") {
         Some(Value::Map(headers)) => {
             let connection = headers
                 .iter()
@@ -428,6 +613,16 @@ fn forward(request: &StructVal, base_url: &str) -> Result<Value, String> {
         }
         _ => Vec::new(),
     };
+    let host = match field("headers") {
+        Some(Value::Map(asked)) => asked.iter().find_map(|(name, value)| match (name, value) {
+            (Value::String(name), Value::String(value)) if name.eq_ignore_ascii_case("host") => {
+                Some(value.to_string())
+            }
+            _ => None,
+        }),
+        _ => None,
+    };
+    add_forwarded_headers(&mut headers, host, &field("remote_addr"), &field("secure"));
     let method = field("method").ok_or("`http::forward` expects a `Request` with a `method`")?;
     let text = |text: &str| Value::String(Arc::new(text.to_string()));
     Ok(Value::Struct(Arc::new(StructVal {

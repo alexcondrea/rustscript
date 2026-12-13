@@ -24,7 +24,11 @@ pub struct Request {
     pub raw_body: Bytes = Bytes.from_utf8(""),
     pub query_all: Map<String, List<String>> = {},
     pub client_cert: Bytes? = None,
+    pub remote_addr: String = "",
+    pub secure: Bool = false,
 }
+// `remote_addr` is the client's `ip:port` and `secure` whether it came over TLS; a request a test
+// builds has `""` and `false`.
 // `client_cert` is the DER certificate the client proved itself with on a server started with
 // `--tls-client-ca` (mutual TLS); `None` otherwise. `crypto_pki::parse_certificate` of the leaf `crypto_pki` reads it.
 // Helpers: Request.get(url), Request.post(url, body = ""), req.with_header(k, v), req.accepts_html()
@@ -111,6 +115,8 @@ pub fn extension_of(content_type: String) -> String?
 pub fn forward(req: Request, base_url: String) -> ClientRequest
 pub fn store_cookies(jar: CookieJar, url: String, res: Response, now_ms: Int) -> CookieJar
 pub fn cookie_header(jar: CookieJar, url: String, now_ms: Int) -> String
+pub fn dump_request(req: Request) -> String
+pub fn dump_response(res: Response) -> String
 pub fn bad_request(message: String) -> Response
 pub fn not_found(message: String = "Not found") -> Response
 pub fn redirect(location: String, status: Int = 302) -> Response
@@ -156,7 +162,8 @@ fn get_with_cookies(url: String) -> Result<Response, Error> !Http, !State, !Cloc
 }
 ```
 
-- **A proxy is a route that sends the request on:** `http::forward(req, base_url)` is the `ClientRequest` for it, with the method, the query, the body and the headers of `req` and the path added to the path of `base_url`. `host`, `content-length` and the headers of the connection stay behind, and `redirects` is `0`, so a redirect goes back to the caller. Change what it sends with a spread, `ClientRequest { ...http::forward(req, base), timeout_ms: 5000 }`.
+- **A proxy is a route that sends the request on:** `http::forward(req, base_url)` is the `ClientRequest` for it, with the method, the query, the body and the headers of `req` and the path added to the path of `base_url`. `host`, `content-length` and the headers of the connection stay behind, and `redirects` is `0`, so a redirect goes back to the caller. Change what it sends with a spread, `ClientRequest { ...http::forward(req, base), timeout_ms: 5000 }`. It tells the next server who asked, as Go's `httputil.ReverseProxy` does: `x-forwarded-for` gets the client IP of `req.remote_addr` added after the one `req` came with, `x-forwarded-host` is the `host` of `req` and `x-forwarded-proto` is `https` when `req.secure`, else `http`. Bodies go on whole, in both directions: a request and a response hold their body as one `String` or `Bytes` value, which `routes` returns once `Http.send` has read all of it, so a proxy holds each body in memory once (up to the body limit for requests) and an upstream SSE stream reaches the client when it ends.
+- **Dumps for a log or a test:** `http::dump_request(req)` is the HTTP/1.1 text of a request (request line, `host` first, the headers, an empty line, the body as UTF-8), `http::dump_response(res)` that of a response (status line, the headers, one `set-cookie` line per cookie, `content-length` unless a header gives it, the body), as Go's `httputil.DumpRequest` and `DumpResponse` write them. A body that is not UTF-8 has its bad bytes replaced.
 
 ```rust
 use std/http::{Http, Request, Response, Error}

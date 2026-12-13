@@ -2176,6 +2176,7 @@ pub fn routes(req: Request) -> Result<Response, Error> {
     match req.segments {
         ["v1", "echo"] => Ok(http::text("${req.method} ${req.path} ${req.query_all} host=${req.headers["host"] ?? "-"} x=${req.headers["x-a"] ?? "-"} body=${req.body}")),
         ["v1", "moved"] => Ok(http::redirect("/v1/landing")),
+        ["v1", "who"] => Ok(http::text("for=${req.headers["x-forwarded-for"] ?? "-"} host=${req.headers["x-forwarded-host"] ?? "-"} proto=${req.headers["x-forwarded-proto"] ?? "-"}")),
         ["v1", "stream"] => Ok(http::sse_stream(tick)),
         _ => Ok(http::not_found()),
     }
@@ -2216,6 +2217,22 @@ async fn forward_sends_method_path_query_body_and_headers_on_without_the_host() 
         answer.ends_with(&format!(
             r#"Method::Post /v1/echo {{"a": ["1", "2"]}} host={upstream} x=- body=hello"#
         )),
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn forward_adds_the_client_address_host_and_scheme() {
+    let proxy = proxy_to(&serve(UPSTREAM_ROUTES).await).await;
+
+    let answer = raw(
+        &proxy,
+        "GET /who HTTP/1.1\r\nHost: shop.test\r\nX-Forwarded-For: 203.0.113.9\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+
+    assert!(
+        answer.ends_with("for=203.0.113.9, 127.0.0.1 host=shop.test proto=http"),
         "{answer}"
     );
 }

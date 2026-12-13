@@ -875,6 +875,8 @@ mod tests {
                         "bytes",
                         "content_type_of",
                         "cookie_header",
+                        "dump_request",
+                        "dump_response",
                         "extension_of",
                         "forward",
                         "html",
