@@ -265,14 +265,16 @@ pub capability Http {
     fn patch_json<T, R>(url: String, body: T, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<R, Error>
         requires timeout_ms > 0 else "a timeout is a positive number of milliseconds"
     // Sends `request`. Any status is an `Ok(Response)`; a body that is not
-    // UTF-8 is in `raw_body`.
+    // UTF-8 is in `raw_body`. A gzip body is decoded, without its
+    // `content-encoding` and `content-length`.
     fn send(request: ClientRequest) -> Result<Response, Error>
         requires request.timeout_ms > 0 else "a timeout is a positive number of milliseconds"
         requires request.redirects >= 0 else "redirects is how many redirects are followed, 0 or more"
     // `req` sent on to `base_url` as `http::forward` sends it, answered
     // with the status and the headers of the server there as soon as they
     // come; the body follows to the client as it arrives (an SSE stream
-    // event by event), not in `body`. A server that cannot be reached is a
+    // event by event), not in `body`, encoded as the server there sent it
+    // (a gzip body stays gzip, with its `content-encoding`). A server that cannot be reached is a
     // `502` with the cause in the log; the server gets 30 seconds to take
     // the connection and as long as it needs to answer.
     fn proxy(req: Request, base_url: String) -> Response

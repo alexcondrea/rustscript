@@ -2427,3 +2427,71 @@ async fn proxy_whose_server_is_down_answers_502() {
 
     assert!(answer.starts_with("HTTP/1.1 502"), "{answer}");
 }
+
+fn gzipped(text: &str) -> Vec<u8> {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(text.as_bytes()).unwrap();
+    encoder.finish().unwrap()
+}
+
+/// A server that answers its first request with `body` gzip-encoded.
+fn gzip_server(body: &[u8]) -> String {
+    let head: &'static str = Box::leak(
+        format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-encoding: gzip\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_boxed_str(),
+    );
+    scripted_server(head, vec![(Duration::ZERO, body.to_vec())])
+}
+
+#[tokio::test]
+async fn proxy_passes_a_gzip_body_on_as_the_server_encoded_it() {
+    let body = gzipped("hello, compressed world");
+    let proxy = streaming_proxy_to(&gzip_server(&body)).await;
+
+    let answer = tokio::task::spawn_blocking(move || {
+        let mut stream = std::net::TcpStream::connect(&proxy).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        stream
+            .write_all(
+                b"GET /z HTTP/1.1\r\nHost: x\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n",
+            )
+            .unwrap();
+        let mut answer = Vec::new();
+        let _ = stream.read_to_end(&mut answer);
+        answer
+    })
+    .await
+    .unwrap();
+    let start = answer
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map_or(0, |p| p + 4);
+    let head = String::from_utf8_lossy(&answer[..start]).to_ascii_lowercase();
+
+    assert!(
+        head.contains("content-encoding: gzip") && answer[start..] == body[..],
+        "{head}"
+    );
+}
+
+#[tokio::test]
+async fn send_decodes_a_gzip_body() {
+    let addr = gzip_server(&gzipped("hello, compressed world"));
+    let src = r#"
+use std/http::{Http, ClientRequest}
+
+pub fn main() !Http {
+    match Http.send(ClientRequest { url: "http://ADDR/z" }) {
+        Ok(res) => println("${res.body} ${res.headers["content-encoding"] ?? "none"}"),
+        Err(e) => println("error ${e.message}"),
+    }
+}
+"#;
+
+    assert_eq!(client(src, &addr).await, "hello, compressed world none");
+}

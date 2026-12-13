@@ -362,6 +362,7 @@ fn send(args: &[Value]) -> Result<Value, String> {
             }
         }
     }
+    let req = accept_gzip(req);
     let sent = if body.is_empty() {
         req.call()
     } else {
@@ -701,7 +702,32 @@ fn request(
             }
         }
     }
-    req
+    accept_gzip(req)
+}
+
+/// `req` with `accept-encoding: gzip` unless it names an encoding or a
+/// range itself: a client call answers with the body decoded.
+fn accept_gzip(req: ureq::Request) -> ureq::Request {
+    if req.header("accept-encoding").is_some() || req.header("range").is_some() {
+        req
+    } else {
+        req.set("accept-encoding", "gzip")
+    }
+}
+
+/// Whether `resp` comes gzip-encoded, which a client call decodes.
+fn is_gzip(resp: &ureq::Response) -> bool {
+    resp.header("content-encoding")
+        .is_some_and(|value| matches!(value.trim(), "gzip" | "x-gzip"))
+}
+
+/// The body of `resp`, decoded when it comes gzip-encoded.
+fn decoded_reader(resp: ureq::Response) -> BodyReader {
+    if is_gzip(&resp) {
+        Box::new(flate2::read::MultiGzDecoder::new(resp.into_reader()))
+    } else {
+        resp.into_reader()
+    }
 }
 
 /// A JSON request whose `2xx` answer is decoded into the type argument; any
@@ -848,7 +874,7 @@ fn transport_message(error: &(dyn std::error::Error + 'static), timeout_ms: u64)
 /// The body as text, and as bytes when it is not UTF-8.
 fn read_body(resp: ureq::Response) -> Result<(String, Option<Vec<u8>>), std::io::Error> {
     let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut resp.into_reader(), &mut bytes)?;
+    std::io::Read::read_to_end(&mut decoded_reader(resp), &mut bytes)?;
     match String::from_utf8(bytes) {
         Ok(text) => Ok((text, None)),
         Err(not_text) => {
@@ -858,10 +884,13 @@ fn read_body(resp: ureq::Response) -> Result<(String, Option<Vec<u8>>), std::io:
     }
 }
 
-/// The status, the end-to-end headers and the `set-cookie` values of `resp`.
+/// The status, the end-to-end headers and the `set-cookie` values of a response.
 type ResponseHead = (i64, Vec<(Value, Value)>, Vec<Value>);
 
-fn response_head(resp: &ureq::Response) -> ResponseHead {
+/// The status, the end-to-end headers and the `set-cookie` values of
+/// `resp`; `decoded` leaves out the `content-encoding` and the
+/// `content-length` of a body that is decoded on the way.
+fn response_head(resp: &ureq::Response, decoded: bool) -> ResponseHead {
     let status = resp.status() as i64;
     let mut names: Vec<String> = Vec::new();
     for name in resp.headers_names() {
@@ -876,7 +905,9 @@ fn response_head(resp: &ureq::Response) -> ResponseHead {
     let mut cookies: Vec<Value> = Vec::new();
     for name in names {
         let values = resp.all(&name);
-        if stays_behind(&name, connection) {
+        if stays_behind(&name, connection)
+            || decoded && matches!(name.as_str(), "content-encoding" | "content-length")
+        {
             continue;
         }
         if name == "set-cookie" {
@@ -924,7 +955,7 @@ fn response_value(
 }
 
 fn ureq_resp_to_value(resp: ureq::Response) -> Result<Value, std::io::Error> {
-    let head = response_head(&resp);
+    let head = response_head(&resp, is_gzip(&resp));
     let (body, raw) = read_body(resp)?;
     Ok(response_value(head, body, raw, None))
 }
@@ -980,8 +1011,9 @@ pub(crate) fn take_streamed_body(id: i64) -> Option<BodyReader> {
 
 /// `Http.proxy`: `request` (from `forward`) sent upstream; the answer's
 /// status and end-to-end headers come back at once and its body is kept
-/// for the server to stream. No response is a `502` with the cause in the
-/// log, as Go's `httputil.ReverseProxy` answers.
+/// for the server to stream as the upstream encoded it: a gzip body stays
+/// gzip with its `content-encoding`, as Go's `httputil.ReverseProxy`
+/// passes it on. No response is a `502` with the cause in the log.
 fn proxy(request: &StructVal) -> Value {
     let field = |name: &str| {
         request
@@ -1017,7 +1049,7 @@ fn proxy(request: &StructVal) -> Value {
     };
     match sent {
         Ok(resp) | Err(ureq::Error::Status(_, resp)) => {
-            let head = response_head(&resp);
+            let head = response_head(&resp, false);
             let id = keep_streamed_body(resp.into_reader());
             response_value(head, String::new(), None, Some(id))
         }
