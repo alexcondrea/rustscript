@@ -145,6 +145,30 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
             };
             forward(request, base_url)
         }
+        "store_cookies" => {
+            let (Some(jar), Some(Value::String(url)), Some(response), Some(Value::Int(now_ms))) =
+                (args.first(), args.get(1), args.get(2), args.get(3))
+            else {
+                return Err(
+                    "`http::store_cookies` expects `jar: CookieJar, url: String, res: Response, now_ms: Int`"
+                        .into(),
+                );
+            };
+            Ok(crate::cookies::store_cookies(jar, url, response, *now_ms))
+        }
+        "cookie_header" => {
+            let (Some(jar), Some(Value::String(url)), Some(Value::Int(now_ms))) =
+                (args.first(), args.get(1), args.get(2))
+            else {
+                return Err(
+                    "`http::cookie_header` expects `jar: CookieJar, url: String, now_ms: Int`"
+                        .into(),
+                );
+            };
+            Ok(Value::String(Arc::new(crate::cookies::cookie_header(
+                jar, url, *now_ms,
+            ))))
+        }
         "content_type_of" | "extension_of" => {
             let Some(Value::String(text)) = args.first() else {
                 return Err(format!("`http::{}` expects a `String`", ctx.method));

@@ -60,6 +60,21 @@ pub struct MultipartPart {
     pub data: Bytes,
 }
 
+// A cookie jar: `http::store_cookies` keeps what responses set, `http::cookie_header` gives what a request sends.
+pub struct Cookie {
+    pub name: String,
+    pub value: String,
+    pub domain: String,
+    pub host_only: Bool,
+    pub path: String,
+    pub expires_ms: Int?,
+    pub secure: Bool,
+    pub created_ms: Int,
+}
+pub struct CookieJar {
+    pub cookies: List<Cookie> = [],
+}
+
 // What `Http.send` sends; every field but `url` has a default.
 pub struct ClientRequest {
     pub method: Method = Method::Get,
@@ -94,6 +109,8 @@ pub fn build_multipart(parts: List<MultipartPart>) -> (String, Bytes)
 pub fn content_type_of(file_name: String) -> String?
 pub fn extension_of(content_type: String) -> String?
 pub fn forward(req: Request, base_url: String) -> ClientRequest
+pub fn store_cookies(jar: CookieJar, url: String, res: Response, now_ms: Int) -> CookieJar
+pub fn cookie_header(jar: CookieJar, url: String, now_ms: Int) -> String
 pub fn bad_request(message: String) -> Response
 pub fn not_found(message: String = "Not found") -> Response
 pub fn redirect(location: String, status: Int = 302) -> Response
@@ -124,35 +141,17 @@ pub capability Http {
 - **`Http.send(ClientRequest { ... })` sends anything else:** any `Method`, a body of `Bytes` (such as the one `http::build_multipart` builds, with its content type in `headers`), any headers. Like `get`, any status is an `Ok(Response)`. The bytes of an answer are `res.raw_body ?? Bytes.from_utf8(res.body)`.
 - **Redirects:** `send` follows up to `redirects` of them (5 unless given), `get` and the others follow 5; `redirects: 0` answers with the `3xx` itself and its `location` header. A value below 0 is refused.
 - **A response has no headers of the connection it came over** (`connection`, `keep-alive`, `transfer-encoding`, …), since its body is read whole; a route can answer with it as it is.
-- **Cookies across calls are kept in `State`:** each value of `res.set_cookies` starts with `name=value` before its first `;`, and the next request sends them back joined by `; ` in a `cookie` header. This keeps one cookie per name for every server the program talks to; a program that talks to several keeps one map per host under its own name, and one that must honour `Expires`, `Path` or `Domain` reads them from the rest of the value.
+- **Cookies across calls live in a `CookieJar`:** `http::store_cookies(jar, url, res, now_ms)` adds the cookies a response to `url` sets, `http::cookie_header(jar, url, now_ms)` is the `cookie` header the next request to a URL sends (`""` when none matches). They follow RFC 6265 as Go's `net/http/cookiejar` does: a cookie without `Domain` goes back to its host only, one with `Domain` to the subdomains too (a `Domain` the host is not in is refused), `Path` matches whole segments and defaults to the folder of the URL, `Max-Age` wins over `Expires`, an expired cookie removes the one it replaces, and a `Secure` one goes over `https` only. The jar is a plain value: keep it in `State` between calls. Public suffixes are not known, so a server can set `Domain=com` for every `.com` host; talk to servers you choose. `Http.send` follows redirects inside one call, so a cookie a redirect sets is stored only with `redirects: 0` and the program following them.
 
 ```rust
-use std/http::{Http, Response, Error}
+use std/http::{Http, Response, CookieJar, Error}
 use std/state::{State}
-use std/list
-use std/text
+use std/clock::{Clock}
 
-fn remember(res: Response) !State {
-    let none: Map<String, String> = {}
-    for cookie in res.set_cookies {
-        let pair = cookie.split(";")[0] ?? ""
-        let Some((name, value)) = pair.split_once("=") else { continue }
-        let _ = State.update("cookies", none, fn(jar: Map<String, String>) -> Map<String, String> {
-            var next = jar
-            next[name.trim()] = value.trim()
-            next
-        })
-    }
-}
-
-fn get_with_cookies(url: String) -> Result<Response, Error> !Http, !State {
-    let none: Map<String, String> = {}
-    var pairs: List<String> = []
-    for (name, value) in State.get("cookies") ?? none {
-        pairs.push("${name}=${value}")
-    }
-    let res = Http.get(url, { "cookie": pairs.join("; ") })?
-    remember(res)
+fn get_with_cookies(url: String) -> Result<Response, Error> !Http, !State, !Clock {
+    let jar: CookieJar = State.get("cookies") ?? CookieJar {}
+    let res = Http.get(url, { "cookie": http::cookie_header(jar, url, Clock.unix_ms()) })?
+    State.set("cookies", http::store_cookies(jar, url, res, Clock.unix_ms()))
     Ok(res)
 }
 ```

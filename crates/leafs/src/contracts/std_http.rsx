@@ -165,6 +165,28 @@ pub struct Tls {
     pub min_version: TlsVersion = TlsVersion::Tls12,
 }
 
+// One cookie of a `CookieJar`: `domain` is the host it was set by when
+// `host_only`, else the `Domain` it was set for, which its subdomains share;
+// `expires_ms` is Unix milliseconds, `None` for a cookie of the session;
+// `created_ms` orders cookies of the same path in the `cookie` header.
+pub struct Cookie {
+    pub name: String,
+    pub value: String,
+    pub domain: String,
+    pub host_only: Bool,
+    pub path: String,
+    pub expires_ms: Int?,
+    pub secure: Bool,
+    pub created_ms: Int,
+}
+
+// The cookies a client got, kept as RFC 6265 says: `http::store_cookies`
+// adds what a response sets, `http::cookie_header` gives what a request
+// sends back. A plain value, so it can live in `State` or a file.
+pub struct CookieJar {
+    pub cookies: List<Cookie> = [],
+}
+
 pub fn json<T>(data: T, status: Int = 200) -> Response
 pub fn html(markup: Html, status: Int = 200) -> Response
 pub fn text(body: String, status: Int = 200) -> Response
@@ -191,6 +213,17 @@ pub fn extension_of(content_type: String) -> String?
 // back as the answer. A route answering `Http.send(http::forward(req,
 // base_url))` is the whole proxy; change the fields with `{ ...request, timeout_ms: 5000 }`.
 pub fn forward(req: Request, base_url: String) -> ClientRequest
+// `jar` with the cookies the `set_cookies` of `res`, the answer to a
+// request to `url` at `now_ms` (`Clock.unix_ms()`), set: a `Domain` the
+// host of `url` is not in is refused, a cookie without `Path` gets the
+// folder of the URL path, `Max-Age` wins over `Expires`, and one already
+// expired removes the cookie of its name, domain and path. Public
+// suffixes are not known: `Domain=com` is taken from `example.com`.
+pub fn store_cookies(jar: CookieJar, url: String, res: Response, now_ms: Int) -> CookieJar
+// The value of the `cookie` header of a request to `url` at `now_ms`: the
+// unexpired cookies whose domain and path match it, `Secure` ones over
+// `https` only, longer paths first; `""` when none matches.
+pub fn cookie_header(jar: CookieJar, url: String, now_ms: Int) -> String
 pub fn bad_request(message: String) -> Response
 pub fn not_found(message: String = "Not found") -> Response
 pub fn redirect(location: String, status: Int = 302) -> Response

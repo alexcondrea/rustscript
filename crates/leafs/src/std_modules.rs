@@ -874,6 +874,7 @@ mod tests {
                         "build_multipart",
                         "bytes",
                         "content_type_of",
+                        "cookie_header",
                         "extension_of",
                         "forward",
                         "html",
@@ -884,6 +885,7 @@ mod tests {
                         "redirect",
                         "sse",
                         "sse_stream",
+                        "store_cookies",
                         "text",
                     ]
                 ),

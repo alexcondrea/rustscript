@@ -9,6 +9,7 @@ use rsc_ir::IrEnumDef;
 use rsc_vm::{CompiledProgram, EnumData, EnumVal, Value, Vm};
 
 pub mod clock;
+mod cookies;
 pub mod crypto;
 pub mod der;
 pub mod dts;
