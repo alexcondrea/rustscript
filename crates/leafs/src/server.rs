@@ -857,6 +857,17 @@ fn rsc_response_to_axum(
             .map_err(|e| (e.to_string(), None));
     }
 
+    if let Some((_, Value::Int(id))) = s
+        .fields
+        .iter()
+        .find(|(k, _)| k == crate::http::STREAMED_BODY)
+        && let Some(reader) = crate::http::take_streamed_body(*id)
+    {
+        return builder
+            .body(Body::from_stream(ReceiverStream(pipe_body(reader))))
+            .map_err(|e| (e.to_string(), None));
+    }
+
     if let Some((_, Value::Option(Some(inner)))) = s.fields.iter().find(|(k, _)| k == "raw_body")
         && let Value::Bytes(b) = inner.as_ref()
     {
@@ -878,6 +889,39 @@ fn rsc_response_to_axum(
     builder
         .body(Body::from(body))
         .map_err(|e| (e.to_string(), None))
+}
+
+/// The chunks of `reader` as it yields them, for a body that streams: a
+/// few chunks wait at most, so a slow client slows the reading, and a client
+/// that leaves stops it. A failed read ends the body as cut short.
+fn pipe_body(
+    mut reader: Box<dyn std::io::Read + Send + Sync + 'static>,
+) -> tokio::sync::mpsc::Receiver<Result<Vec<u8>, std::io::Error>> {
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(4);
+    tokio::task::spawn_blocking(move || {
+        let mut buffer = vec![0u8; 16 * 1024];
+        loop {
+            match std::io::Read::read(&mut reader, &mut buffer) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if tx.blocking_send(Ok(buffer[..n].to_vec())).is_err() {
+                        break;
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => {
+                    crate::log::emit(
+                        crate::log::Level::Error,
+                        &format!("Http.proxy: the upstream body broke off: {e}"),
+                        &[],
+                    );
+                    let _ = tx.blocking_send(Err(e));
+                    break;
+                }
+            }
+        }
+    });
+    rx
 }
 
 /// An `Err` of `routes` that is the client's: the status, the message for

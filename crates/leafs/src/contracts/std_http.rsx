@@ -214,14 +214,15 @@ pub fn extension_of(content_type: String) -> String?
 // `/items` give `http://api:8080/v1/items`). The headers of the connection
 // (`host`, `connection`, `transfer-encoding`, `content-length`, and those
 // `connection` names) stay behind, and a redirect is not followed but comes
-// back as the answer. A route answering `Http.send(http::forward(req,
-// base_url))` is the whole proxy; change the fields with `{ ...request, timeout_ms: 5000 }`.
+// back as the answer. Use it with `Http.send` when the route reads or
+// changes the answer, or sends with its own `timeout_ms`, `redirects` or
+// `tls` (`{ ...request, timeout_ms: 5000 }`): the answer comes whole. A
+// route that answers with what the server answered uses `Http.proxy`.
 //
 // The headers `x-forwarded-for` (the client IP of `req.remote_addr` added
 // to the one `req` came with), `x-forwarded-host` (its `host`) and
 // `x-forwarded-proto` (`https` when `req.secure`, else `http`) tell the
-// next server who asked. Bodies go on whole, in both directions: a body
-// is a `String` or `Bytes` value, never a stream.
+// next server who asked.
 pub fn forward(req: Request, base_url: String) -> ClientRequest
 // The HTTP/1.1 text of a request as it came in: request line, `host`
 // first, the headers, an empty line and the body as UTF-8 (Go's
@@ -268,6 +269,13 @@ pub capability Http {
     fn send(request: ClientRequest) -> Result<Response, Error>
         requires request.timeout_ms > 0 else "a timeout is a positive number of milliseconds"
         requires request.redirects >= 0 else "redirects is how many redirects are followed, 0 or more"
+    // `req` sent on to `base_url` as `http::forward` sends it, answered
+    // with the status and the headers of the server there as soon as they
+    // come; the body follows to the client as it arrives (an SSE stream
+    // event by event), not in `body`. A server that cannot be reached is a
+    // `502` with the cause in the log; the server gets 30 seconds to take
+    // the connection and as long as it needs to answer.
+    fn proxy(req: Request, base_url: String) -> Response
     // Like `get`: any status is an `Ok(Response)`.
     fn delete(url: String, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<Response, Error>
         requires timeout_ms > 0 else "a timeout is a positive number of milliseconds"

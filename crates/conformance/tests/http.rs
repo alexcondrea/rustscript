@@ -437,3 +437,24 @@ pub fn main() {
         Ok("HTTP/1.1 404 Not Found|content-type: text/plain; charset=utf-8|set-cookie: a=1|set-cookie: b=2|content-length: 2||ok".into())
     );
 }
+
+#[test]
+fn proxy_under_a_mock_answers_with_the_whole_body_the_mock_gives() {
+    assert_eq!(
+        run_test_source(
+            r#"
+use std/http::{Http, Request, Response}
+
+test "proxied" {
+    let answer = mock Http {
+        proxy(req, base_url) => http::text("${base_url}${req.path}", 201)
+    } in {
+        Http.proxy(Request.get("/items"), "http://api")
+    }
+    println("${answer.status} ${answer.body}")
+}
+"#
+        ),
+        Ok("201 http://api/items".into())
+    );
+}

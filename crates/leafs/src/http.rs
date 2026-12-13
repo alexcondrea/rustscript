@@ -275,6 +275,17 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
             }
         }
         "send" => send(args),
+        "proxy" => {
+            let (Some(Value::Struct(req)), Some(Value::String(base_url))) =
+                (args.first(), args.get(1))
+            else {
+                return Err("`Http.proxy` expects `req: Request, base_url: String`".into());
+            };
+            match forward(req, base_url)? {
+                Value::Struct(request) => Ok(proxy(&request)),
+                _ => Err("`Http.proxy` could not build the upstream request".into()),
+            }
+        }
         "post_json" | "put_json" | "patch_json" => {
             let Some(Value::String(url)) = args.first() else {
                 return Err(format!("`Http.{}` expects `url: String`", ctx.method));
@@ -847,7 +858,10 @@ fn read_body(resp: ureq::Response) -> Result<(String, Option<Vec<u8>>), std::io:
     }
 }
 
-fn ureq_resp_to_value(resp: ureq::Response) -> Result<Value, std::io::Error> {
+/// The status, the end-to-end headers and the `set-cookie` values of `resp`.
+type ResponseHead = (i64, Vec<(Value, Value)>, Vec<Value>);
+
+fn response_head(resp: &ureq::Response) -> ResponseHead {
     let status = resp.status() as i64;
     let mut names: Vec<String> = Vec::new();
     for name in resp.headers_names() {
@@ -878,23 +892,144 @@ fn ureq_resp_to_value(resp: ureq::Response) -> Result<Value, std::io::Error> {
             Value::String(Arc::new(values.join(", "))),
         ));
     }
-    let (body, raw) = read_body(resp)?;
-    Ok(Value::Struct(Arc::new(StructVal {
+    (status, headers, cookies)
+}
+
+fn response_value(
+    (status, headers, cookies): ResponseHead,
+    body: String,
+    raw: Option<Vec<u8>>,
+    stream: Option<u64>,
+) -> Value {
+    let mut fields = vec![
+        ("status".to_string(), Value::Int(status)),
+        (
+            "headers".to_string(),
+            Value::Map(Arc::new(rsc_vm::map_keeping_first(headers))),
+        ),
+        ("body".to_string(), Value::String(Arc::new(body))),
+        (
+            "raw_body".to_string(),
+            Value::Option(raw.map(|bytes| Box::new(Value::Bytes(Arc::new(bytes))))),
+        ),
+        ("set_cookies".to_string(), Value::List(Arc::new(cookies))),
+    ];
+    if let Some(id) = stream {
+        fields.push((STREAMED_BODY.to_string(), Value::Int(id as i64)));
+    }
+    Value::Struct(Arc::new(StructVal {
         name: "Response".to_string(),
-        fields: vec![
-            ("status".to_string(), Value::Int(status)),
-            (
-                "headers".to_string(),
-                Value::Map(Arc::new(rsc_vm::map_keeping_first(headers))),
-            ),
-            ("body".to_string(), Value::String(Arc::new(body))),
-            (
-                "raw_body".to_string(),
-                Value::Option(raw.map(|bytes| Box::new(Value::Bytes(Arc::new(bytes))))),
-            ),
-            ("set_cookies".to_string(), Value::List(Arc::new(cookies))),
-        ],
-    })))
+        fields,
+    }))
+}
+
+fn ureq_resp_to_value(resp: ureq::Response) -> Result<Value, std::io::Error> {
+    let head = response_head(&resp);
+    let (body, raw) = read_body(resp)?;
+    Ok(response_value(head, body, raw, None))
+}
+
+/// The hidden field of a `Response` from `Http.proxy`: the key of its
+/// upstream body in `STREAMED_BODIES`, which the server sends on as it
+/// arrives.
+pub(crate) const STREAMED_BODY: &str = "__streamed_body";
+
+/// How long an upstream body waits for the server to take it; one that a
+/// program dropped instead of answering with it is closed after this.
+const STREAMED_BODY_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+
+type BodyReader = Box<dyn std::io::Read + Send + Sync + 'static>;
+
+struct StreamedBodies {
+    next: u64,
+    waiting: std::collections::HashMap<u64, (std::time::Instant, BodyReader)>,
+}
+
+static STREAMED_BODIES: std::sync::Mutex<Option<StreamedBodies>> = std::sync::Mutex::new(None);
+
+/// Keeps `reader` until the server takes it; its key.
+fn keep_streamed_body(reader: BodyReader) -> u64 {
+    let mut bodies = STREAMED_BODIES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let bodies = bodies.get_or_insert_with(|| StreamedBodies {
+        next: 0,
+        waiting: std::collections::HashMap::new(),
+    });
+    let now = std::time::Instant::now();
+    bodies
+        .waiting
+        .retain(|_, (kept, _)| now.duration_since(*kept) < STREAMED_BODY_TTL);
+    bodies.next += 1;
+    bodies.waiting.insert(bodies.next, (now, reader));
+    bodies.next
+}
+
+/// The upstream body kept under `id`, once: a response copied with a
+/// spread and answered twice streams the first time only.
+pub(crate) fn take_streamed_body(id: i64) -> Option<BodyReader> {
+    let id = u64::try_from(id).ok()?;
+    STREAMED_BODIES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_mut()?
+        .waiting
+        .remove(&id)
+        .map(|(_, reader)| reader)
+}
+
+/// `Http.proxy`: `request` (from `forward`) sent upstream; the answer's
+/// status and end-to-end headers come back at once and its body is kept
+/// for the server to stream. No response is a `502` with the cause in the
+/// log, as Go's `httputil.ReverseProxy` answers.
+fn proxy(request: &StructVal) -> Value {
+    let field = |name: &str| {
+        request
+            .fields
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v)
+    };
+    let (Some(Value::Enum(method)), Some(Value::String(url))) = (field("method"), field("url"))
+    else {
+        return make_response(502, Vec::new(), String::new());
+    };
+    let mut req = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_millis(DEFAULT_TIMEOUT_MS))
+        .redirects(0)
+        .build()
+        .request(&method.variant.to_ascii_uppercase(), url);
+    if let Some(Value::Map(headers)) = field("headers") {
+        for (name, value) in headers.iter() {
+            if let (Value::String(name), Value::String(value)) = (name, value) {
+                req = req.set(name, value);
+            }
+        }
+    }
+    let body: &[u8] = match field("body") {
+        Some(Value::Bytes(body)) => body.as_slice(),
+        _ => &[],
+    };
+    let sent = if body.is_empty() {
+        req.call()
+    } else {
+        req.send_bytes(body)
+    };
+    match sent {
+        Ok(resp) | Err(ureq::Error::Status(_, resp)) => {
+            let head = response_head(&resp);
+            let id = keep_streamed_body(resp.into_reader());
+            response_value(head, String::new(), None, Some(id))
+        }
+        Err(ureq::Error::Transport(t)) => {
+            crate::log::emit(
+                crate::log::Level::Error,
+                &format!("Http.proxy: {}", transport_message(&t, DEFAULT_TIMEOUT_MS)),
+                &[("url".to_string(), url.to_string())],
+            );
+            make_response(502, Vec::new(), String::new())
+        }
+    }
 }
 
 fn no_cookies() -> Value {

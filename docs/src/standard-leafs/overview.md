@@ -5,7 +5,7 @@ RustScript ships with **26 standard modules** compiled directly into the `rsc` b
 | Module | Functions (no effect) | Capability (effect) | Purpose |
 | :--- | :--- | :--- | :--- |
 | `std/sql` | — | `Sql` (`!Sql`) | SQLite queries, parameterized statements, struct row decoding |
-| `std/http` | `http::json`, `html`, `text`, `bytes`, `sse`, `sse_stream`, `bad_request`, `not_found`, `redirect`, `parse_query`, `parse_multipart`, `build_multipart`, `content_type_of`, `extension_of`, `forward` | `Http` (`!Http`: client, `static_file`) | HTTP server routing, SSE streaming, multipart uploads, static files, HTTP client, reverse proxy |
+| `std/http` | `http::json`, `html`, `text`, `bytes`, `sse`, `sse_stream`, `bad_request`, `not_found`, `redirect`, `parse_query`, `parse_multipart`, `build_multipart`, `content_type_of`, `extension_of`, `forward` | `Http` (`!Http`: client, `proxy`, `static_file`) | HTTP server routing, SSE streaming, multipart uploads, static files, HTTP client, reverse proxy |
 | `std/json` | `json::encode`, `decode<T>`, `parse` | — | Zero-boilerplate struct/enum JSON codecs + dynamic `Json` |
 | `std/crypto` | `crypto::hash`, `hmac`, `constant_time_equal`, `hkdf`, `verify_password` | `Crypto` (`!Crypto` CSPRNG/Argon2) | SHA-256, SHA-384 and SHA-512 hashes, HMAC, HKDF, comparing secrets, Argon2 password hashing, CSPRNG tokens |
 | `std/fs` | — | `Fs` (`!Fs`) | Files and folders: read, write or append text and bytes, metadata and permission bits, symbolic links, files bundled with `--static`, list and walk folders, rename, copy, remove, temporary paths |

@@ -2271,3 +2271,159 @@ async fn a_proxy_whose_server_is_down_answers_500() {
 
     assert!(answer.starts_with("HTTP/1.1 500"), "{answer}");
 }
+
+/// A server whose every request goes through `Http.proxy` to `upstream`.
+async fn streaming_proxy_to(upstream: &str) -> String {
+    serve(
+        &r#"
+use std/http::{Http, Request, Response, Error}
+
+pub fn routes(req: Request) -> Result<Response, Error> !Http {
+    Ok(Http.proxy(req, "http://UPSTREAM/v1/").with_header("x-via", "proxy"))
+}
+"#
+        .replace("UPSTREAM", upstream),
+    )
+    .await
+}
+
+/// A server that answers its first request with `head`, then writes each
+/// of `chunks` after waiting its delay, and closes.
+fn scripted_server(head: &'static str, chunks: Vec<(Duration, Vec<u8>)>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0u8; 4096];
+        let _ = stream.read(&mut request);
+        stream.write_all(head.as_bytes()).unwrap();
+        for (delay, chunk) in chunks {
+            std::thread::sleep(delay);
+            if stream.write_all(&chunk).is_err() {
+                return;
+            }
+        }
+    });
+    addr
+}
+
+#[tokio::test]
+async fn proxy_sends_the_first_event_before_the_server_there_ends() {
+    let upstream = scripted_server(
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
+        vec![
+            (Duration::ZERO, b"data: first\n\n".to_vec()),
+            (Duration::from_secs(3), b"data: second\n\n".to_vec()),
+        ],
+    );
+    let proxy = streaming_proxy_to(&upstream).await;
+
+    let first = tokio::task::spawn_blocking(move || {
+        let mut stream = std::net::TcpStream::connect(&proxy).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        stream
+            .write_all(b"GET /events HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let started = std::time::Instant::now();
+        let mut seen = Vec::new();
+        let mut chunk = [0u8; 1024];
+        while !String::from_utf8_lossy(&seen).contains("data: first") {
+            let n = stream.read(&mut chunk).unwrap();
+            assert!(n > 0, "{}", String::from_utf8_lossy(&seen));
+            seen.extend_from_slice(&chunk[..n]);
+        }
+        (
+            started.elapsed(),
+            String::from_utf8_lossy(&seen).into_owned(),
+        )
+    })
+    .await
+    .unwrap();
+
+    assert!(
+        first.0 < Duration::from_secs(2) && first.1.contains("x-via: proxy"),
+        "{first:?}"
+    );
+}
+
+#[tokio::test]
+async fn proxy_passes_a_large_body_through_whole() {
+    let body = (0..4_000_000u32)
+        .map(|i| b'a' + (i % 26) as u8)
+        .collect::<Vec<u8>>();
+    let head: &'static str = Box::leak(
+        format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: application/octet-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_boxed_str(),
+    );
+    let upstream = scripted_server(head, vec![(Duration::ZERO, body.clone())]);
+    let proxy = streaming_proxy_to(&upstream).await;
+
+    let answer = tokio::task::spawn_blocking(move || {
+        let mut stream = std::net::TcpStream::connect(&proxy).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        stream
+            .write_all(b"GET /big HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let mut answer = Vec::new();
+        let _ = stream.read_to_end(&mut answer);
+        answer
+    })
+    .await
+    .unwrap();
+    let start = answer
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map_or(0, |p| p + 4);
+
+    assert!(
+        answer[start..] == body[..],
+        "{} bytes",
+        answer.len() - start
+    );
+}
+
+#[tokio::test]
+async fn proxy_passes_status_headers_and_redirects_of_the_server_back() {
+    let proxy = streaming_proxy_to(&serve(UPSTREAM_ROUTES).await).await;
+
+    let answer = get(&proxy, "/moved").await;
+
+    assert!(
+        answer.starts_with("HTTP/1.1 302") && answer.contains("location: /v1/landing"),
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn proxy_sends_the_request_on_with_the_forwarded_headers() {
+    let proxy = streaming_proxy_to(&serve(UPSTREAM_ROUTES).await).await;
+
+    let answer = raw(
+        &proxy,
+        "GET /who HTTP/1.1\r\nHost: shop.test\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+
+    assert!(
+        answer.ends_with("for=127.0.0.1 host=shop.test proto=http"),
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn proxy_whose_server_is_down_answers_502() {
+    let (down, listener) = silent_server();
+    drop(listener);
+    let proxy = streaming_proxy_to(&down).await;
+
+    let answer = get(&proxy, "/echo").await;
+
+    assert!(answer.starts_with("HTTP/1.1 502"), "{answer}");
+}

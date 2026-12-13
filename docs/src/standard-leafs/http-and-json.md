@@ -2,7 +2,7 @@
 
 ## `std/http`
 
-What builds a response or reads a request has no effect and is a **function of the module**, called as `http::name(...)`: `http::json`, `http::html`, `http::text`, `http::bytes`, `http::bad_request`, `http::not_found`, `http::redirect`, `http::sse`, `http::sse_stream`, `http::parse_query`, `http::parse_multipart`. What touches the outside world is a **method of the capability `Http`**: the client (`Http.get`, `Http.post_json`, `Http.put_json`, `Http.patch_json`, `Http.delete`) and `Http.static_file`, which reads a file. Each of them requires `!Http`.
+What builds a response or reads a request has no effect and is a **function of the module**, called as `http::name(...)`: `http::json`, `http::html`, `http::text`, `http::bytes`, `http::bad_request`, `http::not_found`, `http::redirect`, `http::sse`, `http::sse_stream`, `http::parse_query`, `http::parse_multipart`. What touches the outside world is a **method of the capability `Http`**: the client (`Http.get`, `Http.post_json`, `Http.put_json`, `Http.patch_json`, `Http.delete`, `Http.send`), the reverse proxy `Http.proxy` and `Http.static_file`, which reads a file. Each of them requires `!Http`.
 
 `use std/http` makes `http::` usable. The braces list the types and the capability a file names, never a function: `use std/http::{Request, Response, Error}`, and `Http` only in a file that calls a method of it, such as `Http.get` or `Http.static_file`. `Http.json(body)` is one error whose help says to write `http::json(body)`.
 
@@ -132,6 +132,7 @@ pub capability Http {
     fn patch_json<T, R>(url: String, body: T, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<R, Error>
     fn delete(url: String, headers: Map<String, String> = {}, timeout_ms: Int = 30000) -> Result<Response, Error>
     fn send(request: ClientRequest) -> Result<Response, Error>
+    fn proxy(req: Request, base_url: String) -> Response
 }
 ```
 
@@ -162,7 +163,9 @@ fn get_with_cookies(url: String) -> Result<Response, Error> !Http, !State, !Cloc
 }
 ```
 
-- **A proxy is a route that sends the request on:** `http::forward(req, base_url)` is the `ClientRequest` for it, with the method, the query, the body and the headers of `req` and the path added to the path of `base_url`. `host`, `content-length` and the headers of the connection stay behind, and `redirects` is `0`, so a redirect goes back to the caller. Change what it sends with a spread, `ClientRequest { ...http::forward(req, base), timeout_ms: 5000 }`. It tells the next server who asked, as Go's `httputil.ReverseProxy` does: `x-forwarded-for` gets the client IP of `req.remote_addr` added after the one `req` came with, `x-forwarded-host` is the `host` of `req` and `x-forwarded-proto` is `https` when `req.secure`, else `http`. Bodies go on whole, in both directions: a request and a response hold their body as one `String` or `Bytes` value, which `routes` returns once `Http.send` has read all of it, so a proxy holds each body in memory once (up to the body limit for requests) and an upstream SSE stream reaches the client when it ends.
+- **A proxy is a route that sends the request on:** `http::forward(req, base_url)` is the `ClientRequest` for it, with the method, the query, the body and the headers of `req` and the path added to the path of `base_url`. `host`, `content-length` and the headers of the connection stay behind, and `redirects` is `0`, so a redirect goes back to the caller. It tells the next server who asked, as Go's `httputil.ReverseProxy` does: `x-forwarded-for` gets the client IP of `req.remote_addr` added after the one `req` came with, `x-forwarded-host` is the `host` of `req` and `x-forwarded-proto` is `https` when `req.secure`, else `http`. Two ways to send it, one for each job (the request body goes on whole in both, up to the body limit):
+  - **`Http.proxy(req, base_url)` answers with what the server there answers**, as Go's `httputil.ReverseProxy` does: its status and headers at once, then the body to the client as it arrives, so an SSE stream goes on event by event and a large download is never held in memory. The body is not in `body` (that is `""`), so a route can add headers (`.with_header(...)`) or change the status, not read the body. A server that cannot be reached is a `502` with the cause in the log. It waits 30 seconds for the connection and as long as the server needs to answer. Under `mock Http` it answers with the whole `Response` the mock gives.
+  - **`Http.send(http::forward(req, base_url))` gives the answer whole**, for a route that reads or changes the body, or sends with its own `timeout_ms`, `redirects` or `tls` (`ClientRequest { ...http::forward(req, base), timeout_ms: 5000 }`); an SSE stream reaches the client when it ends.
 - **Dumps for a log or a test:** `http::dump_request(req)` is the HTTP/1.1 text of a request (request line, `host` first, the headers, an empty line, the body as UTF-8), `http::dump_response(res)` that of a response (status line, the headers, one `set-cookie` line per cookie, `content-length` unless a header gives it, the body), as Go's `httputil.DumpRequest` and `DumpResponse` write them. A body that is not UTF-8 has its bad bytes replaced.
 
 ```rust
@@ -170,7 +173,7 @@ use std/http::{Http, Request, Response, Error}
 
 pub fn routes(req: Request) -> Result<Response, Error> !Http {
     match req.segments {
-        ["api", ..] => Http.send(http::forward(req, "http://127.0.0.1:8081")),
+        ["api", ..] => Ok(Http.proxy(req, "http://127.0.0.1:8081")),
         _ => Ok(http::not_found()),
     }
 }
