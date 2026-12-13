@@ -587,6 +587,20 @@ impl Pass<'_> {
             return reported(args, span);
         }
 
+        if let Some(leaf) = moved_function(module.path, name) {
+            self.report(
+                format!(
+                    "`{}::{name}` is in the official leaf `{leaf}`, not in `{}`",
+                    module.qualifier, module.path
+                ),
+                span,
+                format!(
+                    "add the leaf `{leaf}` from `leafs/` of the RustScript repository to `[dependencies]` in `rsc.toml`, write `use {leaf}` and call `{leaf}::{name}(...)`"
+                ),
+            );
+            return reported(args, span);
+        }
+
         let functions = module.function_names();
         let help = if functions.is_empty() {
             let methods: Vec<String> = module
@@ -620,6 +634,36 @@ impl Pass<'_> {
             help,
         );
         reported(args, span)
+    }
+}
+
+/// The official leaf a function of a standard module moved to.
+fn moved_function(module: &str, name: &str) -> Option<&'static str> {
+    const CRYPTO_PKI: &[&str] = &[
+        "shake",
+        "checksum",
+        "pbkdf2",
+        "open",
+        "parse_private_key",
+        "parse_public_key",
+        "public_key",
+        "verify",
+        "decrypt",
+        "shared_secret",
+        "parse_certificate",
+        "issued_by",
+        "system_roots",
+        "verify_chain",
+        "create_certificate",
+        "create_csr",
+        "parse_csr",
+        "create_crl",
+        "parse_crl",
+        "crl_issued_by",
+    ];
+    match module {
+        "std/crypto" if CRYPTO_PKI.contains(&name) => Some("crypto_pki"),
+        _ => None,
     }
 }
 
@@ -847,30 +891,10 @@ mod tests {
                 (
                     "std/crypto",
                     vec![
-                        "checksum",
                         "constant_time_equal",
-                        "create_certificate",
-                        "create_crl",
-                        "create_csr",
-                        "crl_issued_by",
-                        "decrypt",
                         "hash",
                         "hkdf",
                         "hmac",
-                        "issued_by",
-                        "open",
-                        "parse_certificate",
-                        "parse_crl",
-                        "parse_csr",
-                        "parse_private_key",
-                        "parse_public_key",
-                        "pbkdf2",
-                        "public_key",
-                        "shake",
-                        "shared_secret",
-                        "system_roots",
-                        "verify",
-                        "verify_chain",
                         "verify_password"
                     ]
                 ),

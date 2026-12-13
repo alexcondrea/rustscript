@@ -7,6 +7,8 @@ A leaf offers two things:
 - **Plain functions,** which are pure: same arguments, same answer, nothing touched. They are called through the module like the functions of every other package (`slug_leaf::slugify(title)`).
 - **Capabilities,** whose methods have an effect (`Slug.unique(title)`). Their callers say so in the signature (`!Slug`), and a test replaces them with `mock`.
 
+The repository's own `leafs/` folder holds the official leafs, built exactly this way: `archive` (gzip, zip, tar) and `crypto_pki` (more hashes, ciphers, keys and X.509). They are complete examples of a contract with types, enums, defaults and `requires`, a capability, `Invalid` errors, and tests that run an app against the leaf with `cargo test`.
+
 ## 1. Directory Layout
 
 ```text

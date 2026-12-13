@@ -2034,6 +2034,19 @@ fn import_of_an_unknown_standard_module_lists_the_standard_modules() {
 }
 
 #[test]
+fn import_of_the_former_std_archive_names_the_leaf() {
+    let source = program_with_import("use std/archive::{Entry}");
+
+    assert_eq!(
+        (messages(&source), only_help(&source)),
+        (
+            vec!["`std/archive` is not a standard module: it is the official leaf `archive`".to_string()],
+            "add the leaf `archive` from `leafs/` of the RustScript repository to `[dependencies]` in `rsc.toml` and write `use archive::{Compression, Entry, Error}`".to_string()
+        )
+    );
+}
+
+#[test]
 fn import_of_a_package_the_project_does_not_declare_is_one_error() {
     let source = program_with_import("use money_utils::{round_half_up}");
 

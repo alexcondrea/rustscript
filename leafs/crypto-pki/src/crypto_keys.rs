@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use crate::value::{EnumData, EnumVal, StructVal, Value};
 use der::Decode;
 use der::asn1::OctetStringRef;
 use p256::ecdsa::signature::{Signer, Verifier};
@@ -15,7 +16,6 @@ use pkcs8::{DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey
 use rand::RngCore;
 use rsa::pkcs1::{DecodeRsaPrivateKey, DecodeRsaPublicKey};
 use rsa::traits::PublicKeyParts;
-use rsc_vm::{EnumData, EnumVal, StructVal, Value};
 use spki::ObjectIdentifier;
 
 const ED25519: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.101.112");

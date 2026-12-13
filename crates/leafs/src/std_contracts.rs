@@ -267,6 +267,11 @@ pub fn check_imports(module: &Module, packages: &[String]) -> Vec<Diagnostic> {
                 || import.path == ["std"]
             {
                 (built_in_message, NOT_AN_IMPORT_HELP.to_string())
+            } else if path == "std/archive" {
+                (
+                    format!("`{path}` is not a standard module: it is the official leaf `archive`"),
+                    "add the leaf `archive` from `leafs/` of the RustScript repository to `[dependencies]` in `rsc.toml` and write `use archive::{Compression, Entry, Error}`".to_string(),
+                )
             } else if import.path.first().is_some_and(|first| first == "std") {
                 (
                     format!("`{path}` is not a standard module"),

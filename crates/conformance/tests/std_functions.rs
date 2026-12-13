@@ -485,7 +485,7 @@ pub fn digest(raw: Bytes) -> Bytes {
         message_and_help(source),
         (
             vec!["module `std/crypto` has no function `hasj`".to_string()],
-            "did you mean `crypto::hash`? `std/crypto` has the functions `checksum`, `constant_time_equal`, `create_certificate`, `create_crl`, `create_csr`, `crl_issued_by`, `decrypt`, `hash`, `hkdf`, `hmac`, `issued_by`, `open`, `parse_certificate`, `parse_crl`, `parse_csr`, `parse_private_key`, `parse_public_key`, `pbkdf2`, `public_key`, `shake`, `shared_secret`, `system_roots`, `verify`, `verify_chain` and `verify_password`".to_string()
+            "did you mean `crypto::hash`? `std/crypto` has the functions `constant_time_equal`, `hash`, `hkdf`, `hmac` and `verify_password`".to_string()
         )
     );
 }

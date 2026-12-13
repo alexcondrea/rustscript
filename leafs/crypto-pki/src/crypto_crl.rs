@@ -4,8 +4,8 @@
 
 use std::sync::Arc;
 
+use crate::value::{StructVal, Value};
 use der::Decode;
-use rsc_vm::{StructVal, Value};
 use spki::ObjectIdentifier;
 use x509_cert::crl::CertificateList;
 use x509_cert::ext::pkix::CrlNumber;

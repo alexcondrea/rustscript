@@ -38,35 +38,15 @@ indexmap = "2.14.2"
 jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tz-fat", "tzdb-bundle-always", "perf-inline"] }
 unicode-properties = { version = "0.1.5", default-features = false, features = ["general-category"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif"] }
-sha1 = { version = "0.10", features = ["oid"] }
-sha2 = { version = "0.10", features = ["oid"] }
-sha3 = "0.10"
-md-5 = "0.10"
+sha2 = "0.10"
 hmac = "0.12"
 hkdf = "0.12"
-pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 subtle = "2.6"
-crc = "3.4"
-adler2 = "2"
-aes-gcm = "0.10"
-chacha20poly1305 = "0.10"
-ed25519-dalek = "2.2"
-x25519-dalek = { version = "2", features = ["static_secrets"] }
-p256 = { version = "0.13", features = ["ecdsa", "ecdh", "pkcs8"] }
-p384 = { version = "0.13", features = ["ecdsa", "ecdh", "pkcs8"] }
-pkcs8 = { version = "0.10", features = ["std"] }
-spki = "0.7"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rustls-pki-types = { version = "1", features = ["std"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
 webpki-roots = "1"
-webpki-root-certs = "1"
 lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "hostname", "rustls", "ring", "webpki-roots"] }
-der = "0.7"
-rsa = { version = "0.9", features = ["sha2"] }
-x509-cert = "0.2"
-rcgen = { version = "0.14", default-features = false }
-time = { version = "0.3", default-features = false }
 regex-lite = "0.1"
 html-escape = "0.2"
 quick-xml = "0.38"
@@ -79,8 +59,3 @@ num-traits = "0.2"
 [profile.release]
 lto = "thin"
 strip = true
-
-# RSA key generation searches for primes with big integers; unoptimised it
-# takes seconds per key in debug builds and tests.
-[profile.dev.package.num-bigint-dig]
-opt-level = 3

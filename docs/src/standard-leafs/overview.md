@@ -7,7 +7,7 @@ RustScript ships with **26 standard modules** compiled directly into the `rsc` b
 | `std/sql` | — | `Sql` (`!Sql`) | SQLite queries, parameterized statements, struct row decoding |
 | `std/http` | `http::json`, `html`, `text`, `bytes`, `sse`, `sse_stream`, `bad_request`, `not_found`, `redirect`, `parse_query`, `parse_multipart`, `build_multipart`, `content_type_of`, `extension_of`, `forward` | `Http` (`!Http`: client, `static_file`) | HTTP server routing, SSE streaming, multipart uploads, static files, HTTP client, reverse proxy |
 | `std/json` | `json::encode`, `decode<T>`, `parse` | — | Zero-boilerplate struct/enum JSON codecs + dynamic `Json` |
-| `std/crypto` | `crypto::hash`, `hmac`, `shake`, `checksum`, `constant_time_equal`, `hkdf`, `pbkdf2`, `open`, `parse_private_key`, `public_key`, `verify`, `decrypt`, `shared_secret`, `parse_certificate`, `issued_by`, `verify_chain`, `system_roots`, `create_certificate`, `create_csr`, `parse_csr`, `create_crl`, `parse_crl`, `crl_issued_by`, `verify_password` | `Crypto` (`!Crypto` CSPRNG/Argon2, `seal`, `generate_key`, `sign`, `encrypt`) | SHA-2, SHA-3, SHA-1 and MD5 hashes, HMAC, CRC/Adler/FNV checksums, key derivation, AES-GCM and ChaCha20-Poly1305, Ed25519/ECDSA/RSA signatures, X25519/ECDH, RSA-OAEP, X.509 certificates, Argon2 password hashing, CSPRNG tokens |
+| `std/crypto` | `crypto::hash`, `hmac`, `constant_time_equal`, `hkdf`, `verify_password` | `Crypto` (`!Crypto` CSPRNG/Argon2) | SHA-256, SHA-384 and SHA-512 hashes, HMAC, HKDF, comparing secrets, Argon2 password hashing, CSPRNG tokens |
 | `std/fs` | — | `Fs` (`!Fs`) | Files and folders: read, write or append text and bytes, metadata and permission bits, symbolic links, files bundled with `--static`, list and walk folders, rename, copy, remove, temporary paths |
 | `std/env` | `env::parse_args` | `Env` (`!Env`) | Environment variables, CLI args (and `--name=value` flags taken apart), current working directory, user, home folder and machine name, exit status, standard input |
 | `std/clock` | — | `Clock` (`!Clock`) | Wall clock (`DateTime`), Unix ms timestamps, sleeping, a monotonic reading for elapsed time, the machine's time zone |
@@ -37,6 +37,7 @@ What few programs need, or what needs large Rust crates, is an official leaf in 
 
 | Leaf | Functions (no effect) | Capability (effect) | Purpose |
 | :--- | :--- | :--- | :--- |
+| `crypto_pki` | `crypto_pki::hash`, `hmac`, `shake`, `checksum`, `hkdf`, `pbkdf2`, `open`, `parse_private_key`, `parse_public_key`, `public_key`, `verify`, `decrypt`, `shared_secret`, `parse_certificate`, `issued_by`, `verify_chain`, `system_roots`, `create_certificate`, `create_csr`, `parse_csr`, `create_crl`, `parse_crl`, `crl_issued_by` | `Pki` (`!Pki`: `seal`, `generate_key`, `sign`, `encrypt`) | SHA-1, SHA-224, SHA-3 and MD5 hashes, CRC/Adler/FNV checksums, PBKDF2, AES-GCM and ChaCha20-Poly1305, Ed25519/ECDSA/RSA signatures, X25519/ECDH, RSA-OAEP, X.509 certificates, requests and revocation lists ([Cryptography](crypto.md)) |
 | `archive` | `archive::compress`, `decompress`, `read_zip`, `write_zip`, `read_tar`, `write_tar` | — | gzip, zlib and deflate; zip and tar archives as lists of entries ([Paths & Archives](paths-and-archives.md)) |
 
 ## Functions and Capabilities

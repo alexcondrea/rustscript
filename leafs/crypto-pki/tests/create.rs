@@ -1,7 +1,9 @@
-//! `std/crypto`: making certificates, certificate signing requests and
-//! revocation lists, checked with `issued_by`, `verify_chain` and OpenSSL.
+//! Making certificates, certificate signing requests and revocation lists
+//! with the leaf, checked with `issued_by`, `verify_chain` and OpenSSL.
 
-use rsc_conformance::{check_source, run_source};
+mod support;
+
+use support::{check_source, run_source};
 
 const ED25519_KEY: &str = "MC4CAQAwBQYDK2VwBCIEIHgYOblzTt/bhn98zXwTdEtXei7+CN9RdVgnOBnP4SwU";
 const P256_KEY: &str = "MHcCAQEEIAWHj81X5Q+9KBdp4/eLQsbfhGsDv/GL/MvTJ59pQlv0oAoGCCqGSM49AwEHoUQDQgAEDzkmMVNjt0S1JS6ExauCPTQctZ1hhsBGAEMa1JliJx3dw/bxYntUjhWhx0W8vK/1F+e8YcAtjBBWYtf4ijbjvw==";
@@ -22,7 +24,7 @@ const OPENSSL_CA_KEY: &str = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgNa
 /// self-signed P-256 CA `ca`.
 fn created(body: &str) -> String {
     let source = format!(
-        "use std/crypto::{{Certificate, CertificateTemplate, Crl, RevokedCertificate, KeyUsage, ExtendedKeyUsage, PrivateKey, PublicKey, Error, ErrorKind}}\nuse std/encoding::{{PemBlock}}\nuse std/text\n\nfn key(base64: String) -> Result<PrivateKey, Error> {{\n    crypto::parse_private_key(Bytes.from_base64(base64) ?? Bytes.from_utf8(\"\"))\n}}\n\nfn day(text: String) -> DateTime {{\n    DateTime.parse(text) ?? DateTime.from_unix(0)\n}}\n\nfn main() -> Result<(), Error> {{\n    let ed25519 = key(\"{ED25519_KEY}\")?\n    let p256 = key(\"{P256_KEY}\")?\n    let p384 = key(\"{P384_KEY}\")?\n    let rsa = key(\"{RSA_KEY}\")?\n    let x25519 = key(\"{X25519_KEY}\")?\n    let start = day(\"2026-01-01T00:00:00Z\")\n    let end = day(\"2036-01-01T00:00:00Z\")\n    let at = day(\"2030-01-01T00:00:00Z\")\n    let ca = crypto::create_certificate(CertificateTemplate {{ subject: \"CN=Test Root,O=Test,C=DE\", serial: \"ff\", not_before: start, not_after: end, is_ca: true, key_usages: [KeyUsage::CertSign, KeyUsage::CrlSign] }}, crypto::public_key(p256)?, p256)?\n{body}\n    Ok(())\n}}\n"
+        "use crypto_pki::{{Certificate, CertificateTemplate, Crl, RevokedCertificate, KeyUsage, ExtendedKeyUsage, PrivateKey, PublicKey, Error}}\nuse std/errors::{{ErrorKind}}\nuse std/encoding::{{PemBlock}}\nuse std/text\n\nfn key(base64: String) -> Result<PrivateKey, Error> {{\n    crypto_pki::parse_private_key(Bytes.from_base64(base64) ?? Bytes.from_utf8(\"\"))\n}}\n\nfn day(text: String) -> DateTime {{\n    DateTime.parse(text) ?? DateTime.from_unix(0)\n}}\n\nfn main() -> Result<(), Error> {{\n    let ed25519 = key(\"{ED25519_KEY}\")?\n    let p256 = key(\"{P256_KEY}\")?\n    let p384 = key(\"{P384_KEY}\")?\n    let rsa = key(\"{RSA_KEY}\")?\n    let x25519 = key(\"{X25519_KEY}\")?\n    let start = day(\"2026-01-01T00:00:00Z\")\n    let end = day(\"2036-01-01T00:00:00Z\")\n    let at = day(\"2030-01-01T00:00:00Z\")\n    let ca = crypto_pki::create_certificate(CertificateTemplate {{ subject: \"CN=Test Root,O=Test,C=DE\", serial: \"ff\", not_before: start, not_after: end, is_ca: true, key_usages: [KeyUsage::CertSign, KeyUsage::CrlSign] }}, crypto_pki::public_key(p256)?, p256)?\n{body}\n    Ok(())\n}}\n"
     );
     run_source(&source).unwrap_or_else(|error| error)
 }
@@ -34,7 +36,7 @@ fn invalid(call: &str) -> String {
     ))
 }
 
-const LEAF: &str = r#"    let leaf = crypto::create_certificate(CertificateTemplate { subject: "CN=api.example.com", serial: "1001", not_before: start, not_after: end, dns_names: ["api.example.com"], ip_addresses: ["192.0.2.7"], extended_key_usages: [ExtendedKeyUsage::ServerAuth] }, crypto::public_key(ed25519)?, p256, Some(ca))?
+const LEAF: &str = r#"    let leaf = crypto_pki::create_certificate(CertificateTemplate { subject: "CN=api.example.com", serial: "1001", not_before: start, not_after: end, dns_names: ["api.example.com"], ip_addresses: ["192.0.2.7"], extended_key_usages: [ExtendedKeyUsage::ServerAuth] }, crypto_pki::public_key(ed25519)?, p256, Some(ca))?
 "#;
 
 #[test]
@@ -51,7 +53,7 @@ fn a_self_signed_ca_reads_back_as_written() {
 fn a_leaf_the_ca_issued_holds_for_its_host() {
     assert_eq!(
         created(&format!(
-            "{LEAF}    println(\"${{crypto::issued_by(leaf, ca)}} ${{leaf.dns_names}} ${{leaf.ip_addresses}} ${{leaf.is_ca}}\")\n    println(\"${{crypto::verify_chain(leaf, [], [ca], at, Some(\"api.example.com\"))}}\")"
+            "{LEAF}    println(\"${{crypto_pki::issued_by(leaf, ca)}} ${{leaf.dns_names}} ${{leaf.ip_addresses}} ${{leaf.is_ca}}\")\n    println(\"${{crypto_pki::verify_chain(leaf, [], [ca], at, Some(\"api.example.com\"))}}\")"
         )),
         "true [\"api.example.com\"] [\"192.0.2.7\"] false\nOk(())"
     );
@@ -61,7 +63,7 @@ fn a_leaf_the_ca_issued_holds_for_its_host() {
 fn a_leaf_the_ca_issued_is_not_valid_for_another_host() {
     assert_eq!(
         created(&format!(
-            "{LEAF}    match crypto::verify_chain(leaf, [], [ca], at, Some(\"www.example.com\")) {{\n        Ok(_) => println(\"ok\"),\n        Err(e) => println(e.message),\n    }}"
+            "{LEAF}    match crypto_pki::verify_chain(leaf, [], [ca], at, Some(\"www.example.com\")) {{\n        Ok(_) => println(\"ok\"),\n        Err(e) => println(e.message),\n    }}"
         )),
         "the certificate is not valid for `www.example.com`"
     );
@@ -71,8 +73,8 @@ fn a_leaf_the_ca_issued_is_not_valid_for_another_host() {
 fn a_leaf_past_its_not_after_has_expired() {
     assert_eq!(
         created(
-            r#"    let old = crypto::create_certificate(CertificateTemplate { subject: "CN=old.example", serial: "02", not_before: day("2020-01-01T00:00:00Z"), not_after: day("2021-01-01T00:00:00Z"), dns_names: ["old.example"] }, crypto::public_key(p384)?, p256, Some(ca))?
-    match crypto::verify_chain(old, [], [ca], at, Some("old.example")) {
+            r#"    let old = crypto_pki::create_certificate(CertificateTemplate { subject: "CN=old.example", serial: "02", not_before: day("2020-01-01T00:00:00Z"), not_after: day("2021-01-01T00:00:00Z"), dns_names: ["old.example"] }, crypto_pki::public_key(p384)?, p256, Some(ca))?
+    match crypto_pki::verify_chain(old, [], [ca], at, Some("old.example")) {
         Ok(_) => println("ok"),
         Err(e) => println(e.message),
     }"#
@@ -86,10 +88,10 @@ fn every_kind_of_signing_key_issues_and_signs_itself() {
     assert_eq!(
         created(
             r#"    for signer in [ed25519, p256, p384, rsa] {
-        let root = crypto::create_certificate(CertificateTemplate { subject: "CN=Root", serial: "01", not_before: start, not_after: end, is_ca: true }, crypto::public_key(signer)?, signer)?
-        let leaf = crypto::create_certificate(CertificateTemplate { subject: "CN=leaf", serial: "02", not_before: start, not_after: end, dns_names: ["leaf.example"] }, crypto::public_key(rsa)?, signer, Some(root))?
-        let chain = crypto::verify_chain(leaf, [], [root], at, Some("leaf.example"))
-        println("${signer.kind} ${crypto::issued_by(root, root)} ${crypto::issued_by(leaf, root)} ${chain}")
+        let root = crypto_pki::create_certificate(CertificateTemplate { subject: "CN=Root", serial: "01", not_before: start, not_after: end, is_ca: true }, crypto_pki::public_key(signer)?, signer)?
+        let leaf = crypto_pki::create_certificate(CertificateTemplate { subject: "CN=leaf", serial: "02", not_before: start, not_after: end, dns_names: ["leaf.example"] }, crypto_pki::public_key(rsa)?, signer, Some(root))?
+        let chain = crypto_pki::verify_chain(leaf, [], [root], at, Some("leaf.example"))
+        println("${signer.kind} ${crypto_pki::issued_by(root, root)} ${crypto_pki::issued_by(leaf, root)} ${chain}")
     }"#
         ),
         "KeyKind::Ed25519 true true Ok(())\nKeyKind::P256 true true Ok(())\nKeyKind::P384 true true Ok(())\nKeyKind::Rsa true true Ok(())"
@@ -100,7 +102,7 @@ fn every_kind_of_signing_key_issues_and_signs_itself() {
 fn the_same_arguments_make_the_same_certificate() {
     assert_eq!(
         created(&format!(
-            "{}    let again = crypto::create_certificate(CertificateTemplate {{ subject: \"CN=api.example.com\", serial: \"1001\", not_before: start, not_after: end, dns_names: [\"api.example.com\"], ip_addresses: [\"192.0.2.7\"], extended_key_usages: [ExtendedKeyUsage::ServerAuth] }}, crypto::public_key(ed25519)?, p256, Some(ca))?\n    println(\"${{again.der == leaf.der}}\")",
+            "{}    let again = crypto_pki::create_certificate(CertificateTemplate {{ subject: \"CN=api.example.com\", serial: \"1001\", not_before: start, not_after: end, dns_names: [\"api.example.com\"], ip_addresses: [\"192.0.2.7\"], extended_key_usages: [ExtendedKeyUsage::ServerAuth] }}, crypto_pki::public_key(ed25519)?, p256, Some(ca))?\n    println(\"${{again.der == leaf.der}}\")",
             LEAF
         )),
         "true"
@@ -112,7 +114,7 @@ fn a_ca_openssl_made_issues_with_its_name_as_it_stands() {
     let pem = OPENSSL_CA_PEM.replace('\n', "\\n");
     assert_eq!(
         created(&format!(
-            "    let openssl_ca = crypto::parse_certificate((encoding::parse_pem(\"{pem}\")?[0]?.data) ?? Bytes.from_utf8(\"\"))?\n    let leaf = crypto::create_certificate(CertificateTemplate {{ subject: \"CN=svc.example\", serial: \"0a\", not_before: start, not_after: end, dns_names: [\"svc.example\"] }}, crypto::public_key(p384)?, key(\"{OPENSSL_CA_KEY}\")?, Some(openssl_ca))?\n    println(\"${{leaf.issuer == openssl_ca.subject}} ${{crypto::issued_by(leaf, openssl_ca)}} ${{crypto::verify_chain(leaf, [], [openssl_ca], at, Some(\"svc.example\"))}}\")"
+            "    let openssl_ca = crypto_pki::parse_certificate((encoding::parse_pem(\"{pem}\")?[0]?.data) ?? Bytes.from_utf8(\"\"))?\n    let leaf = crypto_pki::create_certificate(CertificateTemplate {{ subject: \"CN=svc.example\", serial: \"0a\", not_before: start, not_after: end, dns_names: [\"svc.example\"] }}, crypto_pki::public_key(p384)?, key(\"{OPENSSL_CA_KEY}\")?, Some(openssl_ca))?\n    println(\"${{leaf.issuer == openssl_ca.subject}} ${{crypto_pki::issued_by(leaf, openssl_ca)}} ${{crypto_pki::verify_chain(leaf, [], [openssl_ca], at, Some(\"svc.example\"))}}\")"
         )),
         "true true Ok(())"
     );
@@ -122,7 +124,7 @@ fn a_ca_openssl_made_issues_with_its_name_as_it_stands() {
 fn a_serial_of_zero_is_invalid() {
     assert_eq!(
         invalid(
-            r#"crypto::create_certificate(CertificateTemplate { subject: "CN=x", serial: "00", not_before: start, not_after: end }, crypto::public_key(p256)?, p256)"#
+            r#"crypto_pki::create_certificate(CertificateTemplate { subject: "CN=x", serial: "00", not_before: start, not_after: end }, crypto_pki::public_key(p256)?, p256)"#
         ),
         "true `serial` is a positive number; found `00`"
     );
@@ -132,7 +134,7 @@ fn a_serial_of_zero_is_invalid() {
 fn a_self_signed_certificate_signed_by_another_key_is_invalid() {
     assert_eq!(
         invalid(
-            r#"crypto::create_certificate(CertificateTemplate { subject: "CN=x", serial: "01", not_before: start, not_after: end }, crypto::public_key(p384)?, p256)"#
+            r#"crypto_pki::create_certificate(CertificateTemplate { subject: "CN=x", serial: "01", not_before: start, not_after: end }, crypto_pki::public_key(p384)?, p256)"#
         ),
         "true `signer` is not the private half of `key`; a certificate without `issuer` signs itself"
     );
@@ -142,7 +144,7 @@ fn a_self_signed_certificate_signed_by_another_key_is_invalid() {
 fn a_signer_that_is_not_the_issuers_key_is_invalid() {
     assert_eq!(
         invalid(
-            r#"crypto::create_certificate(CertificateTemplate { subject: "CN=x", serial: "01", not_before: start, not_after: end }, crypto::public_key(p384)?, p384, Some(ca))"#
+            r#"crypto_pki::create_certificate(CertificateTemplate { subject: "CN=x", serial: "01", not_before: start, not_after: end }, crypto_pki::public_key(p384)?, p384, Some(ca))"#
         ),
         "true `signer` is not the private key of `issuer`"
     );
@@ -152,7 +154,7 @@ fn a_signer_that_is_not_the_issuers_key_is_invalid() {
 fn a_certificate_that_is_no_ca_cannot_issue() {
     assert_eq!(
         invalid(&format!(
-            "{{\n{LEAF}    crypto::create_certificate(CertificateTemplate {{ subject: \"CN=x\", serial: \"01\", not_before: start, not_after: end }}, crypto::public_key(p384)?, ed25519, Some(leaf))\n    }}"
+            "{{\n{LEAF}    crypto_pki::create_certificate(CertificateTemplate {{ subject: \"CN=x\", serial: \"01\", not_before: start, not_after: end }}, crypto_pki::public_key(p384)?, ed25519, Some(leaf))\n    }}"
         )),
         "true `issuer` is no CA and cannot issue certificates"
     );
@@ -162,7 +164,7 @@ fn a_certificate_that_is_no_ca_cannot_issue() {
 fn an_x25519_key_cannot_be_the_key_of_a_certificate() {
     assert_eq!(
         invalid(
-            r#"crypto::create_certificate(CertificateTemplate { subject: "CN=x", serial: "01", not_before: start, not_after: end }, crypto::public_key(x25519)?, p256, Some(ca))"#
+            r#"crypto_pki::create_certificate(CertificateTemplate { subject: "CN=x", serial: "01", not_before: start, not_after: end }, crypto_pki::public_key(x25519)?, p256, Some(ca))"#
         ),
         "true an X25519 key cannot sign, so it cannot be the key of a certificate or a request; use Ed25519, P256, P384 or Rsa"
     );
@@ -172,7 +174,7 @@ fn an_x25519_key_cannot_be_the_key_of_a_certificate() {
 fn not_after_before_not_before_is_invalid() {
     assert_eq!(
         invalid(
-            r#"crypto::create_certificate(CertificateTemplate { subject: "CN=x", serial: "01", not_before: end, not_after: start }, crypto::public_key(p256)?, p256)"#
+            r#"crypto_pki::create_certificate(CertificateTemplate { subject: "CN=x", serial: "01", not_before: end, not_after: start }, crypto_pki::public_key(p256)?, p256)"#
         ),
         "true `not_after` lies before `not_before`"
     );
@@ -182,7 +184,7 @@ fn not_after_before_not_before_is_invalid() {
 fn a_subject_that_is_no_distinguished_name_is_invalid() {
     assert_eq!(
         invalid(
-            r#"crypto::create_certificate(CertificateTemplate { subject: "example.com", serial: "01", not_before: start, not_after: end }, crypto::public_key(p256)?, p256)"#
+            r#"crypto_pki::create_certificate(CertificateTemplate { subject: "example.com", serial: "01", not_before: start, not_after: end }, crypto_pki::public_key(p256)?, p256)"#
         ),
         "true `example.com` is no distinguished name; write it as `CN=example.com,O=Example`"
     );
@@ -192,9 +194,9 @@ fn a_subject_that_is_no_distinguished_name_is_invalid() {
 fn a_request_reads_back_with_its_names_and_key() {
     assert_eq!(
         created(
-            r#"    let request = crypto::create_csr("CN=svc.example,O=Test", p384, ["svc.example"], ["192.0.2.9"], ["ops@example.com"], ["spiffe://example/svc"])?
-    let read = crypto::parse_csr(request.der)?
-    println("${read.subject} ${read.dns_names} ${read.ip_addresses} ${read.email_addresses} ${read.uris} ${read.public_key == Some(crypto::public_key(p384)?)}")"#
+            r#"    let request = crypto_pki::create_csr("CN=svc.example,O=Test", p384, ["svc.example"], ["192.0.2.9"], ["ops@example.com"], ["spiffe://example/svc"])?
+    let read = crypto_pki::parse_csr(request.der)?
+    println("${read.subject} ${read.dns_names} ${read.ip_addresses} ${read.email_addresses} ${read.uris} ${read.public_key == Some(crypto_pki::public_key(p384)?)}")"#
         ),
         "CN=svc.example,O=Test [\"svc.example\"] [\"192.0.2.9\"] [\"ops@example.com\"] [\"spiffe://example/svc\"] true"
     );
@@ -204,10 +206,10 @@ fn a_request_reads_back_with_its_names_and_key() {
 fn a_ca_issues_what_a_request_asks_for() {
     assert_eq!(
         created(
-            r#"    let request = crypto::parse_csr(crypto::create_csr("CN=svc.example", ed25519, ["svc.example"])?.der)?
+            r#"    let request = crypto_pki::parse_csr(crypto_pki::create_csr("CN=svc.example", ed25519, ["svc.example"])?.der)?
     let Some(key) = request.public_key else { return Err(Error { message: "no key" }) }
-    let leaf = crypto::create_certificate(CertificateTemplate { subject: request.subject, serial: "05", not_before: start, not_after: end, dns_names: request.dns_names }, key, p256, Some(ca))?
-    println("${crypto::verify_chain(leaf, [], [ca], at, Some("svc.example"))}")"#
+    let leaf = crypto_pki::create_certificate(CertificateTemplate { subject: request.subject, serial: "05", not_before: start, not_after: end, dns_names: request.dns_names }, key, p256, Some(ca))?
+    println("${crypto_pki::verify_chain(leaf, [], [ca], at, Some("svc.example"))}")"#
         ),
         "Ok(())"
     );
@@ -216,7 +218,7 @@ fn a_ca_issues_what_a_request_asks_for() {
 #[test]
 fn bytes_that_hold_no_request_are_invalid() {
     assert!(
-        invalid(r#"crypto::parse_csr(Bytes.from_utf8("no request"))"#)
+        invalid(r#"crypto_pki::parse_csr(Bytes.from_utf8("no request"))"#)
             .starts_with("true the bytes are no certificate signing request in DER")
     );
 }
@@ -226,8 +228,8 @@ fn a_changed_request_does_not_hold() {
     assert_eq!(
         invalid(
             r#"{
-        let der = crypto::create_csr("CN=svc.example", p256)?.der
-        crypto::parse_csr(Bytes.from_hex(der.to_hex().replace("737663", "737664")) ?? der)
+        let der = crypto_pki::create_csr("CN=svc.example", p256)?.der
+        crypto_pki::parse_csr(Bytes.from_hex(der.to_hex().replace("737663", "737664")) ?? der)
     }"#
         ),
         "true the request's signature does not hold for its own key (or the key is of a kind this module does not know)"
@@ -237,7 +239,7 @@ fn a_changed_request_does_not_hold() {
 #[test]
 fn a_request_without_a_key_is_a_compile_error() {
     let diagnostics = check_source(
-        "use std/crypto::{CertificateRequest, Error}\n\npub fn ask() -> Result<CertificateRequest, Error> {\n    crypto::create_csr(\"CN=x\")\n}\n",
+        "use crypto_pki::{CertificateRequest, Error}\n\npub fn ask() -> Result<CertificateRequest, Error> {\n    crypto_pki::create_csr(\"CN=x\")\n}\n",
     );
     assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
 }
@@ -245,7 +247,7 @@ fn a_request_without_a_key_is_a_compile_error() {
 /// `LEAF` and a CRL of `ca` that revokes the serial `revoked`.
 fn revoking(revoked: &str) -> String {
     format!(
-        "{LEAF}    let crl = crypto::create_crl([RevokedCertificate {{ serial: \"{revoked}\", revoked_at: start }}], \"01\", start, end, p256, ca)?\n"
+        "{LEAF}    let crl = crypto_pki::create_crl([RevokedCertificate {{ serial: \"{revoked}\", revoked_at: start }}], \"01\", start, end, p256, ca)?\n"
     )
 }
 
@@ -253,7 +255,7 @@ fn revoking(revoked: &str) -> String {
 fn a_crl_reads_back_as_written() {
     assert_eq!(
         created(&format!(
-            "{}    let read = crypto::parse_crl(crl.der)?\n    println(\"${{read.issuer}} | ${{read.number}} ${{read.this_update == start}} ${{read.next_update == Some(end)}} ${{read.revoked[0]?.serial}} ${{read.revoked[0]?.revoked_at == Some(start)}} ${{read.der == crl.der}}\")",
+            "{}    let read = crypto_pki::parse_crl(crl.der)?\n    println(\"${{read.issuer}} | ${{read.number}} ${{read.this_update == start}} ${{read.next_update == Some(end)}} ${{read.revoked[0]?.serial}} ${{read.revoked[0]?.revoked_at == Some(start)}} ${{read.der == crl.der}}\")",
             revoking("1001")
         )),
         "CN=Test Root,O=Test,C=DE | Some(\"01\") true true Some(\"1001\") true true"
@@ -264,7 +266,7 @@ fn a_crl_reads_back_as_written() {
 fn a_crl_is_issued_by_its_ca_only() {
     assert_eq!(
         created(&format!(
-            "{}    let other = crypto::create_certificate(CertificateTemplate {{ subject: \"CN=Other Root\", serial: \"07\", not_before: start, not_after: end, is_ca: true }}, crypto::public_key(p384)?, p384)?\n    println(\"${{crypto::crl_issued_by(crl, ca)}} ${{crypto::crl_issued_by(crl, other)}}\")",
+            "{}    let other = crypto_pki::create_certificate(CertificateTemplate {{ subject: \"CN=Other Root\", serial: \"07\", not_before: start, not_after: end, is_ca: true }}, crypto_pki::public_key(p384)?, p384)?\n    println(\"${{crypto_pki::crl_issued_by(crl, ca)}} ${{crypto_pki::crl_issued_by(crl, other)}}\")",
             revoking("1001")
         )),
         "true false"
@@ -275,7 +277,7 @@ fn a_crl_is_issued_by_its_ca_only() {
 fn a_chain_whose_leaf_a_crl_revokes_does_not_hold() {
     assert_eq!(
         created(&format!(
-            "{}    match crypto::verify_chain(leaf, [], [ca], at, Some(\"api.example.com\"), [crl]) {{\n        Ok(_) => println(\"ok\"),\n        Err(e) => println(\"${{e.kind == ErrorKind::Invalid}} ${{e.message}}\"),\n    }}",
+            "{}    match crypto_pki::verify_chain(leaf, [], [ca], at, Some(\"api.example.com\"), [crl]) {{\n        Ok(_) => println(\"ok\"),\n        Err(e) => println(\"${{e.kind == ErrorKind::Invalid}} ${{e.message}}\"),\n    }}",
             revoking("1001")
         )),
         "true the certificate `CN=api.example.com` with serial `1001` is revoked by a CRL of `CN=Test Root,O=Test,C=DE`"
@@ -286,7 +288,7 @@ fn a_chain_whose_leaf_a_crl_revokes_does_not_hold() {
 fn a_crl_revoking_another_serial_leaves_the_chain_holding() {
     assert_eq!(
         created(&format!(
-            "{}    println(\"${{crypto::verify_chain(leaf, [], [ca], at, Some(\"api.example.com\"), [crl])}}\")",
+            "{}    println(\"${{crypto_pki::verify_chain(leaf, [], [ca], at, Some(\"api.example.com\"), [crl])}}\")",
             revoking("1002")
         )),
         "Ok(())"
@@ -297,7 +299,7 @@ fn a_crl_revoking_another_serial_leaves_the_chain_holding() {
 fn a_crl_of_another_ca_revokes_nothing_in_the_chain() {
     assert_eq!(
         created(&format!(
-            "{LEAF}    let other = crypto::create_certificate(CertificateTemplate {{ subject: \"CN=Other Root\", serial: \"07\", not_before: start, not_after: end, is_ca: true }}, crypto::public_key(p384)?, p384)?\n    let crl = crypto::create_crl([RevokedCertificate {{ serial: \"1001\", revoked_at: start }}], \"01\", start, end, p384, other)?\n    println(\"${{crypto::verify_chain(leaf, [], [ca], at, None, [crl])}}\")"
+            "{LEAF}    let other = crypto_pki::create_certificate(CertificateTemplate {{ subject: \"CN=Other Root\", serial: \"07\", not_before: start, not_after: end, is_ca: true }}, crypto_pki::public_key(p384)?, p384)?\n    let crl = crypto_pki::create_crl([RevokedCertificate {{ serial: \"1001\", revoked_at: start }}], \"01\", start, end, p384, other)?\n    println(\"${{crypto_pki::verify_chain(leaf, [], [ca], at, None, [crl])}}\")"
         )),
         "Ok(())"
     );
@@ -307,11 +309,11 @@ fn a_crl_of_another_ca_revokes_nothing_in_the_chain() {
 fn a_revoked_intermediate_breaks_the_chain_below_it() {
     assert_eq!(
         created(
-            r#"    let intermediate = crypto::create_certificate(CertificateTemplate { subject: "CN=Intermediate", serial: "0b", not_before: start, not_after: end, is_ca: true }, crypto::public_key(p384)?, p256, Some(ca))?
-    let leaf = crypto::create_certificate(CertificateTemplate { subject: "CN=deep.example", serial: "0c", not_before: start, not_after: end, dns_names: ["deep.example"] }, crypto::public_key(ed25519)?, p384, Some(intermediate))?
-    let crl = crypto::create_crl([RevokedCertificate { serial: "0b", revoked_at: start }], "02", start, end, p256, ca)?
-    println("${crypto::verify_chain(leaf, [intermediate], [ca], at, Some("deep.example"))}")
-    match crypto::verify_chain(leaf, [intermediate], [ca], at, Some("deep.example"), [crl]) {
+            r#"    let intermediate = crypto_pki::create_certificate(CertificateTemplate { subject: "CN=Intermediate", serial: "0b", not_before: start, not_after: end, is_ca: true }, crypto_pki::public_key(p384)?, p256, Some(ca))?
+    let leaf = crypto_pki::create_certificate(CertificateTemplate { subject: "CN=deep.example", serial: "0c", not_before: start, not_after: end, dns_names: ["deep.example"] }, crypto_pki::public_key(ed25519)?, p384, Some(intermediate))?
+    let crl = crypto_pki::create_crl([RevokedCertificate { serial: "0b", revoked_at: start }], "02", start, end, p256, ca)?
+    println("${crypto_pki::verify_chain(leaf, [intermediate], [ca], at, Some("deep.example"))}")
+    match crypto_pki::verify_chain(leaf, [intermediate], [ca], at, Some("deep.example"), [crl]) {
         Ok(_) => println("ok"),
         Err(e) => println(e.message),
     }"#
@@ -324,13 +326,13 @@ fn a_revoked_intermediate_breaks_the_chain_below_it() {
 fn a_crl_revokes_a_leaf_its_ca_signed_with_rsa_pss() {
     let read = |pem: &str| {
         format!(
-            "crypto::parse_certificate((encoding::parse_pem(\"{}\")?[0]?.data) ?? Bytes.from_utf8(\"\"))?",
+            "crypto_pki::parse_certificate((encoding::parse_pem(\"{}\")?[0]?.data) ?? Bytes.from_utf8(\"\"))?",
             pem.replace('\n', "\\n")
         )
     };
     assert_eq!(
         created(&format!(
-            "    let pss_ca = {}\n    let pss_leaf = {}\n    let crl = crypto::create_crl([RevokedCertificate {{ serial: \"2a\", revoked_at: start }}], \"01\", start, end, rsa, pss_ca)?\n    println(\"${{crypto::issued_by(pss_leaf, pss_ca)}} ${{crypto::verify_chain(pss_leaf, [], [pss_ca], at)}}\")\n    match crypto::verify_chain(pss_leaf, [], [pss_ca], at, None, [crl]) {{\n        Ok(_) => println(\"ok\"),\n        Err(e) => println(e.message),\n    }}",
+            "    let pss_ca = {}\n    let pss_leaf = {}\n    let crl = crypto_pki::create_crl([RevokedCertificate {{ serial: \"2a\", revoked_at: start }}], \"01\", start, end, rsa, pss_ca)?\n    println(\"${{crypto_pki::issued_by(pss_leaf, pss_ca)}} ${{crypto_pki::verify_chain(pss_leaf, [], [pss_ca], at)}}\")\n    match crypto_pki::verify_chain(pss_leaf, [], [pss_ca], at, None, [crl]) {{\n        Ok(_) => println(\"ok\"),\n        Err(e) => println(e.message),\n    }}",
             read(PSS_CA_PEM),
             read(PSS_LEAF_PEM)
         )),
@@ -343,8 +345,8 @@ fn a_ca_without_crl_sign_among_its_key_usages_cannot_issue_a_crl() {
     assert_eq!(
         invalid(
             r#"{
-        let issuing = crypto::create_certificate(CertificateTemplate { subject: "CN=Issuing", serial: "08", not_before: start, not_after: end, is_ca: true, key_usages: [KeyUsage::CertSign] }, crypto::public_key(p384)?, p384)?
-        crypto::create_crl([], "01", start, end, p384, issuing)
+        let issuing = crypto_pki::create_certificate(CertificateTemplate { subject: "CN=Issuing", serial: "08", not_before: start, not_after: end, is_ca: true, key_usages: [KeyUsage::CertSign] }, crypto_pki::public_key(p384)?, p384)?
+        crypto_pki::create_crl([], "01", start, end, p384, issuing)
     }"#
         ),
         "true `issuer` lists key usages without `CrlSign`, so it cannot issue a CRL"
@@ -354,7 +356,7 @@ fn a_ca_without_crl_sign_among_its_key_usages_cannot_issue_a_crl() {
 #[test]
 fn a_crl_due_before_it_is_issued_is_invalid() {
     assert_eq!(
-        invalid(r#"crypto::create_crl([], "01", end, start, p256, ca)"#),
+        invalid(r#"crypto_pki::create_crl([], "01", end, start, p256, ca)"#),
         "true `next_update` lies before or at `this_update`"
     );
 }
@@ -362,7 +364,7 @@ fn a_crl_due_before_it_is_issued_is_invalid() {
 #[test]
 fn bytes_that_hold_no_crl_are_invalid() {
     assert!(
-        invalid(r#"crypto::parse_crl(Bytes.from_utf8("no list"))"#)
+        invalid(r#"crypto_pki::parse_crl(Bytes.from_utf8("no list"))"#)
             .starts_with("true the bytes are no certificate revocation list in DER")
     );
 }
@@ -381,7 +383,7 @@ fn openssl_verifies_a_request_a_certificate_and_a_crl() {
         return;
     }
     let pems = created(&format!(
-        "{}    let request = crypto::create_csr(\"CN=svc.example\", p256, [\"svc.example\"])?\n    println(encoding::build_pem([PemBlock {{ label: \"CERTIFICATE REQUEST\", data: request.der }}, PemBlock {{ label: \"CERTIFICATE\", data: ca.der }}, PemBlock {{ label: \"CERTIFICATE\", data: leaf.der }}, PemBlock {{ label: \"X509 CRL\", data: crl.der }}]))",
+        "{}    let request = crypto_pki::create_csr(\"CN=svc.example\", p256, [\"svc.example\"])?\n    println(encoding::build_pem([PemBlock {{ label: \"CERTIFICATE REQUEST\", data: request.der }}, PemBlock {{ label: \"CERTIFICATE\", data: ca.der }}, PemBlock {{ label: \"CERTIFICATE\", data: leaf.der }}, PemBlock {{ label: \"X509 CRL\", data: crl.der }}]))",
         revoking("1001")
     ));
     let block = |label: &str, nth: usize| {

@@ -8,7 +8,7 @@ const LEAF_PEM: &str = "-----BEGIN CERTIFICATE-----\nMIICqzCCAlGgAwIBAgIDChssMAo
 
 fn printed(body: &str) -> String {
     run_source(&format!(
-        "use std/encoding::{{DerValue, Error}}\nuse std/crypto\n\nfn hex(text: String) -> Bytes {{\n    Bytes.from_hex(text) ?? Bytes.from_utf8(\"\")\n}}\n\nfn certificate() -> Result<Bytes, Error> {{\n    match encoding::parse_pem(\"{}\")?[0] {{\n        Some(block) => Ok(block.data),\n        None => Err(Error {{ message: \"no PEM block\" }}),\n    }}\n}}\n\nfn run() -> Result<(), Error> {{\n{body}\n    Ok(())\n}}\n\nfn main() {{\n    match run() {{\n        Ok(_) => (),\n        Err(e) => println(\"error: ${{e.message}} ${{e.kind}}\"),\n    }}\n}}\n",
+        "use std/encoding::{{DerValue, Error}}\n\nfn hex(text: String) -> Bytes {{\n    Bytes.from_hex(text) ?? Bytes.from_utf8(\"\")\n}}\n\nfn certificate() -> Result<Bytes, Error> {{\n    match encoding::parse_pem(\"{}\")?[0] {{\n        Some(block) => Ok(block.data),\n        None => Err(Error {{ message: \"no PEM block\" }}),\n    }}\n}}\n\nfn run() -> Result<(), Error> {{\n{body}\n    Ok(())\n}}\n\nfn main() {{\n    match run() {{\n        Ok(_) => (),\n        Err(e) => println(\"error: ${{e.message}} ${{e.kind}}\"),\n    }}\n}}\n",
         LEAF_PEM.replace('\n', "\\n")
     ))
     .unwrap_or_else(|error| error)
@@ -32,7 +32,7 @@ fn validity_of_a_certificate_reads_as_utc_and_generalized_time() {
     match encoding::parse_der(der)? {
         DerValue::Sequence(parts) => {
             match parts[0] {
-                Some(DerValue::Sequence(fields)) => println("${fields[4]} ${crypto::parse_certificate(der)?.not_after}"),
+                Some(DerValue::Sequence(fields)) => println("${fields[4]}"),
                 _ => (),
             }
         }
@@ -42,7 +42,7 @@ fn validity_of_a_certificate_reads_as_utc_and_generalized_time() {
 
     assert_eq!(
         output,
-        "Some(DerValue::Sequence([DerValue::UtcTime(2026-12-10T16:49:19Z), DerValue::GeneralizedTime(2126-11-16T16:49:19Z)])) 2126-11-16T16:49:19Z"
+        "Some(DerValue::Sequence([DerValue::UtcTime(2026-12-10T16:49:19Z), DerValue::GeneralizedTime(2126-11-16T16:49:19Z)]))"
     );
 }
 

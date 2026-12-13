@@ -3,8 +3,8 @@
 
 use std::sync::{Arc, OnceLock};
 
+use crate::value::{StructVal, Value};
 use der::{Decode, Encode, Header, Reader, SliceReader};
-use rsc_vm::{StructVal, Value};
 use spki::ObjectIdentifier;
 use x509_cert::ext::pkix::name::GeneralName;
 use x509_cert::ext::pkix::{BasicConstraints, KeyUsage, SubjectAltName, SubjectKeyIdentifier};
