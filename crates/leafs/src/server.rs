@@ -507,39 +507,69 @@ async fn answer_request(
         }
     }
 
-    let body_bytes = match axum::body::to_bytes(body, state.body_limit).await {
-        Ok(b) => b,
-        Err(e) => {
-            return json_error_response(
-                StatusCode::BAD_REQUEST,
-                format!("failed to read request body: {e}"),
-            );
-        }
+    let declared_length = parts
+        .headers
+        .get(axum::http::header::CONTENT_LENGTH)
+        .and_then(|length| length.to_str().ok()?.parse::<u64>().ok());
+    if declared_length.is_some_and(|length| length > state.body_limit as u64) {
+        // Read up to the limit, as before, so the client is not cut off
+        // while it still writes.
+        let _ = axum::body::to_bytes(body, state.body_limit).await;
+        return body_failed_response(LENGTH_LIMIT_EXCEEDED);
+    }
+    // A body still to come is read when the program first looks at it, or
+    // passed on by `Http.proxy` as it arrives.
+    let (rsc_req, source) = if axum::body::HttpBody::is_end_stream(&body) {
+        let rsc_req = build_rsc_request(
+            &parts.method,
+            &parts.uri,
+            &parts.headers,
+            String::new(),
+            Vec::new(),
+            peer.as_ref(),
+        );
+        (rsc_req, None)
+    } else {
+        let source = rsc_vm::LazySource::new(ClientBody {
+            body,
+            runtime: tokio::runtime::Handle::current(),
+            limit: state.body_limit,
+            read: 0,
+            pending: axum::body::Bytes::new(),
+            deadline,
+        });
+        let rsc_req = request_value(
+            &parts.method,
+            &parts.uri,
+            &parts.headers,
+            rsc_vm::LazyField::text(&source),
+            rsc_vm::LazyField::bytes(&source),
+            peer.as_ref(),
+        );
+        (rsc_req, Some(source))
     };
-    let raw_body = body_bytes.to_vec();
-    let body_str = String::from_utf8_lossy(&raw_body).into_owned();
-    let rsc_req = build_rsc_request(
-        &parts.method,
-        &parts.uri,
-        &parts.headers,
-        body_str,
-        raw_body,
-        peer.as_ref(),
-    );
 
     let make_vm = state.make_vm.clone();
     let call_res = tokio::task::spawn_blocking(move || {
         let mut vm = match make_vm() {
             Ok(vm) => vm,
-            Err(e) => return (Err(e), None),
+            Err(e) => return (Err(e), None, None),
         };
         if let Some(deadline) = deadline {
             vm.set_deadline(deadline);
         }
         let result = vm.call_named("routes", &[rsc_req]);
-        (result, vm.error_span())
+        // The rest of a body the program left unread is read as before
+        // `routes` ran: one over the limit is still refused.
+        let failed = source.and_then(|source| source.bytes().err());
+        (result, vm.error_span(), failed)
     })
     .await;
+    let call_res = match call_res {
+        Ok((_, _, Some(failed))) => return body_failed_response(&failed),
+        Ok((result, at, None)) => Ok((result, at)),
+        Err(join_err) => Err(join_err),
+    };
 
     let method = method_variant.to_ascii_uppercase();
     let outcome = match call_res {
@@ -586,12 +616,86 @@ fn method_variant(method: &HttpMethod) -> Option<&'static str> {
     })
 }
 
+/// The `400` of a request whose body could not be read whole, as the
+/// server answered before it read bodies on demand.
+fn body_failed_response(message: &str) -> AxumResponse {
+    json_error_response(
+        StatusCode::BAD_REQUEST,
+        format!("failed to read request body: {message}"),
+    )
+}
+
+const LENGTH_LIMIT_EXCEEDED: &str = "length limit exceeded";
+
+/// The body of a request as a blocking reader, for the thread a program
+/// runs on: at most `limit` bytes, until `deadline`.
+struct ClientBody {
+    body: Body,
+    runtime: tokio::runtime::Handle,
+    limit: usize,
+    read: usize,
+    pending: axum::body::Bytes,
+    deadline: Option<std::time::Instant>,
+}
+
+impl std::io::Read for ClientBody {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        while self.pending.is_empty() {
+            let body = &mut self.body;
+            let next = std::future::poll_fn(|cx| {
+                axum::body::HttpBody::poll_frame(std::pin::Pin::new(&mut *body), cx)
+            });
+            let frame = match self.deadline {
+                Some(deadline) => self
+                    .runtime
+                    .block_on(tokio::time::timeout_at(deadline.into(), next))
+                    .map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))?,
+                None => self.runtime.block_on(next),
+            };
+            match frame {
+                None => return Ok(0),
+                Some(Err(e)) => return Err(std::io::Error::other(e.to_string())),
+                Some(Ok(frame)) => {
+                    if let Ok(data) = frame.into_data() {
+                        self.read += data.len();
+                        if self.read > self.limit {
+                            return Err(std::io::Error::other(LENGTH_LIMIT_EXCEEDED));
+                        }
+                        self.pending = data;
+                    }
+                }
+            }
+        }
+        let n = buf.len().min(self.pending.len());
+        buf[..n].copy_from_slice(&self.pending.split_to(n));
+        Ok(n)
+    }
+}
+
 pub(crate) fn build_rsc_request(
     method: &HttpMethod,
     uri: &axum::http::Uri,
     headers: &axum::http::HeaderMap,
     body: String,
     raw_body: Vec<u8>,
+    peer: Option<&Peer>,
+) -> Value {
+    request_value(
+        method,
+        uri,
+        headers,
+        Value::String(Arc::new(body)),
+        Value::Bytes(Arc::new(raw_body)),
+        peer,
+    )
+}
+
+fn request_value(
+    method: &HttpMethod,
+    uri: &axum::http::Uri,
+    headers: &axum::http::HeaderMap,
+    body: Value,
+    raw_body: Value,
     peer: Option<&Peer>,
 ) -> Value {
     let method_variant = method_variant(method).unwrap_or("Get");
@@ -653,8 +757,8 @@ pub(crate) fn build_rsc_request(
                 "headers".to_string(),
                 Value::Map(Arc::new(rsc_vm::map_keeping_first(hdr_entries))),
             ),
-            ("body".to_string(), Value::String(Arc::new(body))),
-            ("raw_body".to_string(), Value::Bytes(Arc::new(raw_body))),
+            ("body".to_string(), body),
+            ("raw_body".to_string(), raw_body),
             (
                 "query_all".to_string(),
                 Value::Map(Arc::new(crate::url::query_lists(uri.query().unwrap_or("")))),

@@ -542,6 +542,8 @@ fn kind_of(value: &Value) -> String {
         Value::Struct(fields) => format!("the struct `{}`", short_name(&fields.name)),
         Value::Enum(variant) => format!("the enum `{}`", short_name(&variant.enum_name)),
         Value::Closure(_) => "a function".into(),
+        Value::Lazy(field) if field.is_text() => "a `String`".into(),
+        Value::Lazy(_) => "`Bytes`".into(),
     }
 }
 

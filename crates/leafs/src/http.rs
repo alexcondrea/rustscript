@@ -288,7 +288,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
                 return Err("`Http.proxy` expects `req: Request, base_url: String`".into());
             };
             match forward(req, base_url)? {
-                Value::Struct(request) => Ok(proxy(&request)),
+                Value::Struct(request) => Ok(proxy(&request, content_length(req))),
                 _ => Err("`Http.proxy` could not build the upstream request".into()),
             }
         }
@@ -1111,12 +1111,42 @@ pub(crate) fn take_streamed_body(id: i64) -> Option<BodyReader> {
         .map(|(_, reader)| reader)
 }
 
+/// The bytes of a request body that `Http.proxy` passes on, read as they
+/// arrive and kept for a later look of the program.
+struct StreamedRequestBody {
+    source: Arc<rsc_vm::LazySource>,
+    offset: usize,
+}
+
+impl std::io::Read for StreamedRequestBody {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.source.read_at(self.offset, buf)?;
+        self.offset += n;
+        Ok(n)
+    }
+}
+
+/// The `content-length` the client gave its request.
+fn content_length(request: &StructVal) -> Option<u64> {
+    let Some((_, Value::Map(headers))) = request.fields.iter().find(|(k, _)| k == "headers") else {
+        return None;
+    };
+    headers
+        .iter()
+        .find_map(|(name, value)| match (name, value) {
+            (Value::String(name), Value::String(value)) if name.as_str() == "content-length" => {
+                value.trim().parse().ok()
+            }
+            _ => None,
+        })
+}
+
 /// `Http.proxy`: `request` (from `forward`) sent upstream; the answer's
 /// status and end-to-end headers come back at once and its body is kept
 /// for the server to stream as the upstream encoded it: a gzip body stays
 /// gzip with its `content-encoding`, as Go's `httputil.ReverseProxy`
 /// passes it on. No response is a `502` with the cause in the log.
-fn proxy(request: &StructVal) -> Value {
+fn proxy(request: &StructVal, length: Option<u64>) -> Value {
     let field = |name: &str| {
         request
             .fields
@@ -1140,20 +1170,34 @@ fn proxy(request: &StructVal) -> Value {
             }
         }
     }
-    let body: &[u8] = match field("body") {
-        Some(Value::Bytes(body)) => body.as_slice(),
-        _ => &[],
+    let sent = match field("body") {
+        // The body of the request to this server, sent on as it arrives:
+        // with its length when the client gave one, else chunked.
+        Some(Value::Lazy(body)) => {
+            if let Some(length) = length {
+                req = req.set("content-length", &length.to_string());
+            }
+            req.send(StreamedRequestBody {
+                source: Arc::clone(&body.source),
+                offset: 0,
+            })
+        }
+        Some(Value::Bytes(body)) if !body.is_empty() => req.send_bytes(body),
+        _ => req.call(),
     };
-    let sent = if body.is_empty() {
-        req.call()
-    } else {
-        req.send_bytes(body)
+    let client_body_failed = match field("body") {
+        Some(Value::Lazy(body)) => body.source.failure().is_some(),
+        _ => false,
     };
     match sent {
         Ok(resp) | Err(ureq::Error::Status(_, resp)) => {
             let head = response_head(&resp, false);
             let id = keep_streamed_body(resp.into_reader());
             response_value(head, String::new(), None, Some(id))
+        }
+        // The server answers a body that broke off with its own `400`.
+        Err(ureq::Error::Transport(_)) if client_body_failed => {
+            make_response(502, Vec::new(), String::new())
         }
         Err(ureq::Error::Transport(t)) => {
             crate::log::emit(

@@ -61,6 +61,7 @@ pub use std_modules::{
 pub fn attach_std_leafs(vm: &mut Vm, sql_state: SqlState) {
     vm.register_capability("Sql", sql::make_sql_handler(sql_state));
     vm.register_capability("Http", http::make_http_handler());
+    vm.pass_lazy_fields_to("Http", "proxy");
     vm.register_capability(std_functions_name("http"), http::make_http_handler());
     vm.register_capability("Crypto", crypto::make_crypto_handler());
     vm.register_capability(std_functions_name("crypto"), crypto::make_crypto_handler());

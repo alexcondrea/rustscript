@@ -2565,3 +2565,206 @@ pub fn main() !Http {
 
     assert_eq!(dumped, sent);
 }
+
+/// A server that reads one request, tells `first_body_byte` as soon as a
+/// byte of its body came, and answers with how many body bytes it got.
+fn counting_upstream(first_body_byte: std::sync::mpsc::Sender<()>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut seen = Vec::new();
+        let mut chunk = [0u8; 4096];
+        let mut told = false;
+        loop {
+            let head_end = seen.windows(4).position(|w| w == b"\r\n\r\n");
+            if let Some(end) = head_end {
+                let head = String::from_utf8_lossy(&seen[..end]).to_ascii_lowercase();
+                let length: usize = head
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length:"))
+                    .and_then(|value| value.trim().parse().ok())
+                    .unwrap_or(0);
+                let body = seen.len() - end - 4;
+                if body > 0 && !told {
+                    told = true;
+                    let _ = first_body_byte.send(());
+                }
+                if body >= length {
+                    let text = body.to_string();
+                    let answer = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+                        text.len()
+                    );
+                    let _ = stream.write_all(answer.as_bytes());
+                    return;
+                }
+            }
+            match stream.read(&mut chunk) {
+                Ok(0) | Err(_) => return,
+                Ok(n) => seen.extend_from_slice(&chunk[..n]),
+            }
+        }
+    });
+    addr
+}
+
+#[tokio::test]
+async fn proxy_sends_the_body_on_before_the_client_has_sent_it_all() {
+    let (first_body_byte, came) = std::sync::mpsc::channel();
+    let proxy = streaming_proxy_to(&counting_upstream(first_body_byte)).await;
+
+    let (came_early, answer) = tokio::task::spawn_blocking(move || {
+        let mut stream = std::net::TcpStream::connect(&proxy).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        stream
+            .write_all(b"POST /up HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 10\r\n\r\nfirst")
+            .unwrap();
+        let came_early = came.recv_timeout(Duration::from_secs(5)).is_ok();
+        stream.write_all(b"-last").unwrap();
+        let mut answer = String::new();
+        let _ = stream.read_to_string(&mut answer);
+        (came_early, answer)
+    })
+    .await
+    .unwrap();
+
+    assert!(came_early && answer.ends_with("\r\n\r\n10"), "{answer}");
+}
+
+#[tokio::test]
+async fn proxy_refuses_a_streamed_body_over_the_limit() {
+    let upstream = serve(UPSTREAM_ROUTES).await;
+    let proxy = serve_program_with(
+        &r#"
+use std/http::{Http, Request, Response, Error}
+
+pub fn routes(req: Request) -> Result<Response, Error> !Http {
+    Ok(Http.proxy(req, "http://UPSTREAM/v1/"))
+}
+"#
+        .replace("UPSTREAM", &upstream),
+        crate::ServerSettings {
+            body_limit: 4,
+            ..crate::ServerSettings::default()
+        },
+    )
+    .await;
+
+    let answer = raw(
+        &proxy,
+        "POST /echo HTTP/1.1\r\nHost: x\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n3\r\ndef\r\n0\r\n\r\n",
+    )
+    .await;
+
+    assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
+}
+
+#[tokio::test]
+async fn a_route_that_reads_the_body_and_then_proxies_sends_it_whole() {
+    let upstream = serve(UPSTREAM_ROUTES).await;
+    let proxy = serve(
+        &r#"
+use std/http::{Http, Request, Response, Error}
+
+pub fn routes(req: Request) -> Result<Response, Error> !Http {
+    let size = req.body.len()
+    Ok(Http.proxy(req, "http://UPSTREAM/v1/").with_header("x-size", "${size}"))
+}
+"#
+        .replace("UPSTREAM", &upstream),
+    )
+    .await;
+
+    let answer = raw(
+        &proxy,
+        "POST /echo HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 5\r\n\r\nhello",
+    )
+    .await;
+
+    assert!(
+        answer.contains("x-size: 5") && answer.ends_with("body=hello"),
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn a_route_still_reads_the_body_it_proxied() {
+    let upstream = serve(UPSTREAM_ROUTES).await;
+    let proxy = serve(
+        &r#"
+use std/http::{Http, Request, Response, Error}
+
+pub fn routes(req: Request) -> Result<Response, Error> !Http {
+    let answer = Http.proxy(req, "http://UPSTREAM/v1/")
+    Ok(answer.with_header("x-body", req.body))
+}
+"#
+        .replace("UPSTREAM", &upstream),
+    )
+    .await;
+
+    let answer = raw(
+        &proxy,
+        "POST /echo HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 5\r\n\r\nhello",
+    )
+    .await;
+
+    assert!(
+        answer.contains("x-body: hello") && answer.ends_with("body=hello"),
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn a_body_read_on_demand_compares_and_encodes_as_before() {
+    let addr = serve(
+        r#"
+use std/http::{Request, Response, Error}
+use std/json
+
+pub fn routes(req: Request) -> Result<Response, Error> {
+    let copy = Request { ...req, path: "/other" }
+    let same = copy.raw_body == Bytes.from_utf8("hello")
+    Ok(http::text("${same} ${json::encode(copy.body)} ${req == req}"))
+}
+"#,
+    )
+    .await;
+
+    let answer = raw(
+        &addr,
+        "POST / HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 5\r\n\r\nhello",
+    )
+    .await;
+
+    assert!(answer.ends_with("true \"hello\" true"), "{answer}");
+}
+
+#[tokio::test]
+async fn a_chunked_body_over_the_limit_is_refused_when_the_route_never_reads_it() {
+    let addr = serve_program_with(
+        r#"
+use std/http::{Request, Response, Error}
+
+pub fn routes(req: Request) -> Result<Response, Error> {
+    Ok(http::text("ignored ${req.path}"))
+}
+"#,
+        crate::ServerSettings {
+            body_limit: 4,
+            ..crate::ServerSettings::default()
+        },
+    )
+    .await;
+
+    let answer = raw(
+        &addr,
+        "POST / HTTP/1.1\r\nHost: x\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n3\r\ndef\r\n0\r\n\r\n",
+    )
+    .await;
+
+    assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
+}

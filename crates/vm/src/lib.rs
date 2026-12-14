@@ -9,11 +9,13 @@ mod binary;
 mod bytes;
 mod encoding;
 mod fuzz;
+mod lazy;
 mod math;
 mod text;
 pub mod time;
 
 pub use fuzz::{FuzzReport, FuzzSettings};
+pub use lazy::{LazyField, LazySource};
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -254,11 +256,16 @@ pub enum Value {
     Struct(Arc<StructVal>),
     Enum(Arc<EnumVal>),
     Closure(Arc<ClosureVal>),
+    /// A `String` or `Bytes` field a host fills in on the first look (the
+    /// body of a request to a server); settled before a program sees it.
+    Lazy(Arc<LazyField>),
 }
 
 impl PartialEq for Value {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
+            (Value::Lazy(a), b) => a.settle_or_empty() == *b,
+            (a, Value::Lazy(b)) => *a == b.settle_or_empty(),
             (Value::Unit, Value::Unit) => true,
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::Int(a), Value::Int(b)) => a == b,
@@ -303,6 +310,9 @@ impl PartialEq for Value {
 /// order of its entries. Values that are never keys hash by their kind.
 impl Hash for Value {
     fn hash<H: Hasher>(&self, state: &mut H) {
+        if let Value::Lazy(field) = self {
+            return field.settle_or_empty().hash(state);
+        }
         std::mem::discriminant(self).hash(state);
         match self {
             Value::Bool(b) => b.hash(state),
@@ -354,7 +364,7 @@ impl Hash for Value {
                     }
                 }
             }
-            Value::Unit | Value::Zone(_) | Value::Html(_) | Value::Closure(_) => {}
+            Value::Unit | Value::Zone(_) | Value::Html(_) | Value::Closure(_) | Value::Lazy(_) => {}
         }
     }
 }
@@ -465,6 +475,7 @@ impl fmt::Display for Value {
                 }
             }
             Value::Closure(c) => write!(f, "<fn#{}>", c.func_id),
+            Value::Lazy(field) => write!(f, "{}", field.settle_or_empty()),
         }
     }
 }
@@ -476,6 +487,7 @@ impl Value {
         match self {
             Value::String(s) => quoted(s),
             Value::Struct(s) => struct_text(s),
+            Value::Lazy(field) => field.settle_or_empty().debug_str(),
             other => other.to_string(),
         }
     }
@@ -564,6 +576,7 @@ impl Value {
         enums: &HashMap<String, IrEnumDef>,
     ) -> Result<(), String> {
         match self {
+            Value::Lazy(field) => field.settle()?.write_json(out, enums)?,
             Value::Unit | Value::Option(None) => out.push_str("null"),
             Value::Option(Some(v)) => v.write_json(out, enums)?,
             Value::Bool(b) => out.push_str(&b.to_string()),
@@ -703,6 +716,7 @@ fn value_has_type(value: &Value, ty: &Ty) -> bool {
         | (Ty::Date, Value::Date(_))
         | (Ty::Zone, Value::Zone(_))
         | (Ty::Html, Value::Html(_)) => true,
+        (Ty::String | Ty::Bytes, Value::Lazy(lazy)) => lazy.is_text() == matches!(ty, Ty::String),
         (Ty::Json, Value::Enum(e)) => e.enum_name == "Json",
         (Ty::Option(_), Value::Option(None)) => true,
         (Ty::Option(inner), Value::Option(Some(v))) => value_has_type(v, inner),
@@ -2109,6 +2123,9 @@ pub struct Vm {
     in_shared_handler: bool,
     host_caps: HashMap<String, HostCapabilityHandler>,
     builtin_ext: Option<HostCapabilityHandler>,
+    /// The capability methods that get a lazy field as it is, to read it
+    /// as it arrives; every other host call gets it settled.
+    lazy_takers: Vec<(String, String)>,
     call_depth: usize,
     /// The `transaction` whose body runs, if one does.
     transaction: Option<TransactionId>,
@@ -2325,6 +2342,7 @@ impl Vm {
             in_shared_handler: false,
             host_caps: HashMap::new(),
             builtin_ext: None,
+            lazy_takers: Vec::new(),
             call_depth: 0,
             transaction: None,
             state_claimed: None,
@@ -2367,6 +2385,11 @@ impl Vm {
         handler: HostCapabilityHandler,
     ) {
         self.host_caps.insert(cap_name.into(), handler);
+    }
+
+    /// Lets `cap.method` get a lazy field of its arguments unsettled.
+    pub fn pass_lazy_fields_to(&mut self, cap: &str, method: &str) {
+        self.lazy_takers.push((cap.to_string(), method.to_string()));
     }
 
     pub fn set_builtin_extension(&mut self, handler: HostCapabilityHandler) {
@@ -2852,14 +2875,16 @@ impl Vm {
                 }
                 Instr::GetField { dst, base, field } => {
                     regs[*dst as usize] = match &regs[*base as usize] {
-                        Value::Struct(s) => s
-                            .fields
-                            .iter()
-                            .find(|(k, _)| k == field)
-                            .map(|(_, v)| v.clone())
-                            .ok_or_else(|| {
-                                format!("missing field `{field}` on `{}`", display_name(&s.name))
-                            })?,
+                        Value::Struct(s) => match s.fields.iter().find(|(k, _)| k == field) {
+                            Some((_, Value::Lazy(lazy))) => lazy.settle()?,
+                            Some((_, value)) => value.clone(),
+                            None => {
+                                return Err(format!(
+                                    "missing field `{field}` on `{}`",
+                                    display_name(&s.name)
+                                ));
+                            }
+                        },
                         other => return Err(format!("cannot read field `{field}` on `{other}`")),
                     };
                 }
@@ -3129,6 +3154,16 @@ impl Vm {
         if self.past_deadline() {
             return Err(format!("{TIMED_OUT}; `{cap}.{method}` was not called"));
         }
+        let takes_lazy = self
+            .lazy_takers
+            .iter()
+            .any(|(taker, name)| taker == cap && name == method);
+        let settled = if takes_lazy {
+            None
+        } else {
+            lazy::settle_args(args)?
+        };
+        let args = settled.as_deref().unwrap_or(args);
         if cap == "Sql"
             && method == "transaction"
             && let [Value::Closure(body)] = args
@@ -4017,6 +4052,8 @@ impl Vm {
                     if let Some(ty) = type_arg {
                         self.compute_field_defaults(ty)?;
                     }
+                    let settled = lazy::settle_args(args)?;
+                    let args = settled.as_deref().unwrap_or(args);
                     let ctx = CapabilityCallCtx {
                         cap: group,
                         method,
@@ -4251,6 +4288,7 @@ impl Vm {
             in_shared_handler: self.in_shared_handler,
             host_caps: self.host_caps.clone(),
             builtin_ext: self.builtin_ext.clone(),
+            lazy_takers: self.lazy_takers.clone(),
             call_depth: self.call_depth,
             transaction: self.transaction,
             state_claimed: self.state_claimed.clone(),
@@ -4846,12 +4884,13 @@ fn read_at_path(target: &Value, steps: &[ResolvedStep]) -> Result<Value, String>
     let mut value = target.clone();
     for step in steps {
         value = match (&value, step) {
-            (Value::Struct(s), ResolvedStep::Field(fname)) => s
-                .fields
-                .iter()
-                .find(|(k, _)| k == fname)
-                .map(|(_, v)| v.clone())
-                .ok_or_else(|| format!("missing field `{fname}`"))?,
+            (Value::Struct(s), ResolvedStep::Field(fname)) => {
+                match s.fields.iter().find(|(k, _)| k == fname) {
+                    Some((_, Value::Lazy(lazy))) => lazy.settle()?,
+                    Some((_, value)) => value.clone(),
+                    None => return Err(format!("missing field `{fname}`")),
+                }
+            }
             _ => return Err("invalid mutation target".into()),
         };
     }
@@ -4880,7 +4919,10 @@ fn no_argument_assigns_the_place(place: &IrLValue, args: &[IrExpr]) -> bool {
 /// only the containers on the way that another value still shares.
 fn take_at_path(target: &mut Value, steps: &[ResolvedStep]) -> Result<Value, String> {
     let Some((first, rest)) = steps.split_first() else {
-        return Ok(std::mem::replace(target, Value::Unit));
+        return match std::mem::replace(target, Value::Unit) {
+            Value::Lazy(lazy) => lazy.settle(),
+            value => Ok(value),
+        };
     };
     match (target, first) {
         (Value::Struct(arc_s), ResolvedStep::Field(fname)) => {
