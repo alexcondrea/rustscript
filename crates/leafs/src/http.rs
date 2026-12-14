@@ -1173,6 +1173,14 @@ fn proxy(request: &StructVal, length: Option<u64>) -> Value {
     let sent = match field("body") {
         // The body of the request to this server, sent on as it arrives:
         // with its length when the client gave one, else chunked.
+        // A body the program already read goes as it did before.
+        Some(Value::Lazy(body)) if let Some(bytes) = body.source.read_whole() => {
+            if bytes.is_empty() {
+                req.call()
+            } else {
+                req.send_bytes(&bytes)
+            }
+        }
         Some(Value::Lazy(body)) => {
             if let Some(length) = length {
                 req = req.set("content-length", &length.to_string());

@@ -119,6 +119,14 @@ impl LazySource {
         }
     }
 
+    /// All the bytes when they were read to the end already.
+    pub fn read_whole(&self) -> Option<Arc<Vec<u8>>> {
+        match &*self.lock() {
+            State::Read(bytes) => Some(Arc::clone(bytes)),
+            _ => None,
+        }
+    }
+
     /// Why reading failed, once it did.
     pub fn failure(&self) -> Option<String> {
         match &*self.lock() {

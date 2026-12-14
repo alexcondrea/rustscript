@@ -648,7 +648,7 @@ impl std::io::Read for ClientBody {
             let frame = match self.deadline {
                 Some(deadline) => self
                     .runtime
-                    .block_on(tokio::time::timeout_at(deadline.into(), next))
+                    .block_on(async { tokio::time::timeout_at(deadline.into(), next).await })
                     .map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))?,
                 None => self.runtime.block_on(next),
             };

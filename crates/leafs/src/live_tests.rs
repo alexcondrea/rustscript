@@ -2768,3 +2768,65 @@ pub fn routes(req: Request) -> Result<Response, Error> {
 
     assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
 }
+
+/// Serves `routes` of `src` with a request time limit of two seconds.
+async fn serve_with_a_time_limit(src: &str) -> String {
+    serve_program_with(
+        src,
+        crate::ServerSettings {
+            request_timeout: Some(Duration::from_secs(2)),
+            ..crate::ServerSettings::default()
+        },
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_route_with_a_time_limit_reads_the_body() {
+    let addr = serve_with_a_time_limit(ECHO_LENGTH).await;
+
+    let answer = raw(
+        &addr,
+        "POST / HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 5\r\n\r\nhello",
+    )
+    .await;
+
+    assert!(answer.ends_with("got 5"), "{answer}");
+}
+
+#[tokio::test]
+async fn a_proxy_with_a_time_limit_sends_the_body_on() {
+    let upstream = serve(UPSTREAM_ROUTES).await;
+    let proxy = serve_with_a_time_limit(
+        &r#"
+use std/http::{Http, Request, Response, Error}
+
+pub fn routes(req: Request) -> Result<Response, Error> !Http {
+    Ok(Http.proxy(req, "http://UPSTREAM/v1/"))
+}
+"#
+        .replace("UPSTREAM", &upstream),
+    )
+    .await;
+
+    let answer = raw(
+        &proxy,
+        "POST /echo HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 5\r\n\r\nhello",
+    )
+    .await;
+
+    assert!(answer.ends_with("body=hello"), "{answer}");
+}
+
+#[tokio::test]
+async fn a_body_that_stalls_past_the_time_limit_is_answered_503() {
+    let addr = serve_with_a_time_limit(ECHO_LENGTH).await;
+
+    let answer = raw(
+        &addr,
+        "POST / HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 5\r\n\r\nhe",
+    )
+    .await;
+
+    assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
+}
