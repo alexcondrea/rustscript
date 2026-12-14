@@ -9,6 +9,11 @@ use rsc_vm::{CapabilityCallCtx, HostCapabilityHandler, StructVal, Value};
 
 use crate::json::{json_to_dynamic_value, json_value_to_rsc};
 use crate::tls::TlsOptions;
+use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{
+    Buffers, ConnectionDetails, Connector, LazyBuffers, NextTimeout, TcpConnector, Transport,
+    TransportAdapter,
+};
 
 /// Builds the host capability handler for `Http`.
 pub fn make_http_handler() -> HostCapabilityHandler {
@@ -271,14 +276,13 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
             };
             let timeout_ms = timeout_arg(args.get(2));
             let verb = ctx.method.to_ascii_uppercase();
-            match request(&verb, url, args.get(1), false, timeout_ms).call() {
-                Ok(resp) | Err(ureq::Error::Status(_, resp)) => match ureq_resp_to_value(resp) {
+            let agent = agent_with_timeout(timeout_ms);
+            match run(&agent, request(&verb, url, args.get(1), false), ()) {
+                Ok(resp) => match ureq_resp_to_value(resp) {
                     Ok(value) => Ok(make_http_ok(value)),
                     Err(e) => Ok(make_http_err(transport_message(&e, timeout_ms))),
                 },
-                Err(ureq::Error::Transport(t)) => {
-                    Ok(make_http_err(transport_message(&t, timeout_ms)))
-                }
+                Err(e) => Ok(make_http_err(transport_message(&e, timeout_ms))),
             }
         }
         "send" => send(args),
@@ -335,59 +339,98 @@ fn send(args: &[Value]) -> Result<Value, String> {
         Some(Value::Int(n)) => u32::try_from(*n).unwrap_or(u32::MAX),
         _ => DEFAULT_REDIRECTS,
     };
-    let tls = TlsOptions::from_value(field("tls"));
-    let trace = matches!(field("trace"), Some(Value::Bool(true))).then(SharedTrace::default);
-    let mut builder = ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::from_millis(timeout_ms))
-        .user_agent(USER_AGENT)
-        .redirects(redirects);
-    if let Some(trace) = &trace {
-        builder = builder.resolver(TracedResolver(Arc::clone(trace)));
-    }
-    if trace.is_some() || !tls.is_default() {
-        match tls.client_config() {
-            Ok(config) => {
-                builder = match &trace {
-                    Some(trace) => builder.tls_connector(Arc::new(TracedTls {
-                        config,
-                        trace: Arc::clone(trace),
-                    })),
-                    None => builder.tls_config(config),
-                }
-            }
+    let tls = match TlsOptions::from_value(field("tls")) {
+        tls if tls.is_default() => default_tls(),
+        tls => match tls.client_config() {
+            Ok(config) => config,
             Err(message) => {
                 return Ok(crate::std_error_result_of_kind(
                     message,
                     rsc_vm::ERROR_KIND_INVALID,
                 ));
             }
-        }
-    }
-    let req = client_call(&builder.build(), request, "Http.send")?;
+        },
+    };
+    let trace = matches!(field("trace"), Some(Value::Bool(true))).then(SharedTrace::default);
+    let agent = client_agent(Wait::Call(timeout_ms), redirects, tls, trace.as_ref());
+    let req = client_call(request, "Http.send")?;
     let started = std::time::Instant::now();
     let sent = if body.is_empty() {
-        req.call()
+        run(&agent, req, ())
     } else {
-        req.send_bytes(body)
+        run(&agent, req, body)
     };
     let headers = started.elapsed();
     Ok(match sent {
-        Ok(resp) | Err(ureq::Error::Status(_, resp)) => match ureq_resp_to_value(resp) {
+        Ok(resp) => match ureq_resp_to_value(resp) {
             Ok(value) => make_http_ok(match &trace {
                 Some(trace) => with_timings(value, &lock_trace(trace), headers, started.elapsed()),
                 None => value,
             }),
             Err(e) => make_http_err(transport_message(&e, timeout_ms)),
         },
-        Err(ureq::Error::Transport(t)) => make_http_err(transport_message(&t, timeout_ms)),
+        Err(e) => make_http_err(transport_message(&e, timeout_ms)),
     })
+}
+
+/// How long the agent of a client call waits: for the whole call, body and
+/// redirects included, or for the connection only.
+enum Wait {
+    Call(u64),
+    Connect(u64),
+}
+
+/// The agent of a client call: no status is an error, no proxy is taken
+/// from the environment, up to `redirects` redirects are followed and
+/// `https` goes over `tls`. `trace` gets what the call's hooks see.
+fn client_agent(
+    wait: Wait,
+    redirects: u32,
+    tls: Arc<rustls::ClientConfig>,
+    trace: Option<&SharedTrace>,
+) -> ureq::Agent {
+    let builder = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .proxy(None)
+        .allow_non_standard_methods(true)
+        .max_redirects(redirects)
+        .user_agent(USER_AGENT);
+    let builder = match wait {
+        Wait::Call(ms) => builder.timeout_global(Some(std::time::Duration::from_millis(ms))),
+        Wait::Connect(ms) => builder.timeout_connect(Some(std::time::Duration::from_millis(ms))),
+    };
+    let connector = ().chain(TcpConnector::default()).chain(TlsConnector {
+        config: tls,
+        trace: trace.cloned(),
+    });
+    ureq::Agent::with_parts(builder.build(), connector, TracedResolver(trace.cloned()))
+}
+
+/// The TLS configuration of a call that asks for the defaults: the roots
+/// of `webpki-roots`, TLS 1.2 and 1.3.
+fn default_tls() -> Arc<rustls::ClientConfig> {
+    static DEFAULT: std::sync::OnceLock<Arc<rustls::ClientConfig>> = std::sync::OnceLock::new();
+    Arc::clone(DEFAULT.get_or_init(|| {
+        TlsOptions::from_value(None)
+            .client_config()
+            .expect("the default TLS configuration builds")
+    }))
+}
+
+/// `req` with `body` sent by `agent`.
+fn run(
+    agent: &ureq::Agent,
+    req: ureq::http::request::Builder,
+    body: impl ureq::AsSendBody,
+) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+    agent.run(req.body(body)?)
 }
 
 /// What the hooks of the agent of an `Http.send` with `trace: true` saw:
 /// the time spent on name lookups, and for TLS connections on connecting
 /// (from the end of a lookup until the TLS handshake starts) and on the
 /// handshake.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Trace {
     dns: std::time::Duration,
     resolved_at: Option<std::time::Instant>,
@@ -403,44 +446,133 @@ fn lock_trace(trace: &SharedTrace) -> std::sync::MutexGuard<'_, Trace> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// The system's name lookup, timed.
-struct TracedResolver(SharedTrace);
+/// The system's name lookup, timed when there is a trace.
+#[derive(Debug, Default)]
+struct TracedResolver(Option<SharedTrace>);
 
-impl ureq::Resolver for TracedResolver {
-    fn resolve(&self, netloc: &str) -> std::io::Result<Vec<std::net::SocketAddr>> {
+impl Resolver for TracedResolver {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        timeout: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
         let started = std::time::Instant::now();
-        let found = std::net::ToSocketAddrs::to_socket_addrs(netloc).map(Iterator::collect);
-        let mut trace = lock_trace(&self.0);
-        trace.dns += started.elapsed();
-        trace.resolved_at = Some(std::time::Instant::now());
+        let found = DefaultResolver::default().resolve(uri, config, timeout);
+        if let Some(trace) = &self.0 {
+            let mut trace = lock_trace(trace);
+            trace.dns += started.elapsed();
+            trace.resolved_at = Some(std::time::Instant::now());
+        }
         found
     }
 }
 
-/// The TLS handshake of `config`, timed; the TCP connection is up when it
-/// starts.
-struct TracedTls {
+/// The TLS handshake of an `https` call over `config`, timed when there is
+/// a trace; the TCP connection is up when it starts.
+#[derive(Debug)]
+struct TlsConnector {
     config: Arc<rustls::ClientConfig>,
-    trace: SharedTrace,
+    trace: Option<SharedTrace>,
 }
 
-impl ureq::TlsConnector for TracedTls {
+impl<In: Transport> Connector<In> for TlsConnector {
+    type Out = Box<dyn Transport>;
+
     fn connect(
         &self,
-        dns_name: &str,
-        io: Box<dyn ureq::ReadWrite>,
-    ) -> Result<Box<dyn ureq::ReadWrite>, ureq::Error> {
+        details: &ConnectionDetails,
+        chained: Option<In>,
+    ) -> Result<Option<Self::Out>, ureq::Error> {
+        let Some(transport) = chained else {
+            return Ok(None);
+        };
+        if !details.needs_tls() || transport.is_tls() {
+            return Ok(Some(transport.boxed()));
+        }
         let started = std::time::Instant::now();
-        {
-            let mut trace = lock_trace(&self.trace);
+        if let Some(trace) = &self.trace {
+            let mut trace = lock_trace(trace);
             if let Some(resolved_at) = trace.resolved_at.take() {
                 trace.connect = Some(trace.connect.unwrap_or_default() + (started - resolved_at));
             }
         }
-        let connected = ureq::TlsConnector::connect(&self.config, dns_name, io);
-        let mut trace = lock_trace(&self.trace);
-        trace.tls = Some(trace.tls.unwrap_or_default() + started.elapsed());
-        connected
+        let connected = tls_handshake(&self.config, details, transport.boxed());
+        if let Some(trace) = &self.trace {
+            let mut trace = lock_trace(trace);
+            trace.tls = Some(trace.tls.unwrap_or_default() + started.elapsed());
+        }
+        connected.map(Some)
+    }
+}
+
+/// `transport` wrapped in TLS with the host of the call, the handshake done.
+fn tls_handshake(
+    config: &Arc<rustls::ClientConfig>,
+    details: &ConnectionDetails,
+    transport: Box<dyn Transport>,
+) -> Result<Box<dyn Transport>, ureq::Error> {
+    let host = details
+        .uri
+        .host()
+        .unwrap_or_default()
+        .trim_start_matches('[')
+        .trim_end_matches(']');
+    let name = rustls_pki_types::ServerName::try_from(host.to_string())
+        .map_err(|_| ureq::Error::Tls("invalid DNS name for TLS"))?;
+    let mut connection = rustls::ClientConnection::new(Arc::clone(config), name)
+        .map_err(|e| ureq::Error::Io(std::io::Error::other(e)))?;
+    let mut socket = TransportAdapter::new(transport, Arc::clone(&details.current_time));
+    socket.set_timeout(details.timeout);
+    connection.complete_io(&mut socket)?;
+    let buffers = LazyBuffers::new(
+        details.config.input_buffer_size(),
+        details.config.output_buffer_size(),
+    );
+    Ok(Box::new(TlsTransport {
+        buffers,
+        stream: rustls::StreamOwned::new(connection, socket),
+    }))
+}
+
+/// A connection that speaks TLS.
+struct TlsTransport {
+    buffers: LazyBuffers,
+    stream: rustls::StreamOwned<rustls::ClientConnection, TransportAdapter>,
+}
+
+impl std::fmt::Debug for TlsTransport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TlsTransport").finish_non_exhaustive()
+    }
+}
+
+impl Transport for TlsTransport {
+    fn buffers(&mut self) -> &mut dyn Buffers {
+        &mut self.buffers
+    }
+
+    fn transmit_output(&mut self, amount: usize, timeout: NextTimeout) -> Result<(), ureq::Error> {
+        self.stream.get_mut().set_timeout(timeout);
+        let output = &self.buffers.output()[..amount];
+        std::io::Write::write_all(&mut self.stream, output)?;
+        Ok(())
+    }
+
+    fn await_input(&mut self, timeout: NextTimeout) -> Result<bool, ureq::Error> {
+        self.stream.get_mut().set_timeout(timeout);
+        let input = self.buffers.input_append_buf();
+        let amount = std::io::Read::read(&mut self.stream, input)?;
+        self.buffers.input_appended(amount);
+        Ok(amount > 0)
+    }
+
+    fn is_open(&mut self) -> bool {
+        self.stream.get_mut().get_mut().is_open()
+    }
+
+    fn is_tls(&self) -> bool {
+        true
     }
 }
 
@@ -488,101 +620,154 @@ fn client_body(request: &StructVal) -> &[u8] {
     }
 }
 
-/// The call `agent` makes for `request`: its method, URL and headers, and
-/// `accept-encoding: gzip` unless it names an encoding or a range.
-fn client_call(
-    agent: &ureq::Agent,
-    request: &StructVal,
-    caller: &str,
-) -> Result<ureq::Request, String> {
-    let field = |name: &str| {
-        request
-            .fields
-            .iter()
-            .find(|(k, _)| k == name)
-            .map(|(_, v)| v)
-    };
-    let Some(Value::Enum(method)) = field("method") else {
+/// The call for `request`: its method, URL and [`client_headers`].
+fn client_call(request: &StructVal, caller: &str) -> Result<ureq::http::request::Builder, String> {
+    let Some(Value::Enum(method)) = struct_field(request, "method") else {
         return Err(format!("`{caller}` expects `method: Method`"));
     };
-    let Some(Value::String(url)) = field("url") else {
+    let Some(Value::String(url)) = struct_field(request, "url") else {
         return Err(format!("`{caller}` expects `url: String`"));
     };
-    let mut req = agent.request(&method.variant.to_ascii_uppercase(), url);
-    if let Some(Value::Map(headers)) = field("headers") {
+    let mut req = ureq::http::Request::builder()
+        .method(method.variant.to_ascii_uppercase().as_str())
+        .uri(url.as_str());
+    for (name, value) in client_headers(struct_field(request, "headers")) {
+        req = set_header(req, &name, &value);
+    }
+    Ok(req)
+}
+
+fn struct_field<'a>(request: &'a StructVal, name: &str) -> Option<&'a Value> {
+    request
+        .fields
+        .iter()
+        .find(|(k, _)| k == name)
+        .map(|(_, v)| v)
+}
+
+/// The headers a client call sends of its own: `headers` with lowercase
+/// names, a later spelling of a name in place of an earlier one, and
+/// `accept-encoding: gzip` unless they name an encoding or a range, so a
+/// client call answers with the body decoded.
+fn client_headers(headers: Option<&Value>) -> Vec<(String, String)> {
+    let mut lines: Vec<(String, String)> = Vec::new();
+    if let Some(Value::Map(headers)) = headers {
         for (name, value) in headers.iter() {
             if let (Value::String(name), Value::String(value)) = (name, value) {
-                req = req.set(name, value);
+                let name = name.to_ascii_lowercase();
+                match lines.iter_mut().find(|(seen, _)| *seen == name) {
+                    Some(line) => line.1 = value.to_string(),
+                    None => lines.push((name, value.to_string())),
+                }
             }
         }
     }
-    Ok(accept_gzip(req))
+    if !lines
+        .iter()
+        .any(|(name, _)| name == "accept-encoding" || name == "range")
+    {
+        lines.push(("accept-encoding".to_string(), "gzip".to_string()));
+    }
+    lines
+}
+
+/// `req` with the header `name` set to `value`, in place of any value it
+/// had; a name or value that cannot be sent fails the call.
+fn set_header(
+    mut req: ureq::http::request::Builder,
+    name: &str,
+    value: &str,
+) -> ureq::http::request::Builder {
+    use ureq::http::header::{HeaderName, HeaderValue};
+    match (
+        HeaderName::from_bytes(name.as_bytes()),
+        HeaderValue::from_bytes(value.as_bytes()),
+        req.headers_mut(),
+    ) {
+        (Ok(name), Ok(value), Some(headers)) => {
+            headers.insert(name, value);
+            req
+        }
+        _ => req.header(name, value),
+    }
 }
 
 /// The HTTP/1.1 text `Http.send` writes for `request`, as Go's
-/// `httputil.DumpRequestOut` gives it: request line, the `host`,
-/// `user-agent` and `accept` the client adds unless the request sets them,
-/// its headers, `accept-encoding`, `content-length` of a body, an empty
-/// line and the body as UTF-8. Names are lowercase; a URL that does not
-/// parse stands in the request line as it is.
+/// `httputil.DumpRequestOut` gives it: request line, the `content-length`
+/// of a body, the `user-agent`, `accept`, `host` and `authorization` (of a
+/// URL with a user) the client adds unless the request sets them, its
+/// headers with `accept-encoding`, an empty line and the body as UTF-8.
+/// Names are lowercase; a URL that does not parse stands in the request
+/// line as it is.
 fn dump_client_request(request: &StructVal) -> Result<String, String> {
-    let req = client_call(&ureq::agent(), request, "http::dump_client_request")?;
+    let Some(Value::Enum(method)) = struct_field(request, "method") else {
+        return Err("`http::dump_client_request` expects `method: Method`".to_string());
+    };
+    let Some(Value::String(url)) = struct_field(request, "url") else {
+        return Err("`http::dump_client_request` expects `url: String`".to_string());
+    };
     let body = client_body(request);
-    let parsed = req.request_url().ok();
-    let url = parsed.as_ref().map(ureq::RequestUrl::as_url);
+    let headers = client_headers(struct_field(request, "headers"));
+    let has = |wanted: &str| headers.iter().any(|(name, _)| name == wanted);
+    let uri = url.parse::<ureq::http::Uri>().ok();
+    let target = uri
+        .as_ref()
+        .and_then(ureq::http::Uri::path_and_query)
+        .map_or(url.as_str(), ureq::http::uri::PathAndQuery::as_str);
     let mut text = format!(
-        "{} {}",
-        req.method(),
-        url.map_or(req.url(), |url| url.path())
+        "{} {} HTTP/1.1\r\n",
+        method.variant.to_ascii_uppercase(),
+        if target.is_empty() { "/" } else { target }
     );
-    if let Some(query) = url.and_then(|url| url.query()) {
-        text.push('?');
-        text.push_str(query);
-    }
-    text.push_str(" HTTP/1.1\r\n");
     let mut lines: Vec<(String, String)> = Vec::new();
-    if let Some(url) = url
-        && !req.has("host")
-    {
-        let host = url.host_str().unwrap_or_default();
-        lines.push((
-            "host".to_string(),
-            match url.port() {
-                Some(port) => format!("{host}:{port}"),
-                None => host.to_string(),
-            },
-        ));
-    }
-    if !req.has("user-agent") {
-        lines.push(("user-agent".to_string(), USER_AGENT.to_string()));
-    }
-    if !req.has("accept") {
-        lines.push(("accept".to_string(), "*/*".to_string()));
-    }
-    for name in req.header_names() {
-        let value = req.header(&name).unwrap_or_default().to_string();
-        lines.push((name, value));
-    }
-    let chunked = req
-        .header("transfer-encoding")
-        .and_then(|encoding| encoding.split(',').next_back())
-        .is_some_and(|last| last.trim() == "chunked");
-    if !body.is_empty() && !chunked && !req.has("content-length") {
+    let chunked = headers.iter().any(|(name, value)| {
+        name == "transfer-encoding"
+            && value
+                .split(',')
+                .next_back()
+                .is_some_and(|last| last.trim() == "chunked")
+    });
+    if !body.is_empty() && !chunked && !has("content-length") {
         lines.push(("content-length".to_string(), body.len().to_string()));
     }
-    let (user, password) = url.map_or(("", ""), |url| {
-        (url.username(), url.password().unwrap_or_default())
-    });
-    if (!user.is_empty() || !password.is_empty()) && !req.has("authorization") {
-        lines.push((
-            "authorization".to_string(),
-            format!(
-                "Basic {}",
-                rsc_vm::encode_base64(format!("{user}:{password}").as_bytes())
-            ),
-        ));
+    if !has("user-agent") {
+        lines.push(("user-agent".to_string(), USER_AGENT.to_string()));
     }
-    for (name, value) in lines {
+    if !has("accept") {
+        lines.push(("accept".to_string(), "*/*".to_string()));
+    }
+    if let Some(uri) = &uri {
+        let authority = uri
+            .authority()
+            .map_or("", ureq::http::uri::Authority::as_str);
+        let (user_info, _) = authority.rsplit_once('@').unwrap_or_default();
+        let default_port = match uri.scheme_str() {
+            Some("https") => 443,
+            _ => 80,
+        };
+        if !has("host")
+            && let Some(host) = uri.host()
+        {
+            lines.push((
+                "host".to_string(),
+                match uri.port_u16() {
+                    Some(port) if port != default_port => format!("{host}:{port}"),
+                    _ => host.to_string(),
+                },
+            ));
+        }
+        if authority.contains('@') && !has("authorization") {
+            let (user, password) = user_info.split_once(':').unwrap_or((user_info, ""));
+            lines.push((
+                "authorization".to_string(),
+                format!(
+                    "Basic {}",
+                    rsc_vm::encode_base64(format!("{user}:{password}").as_bytes())
+                ),
+            ));
+        }
+    }
+    for (name, value) in lines.iter().chain(&headers) {
         text.push_str(&format!("{name}: {value}\r\n"));
     }
     text.push_str("\r\n");
@@ -903,44 +1088,33 @@ fn request(
     url: &str,
     headers: Option<&Value>,
     json_body: bool,
-    timeout_ms: u64,
-) -> ureq::Request {
-    let mut req = agent_with_timeout(timeout_ms).request(verb, url);
+) -> ureq::http::request::Builder {
+    let mut req = ureq::http::Request::builder().method(verb).uri(url);
     if json_body {
-        req = req.set("content-type", "application/json");
+        req = set_header(req, "content-type", "application/json");
     }
-    if let Some(Value::Map(headers)) = headers {
-        for (k, v) in headers.iter() {
-            if let (Value::String(ks), Value::String(vs)) = (k, v) {
-                req = req.set(ks, vs);
-            }
-        }
+    for (name, value) in client_headers(headers) {
+        req = set_header(req, &name, &value);
     }
-    accept_gzip(req)
-}
-
-/// `req` with `accept-encoding: gzip` unless it names an encoding or a
-/// range itself: a client call answers with the body decoded.
-fn accept_gzip(req: ureq::Request) -> ureq::Request {
-    if req.header("accept-encoding").is_some() || req.header("range").is_some() {
-        req
-    } else {
-        req.set("accept-encoding", "gzip")
-    }
+    req
 }
 
 /// Whether `resp` comes gzip-encoded, which a client call decodes.
-fn is_gzip(resp: &ureq::Response) -> bool {
-    resp.header("content-encoding")
+fn is_gzip(resp: &ureq::http::Response<ureq::Body>) -> bool {
+    resp.headers()
+        .get("content-encoding")
+        .and_then(|value| value.to_str().ok())
         .is_some_and(|value| matches!(value.trim(), "gzip" | "x-gzip"))
 }
 
 /// The body of `resp`, decoded when it comes gzip-encoded.
-fn decoded_reader(resp: ureq::Response) -> BodyReader {
+fn decoded_reader(resp: ureq::http::Response<ureq::Body>) -> BodyReader {
     if is_gzip(&resp) {
-        Box::new(flate2::read::MultiGzDecoder::new(resp.into_reader()))
+        Box::new(flate2::read::MultiGzDecoder::new(
+            resp.into_body().into_reader(),
+        ))
     } else {
-        resp.into_reader()
+        Box::new(resp.into_body().into_reader())
     }
 }
 
@@ -954,17 +1128,21 @@ fn send_json(
     headers: Option<&Value>,
     timeout_ms: u64,
 ) -> Value {
-    let resp = match request(verb, url, headers, true, timeout_ms).send_string(payload) {
-        Ok(r) => r,
-        Err(ureq::Error::Status(code, r)) => {
+    let agent = agent_with_timeout(timeout_ms);
+    let resp = match run(
+        &agent,
+        request(verb, url, headers, true),
+        payload.as_bytes(),
+    ) {
+        Ok(r) if r.status().is_client_error() || r.status().is_server_error() => {
+            let code = r.status().as_u16();
             return match read_body(r) {
                 Ok((text, _)) => make_http_err(format!("HTTP {code}: {text}")),
                 Err(e) => make_http_err(transport_message(&e, timeout_ms)),
             };
         }
-        Err(ureq::Error::Transport(t)) => {
-            return make_http_err(transport_message(&t, timeout_ms));
-        }
+        Ok(r) => r,
+        Err(e) => return make_http_err(transport_message(&e, timeout_ms)),
     };
     let raw = match read_body(resp) {
         Ok((text, _)) => text,
@@ -1061,33 +1239,50 @@ fn timeout_arg(arg: Option<&Value>) -> u64 {
     }
 }
 
-/// An agent whose connect, read and write each give up after `timeout_ms`.
+/// An agent whose call, body and redirects included, gives up after
+/// `timeout_ms`.
 fn agent_with_timeout(timeout_ms: u64) -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::from_millis(timeout_ms))
-        .user_agent(USER_AGENT)
-        .build()
+    client_agent(
+        Wait::Call(timeout_ms),
+        DEFAULT_REDIRECTS,
+        default_tls(),
+        None,
+    )
 }
 
 /// What went wrong on the way, with a timeout said as one.
 fn transport_message(error: &(dyn std::error::Error + 'static), timeout_ms: u64) -> String {
     let mut cause: Option<&(dyn std::error::Error + 'static)> = Some(error);
     while let Some(current) = cause {
-        if let Some(io) = current.downcast_ref::<std::io::Error>()
-            && matches!(
-                io.kind(),
-                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
-            )
-        {
+        let timed_out = match current.downcast_ref::<ureq::Error>() {
+            Some(ureq::Error::Timeout(_)) => true,
+            Some(ureq::Error::Io(io)) => is_timeout(io),
+            _ => current
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(is_timeout),
+        };
+        if timed_out {
             return format!("timeout after {timeout_ms} ms");
         }
-        cause = current.source();
+        cause = match current.downcast_ref::<std::io::Error>() {
+            Some(io) => io.get_ref().map(|inner| inner as _),
+            None => current.source(),
+        };
     }
     error.to_string()
 }
 
+fn is_timeout(io: &std::io::Error) -> bool {
+    matches!(
+        io.kind(),
+        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+    )
+}
+
 /// The body as text, and as bytes when it is not UTF-8.
-fn read_body(resp: ureq::Response) -> Result<(String, Option<Vec<u8>>), std::io::Error> {
+fn read_body(
+    resp: ureq::http::Response<ureq::Body>,
+) -> Result<(String, Option<Vec<u8>>), std::io::Error> {
     let mut bytes = Vec::new();
     std::io::Read::read_to_end(&mut decoded_reader(resp), &mut bytes)?;
     match String::from_utf8(bytes) {
@@ -1105,37 +1300,32 @@ type ResponseHead = (i64, Vec<(Value, Value)>, Vec<Value>);
 /// The status, the end-to-end headers and the `set-cookie` values of
 /// `resp`; `decoded` leaves out the `content-encoding` and the
 /// `content-length` of a body that is decoded on the way.
-fn response_head(resp: &ureq::Response, decoded: bool) -> ResponseHead {
-    let status = resp.status() as i64;
-    let mut names: Vec<String> = Vec::new();
-    for name in resp.headers_names() {
-        let name = name.to_ascii_lowercase();
-        if !names.contains(&name) {
-            names.push(name);
-        }
-    }
-    let connection = resp.header("connection").unwrap_or_default().to_string();
-    let connection = connection.as_str();
+fn response_head(resp: &ureq::http::Response<ureq::Body>, decoded: bool) -> ResponseHead {
+    let status = i64::from(resp.status().as_u16());
+    let text =
+        |value: &ureq::http::HeaderValue| String::from_utf8_lossy(value.as_bytes()).into_owned();
+    let connection = resp
+        .headers()
+        .get("connection")
+        .map(text)
+        .unwrap_or_default();
     let mut headers: Vec<(Value, Value)> = Vec::new();
     let mut cookies: Vec<Value> = Vec::new();
-    for name in names {
-        let values = resp.all(&name);
-        if stays_behind(&name, connection)
-            || decoded && matches!(name.as_str(), "content-encoding" | "content-length")
+    for name in resp.headers().keys() {
+        let name = name.as_str();
+        if stays_behind(name, &connection)
+            || decoded && matches!(name, "content-encoding" | "content-length")
         {
             continue;
         }
+        let values = resp.headers().get_all(name).iter().map(text);
         if name == "set-cookie" {
-            cookies.extend(
-                values
-                    .into_iter()
-                    .map(|value| Value::String(Arc::new(value.to_string()))),
-            );
+            cookies.extend(values.map(|value| Value::String(Arc::new(value))));
             continue;
         }
         headers.push((
-            Value::String(Arc::new(name)),
-            Value::String(Arc::new(values.join(", "))),
+            Value::String(Arc::new(name.to_string())),
+            Value::String(Arc::new(values.collect::<Vec<_>>().join(", "))),
         ));
     }
     (status, headers, cookies)
@@ -1170,7 +1360,7 @@ fn response_value(
     }))
 }
 
-fn ureq_resp_to_value(resp: ureq::Response) -> Result<Value, std::io::Error> {
+fn ureq_resp_to_value(resp: ureq::http::Response<ureq::Body>) -> Result<Value, std::io::Error> {
     let head = response_head(&resp, is_gzip(&resp));
     let (body, raw) = read_body(resp)?;
     Ok(response_value(head, body, raw, None))
@@ -1272,15 +1462,14 @@ fn proxy(request: &StructVal, length: Option<u64>) -> Value {
     else {
         return make_response(502, Vec::new(), String::new());
     };
-    let mut req = ureq::AgentBuilder::new()
-        .timeout_connect(std::time::Duration::from_millis(DEFAULT_TIMEOUT_MS))
-        .redirects(0)
-        .build()
-        .request(&method.variant.to_ascii_uppercase(), url);
+    let agent = client_agent(Wait::Connect(DEFAULT_TIMEOUT_MS), 0, default_tls(), None);
+    let mut req = ureq::http::Request::builder()
+        .method(method.variant.to_ascii_uppercase().as_str())
+        .uri(url.as_str());
     if let Some(Value::Map(headers)) = field("headers") {
         for (name, value) in headers.iter() {
             if let (Value::String(name), Value::String(value)) = (name, value) {
-                req = req.set(name, value);
+                req = set_header(req, name, value);
             }
         }
     }
@@ -1290,41 +1479,43 @@ fn proxy(request: &StructVal, length: Option<u64>) -> Value {
         // A body the program already read goes as it did before.
         Some(Value::Lazy(body)) if let Some(bytes) = body.source.read_whole() => {
             if bytes.is_empty() {
-                req.call()
+                run(&agent, req, ())
             } else {
-                req.send_bytes(&bytes)
+                run(&agent, req, bytes.as_slice())
             }
         }
         Some(Value::Lazy(body)) => {
             if let Some(length) = length {
-                req = req.set("content-length", &length.to_string());
+                req = set_header(req, "content-length", &length.to_string());
             }
-            req.send(StreamedRequestBody {
-                source: Arc::clone(&body.source),
-                offset: 0,
-            })
+            run(
+                &agent,
+                req,
+                ureq::SendBody::from_owned_reader(StreamedRequestBody {
+                    source: Arc::clone(&body.source),
+                    offset: 0,
+                }),
+            )
         }
-        Some(Value::Bytes(body)) if !body.is_empty() => req.send_bytes(body),
-        _ => req.call(),
+        Some(Value::Bytes(body)) if !body.is_empty() => run(&agent, req, body.as_slice()),
+        _ => run(&agent, req, ()),
     };
     let client_body_failed = match field("body") {
         Some(Value::Lazy(body)) => body.source.failure().is_some(),
         _ => false,
     };
     match sent {
-        Ok(resp) | Err(ureq::Error::Status(_, resp)) => {
+        Ok(resp) => {
             let head = response_head(&resp, false);
-            let id = keep_streamed_body(resp.into_reader());
+            let id = keep_streamed_body(Box::new(resp.into_body().into_reader()));
             response_value(head, String::new(), None, Some(id))
         }
         // The server answers a body that broke off with its own `400`.
-        Err(ureq::Error::Transport(_)) if client_body_failed => {
-            make_response(502, Vec::new(), String::new())
-        }
-        Err(ureq::Error::Transport(t)) => {
+        Err(_) if client_body_failed => make_response(502, Vec::new(), String::new()),
+        Err(e) => {
             crate::log::emit(
                 crate::log::Level::Error,
-                &format!("Http.proxy: {}", transport_message(&t, DEFAULT_TIMEOUT_MS)),
+                &format!("Http.proxy: {}", transport_message(&e, DEFAULT_TIMEOUT_MS)),
                 &[("url".to_string(), url.to_string())],
             );
             make_response(502, Vec::new(), String::new())

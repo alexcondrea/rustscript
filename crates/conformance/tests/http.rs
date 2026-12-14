@@ -462,7 +462,7 @@ pub fn main() {
 "#
         ),
         Ok(format!(
-            "POST /items?q=1 HTTP/1.1|host: api.test:8080|user-agent: rsc/{}|accept: */*|x-a: 1|accept-encoding: gzip|content-length: 2||hi",
+            "POST /items?q=1 HTTP/1.1|content-length: 2|user-agent: rsc/{}|accept: */*|host: api.test:8080|x-a: 1|accept-encoding: gzip||hi",
             env!("CARGO_PKG_VERSION")
         ))
     );

@@ -1007,13 +1007,16 @@ pub fn routes(req: Request) -> Result<Response, Error> {
         // 1. Stream live SSE events over TCP
         let url_sse = format!("http://{addr}/events?prefix=item");
         let sse_body = tokio::task::spawn_blocking(move || -> String {
-            let resp = ureq::get(&url_sse).call().expect("SSE GET succeeds");
+            let mut resp = ureq::get(&url_sse).call().expect("SSE GET succeeds");
             assert_eq!(resp.status(), 200);
             assert_eq!(
-                resp.header("content-type").unwrap_or(""),
+                resp.headers()
+                    .get("content-type")
+                    .and_then(|value| value.to_str().ok())
+                    .unwrap_or(""),
                 "text/event-stream"
             );
-            resp.into_string().expect("read SSE stream")
+            resp.body_mut().read_to_string().expect("read SSE stream")
         })
         .await
         .unwrap();
@@ -1039,16 +1042,21 @@ pub fn routes(req: Request) -> Result<Response, Error> {
         let url_bin = format!("http://{addr}/echo-bin");
         let (status, ctype, returned_bytes) = tokio::task::spawn_blocking(move || {
             let resp = ureq::post(&url_bin)
-                .set(
+                .header(
                     "Content-Type",
                     &format!("multipart/form-data; boundary={boundary}"),
                 )
-                .send_bytes(&body_bytes)
+                .send(&body_bytes)
                 .expect("multipart POST succeeds");
             let status = resp.status();
-            let ctype = resp.header("content-type").unwrap_or("").to_string();
+            let ctype = resp
+                .headers()
+                .get("content-type")
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or("")
+                .to_string();
             let mut out = Vec::new();
-            std::io::Read::read_to_end(&mut resp.into_reader(), &mut out).unwrap();
+            std::io::Read::read_to_end(&mut resp.into_body().into_reader(), &mut out).unwrap();
             (status, ctype, out)
         })
         .await
