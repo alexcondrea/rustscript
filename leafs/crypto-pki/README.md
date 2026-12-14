@@ -2,8 +2,8 @@
 
 MD5, SHA-1, SHA-224 and SHA-3 hashes, SHAKE, checksums, PBKDF2, AES-GCM and
 ChaCha20-Poly1305, Ed25519, ECDSA and RSA keys and signatures, X25519 and
-ECDH, RSA-OAEP, and X.509 certificates, requests and revocation lists, for
-RustScript apps. SHA-256/384/512, HMAC, HKDF, Argon2 passwords and random
+ECDH, RSA-OAEP, ML-KEM, and X.509 certificates, requests and revocation
+lists, for RustScript apps. SHA-256/384/512, HMAC, HKDF, Argon2 passwords and random
 tokens stay in `std/crypto`. Its contract is `contract.rsx`; the documentation
 is the section "The leaf `crypto_pki`" of `docs/src/standard-leafs/crypto.md`.
 

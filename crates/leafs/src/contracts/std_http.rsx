@@ -100,6 +100,26 @@ pub struct Response {
     // The values of the `set-cookie` headers, one cookie each: a cookie's
     // date holds a comma, so these cannot be joined into `headers`.
     pub set_cookies: List<String> = [],
+    // How long the call took, for an `Http.send` with `trace: true`;
+    // `None` otherwise.
+    pub timings: Timings? = None,
+}
+
+// The time an `Http.send` with `trace: true` spent in each phase, in
+// milliseconds from the start of the call. `dns_ms` is the name lookup;
+// `connect_ms` the TCP connection and `tls_ms` the TLS handshake of an
+// `https` URL, both `None` for plain `http`, whose connection the client
+// opens and uses without a point to measure in between; `headers_ms` lasts
+// until the status line and the headers have arrived, `total_ms` until the
+// body has too. A call that follows redirects adds up the phases of every
+// connection it opens. No connection is kept from one call to the next, so
+// connection reuse is not reported.
+pub struct Timings {
+    pub dns_ms: Float,
+    pub connect_ms: Float?,
+    pub tls_ms: Float?,
+    pub headers_ms: Float,
+    pub total_ms: Float,
 }
 
 impl Response {
@@ -137,7 +157,8 @@ pub struct MultipartPart {
 
 // What `Http.send` sends: any method, a body of bytes, such as the one
 // `http::build_multipart` builds, and headers. Up to `redirects` redirects
-// are followed, so `redirects: 0` answers with the redirect itself.
+// are followed, so `redirects: 0` answers with the redirect itself. With
+// `trace: true` the response has `timings`.
 pub struct ClientRequest {
     pub method: Method = Method::Get,
     pub url: String,
@@ -146,6 +167,7 @@ pub struct ClientRequest {
     pub timeout_ms: Int = 30000,
     pub redirects: Int = 5,
     pub tls: Tls = Tls {},
+    pub trace: Bool = false,
 }
 
 // The oldest TLS version a client takes.

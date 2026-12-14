@@ -2,7 +2,7 @@
 
 What only computes is a **function of the module**: hashes, HMAC, checks of passwords. It takes and gives `Bytes` (`Bytes.from_utf8(text)` turns a text into bytes, `digest.to_hex()` and `digest.to_base64()` write them as text) and needs no `!`. What draws on the system's randomness is a **method of the capability `Crypto`** and requires `!Crypto`, so a test fixes it with `mock Crypto`.
 
-`std/crypto` holds what web apps use every day: SHA-256, SHA-384 and SHA-512, HMAC, HKDF, comparing secrets, Argon2id passwords and random tokens. Everything else, older and newer hashes, checksums, ciphers, keys, signatures and X.509, is the official leaf `crypto_pki` (see below).
+`std/crypto` holds what web apps use every day: SHA-256, SHA-384 and SHA-512, HMAC, HKDF, comparing secrets, Argon2id passwords and random tokens. Everything else, older and newer hashes, checksums, ciphers, keys, signatures, ML-KEM and X.509, is the official leaf `crypto_pki` (see below).
 
 ```rust
 use std/crypto::{Hash}
@@ -269,6 +269,59 @@ pub fn signing_key(pem: String) -> Result<PrivateKey, Error> {
 
 pub fn signed(pem: String, body: Bytes) -> Result<String, Error> !Pki {
     Ok(Pki.sign(signing_key(pem)?, body)?.to_base64_url(false))
+}
+```
+
+### Post-quantum key exchange (ML-KEM)
+
+ML-KEM (FIPS 203, Go's `crypto/mlkem`) agrees on a 32-byte key in a way a quantum computer is not known to break. One side keeps a decapsulation key and hands out its encapsulation key; the other side encapsulates: it gets a fresh shared key and a ciphertext, which it sends back; the first side decapsulates the ciphertext into the same key. The keys and the ciphertext are the bytes FIPS 203 gives them, the same as Go's `Bytes()`, so they travel to and from other implementations as they are.
+
+<!-- ignore: part of the contract of the leaf crypto_pki -->
+```rust,ignore
+// ML-KEM-768, the usual one, and ML-KEM-1024.
+pub enum MlKem {
+    MlKem768,
+    MlKem1024,
+}
+
+// The decapsulation key as its 64-byte seed; keep it secret.
+pub struct MlKemKey {
+    pub params: MlKem,
+    pub seed: Bytes,
+}
+
+pub struct MlKemEncapsulation {
+    pub shared_key: Bytes,
+    pub ciphertext: Bytes,
+}
+
+// 1184 bytes on ML-KEM-768, 1568 on ML-KEM-1024.
+pub fn mlkem_encapsulation_key(key: MlKemKey) -> Result<Bytes, Error>
+// A changed ciphertext, or one for another key, gives an unrelated key and
+// no error (implicit rejection); a wrong length is `Invalid`.
+pub fn mlkem_decapsulate(key: MlKemKey, ciphertext: Bytes) -> Result<Bytes, Error>
+
+pub capability Pki {
+    fn mlkem_generate(params: MlKem = MlKem::MlKem768) -> MlKemKey
+    // The parameter set follows from the length of the key.
+    fn mlkem_encapsulate(encapsulation_key: Bytes) -> Result<MlKemEncapsulation, Error>
+}
+```
+
+ML-KEM keys are not `PrivateKey` and `PublicKey` values: they do not sign, and encapsulating gives two values where `shared_secret` gives one. Derive keys from the shared key with `hkdf`, or seal with it directly; a wrong ciphertext shows itself when the first sealed message does not open.
+
+<!-- ignore: uses the leaf crypto_pki, which a single file cannot depend on; the leaf's tests run the same calls -->
+```rust,ignore
+use crypto_pki::{Pki, MlKemKey, Error}
+
+// The server keeps `key` and publishes `crypto_pki::mlkem_encapsulation_key(key)?`.
+pub fn client_hello(server_key: Bytes) -> Result<(Bytes, Bytes), Error> !Pki {
+    let sent = Pki.mlkem_encapsulate(server_key)?
+    Ok((sent.shared_key, sent.ciphertext))
+}
+
+pub fn server_accept(key: MlKemKey, ciphertext: Bytes) -> Result<Bytes, Error> {
+    crypto_pki::mlkem_decapsulate(key, ciphertext)
 }
 ```
 

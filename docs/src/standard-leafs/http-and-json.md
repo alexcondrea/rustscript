@@ -45,6 +45,7 @@ pub struct Response {
     pub body: String = "",
     pub raw_body: Bytes? = None,
     pub set_cookies: List<String> = [],
+    pub timings: Timings? = None,       // set by `Http.send` with `trace: true`
 }
 // Helpers: res.body_text(), res.with_header(k, v)
 // `set_cookies` holds one `set-cookie` value per cookie, sent and received as one header line each;
@@ -88,6 +89,16 @@ pub struct ClientRequest {
     pub timeout_ms: Int = 30000,
     pub redirects: Int = 5,
     pub tls: Tls = Tls {},
+    pub trace: Bool = false,
+}
+
+// What a traced `Http.send` measured, in milliseconds (Go's `net/http/httptrace`).
+pub struct Timings {
+    pub dns_ms: Float,
+    pub connect_ms: Float?,   // `https` only
+    pub tls_ms: Float?,       // `https` only
+    pub headers_ms: Float,
+    pub total_ms: Float,
 }
 
 // How `Http.send` checks the server over TLS; PEM text.
@@ -147,6 +158,7 @@ pub capability Http {
 - **All give up after `timeout_ms`** (30 seconds unless given) for connecting, sending and reading each: `Err` with the message `timeout after 30000 ms`. A timeout of `0` or less is refused.
 - **A body that is not UTF-8** is in `raw_body` as it came; `body` has it with the bad bytes replaced.
 - **`Http.send(ClientRequest { ... })` sends anything else:** any `Method`, a body of `Bytes` (such as the one `http::build_multipart` builds, with its content type in `headers`), any headers. Like `get`, any status is an `Ok(Response)`. The bytes of an answer are `res.raw_body ?? Bytes.from_utf8(res.body)`.
+- **`trace: true` times the call** (Go's `net/http/httptrace`): the `Response` has `timings`, in milliseconds as `Float` from the start of the call. `dns_ms` is the name lookup, `connect_ms` the TCP connection and `tls_ms` the TLS handshake, `headers_ms` lasts until the status line and the headers have arrived, `total_ms` until the body has too. `connect_ms` and `tls_ms` are `None` for plain `http`: the client opens the connection and writes the request in one step, so there is no point to measure in between, and no handshake. There is no "first byte" apart from the headers, which the client reads in one go, and no "connection reused": no connection is kept from one call to the next, so there is no reuse to report. A call that follows redirects adds up the phases of every connection it opens. Without `trace`, and from a `mock Http` that gives none, `timings` is `None`.
 - **Redirects:** `send` follows up to `redirects` of them (5 unless given), `get` and the others follow 5; `redirects: 0` answers with the `3xx` itself and its `location` header. A value below 0 is refused.
 - **A response has no headers of the connection it came over** (`connection`, `keep-alive`, `transfer-encoding`, …), since its body is read whole; a route can answer with it as it is.
 - **Cookies across calls live in a `CookieJar`:** `http::store_cookies(jar, url, res, now_ms)` adds the cookies a response to `url` sets, `http::cookie_header(jar, url, now_ms)` is the `cookie` header the next request to a URL sends (`""` when none matches). They follow RFC 6265 as Go's `net/http/cookiejar` does: a cookie without `Domain` goes back to its host only, one with `Domain` to the subdomains too (a `Domain` the host is not in is refused), `Path` matches whole segments and defaults to the folder of the URL, `Max-Age` wins over `Expires`, an expired cookie removes the one it replaces, and a `Secure` one goes over `https` only. The jar is a plain value: keep it in `State` between calls. Public suffixes are not known, so a server can set `Domain=com` for every `.com` host; talk to servers you choose. `Http.send` follows redirects inside one call, so a cookie a redirect sets is stored only with `redirects: 0` and the program following them.

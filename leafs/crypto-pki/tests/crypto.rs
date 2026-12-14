@@ -815,3 +815,91 @@ fn bytes_that_hold_no_public_key_are_invalid() {
         "true the bytes are no public key in SubjectPublicKeyInfo or PKCS#1 DER"
     );
 }
+
+fn kem(body: &str) -> String {
+    run_source(&format!(
+        "use crypto_pki::{{Pki, MlKem, MlKemKey, Error}}\nuse std/errors::{{ErrorKind}}\n\nfn main() -> Result<(), Error> !Pki {{\n{body}\n    Ok(())\n}}\n"
+    ))
+    .unwrap_or_else(|error| error)
+}
+
+#[test]
+fn both_sides_of_ml_kem_share_the_key_with_the_sizes_of_fips_203() {
+    assert_eq!(
+        kem(r#"    for params in [MlKem::MlKem768, MlKem::MlKem1024] {
+        let key = Pki.mlkem_generate(params)
+        let encapsulation_key = crypto_pki::mlkem_encapsulation_key(key)?
+        let sent = Pki.mlkem_encapsulate(encapsulation_key)?
+        let received = crypto_pki::mlkem_decapsulate(key, sent.ciphertext)?
+        println("${key.seed.len()} ${encapsulation_key.len()} ${sent.ciphertext.len()} ${sent.shared_key.len()} ${received == sent.shared_key}")
+    }"#),
+        "64 1184 1088 32 true\n64 1568 1568 32 true"
+    );
+}
+
+#[test]
+fn ml_kem_768_is_the_default_and_a_stored_seed_is_the_same_key() {
+    assert_eq!(
+        kem(r#"    let key = Pki.mlkem_generate()
+    let stored = MlKemKey { params: MlKem::MlKem768, seed: Bytes.from_hex(key.seed.to_hex()) ?? Bytes.from_utf8("") }
+    println("${key.params == MlKem::MlKem768} ${crypto_pki::mlkem_encapsulation_key(stored)? == crypto_pki::mlkem_encapsulation_key(key)?}")"#),
+        "true true"
+    );
+}
+
+#[test]
+fn a_ciphertext_for_another_key_gives_another_key_and_no_error() {
+    assert_eq!(
+        kem(r#"    let mine = Pki.mlkem_generate()
+    let theirs = Pki.mlkem_generate()
+    let sent = Pki.mlkem_encapsulate(crypto_pki::mlkem_encapsulation_key(theirs)?)?
+    println("${crypto_pki::mlkem_decapsulate(mine, sent.ciphertext)? == sent.shared_key}")"#),
+        "false"
+    );
+}
+
+#[test]
+fn ml_kem_refuses_bytes_of_the_wrong_length_as_invalid() {
+    assert_eq!(
+        kem(r#"    let key = Pki.mlkem_generate(MlKem::MlKem1024)
+    let short = MlKemKey { params: MlKem::MlKem768, seed: Bytes.from_utf8("short") }
+    for outcome in [
+        crypto_pki::mlkem_decapsulate(key, Bytes.from_utf8("short")),
+        crypto_pki::mlkem_encapsulation_key(short),
+    ] {
+        match outcome {
+            Ok(_) => println("ok"),
+            Err(e) => println("${e.kind == ErrorKind::Invalid} ${e.message}"),
+        }
+    }
+    match Pki.mlkem_encapsulate(Bytes.from_utf8("short")) {
+        Ok(_) => println("ok"),
+        Err(e) => println("${e.kind == ErrorKind::Invalid} ${e.message}"),
+    }"#),
+        "true an ML-KEM-1024 ciphertext has 1568 bytes, found 5\n\
+         true an ML-KEM decapsulation key is a 64-byte seed, found 5 bytes\n\
+         true an ML-KEM encapsulation key has 1184 bytes (ML-KEM-768) or 1568 (ML-KEM-1024), found 5"
+    );
+}
+
+#[test]
+fn a_test_fixes_the_shared_key_by_replacing_mlkem_encapsulate() {
+    let source = r#"
+use crypto_pki::{Pki, MlKemEncapsulation, Error}
+
+fn session_key(peer: Bytes) -> Result<String, Error> !Pki {
+    Ok(Pki.mlkem_encapsulate(peer)?.shared_key.to_hex())
+}
+
+test "the session key is the shared key of the encapsulation" {
+    let found = mock Pki {
+        mlkem_encapsulate(_key) => Ok(MlKemEncapsulation { shared_key: Bytes.from_utf8("k"), ciphertext: Bytes.from_utf8("c") })
+    } in {
+        session_key(Bytes.from_utf8("peer"))
+    }
+    assert_eq(found, Ok(Bytes.from_utf8("k").to_hex()))
+}
+"#;
+
+    assert_eq!(run_test_source(source), Ok(()));
+}

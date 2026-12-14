@@ -1068,6 +1068,56 @@ pub fn main() -> Result<(), Error> !Http, !Fs {{
     client(&src, addr).await
 }
 
+/// What `main()` prints of the `timings` of a traced `Http.send` to `url`:
+/// whether each optional phase is there, and whether the phases add up to
+/// no more than the headers and the headers to no more than the total.
+async fn traced(url: &str, addr: &str) -> String {
+    let src = format!(
+        r#"
+use std/http::{{Http, ClientRequest, Tls, Error}}
+use std/fs::{{Fs}}
+
+pub fn main() -> Result<(), Error> !Http, !Fs {{
+    let tls = Tls {{ root_certificates: Fs.read_text("{ca}")? }}
+    let res = Http.send(ClientRequest {{ url: "{url}", tls: tls, timeout_ms: 5000, trace: true }})?
+    match res.timings {{
+        Some(t) => {{
+            let phases = t.dns_ms + (t.connect_ms ?? 0.0) + (t.tls_ms ?? 0.0)
+            println("${{res.status}} connect=${{t.connect_ms != None}} tls=${{(t.tls_ms ?? 0.0) > 0.0}} ordered=${{t.dns_ms >= 0.0 && phases <= t.headers_ms && t.headers_ms <= t.total_ms}}")
+        }}
+        None => println("untimed"),
+    }}
+    let plain = Http.send(ClientRequest {{ url: "{url}", tls: tls, timeout_ms: 5000 }})?
+    println("${{plain.timings == None}}")
+    Ok(())
+}}
+"#,
+        ca = testdata("ca.pem"),
+    );
+    client(&src, addr).await
+}
+
+#[tokio::test]
+async fn traced_send_over_http_times_lookup_headers_and_total_but_no_tls() {
+    let addr = serve(ROUTES).await;
+
+    assert_eq!(
+        traced(&format!("http://{addr}/hello"), &addr).await,
+        "200 connect=false tls=false ordered=true\ntrue"
+    );
+}
+
+#[tokio::test]
+async fn traced_send_over_https_times_the_connection_and_the_handshake() {
+    let addr = tls_server(false);
+    let port = addr.rsplit(':').next().unwrap();
+
+    assert_eq!(
+        traced(&format!("https://localhost:{port}/"), &addr).await,
+        "200 connect=true tls=true ordered=true\ntrue"
+    );
+}
+
 #[tokio::test]
 async fn send_refuses_a_server_whose_root_is_not_trusted() {
     let addr = tls_server(false);

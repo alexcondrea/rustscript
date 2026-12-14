@@ -315,6 +315,33 @@ fn send_is_answered_by_its_mock_arm() {
 }
 
 #[test]
+fn send_with_trace_under_a_mock_has_the_timings_the_mock_gives() {
+    let source = r#"
+use std/http::{Http, ClientRequest, Response, Timings}
+
+fn timed(url: String) -> String !Http {
+    match Http.send(ClientRequest { url: url, trace: true }) {
+        Ok(res) => match res.timings {
+            Some(t) => "${t.total_ms} ${t.tls_ms ?? -1.0}",
+            None => "untimed",
+        },
+        Err(e) => e.message,
+    }
+}
+
+test "a mock answers with or without timings" {
+    let plain = mock Http { send(_request) => Ok(Response {}) } in { timed("http://x/") }
+    let given = mock Http {
+        send(request) => Ok(Response { timings: if request.trace { Some(Timings { dns_ms: 1.0, connect_ms: None, tls_ms: None, headers_ms: 2.0, total_ms: 3.5 }) } else { None } })
+    } in { timed("http://x/") }
+    println("${plain} | ${given}")
+}
+"#;
+
+    assert_eq!(run_test_source(source), Ok("untimed | 3.5 -1".into()));
+}
+
+#[test]
 fn send_with_redirects_below_zero_is_refused() {
     assert_eq!(
         under_mock(
