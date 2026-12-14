@@ -351,20 +351,25 @@ fn send(args: &[Value]) -> Result<Value, String> {
             }
         },
     };
-    let trace = matches!(field("trace"), Some(Value::Bool(true))).then(SharedTrace::default);
-    let agent = client_agent(Wait::Call(timeout_ms), redirects, tls, trace.as_ref());
     let req = client_call(request, "Http.send")?;
     let started = std::time::Instant::now();
+    let trace = matches!(field("trace"), Some(Value::Bool(true))).then(|| {
+        Arc::new(std::sync::Mutex::new(Trace {
+            started,
+            ..Trace::default()
+        }))
+    });
+    let agent = client_agent(Wait::Call(timeout_ms), redirects, tls, trace.as_ref());
     let sent = if body.is_empty() {
         run(&agent, req, ())
     } else {
         run(&agent, req, body)
     };
-    let headers = started.elapsed();
+    let headers = std::time::Instant::now();
     Ok(match sent {
         Ok(resp) => match ureq_resp_to_value(resp) {
             Ok(value) => make_http_ok(match &trace {
-                Some(trace) => with_timings(value, &lock_trace(trace), headers, started.elapsed()),
+                Some(trace) => with_timings(value, &lock_trace(trace), headers),
                 None => value,
             }),
             Err(e) => make_http_err(transport_message(&e, timeout_ms)),
@@ -399,10 +404,10 @@ fn client_agent(
         Wait::Call(ms) => builder.timeout_global(Some(std::time::Duration::from_millis(ms))),
         Wait::Connect(ms) => builder.timeout_connect(Some(std::time::Duration::from_millis(ms))),
     };
-    let connector = ().chain(TcpConnector::default()).chain(TlsConnector {
-        config: tls,
+    let connector = ClientConnector {
+        tls,
         trace: trace.cloned(),
-    });
+    };
     ureq::Agent::with_parts(builder.build(), connector, TracedResolver(trace.cloned()))
 }
 
@@ -426,16 +431,30 @@ fn run(
     agent.run(req.body(body)?)
 }
 
-/// What the hooks of the agent of an `Http.send` with `trace: true` saw:
-/// the time spent on name lookups, and for TLS connections on connecting
-/// (from the end of a lookup until the TLS handshake starts) and on the
-/// handshake.
-#[derive(Debug, Default)]
+/// The moments an `Http.send` with `trace: true` went through, as the
+/// hooks of Go's `net/http/httptrace` see them, for the last request of
+/// the call: a redirect starts them over.
+#[derive(Debug)]
 struct Trace {
-    dns: std::time::Duration,
-    resolved_at: Option<std::time::Instant>,
-    connect: Option<std::time::Duration>,
-    tls: Option<std::time::Duration>,
+    started: std::time::Instant,
+    dns_done: Option<std::time::Instant>,
+    connect_done: Option<std::time::Instant>,
+    tls_done: Option<std::time::Instant>,
+    first_byte: Option<std::time::Instant>,
+    reused: bool,
+}
+
+impl Default for Trace {
+    fn default() -> Self {
+        Trace {
+            started: std::time::Instant::now(),
+            dns_done: None,
+            connect_done: None,
+            tls_done: None,
+            first_byte: None,
+            reused: false,
+        }
+    }
 }
 
 type SharedTrace = Arc<std::sync::Mutex<Trace>>;
@@ -446,7 +465,9 @@ fn lock_trace(trace: &SharedTrace) -> std::sync::MutexGuard<'_, Trace> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// The system's name lookup, timed when there is a trace.
+/// The system's name lookup, which starts every request of a call, the
+/// first and each redirect, and ends its lookup phase when there is a
+/// trace.
 #[derive(Debug, Default)]
 struct TracedResolver(Option<SharedTrace>);
 
@@ -457,52 +478,108 @@ impl Resolver for TracedResolver {
         config: &ureq::config::Config,
         timeout: NextTimeout,
     ) -> Result<ResolvedSocketAddrs, ureq::Error> {
-        let started = std::time::Instant::now();
         let found = DefaultResolver::default().resolve(uri, config, timeout);
         if let Some(trace) = &self.0 {
             let mut trace = lock_trace(trace);
-            trace.dns += started.elapsed();
-            trace.resolved_at = Some(std::time::Instant::now());
+            *trace = Trace {
+                started: trace.started,
+                dns_done: Some(std::time::Instant::now()),
+                ..Trace::default()
+            };
         }
         found
     }
 }
 
-/// The TLS handshake of an `https` call over `config`, timed when there is
-/// a trace; the TCP connection is up when it starts.
+/// A new connection of a client call: TCP, then TLS for an `https` URL
+/// over `tls`, with the end of each phase and the first byte of each
+/// answer in `trace`. A kept connection that the next request of a call
+/// takes does not come here.
 #[derive(Debug)]
-struct TlsConnector {
-    config: Arc<rustls::ClientConfig>,
+struct ClientConnector {
+    tls: Arc<rustls::ClientConfig>,
     trace: Option<SharedTrace>,
 }
 
-impl<In: Transport> Connector<In> for TlsConnector {
+impl Connector for ClientConnector {
     type Out = Box<dyn Transport>;
 
     fn connect(
         &self,
         details: &ConnectionDetails,
-        chained: Option<In>,
+        _chained: Option<()>,
     ) -> Result<Option<Self::Out>, ureq::Error> {
-        let Some(transport) = chained else {
+        let Some(tcp) = TcpConnector::default().connect(details, None::<()>)? else {
             return Ok(None);
         };
-        if !details.needs_tls() || transport.is_tls() {
-            return Ok(Some(transport.boxed()));
-        }
-        let started = std::time::Instant::now();
+        self.stamp(|trace| trace.connect_done = Some(std::time::Instant::now()));
+        let transport = if details.needs_tls() {
+            let transport = tls_handshake(&self.tls, details, tcp.boxed())?;
+            self.stamp(|trace| trace.tls_done = Some(std::time::Instant::now()));
+            transport
+        } else {
+            tcp.boxed()
+        };
+        Ok(Some(match &self.trace {
+            Some(trace) => Box::new(TracedTransport {
+                inner: transport,
+                trace: Arc::clone(trace),
+                answered: false,
+            }),
+            None => transport,
+        }))
+    }
+}
+
+impl ClientConnector {
+    fn stamp(&self, mark: impl FnOnce(&mut Trace)) {
         if let Some(trace) = &self.trace {
-            let mut trace = lock_trace(trace);
-            if let Some(resolved_at) = trace.resolved_at.take() {
-                trace.connect = Some(trace.connect.unwrap_or_default() + (started - resolved_at));
+            mark(&mut lock_trace(trace));
+        }
+    }
+}
+
+/// A connection that tells `trace` when the first byte of an answer
+/// arrives, and whether a request goes out on it after an answer came,
+/// which is a kept connection reused.
+#[derive(Debug)]
+struct TracedTransport {
+    inner: Box<dyn Transport>,
+    trace: SharedTrace,
+    answered: bool,
+}
+
+impl Transport for TracedTransport {
+    fn buffers(&mut self) -> &mut dyn Buffers {
+        self.inner.buffers()
+    }
+
+    fn transmit_output(&mut self, amount: usize, timeout: NextTimeout) -> Result<(), ureq::Error> {
+        if self.answered {
+            self.answered = false;
+            lock_trace(&self.trace).reused = true;
+        }
+        self.inner.transmit_output(amount, timeout)
+    }
+
+    fn await_input(&mut self, timeout: NextTimeout) -> Result<bool, ureq::Error> {
+        let more = self.inner.await_input(timeout)?;
+        if !self.answered && !self.inner.buffers().input().is_empty() {
+            self.answered = true;
+            let mut trace = lock_trace(&self.trace);
+            if trace.first_byte.is_none() {
+                trace.first_byte = Some(std::time::Instant::now());
             }
         }
-        let connected = tls_handshake(&self.config, details, transport.boxed());
-        if let Some(trace) = &self.trace {
-            let mut trace = lock_trace(trace);
-            trace.tls = Some(trace.tls.unwrap_or_default() + started.elapsed());
-        }
-        connected.map(Some)
+        Ok(more)
+    }
+
+    fn is_open(&mut self) -> bool {
+        self.inner.is_open()
+    }
+
+    fn is_tls(&self) -> bool {
+        self.inner.is_tls()
     }
 }
 
@@ -576,28 +653,32 @@ impl Transport for TlsTransport {
     }
 }
 
-/// `response` with the `timings` of `trace`.
-fn with_timings(
-    response: Value,
-    trace: &Trace,
-    headers: std::time::Duration,
-    total: std::time::Duration,
-) -> Value {
+/// `response` with the `timings` of `trace`, whose head was read at
+/// `headers` and whose body has just been.
+fn with_timings(response: Value, trace: &Trace, headers: std::time::Instant) -> Value {
     let Value::Struct(response) = response else {
         return response;
     };
-    let ms = |duration: std::time::Duration| Value::Float(duration.as_secs_f64() * 1000.0);
-    let optional = |duration: Option<std::time::Duration>| {
-        Value::Option(duration.map(|duration| Box::new(ms(duration))))
+    let ms = |moment: std::time::Instant| {
+        Value::Float(moment.duration_since(trace.started).as_secs_f64() * 1000.0)
     };
+    let optional = |moment: Option<std::time::Instant>| {
+        Value::Option(moment.map(|moment| Box::new(ms(moment))))
+    };
+    let first_byte = trace.first_byte.unwrap_or(headers);
     let timings = Value::Struct(Arc::new(StructVal {
         name: "Timings".to_string(),
         fields: vec![
-            ("dns_ms".to_string(), ms(trace.dns)),
-            ("connect_ms".to_string(), optional(trace.connect)),
-            ("tls_ms".to_string(), optional(trace.tls)),
+            (
+                "dns_ms".to_string(),
+                ms(trace.dns_done.unwrap_or(trace.started)),
+            ),
+            ("connect_ms".to_string(), optional(trace.connect_done)),
+            ("tls_ms".to_string(), optional(trace.tls_done)),
+            ("first_byte_ms".to_string(), ms(first_byte)),
             ("headers_ms".to_string(), ms(headers)),
-            ("total_ms".to_string(), ms(total)),
+            ("total_ms".to_string(), ms(std::time::Instant::now())),
+            ("reused".to_string(), Value::Bool(trace.reused)),
         ],
     }));
     let mut response = Arc::unwrap_or_clone(response);

@@ -1069,8 +1069,8 @@ pub fn main() -> Result<(), Error> !Http, !Fs {{
 }
 
 /// What `main()` prints of the `timings` of a traced `Http.send` to `url`:
-/// whether each optional phase is there, and whether the phases add up to
-/// no more than the headers and the headers to no more than the total.
+/// whether the optional moments are there, whether every moment comes no
+/// earlier than the one before it, and whether the connection was reused.
 async fn traced(url: &str, addr: &str) -> String {
     let src = format!(
         r#"
@@ -1082,8 +1082,10 @@ pub fn main() -> Result<(), Error> !Http, !Fs {{
     let res = Http.send(ClientRequest {{ url: "{url}", tls: tls, timeout_ms: 5000, trace: true }})?
     match res.timings {{
         Some(t) => {{
-            let phases = t.dns_ms + (t.connect_ms ?? 0.0) + (t.tls_ms ?? 0.0)
-            println("${{res.status}} connect=${{t.connect_ms != None}} tls=${{(t.tls_ms ?? 0.0) > 0.0}} ordered=${{t.dns_ms >= 0.0 && phases <= t.headers_ms && t.headers_ms <= t.total_ms}}")
+            let connect = t.connect_ms ?? t.dns_ms
+            let tls_done = t.tls_ms ?? connect
+            let ordered = 0.0 <= t.dns_ms && t.dns_ms <= connect && connect <= tls_done && tls_done <= t.first_byte_ms && t.first_byte_ms <= t.headers_ms && t.headers_ms <= t.total_ms
+            println("${{res.status}} connect=${{t.connect_ms != None}} tls=${{t.tls_ms != None}} ordered=${{ordered}} reused=${{t.reused}}")
         }}
         None => println("untimed"),
     }}
@@ -1098,23 +1100,108 @@ pub fn main() -> Result<(), Error> !Http, !Fs {{
 }
 
 #[tokio::test]
-async fn traced_send_over_http_times_lookup_headers_and_total_but_no_tls() {
+async fn traced_send_over_http_times_every_moment_but_a_handshake() {
     let addr = serve(ROUTES).await;
 
     assert_eq!(
         traced(&format!("http://{addr}/hello"), &addr).await,
-        "200 connect=false tls=false ordered=true\ntrue"
+        "200 connect=true tls=false ordered=true reused=false\ntrue"
     );
 }
 
 #[tokio::test]
-async fn traced_send_over_https_times_the_connection_and_the_handshake() {
+async fn traced_send_over_https_times_every_moment() {
     let addr = tls_server(false);
     let port = addr.rsplit(':').next().unwrap();
 
     assert_eq!(
         traced(&format!("https://localhost:{port}/"), &addr).await,
-        "200 connect=true tls=true ordered=true\ntrue"
+        "200 connect=true tls=true ordered=true reused=false\ntrue"
+    );
+}
+
+/// A server that answers each request on one connection with the next of
+/// `answers`, each written in parts with `pause` before every part.
+fn answering_in_parts(answers: Vec<Vec<&'static str>>, pause: Duration) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        for parts in answers {
+            let mut seen = Vec::new();
+            let mut chunk = [0u8; 4096];
+            while !seen.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = stream.read(&mut chunk).unwrap();
+                if n == 0 {
+                    return;
+                }
+                seen.extend_from_slice(&chunk[..n]);
+            }
+            for part in parts {
+                std::thread::sleep(pause);
+                stream.write_all(part.as_bytes()).unwrap();
+                stream.flush().unwrap();
+            }
+        }
+    });
+    addr
+}
+
+#[tokio::test]
+async fn traced_send_times_the_first_byte_apart_from_the_headers() {
+    let addr = answering_in_parts(
+        vec![vec![
+            "HTTP/1.1 200 OK\r\n",
+            "content-length: 2\r\nconnection: close\r\n\r\nok",
+        ]],
+        Duration::from_millis(200),
+    );
+    let src = r#"
+use std/http::{Http, ClientRequest}
+
+pub fn main() !Http {
+    match Http.send(ClientRequest { url: "http://ADDR/", trace: true }) {
+        Ok(res) => match res.timings {
+            Some(t) => println("${t.first_byte_ms >= 200.0} ${t.headers_ms - t.first_byte_ms >= 200.0}"),
+            None => println("untimed"),
+        },
+        Err(e) => println(e.message),
+    }
+}
+"#;
+
+    assert_eq!(client(src, &addr).await, "true true");
+}
+
+#[tokio::test]
+async fn traced_send_tells_a_redirect_reused_the_connection() {
+    let addr = answering_in_parts(
+        vec![
+            vec!["HTTP/1.1 302 Found\r\nlocation: /next\r\ncontent-length: 0\r\n\r\n"],
+            vec!["HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok"],
+        ],
+        Duration::ZERO,
+    );
+    let src = r#"
+use std/http::{Http, ClientRequest}
+
+pub fn main() !Http {
+    match Http.send(ClientRequest { url: "http://ADDR/", trace: true }) {
+        Ok(res) => match res.timings {
+            Some(t) => println("${res.body} reused=${t.reused} connect=${t.connect_ms != None} ordered=${t.dns_ms <= t.first_byte_ms && t.first_byte_ms <= t.headers_ms}"),
+            None => println("untimed"),
+        },
+        Err(e) => println(e.message),
+    }
+}
+"#;
+
+    assert_eq!(
+        client(src, &addr).await,
+        "ok reused=true connect=false ordered=true"
     );
 }
 

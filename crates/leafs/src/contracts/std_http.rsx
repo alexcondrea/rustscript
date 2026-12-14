@@ -105,21 +105,27 @@ pub struct Response {
     pub timings: Timings? = None,
 }
 
-// The time an `Http.send` with `trace: true` spent in each phase, in
-// milliseconds from the start of the call. `dns_ms` is the name lookup;
-// `connect_ms` the TCP connection and `tls_ms` the TLS handshake of an
-// `https` URL, both `None` for plain `http`, whose connection the client
-// opens and uses without a point to measure in between; `headers_ms` lasts
-// until the status line and the headers have arrived, `total_ms` until the
-// body has too. A call that follows redirects adds up the phases of every
-// connection it opens. No connection is kept from one call to the next, so
-// connection reuse is not reported.
+// When an `Http.send` with `trace: true` reached each moment that Go's
+// `net/http/httptrace` hooks report, in milliseconds since the call
+// started, so `dns_ms <= connect_ms <= tls_ms <= first_byte_ms <=
+// headers_ms <= total_ms`: the name lookup done (`DNSDone`), the TCP
+// connection up (`ConnectDone`), the TLS handshake done for an `https` URL
+// (`TLSHandshakeDone`, `None` for plain `http`), the first byte of the
+// answer (`GotFirstResponseByte`), the status line and headers read and
+// the body read. A call that follows redirects gives the moments of its
+// last request, still counted from the start. `reused` tells that the
+// request went out on a connection an earlier request of the same call
+// left open (a redirect to the same server); it then has no
+// `connect_ms` or `tls_ms`. No connection is kept from one call to the
+// next.
 pub struct Timings {
     pub dns_ms: Float,
     pub connect_ms: Float?,
     pub tls_ms: Float?,
+    pub first_byte_ms: Float = 0.0,
     pub headers_ms: Float,
     pub total_ms: Float,
+    pub reused: Bool = false,
 }
 
 impl Response {
