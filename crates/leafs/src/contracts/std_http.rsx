@@ -257,11 +257,12 @@ pub fn forward(req: Request, base_url: String) -> ClientRequest
 // `httputil.DumpRequest`), for a log or a test.
 pub fn dump_request(req: Request) -> String
 // The HTTP/1.1 text `Http.send` writes for `request` (Go's
-// `httputil.DumpRequestOut`): request line, the `host`, `user-agent` and
-// `accept` the client adds unless `request` sets them, its headers,
-// `accept-encoding: gzip` unless it names an encoding or a range,
-// `content-length` of a body, an empty line and the body as UTF-8. Names
-// are lowercase; redirects and TLS are not part of it.
+// `httputil.DumpRequestOut`), in the order the client writes it: request
+// line, the `content-length` of a body, the `user-agent`, `accept`, `host`
+// and URL `authorization` the client adds unless `request` sets them, its
+// headers, `accept-encoding: gzip` unless it names an encoding or a range,
+// an empty line and the body as UTF-8. Names are lowercase; redirects and
+// TLS are not part of it.
 pub fn dump_client_request(request: ClientRequest) -> String
 // The HTTP/1.1 text of a response: status line, headers, a `set-cookie`
 // line per cookie, `content-length` unless a header gives it, an empty
