@@ -117,6 +117,7 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
                     ("body".to_string(), Value::String(Arc::new(String::new()))),
                     ("raw_body".to_string(), Value::Option(None)),
                     ("set_cookies".to_string(), no_cookies()),
+                    ("timings".to_string(), Value::Option(None)),
                     ("__sse_stream".to_string(), Value::Closure(Arc::clone(cl))),
                 ],
             })))
@@ -335,13 +336,25 @@ fn send(args: &[Value]) -> Result<Value, String> {
         _ => DEFAULT_REDIRECTS,
     };
     let tls = TlsOptions::from_value(field("tls"));
+    let trace = matches!(field("trace"), Some(Value::Bool(true))).then(SharedTrace::default);
     let mut builder = ureq::AgentBuilder::new()
         .timeout(std::time::Duration::from_millis(timeout_ms))
         .user_agent(USER_AGENT)
         .redirects(redirects);
-    if !tls.is_default() {
+    if let Some(trace) = &trace {
+        builder = builder.resolver(TracedResolver(Arc::clone(trace)));
+    }
+    if trace.is_some() || !tls.is_default() {
         match tls.client_config() {
-            Ok(config) => builder = builder.tls_config(config),
+            Ok(config) => {
+                builder = match &trace {
+                    Some(trace) => builder.tls_connector(Arc::new(TracedTls {
+                        config,
+                        trace: Arc::clone(trace),
+                    })),
+                    None => builder.tls_config(config),
+                }
+            }
             Err(message) => {
                 return Ok(crate::std_error_result_of_kind(
                     message,
@@ -351,18 +364,117 @@ fn send(args: &[Value]) -> Result<Value, String> {
         }
     }
     let req = client_call(&builder.build(), request, "Http.send")?;
+    let started = std::time::Instant::now();
     let sent = if body.is_empty() {
         req.call()
     } else {
         req.send_bytes(body)
     };
+    let headers = started.elapsed();
     Ok(match sent {
         Ok(resp) | Err(ureq::Error::Status(_, resp)) => match ureq_resp_to_value(resp) {
-            Ok(value) => make_http_ok(value),
+            Ok(value) => make_http_ok(match &trace {
+                Some(trace) => with_timings(value, &lock_trace(trace), headers, started.elapsed()),
+                None => value,
+            }),
             Err(e) => make_http_err(transport_message(&e, timeout_ms)),
         },
         Err(ureq::Error::Transport(t)) => make_http_err(transport_message(&t, timeout_ms)),
     })
+}
+
+/// What the hooks of the agent of an `Http.send` with `trace: true` saw:
+/// the time spent on name lookups, and for TLS connections on connecting
+/// (from the end of a lookup until the TLS handshake starts) and on the
+/// handshake.
+#[derive(Default)]
+struct Trace {
+    dns: std::time::Duration,
+    resolved_at: Option<std::time::Instant>,
+    connect: Option<std::time::Duration>,
+    tls: Option<std::time::Duration>,
+}
+
+type SharedTrace = Arc<std::sync::Mutex<Trace>>;
+
+fn lock_trace(trace: &SharedTrace) -> std::sync::MutexGuard<'_, Trace> {
+    trace
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The system's name lookup, timed.
+struct TracedResolver(SharedTrace);
+
+impl ureq::Resolver for TracedResolver {
+    fn resolve(&self, netloc: &str) -> std::io::Result<Vec<std::net::SocketAddr>> {
+        let started = std::time::Instant::now();
+        let found = std::net::ToSocketAddrs::to_socket_addrs(netloc).map(Iterator::collect);
+        let mut trace = lock_trace(&self.0);
+        trace.dns += started.elapsed();
+        trace.resolved_at = Some(std::time::Instant::now());
+        found
+    }
+}
+
+/// The TLS handshake of `config`, timed; the TCP connection is up when it
+/// starts.
+struct TracedTls {
+    config: Arc<rustls::ClientConfig>,
+    trace: SharedTrace,
+}
+
+impl ureq::TlsConnector for TracedTls {
+    fn connect(
+        &self,
+        dns_name: &str,
+        io: Box<dyn ureq::ReadWrite>,
+    ) -> Result<Box<dyn ureq::ReadWrite>, ureq::Error> {
+        let started = std::time::Instant::now();
+        {
+            let mut trace = lock_trace(&self.trace);
+            if let Some(resolved_at) = trace.resolved_at.take() {
+                trace.connect = Some(trace.connect.unwrap_or_default() + (started - resolved_at));
+            }
+        }
+        let connected = ureq::TlsConnector::connect(&self.config, dns_name, io);
+        let mut trace = lock_trace(&self.trace);
+        trace.tls = Some(trace.tls.unwrap_or_default() + started.elapsed());
+        connected
+    }
+}
+
+/// `response` with the `timings` of `trace`.
+fn with_timings(
+    response: Value,
+    trace: &Trace,
+    headers: std::time::Duration,
+    total: std::time::Duration,
+) -> Value {
+    let Value::Struct(response) = response else {
+        return response;
+    };
+    let ms = |duration: std::time::Duration| Value::Float(duration.as_secs_f64() * 1000.0);
+    let optional = |duration: Option<std::time::Duration>| {
+        Value::Option(duration.map(|duration| Box::new(ms(duration))))
+    };
+    let timings = Value::Struct(Arc::new(StructVal {
+        name: "Timings".to_string(),
+        fields: vec![
+            ("dns_ms".to_string(), ms(trace.dns)),
+            ("connect_ms".to_string(), optional(trace.connect)),
+            ("tls_ms".to_string(), optional(trace.tls)),
+            ("headers_ms".to_string(), ms(headers)),
+            ("total_ms".to_string(), ms(total)),
+        ],
+    }));
+    let mut response = Arc::unwrap_or_clone(response);
+    for (name, value) in &mut response.fields {
+        if name == "timings" {
+            *value = Value::Option(Some(Box::new(timings.clone())));
+        }
+    }
+    Value::Struct(Arc::new(response))
 }
 
 /// The `user-agent` of a client call that sets none.
@@ -779,6 +891,7 @@ fn forward(request: &StructVal, base_url: &str) -> Result<Value, String> {
                     ],
                 })),
             ),
+            ("trace".to_string(), Value::Bool(false)),
         ],
     })))
 }
@@ -1046,6 +1159,7 @@ fn response_value(
             Value::Option(raw.map(|bytes| Box::new(Value::Bytes(Arc::new(bytes))))),
         ),
         ("set_cookies".to_string(), Value::List(Arc::new(cookies))),
+        ("timings".to_string(), Value::Option(None)),
     ];
     if let Some(id) = stream {
         fields.push((STREAMED_BODY.to_string(), Value::Int(id as i64)));
@@ -1222,6 +1336,7 @@ pub(crate) fn make_response_with_raw(
             ("body".to_string(), Value::String(Arc::new(body))),
             ("raw_body".to_string(), raw_val),
             ("set_cookies".to_string(), no_cookies()),
+            ("timings".to_string(), Value::Option(None)),
         ],
     }))
 }
