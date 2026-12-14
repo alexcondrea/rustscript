@@ -19,7 +19,7 @@ fn load(raw: String) -> Result<Config, Error> {
 }
 ```
 
-- **The outer error decides.** `kind` is set again, so the wrapper picks it: pass on `error.kind`, or choose another one. `rsc dev` answers an `Err` of `routes` by the kind and message of the outermost error and sends no cause to the client; its log gets the whole chain.
+- **The outer error decides.** `kind` is set again, so the wrapper picks it: pass on `error.kind`, or choose another one. `Http.serve` answers an `Err` of its handler by the kind and message of the outermost error and sends no cause to the client; its log gets the whole chain.
 - **Interpolation writes the chain.** `"${error}"` is the messages from the outside in, joined by `": "`: ``load config: field `port`: expected Int, got "x"``. Inside a list, an `Err(...)` or a failed `assert_eq` an error is shown with every field, `kind` and `cause` included.
 - **The cause is the field.** `error.cause` is the next error of the chain, `error.cause?.message` its message.
 - **JSON holds the chain**: `json::encode` writes `cause` as an object or `null`, and `json::decode<Error>` of an object without `cause` gives `None`.

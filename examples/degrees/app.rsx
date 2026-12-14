@@ -1,5 +1,5 @@
 use std/sql::{Sql}
-use std/http::{Method, Request, Response, Error}
+use std/http::{Http, Method, Request, Response, Error}
 use std/json
 use std/list
 use std/text
@@ -27,7 +27,7 @@ pub struct CountRow {
     pub count: Int?,
 }
 
-pub fn boot() -> Result<(), Error> !Sql {
+fn create_tables() -> Result<(), Error> !Sql {
     Sql.execute(
         """
         CREATE TABLE IF NOT EXISTS degree (
@@ -148,6 +148,11 @@ fn load_degree_by_id(id: Int) -> Result<Degree?, Error> !Sql {
     }))
 }
 
+pub fn main() -> Result<(), Error> !Sql, !Http {
+    create_tables()?
+    Http.serve(routes)
+}
+
 pub fn routes(req: Request) -> Result<Response, Error> !Sql {
     match (req.method, req.segments) {
         (Method::Get, ["degrees"]) => {
@@ -188,7 +193,7 @@ pub fn routes(req: Request) -> Result<Response, Error> !Sql {
     }
 }
 
-test "GET /degrees and boot workflow" {
+test "GET /degrees after the tables are created" {
     mock Sql {
         execute(_sql, _params) => {
             Ok(1)
@@ -215,7 +220,7 @@ test "GET /degrees and boot workflow" {
             }
         }
     } in {
-        boot()?
+        create_tables()?
         let list_res = routes(Request.get("/degrees?lang=ro").with_header("Accept", "text/html"))?
         assert_eq(list_res.status, 200)
         assert(list_res.body_text().contains("Informatică"))

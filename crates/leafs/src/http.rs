@@ -267,7 +267,8 @@ fn handle_http(ctx: &CapabilityCallCtx<'_>, args: &[Value]) -> Result<Value, Str
                 })
                 .unwrap_or("/");
             Ok(Value::Option(
-                serve_static_file_response(Path::new(dir.as_str()), req_path, true).map(Box::new),
+                serve_static_file_response(&crate::fs::folder_of(dir), req_path, true)
+                    .map(Box::new),
             ))
         }
         "get" | "delete" => {

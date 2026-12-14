@@ -4,7 +4,7 @@ A package has modules, and a module is a folder. There are no `mod.rs` files and
 
 ```text
 src/
-  main.rsx          the root module: the entry of the package (`main`, `routes`)
+  main.rsx          the root module: the entry of the package (`main`)
   billing/
     invoice.rsx     module `billing`
     fees.rsx        module `billing` as well
@@ -135,7 +135,7 @@ pub fn main() {
 
 ## The Root Module
 
-The files directly in `src/` are the root module, the entry of the package: `main`, `routes` and whatever only they need. No folder can import it. Code that several modules share lives in a folder of its own:
+The files directly in `src/` are the root module, the entry of the package: `main` and whatever only it needs. No folder can import it. Code that several modules share lives in a folder of its own:
 
 ```text
 src/

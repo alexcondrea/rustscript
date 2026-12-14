@@ -81,7 +81,7 @@ cargo install --git https://github.com/alexcondrea/rustscript rustscript-cli
 rsc init my-app && cd my-app
 rsc run src/main.rsx     # Parse + typecheck + execute in memory (<10ms)
 rsc test                 # Run inline `test "..."` blocks with deterministic Leaf mocks
-rsc dev                  # Live-reload server + automatic `types.d.ts` emission for frontends
+rsc dev                  # Run `main` again on every save + automatic `types.d.ts` emission
 rsc doc std/sql          # Print compact, LLM-ready type & capability signatures for a Leaf
 ```
 

@@ -70,7 +70,7 @@ pub struct Error {
 }
 ```
 
-`kind` says whose error it is. An `Error { message }` that names no kind is `Internal`, and so is every error of a standard module except two: a `json::decode` error is `Invalid`, and a `Sql` call that would duplicate a unique key is `Conflict`. `rsc dev` answers an `Err` of `routes` by its kind: `Invalid` is a `400`, `NotFound` a `404`, `Conflict` a `409`, `Internal` a `500` (see [HTTP & JSON](http-and-json.md)). `ErrorKind` is imported by name like `Error` (`use std/json::{Error, ErrorKind}`), from any of these modules.
+`kind` says whose error it is. An `Error { message }` that names no kind is `Internal`, and so is every error of a standard module except two: a `json::decode` error is `Invalid`, and a `Sql` call that would duplicate a unique key is `Conflict`. `Http.serve` answers an `Err` of its handler by its kind: `Invalid` is a `400`, `NotFound` a `404`, `Conflict` a `409`, `Internal` a `500` (see [HTTP & JSON](http-and-json.md)). `ErrorKind` is imported by name like `Error` (`use std/json::{Error, ErrorKind}`), from any of these modules.
 
 `cause` is the error this one was caused by: a function that adds what it was doing wraps the error it got with `Error { message: "load config", kind: error.kind, cause: Some(error) }`. `"${error}"` writes the messages of the whole chain from the outside in (``load config: field `port`: expected Int, got "x"``), and [`std/errors`](errors.md) asks the chain for a kind or its last error.
 

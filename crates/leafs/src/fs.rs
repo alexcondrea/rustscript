@@ -3,8 +3,8 @@
 //! An error names the path and has the kind of what went wrong: a missing
 //! file or folder is `NotFound`, one that is already there `Conflict`, a
 //! text file that is not UTF-8 `Invalid`, anything else `Internal`. The
-//! path stays on the server: `rsc dev` answers such an error passed on from
-//! `routes` with the text of its status and logs the message.
+//! path stays on the server: `Http.serve` answers such an error passed on
+//! from its handler with the text of its status and logs the message.
 
 use std::io::{ErrorKind, Write};
 use std::path::Path;
@@ -30,6 +30,32 @@ static STATIC_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock
 /// `rsc dev` or the one bundled into a built executable.
 pub fn set_static_dir(dir: std::path::PathBuf) {
     let _ = STATIC_DIR.set(dir);
+}
+
+static STATIC_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Sets the folder bundled into a built executable, which `rsc build
+/// --static` was given as `name`: `Fs.read_static` reads from it, and so
+/// does `Http.static_file` of the folder `name`.
+pub fn set_bundled_static_dir(dir: std::path::PathBuf, name: String) {
+    set_static_dir(dir);
+    let _ = STATIC_NAME.set(name);
+}
+
+/// The folder `Http.static_file` reads for `dir`: the bundled copy when
+/// `dir` names the folder that was bundled, otherwise `dir` itself.
+pub(crate) fn folder_of(dir: &str) -> std::path::PathBuf {
+    let shown = |path: &str| {
+        path.trim_start_matches("./")
+            .trim_end_matches('/')
+            .to_string()
+    };
+    match (STATIC_NAME.get(), STATIC_DIR.get()) {
+        (Some(name), Some(bundled)) if !name.is_empty() && shown(name) == shown(dir) => {
+            bundled.clone()
+        }
+        _ => std::path::PathBuf::from(dir),
+    }
 }
 
 /// Builds the host capability handler for `Fs`.

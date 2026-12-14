@@ -2773,7 +2773,7 @@ pub fn main() -> Int {
             .expect("examples/degrees/app.rsx should exist");
         let out = assert_idempotent(&src);
         assert!(out.starts_with(
-            "use std/sql::{Sql}\nuse std/http::{Error, Method, Request, Response}\nuse std/json\n"
+            "use std/sql::{Sql}\nuse std/http::{Error, Http, Method, Request, Response}\nuse std/json\n"
         ));
     }
 

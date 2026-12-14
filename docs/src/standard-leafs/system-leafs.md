@@ -71,9 +71,9 @@ pub capability Fs {
 }
 ```
 
-- **An error names the path and has a kind:** a missing file or folder is `NotFound`, one that is already there (`create_temp_*` aside, which pick another name) is `Conflict`, `read_text` of bytes that are not UTF-8, `copy` of a folder and `read_link` of a path that is not a link are `Invalid`, anything else is `Internal`. `rsc dev` keeps the path from the client: passed on from `routes` with `?`, such an error is answered with the text of its status (`{"error":"not found"}`) and its message goes to the log.
+- **An error names the path and has a kind:** a missing file or folder is `NotFound`, one that is already there (`create_temp_*` aside, which pick another name) is `Conflict`, `read_text` of bytes that are not UTF-8, `copy` of a folder and `read_link` of a path that is not a link are `Invalid`, anything else is `Internal`. `Http.serve` keeps the path from the client: passed on from its handler with `?`, such an error is answered with the text of its status (`{"error":"not found"}`) and its message goes to the log.
 - **A file is a value:** it is read and written whole. A file too large to hold is read in parts by a program that splits it before, as a log is rotated; a text read whole is taken line by line with `text.lines()` (`std/text`).
-- **Files that ship with the program** (mail templates, seed data) go in the `--static` folder: `rsc dev --static assets` reads them from the folder, `rsc build --static assets` bundles them into the executable, and `Fs.read_static("mail/welcome.html")?.to_utf8()` reads them in both. `rsc run` and `rsc test` have no such folder: a test mocks `Fs`.
+- **Files that ship with the program** (mail templates, seed data) go in the `--static` folder: `rsc dev --static assets` reads them from the folder, `rsc build --static assets` bundles them into the executable, and `Fs.read_static("mail/welcome.html")?.to_utf8()` reads them in both; `Http.static_file("assets", req)` answers a request from them, from the bundled copy in the executable. `rsc run` and `rsc test` have no such folder: a test mocks `Fs`.
 - **Paths are joined and taken apart by [`std/path`](paths-and-archives.md)**, which touches no disk: `Fs.read_text(path::join([dir, name]))`.
 - **Nothing is fenced in:** `Fs` reaches every path the user running the program may reach, `..` included. `Http.static_file` and `Fs.read_static` are the calls that refuse a path outside their folder.
 
@@ -226,7 +226,7 @@ fn main() -> Result<(), Error> !Env {
 }
 ```
 
-A program tells the shell more than success or failure with `Env.exit(status)`, from any function that declares `!Env`; a test mocks `Env` and records the status instead. A request of `rsc dev` that calls it fails as any runtime error does (status 500), and the server keeps running.
+A program tells the shell more than success or failure with `Env.exit(status)`, from any function that declares `!Env`; a test mocks `Env` and records the status instead. A request of `Http.serve` that calls it fails as any runtime error does (status 500), and the server keeps running.
 
 ```rust
 use std/env::{Env}
@@ -339,8 +339,8 @@ pub capability Log {
 ```
 
 Every line goes to standard error. Two environment variables set how, for
-the program's own lines and for the ones `rsc dev` and built servers write
-about failed requests:
+the program's own lines and for the ones `Http.serve` writes about where it
+serves and about failed requests:
 
 - `RSC_LOG_LEVEL` = `debug`, `info` (default), `warn` or `error`: lines below
   it are dropped, so `Log.debug` is silent until `RSC_LOG_LEVEL=debug`.
@@ -356,13 +356,14 @@ capability.
 ## `std/state` (`!State`)
 
 Values kept by name for as long as the program runs, shared by every
-request of `rsc dev` or a built server and by every `concurrent` task.
+request of `Http.serve` and by every `concurrent` task. `rsc dev` runs the
+program again when a file changes, so the values start empty after it.
 There is no lock and no channel: a change goes through `State.update`, whose
 function sees the newest value and runs while no other `update` or `set` of
 that name does.
 
 ```rust
-use std/http::{Request, Response, Error}
+use std/http::{Http, Request, Response, Error}
 use std/state::{State}
 
 fn count_visit() -> Int !State {
@@ -376,6 +377,10 @@ fn load_greeting() -> String {
 fn greeting() -> String !State {
     // `load_greeting` runs for the first caller only, as `sync.Once` would.
     State.get_or_init("greeting", load_greeting)
+}
+
+pub fn main() -> Result<(), Error> !Http, !State {
+    Http.serve(routes)
 }
 
 pub fn routes(req: Request) -> Result<Response, Error> !State {

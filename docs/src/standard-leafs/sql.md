@@ -22,7 +22,7 @@ pub capability Sql {
 ```
 
 - **`Sql.execute` runs one statement.** SQL with a second one is an `Err` and runs nothing: `` `Sql.execute` runs one statement; run several with `Sql.execute_batch(sql)` ``.
-- **A duplicate of a unique key is a `Conflict`.** A call that breaks a `UNIQUE` or `PRIMARY KEY` constraint is an `Err` of kind `ErrorKind::Conflict`, its message is `a row with the same unique key already exists`, without table or column names, so `routes` that passes it on with `?` answers `409` with that text; the SQLite text, which names the table and column, goes to standard error (the server log under `rsc dev`). Every other error of `Sql` is `Internal`.
+- **A duplicate of a unique key is a `Conflict`.** A call that breaks a `UNIQUE` or `PRIMARY KEY` constraint is an `Err` of kind `ErrorKind::Conflict`, its message is `a row with the same unique key already exists`, without table or column names, so a handler of `Http.serve` that passes it on with `?` answers `409` with that text; the SQLite text, which names the table and column, goes to standard error (the server log under `rsc dev`). Every other error of `Sql` is `Internal`.
 - **`Sql.execute_batch` runs a schema or a seed** of several statements. It takes no parameters; statements before one that fails stay done. It is not atomic on its own: for a migration that is all or nothing, wrap it in `Sql.transaction`.
 
 ## Parameters and Cells
@@ -79,7 +79,7 @@ pub fn projects_with(status: Status) -> Result<List<Project>, Error> !Sql {
 - **`Ok(value)` commits** and the transaction is `Ok(value)`. A commit that fails is an `Err` with the SQLite message, and nothing is kept.
 - **`Err(error)` rolls back** and the transaction is the same `Err(error)`. `?` in the body returns such an `Err`, so the first failing statement undoes the ones before it.
 - **A runtime error in the body rolls back** and then stops the program as it would without the transaction.
-- **Calls from elsewhere wait.** `rsc dev` shares one connection between all requests: while a body runs, the `Sql` calls of other requests wait until it has committed or rolled back. The `concurrent` tasks the body starts are part of the transaction.
+- **Calls from elsewhere wait.** A program shares one connection between all requests of `Http.serve` and all `concurrent` tasks: while a body runs, the `Sql` calls of other requests wait until it has committed or rolled back. The `concurrent` tasks the body starts are part of the transaction.
 - **One at a time.** `Sql.transaction` inside a body is an `Err` (`` `Sql.transaction` is already open; call the inner work directly ``) and leaves the open one as it is.
 - Do not issue `BEGIN`/`COMMIT` through `Sql.execute` or `Sql.execute_batch`; that is what `Sql.transaction` is for.
 
@@ -131,6 +131,6 @@ pub fn find_degree(code: String) -> Result<Degree?, Error> !Sql {
 
 ## Database Path Configuration
 
-- `rsc dev --db ./app.db` or `RSC_DATABASE_URL=./app.db` for persistent SQLite storage.
-- `rsc dev --db :memory:` for an in-memory database that is gone when the server stops.
+- `rsc dev --db ./app.db` (the default of `rsc dev`) or `RSC_DATABASE_URL=./app.db` for persistent SQLite storage; `rsc run` and a built executable read `RSC_DATABASE_URL` only.
+- `rsc dev --db :memory:` for an in-memory database that is gone when the program stops, and when `rsc dev` runs it again after a change; `rsc run` and a built executable use one when `RSC_DATABASE_URL` is not set.
 - `rsc test` opens no database for the code under test: a test that calls a function with `!Sql` mocks `Sql` (see [Capabilities & Deterministic Testing](../language/capabilities-testing.md)), and an unmocked `Sql` call in a test is a compile error.

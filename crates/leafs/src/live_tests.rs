@@ -1,6 +1,7 @@
 //! The HTTP client and server against a real socket on this machine: what a
-//! request looks like inside `routes`, what goes out for what `routes`
-//! answers, and how the client methods of `Http` meet a server.
+//! request looks like inside the handler of the server (`routes` of each
+//! program here), what goes out for what it answers, and how the client
+//! methods of `Http` meet a server.
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -37,7 +38,8 @@ fn new_vm(program: &Arc<CompiledProgram>) -> Result<Vm, String> {
     Ok(vm)
 }
 
-/// Serves `routes` of `src` on a free port of this machine; the address.
+/// Serves `src` with its `routes` as the handler on a free port of this
+/// machine; the address.
 async fn serve(src: &str) -> String {
     let program = compile(src);
     let make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync> =

@@ -19,12 +19,17 @@ Replace `src/main.rsx` with a small HTTP + SQL service:
 
 ```rust
 use std/sql::{Sql}
-use std/http::{Method, Request, Response, Error}
+use std/http::{Http, Method, Request, Response, Error}
 
 pub struct Task {
     pub id: Int,
     pub title: String,
     pub done: Bool = false,
+}
+
+pub fn main() -> Result<(), Error> !Sql, !Http {
+    Sql.execute("CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0)")?
+    Http.serve(routes)
 }
 
 pub fn routes(req: Request) -> Result<Response, Error> !Sql {
@@ -76,16 +81,16 @@ rsc test          # Run inline `test "..."` blocks (<10ms)
 ## 4. Run the Dev Server
 
 ```bash
-rsc dev --port 3000 --db ./app.db
+rsc dev --db ./app.db
 ```
 
-`rsc dev` starts a live-reloading Tokio HTTP server and automatically emits `.rsc/types.d.ts` for your `pub struct` and `pub enum` definitions.
+`rsc dev` runs `main`, whose `Http.serve(routes)` serves on `127.0.0.1:3000` (`Http.serve(routes, HttpServer { address: "0.0.0.0:8080" })` picks another address), restarts the program whenever a source file changes and writes `.rsc/types.d.ts` for your `pub struct` and `pub enum` definitions on start and on every restart. `routes` is a plain function: the test above calls it without a server.
 
 ## 5. Build a Standalone Binary
 
 ```bash
 rsc build -o ./my-app
-./my-app
+RSC_DATABASE_URL=./app.db ./my-app
 ```
 
-`rsc build` bundles your `.rsx` app, pure packages, and prebuilt native Leafs into a single self-contained native executable.
+`rsc build` bundles your `.rsx` app, pure packages, and prebuilt native Leafs into a single self-contained native executable, which runs `main` (with an in-memory database unless `RSC_DATABASE_URL` names a file).

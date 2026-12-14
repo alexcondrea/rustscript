@@ -116,7 +116,7 @@ pub fn unescape_path(segment: String) -> Result<String, Error>
 - **An error is of kind `Invalid`**: a control character, a scheme that does not start with a letter, a port outside 0 to 65535, or a `%` without two hex digits in the path or the fragment.
 - **`url::escape` is for a key or a value of a query**: a space is `+`, everything but letters, digits and `-_.~` is escaped. **`url::escape_path` is for one segment of a path**: a space is `%20`, `/` is escaped, and `$&+:=@` stay.
 - **`url::unescape` and `url::unescape_path`** read `%XX` escapes back (`unescape` also reads `+` as a space); a `%` without two hex digits or escaped bytes that are not UTF-8 are an `Err` of kind `Invalid`.
-- **A request has both forms of its query.** `req.query["tag"]` is the last value of `tag`, `req.query_all["tag"]` every value in order, in `rsc dev` and for `Request.get(url)` in tests alike.
+- **A request has both forms of its query.** `req.query["tag"]` is the last value of `tag`, `req.query_all["tag"]` every value in order, in a request of `Http.serve` and for `Request.get(url)` in tests alike.
 
 ```rust
 use std/url::{Url, Error}

@@ -32,7 +32,7 @@ RustScript is built pragmatically—proving fast bytecode execution first, wirin
   - `concurrent(...)` runs each of its calls on an OS thread of its own, with its own VM. There is no fiber scheduler: concurrency is bounded by threads.
 - **Core Standard Capability Leafs:**
   - `std/sql` — SQLite Leaf backed by `rusqlite` (parameterized queries, automatic `struct` row decoding, `Sql.transaction(body)`). One connection is shared by all requests: while a transaction runs, `Sql` calls from outside it wait until it ends.
-  - `std/http` — HTTP server & client Leaf backed by `axum`/`hyper` + static asset serving (`rsc dev --static ./web/dist`, `Http.static_file(dir, req)`).
+  - `std/http` — HTTP server & client Leaf backed by `axum`/`hyper` + static asset serving (`Http.static_file(dir, req)`, bundled by `rsc build --static`); the server is `Http.serve(handle)`, called from `main`.
   - `std/json` — Zero-boilerplate `struct` / flat `{ "type": "..." }` `enum` codecs + dynamic `Json` value escape hatch.
   - `std/crypto` — Password hashing (`Argon2`), HMAC/SHA-256, CSPRNG tokens.
   - `std/fs` — Filesystem operations (`read_text`, `read_bytes`, `write_text`, `write_bytes`, `exists`, `list_dir`, `create_dir_all`, `remove`, `temp_dir`).
@@ -43,7 +43,7 @@ RustScript is built pragmatically—proving fast bytecode execution first, wirin
 - **Views, Capabilities & Tooling:**
   - Native XSS-safe `<Html>` expressions.
   - Full compile-time `!Capability` verification + `mock Capability { ... } in { ... }` test isolation.
-  - `rsc dev` live reload + automatic `types.d.ts` TypeScript definition emission + `rsc doc <leaf>`.
+  - `rsc dev` live reload (runs `main` again on every change) + automatic `types.d.ts` TypeScript definition emission + `rsc doc <leaf>`.
 
 ---
 

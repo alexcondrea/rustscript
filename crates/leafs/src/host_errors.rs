@@ -1,6 +1,6 @@
 //! Errors that name what is on the machine: a path of `Fs`, a program or a
-//! folder of `Proc`. The program reads the whole message; `rsc dev`, which
-//! answers an `Err` of `routes` by its kind, sends the client a fixed text
+//! folder of `Proc`. The program reads the whole message; `Http.serve`,
+//! which answers an `Err` of its handler by its kind, sends the client a fixed text
 //! for one of these and writes the message to its log.
 //!
 //! The mark is the message itself: the `String` a leaf made, shared by every

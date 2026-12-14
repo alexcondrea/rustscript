@@ -335,14 +335,14 @@ fn binary_built_by_rsc_build_runs_a_project_with_modules() {
 }
 
 #[test]
-fn binary_built_by_rsc_build_serves_routes_that_call_functions_of_standard_modules() {
+fn binary_built_by_rsc_build_serves_from_main_with_functions_of_standard_modules() {
     let project = Project::with_files(
         "serve",
         &[
             ("rsc.toml", MANIFEST),
             (
                 "src/main.rsx",
-                r#"use std/http::{Method, Request, Response, Error}
+                r#"use std/http::{Http, HttpServer, Method, Request, Response, Error}
 use std/json
 use std/crypto
 
@@ -351,7 +351,11 @@ struct Degree {
     title: String,
 }
 
-pub fn routes(req: Request) -> Result<Response, Error> {
+pub fn main() -> Result<(), Error> !Http {
+    Http.serve(routes, HttpServer { address: "127.0.0.1:0" })
+}
+
+pub fn routes(req: Request) -> Result<Response, Error> !Http {
     match (req.method, req.segments) {
         (Method::Get, ["degree"]) => {
             let raw = json::encode(Degree { id: 7, title: req.query["title"] ?? "none" })
@@ -361,34 +365,38 @@ pub fn routes(req: Request) -> Result<Response, Error> {
             }
         }
         (Method::Get, ["digest"]) => Ok(http::text("${crypto::hash(Bytes.from_utf8("a")).to_hex().len()}")),
-        _ => Ok(http::not_found()),
+        _ => Ok(Http.static_file("web/dist", req) ?? http::not_found()),
     }
 }
 "#,
             ),
+            ("web/dist/index.html", "<h1>shop</h1>"),
+            ("web/dist/app.js", "run()"),
         ],
     );
-    let built = output_of(project.rsc(&["build", ".", "-o", "shop-bin"]));
+    let built = output_of(project.rsc(&["build", ".", "-o", "shop-bin", "--static", "web/dist"]));
+    fs::remove_dir_all(project.dir.join("web")).unwrap();
     let (_server, address) = serving(
         Command::new(project.dir.join("shop-bin"))
-            .args(["--port", "0", "--db", ":memory:"])
             .current_dir(&project.dir)
             .env("HOME", &project.dir),
         &project.dir,
     );
 
-    let (degree, digest, missing) = (
+    let (degree, digest, script, page) = (
         get(&address, "/degree?title=Law"),
         get(&address, "/digest"),
-        get(&address, "/nothing"),
+        get(&address, "/app.js"),
+        get(&address, "/orders/7"),
     );
 
     assert!(
         degree.starts_with("HTTP/1.1 201")
             && degree.ends_with("{\"id\":7,\"title\":\"Law\"}")
             && digest.ends_with("64")
-            && missing.starts_with("HTTP/1.1 404"),
-        "build said: {built}\ndegree: {degree}\ndigest: {digest}\nmissing: {missing}"
+            && script.ends_with("run()")
+            && page.ends_with("<h1>shop</h1>"),
+        "build said: {built}\ndegree: {degree}\ndigest: {digest}\nscript: {script}\npage: {page}"
     );
 }
 

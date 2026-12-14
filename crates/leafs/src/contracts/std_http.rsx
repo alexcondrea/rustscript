@@ -79,7 +79,7 @@ impl Request {
         Request { ...base, method: Method::Post, body: body, raw_body: Bytes.from_utf8(body) }
     }
 
-    // Header names of a request are lowercase, as `rsc dev` gives them.
+    // Header names of a request are lowercase, as `Http.serve` gives them.
     pub fn with_header(self, name: String, value: String) -> Request {
         var next_headers = self.headers
         next_headers[name.to_lower()] = value
@@ -315,6 +315,10 @@ pub capability Http {
     // running and returns `Ok(())`. An address that cannot be held and TLS
     // files that cannot be read are an `Err`.
     fn serve(handle: fn(Request) -> Result<Response, Error>, server: HttpServer = HttpServer {}) -> Result<(), Error>
+    // The file of the folder `dir` that `req.path` names, `index.html` for
+    // `/` and for a path without an extension; `None` when there is none or
+    // the path leaves the folder. In a built executable `dir` is the bundled
+    // copy when it names the folder given to `rsc build --static`.
     fn static_file(dir: String, req: Request) -> Response?
     // Any status is an `Ok(Response)`; `Err` is a failed connection, a
     // body that cannot be read or the timeout.

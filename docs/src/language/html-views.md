@@ -43,10 +43,14 @@ pub fn CartPage(title: String, items: List<Item>) -> Html {
 Pass any `Html` value to `http::html(...)` (which sets `Content-Type: text/html; charset=utf-8`):
 
 ```rust
-use std/http::{Request, Response, Error}
+use std/http::{Http, Request, Response, Error}
 
 # pub struct Item { pub sku: String, pub name: String, pub qty: Int }
 # pub fn CartPage(title: String, items: List<Item>) -> Html { <main>${title}</main> }
+pub fn main() -> Result<(), Error> !Http {
+    Http.serve(routes)
+}
+
 pub fn routes(req: Request) -> Result<Response, Error> {
     if req.accepts_html() {
         Ok(http::html(CartPage("Your Cart", [])))

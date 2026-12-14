@@ -1,6 +1,6 @@
 //! Native Subprocess Capability Leaf (`std/proc`).
 //!
-//! An error names the program and the folder; `rsc dev` keeps both from the
+//! An error names the program and the folder; `Http.serve` keeps both from the
 //! client, as it keeps the paths of `Fs`.
 
 use std::io::{ErrorKind, Read, Write};

@@ -105,7 +105,7 @@ struct ModuleInfo {
     path: Vec<String>,
     /// What precedes [`MODULE_SEPARATOR`] in the internal names of the
     /// module. Empty for the root module of the root package, whose names
-    /// stay as written: `main`, `routes` and the tests are found by name.
+    /// stay as written: `main` and the tests are found by name.
     prefix: String,
     functions: HashMap<String, Declaration>,
     types: HashMap<String, Declaration>,

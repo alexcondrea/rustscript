@@ -22,6 +22,10 @@ use sha2::{Digest, Sha256};
 const BUNDLE_MAGIC: &[u8; 16] = b"RSC_STANDALONE03";
 const TRAILER_LEN: u64 = 32 + 8 + 16; // 56 bytes
 
+/// The entry that holds the folder as `rsc build --static` was given it,
+/// so `Http.static_file` of that folder reads the bundled copy.
+const STATIC_NAME_ENTRY: &str = "static.name";
+
 struct ArchiveEntry {
     rel_path: String,
     data: Vec<u8>,
@@ -386,6 +390,10 @@ pub fn cmd_build(
             eprintln!("error: {e}");
             return ExitCode::FAILURE;
         }
+        entries.push(ArchiveEntry {
+            rel_path: STATIC_NAME_ENTRY.to_string(),
+            data: sdir.to_string_lossy().into_owned().into_bytes(),
+        });
     }
 
     let out_path = out_opt
@@ -571,7 +579,8 @@ fn execute_extracted_bundle(bundle_root: &Path) -> ExitCode {
         rsc_leafs::env::set_program_args(env::args().skip(1).collect());
         let bundled_static = bundle_root.join("static");
         if bundled_static.is_dir() {
-            rsc_leafs::fs::set_static_dir(bundled_static);
+            let name = fs::read_to_string(bundle_root.join(STATIC_NAME_ENTRY)).unwrap_or_default();
+            rsc_leafs::fs::set_bundled_static_dir(bundled_static, name);
         }
         let located = proj.source_map.clone();
         rsc_leafs::server::set_error_locator(Arc::new(move |span| located.location(span)));
