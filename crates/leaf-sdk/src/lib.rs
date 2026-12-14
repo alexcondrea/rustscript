@@ -47,9 +47,51 @@
 //!     None => Err(rsc_leaf_sdk::LeafError::not_found("no such user")),
 //! },
 //! ```
+//!
+//! # Values and the wire
+//!
+//! `rsc` calls a library built with this SDK through `rsc_leaf_invoke_wire`,
+//! in the compact binary format of [`wire`]: `Bytes` and `String` cross as
+//! raw blocks, numbers as numbers. A library built before it, which exports
+//! no `rsc_leaf_wire`, is called through `rsc_leaf_invoke` with JSON, as it
+//! always was.
+//!
+//! The handlers above take and give `serde_json::Value`; the SDK turns the
+//! wire values into JSON for them, so a `Bytes` argument arrives as an array
+//! of numbers. A handler that works on bytes takes [`LeafValue`] instead,
+//! which holds them as they are, with `value_functions` and
+//! `value_capabilities`:
+//!
+//! ```rust,ignore
+//! use rsc_leaf_sdk::{LeafError, LeafValue};
+//!
+//! rsc_leaf_sdk::export_leaf! {
+//!     // `pub fn checksum(data: Bytes) -> Int` and
+//!     // `pub fn compress(data: Bytes) -> Result<Bytes, Error>`.
+//!     value_functions: |name, args| match name {
+//!         "checksum" => Ok(LeafValue::Int(sum(&args[0].as_bytes().ok_or("not bytes")?))),
+//!         "compress" => match deflate(&args[0].as_bytes().ok_or("not bytes")?) {
+//!             Ok(packed) => Ok(LeafValue::Bytes(packed)),
+//!             Err(e) => Err(LeafError::invalid(e.to_string())),
+//!         },
+//!         other => Err(rsc_leaf_sdk::unknown_function(other).into()),
+//!     },
+//! }
+//! ```
+//!
+//! [`LeafValue`] has the shape of the JSON that `rsc` writes for a value (a
+//! struct is an `Object`, an enum without data the name of its variant), and
+//! a reply is read into the return type of the contract the same way.
+//! [`LeafValue::as_bytes`] borrows the bytes of a `Bytes` without a copy.
+//! A leaf takes `functions` or `value_functions`, and `capabilities` or
+//! `value_capabilities`.
 
 pub use serde;
 pub use serde_json;
+
+pub mod wire;
+
+pub use wire::{LEAF_WIRE, LeafValue};
 
 use std::mem::ManuallyDrop;
 
@@ -196,12 +238,7 @@ pub fn into_rsc_buf<E: Into<LeafError>>(res: Result<serde_json::Value, E>) -> Rs
         serde_json::to_vec(&serde_json::json!({ "err": format!("leaf serialization error: {e}") }))
             .unwrap_or_else(|_| b"{\"err\":\"leaf serialization error\"}".to_vec())
     });
-    let mut buf = ManuallyDrop::new(bytes);
-    RscBuf {
-        ptr: buf.as_mut_ptr(),
-        len: buf.len(),
-        cap: buf.capacity(),
-    }
+    vec_into_rsc_buf(bytes)
 }
 
 /// Reclaims a [`RscBuf`] previously created by [`into_rsc_buf`].
@@ -348,52 +385,368 @@ where
     }
 }
 
+/// The arguments of a call, as the entry point that received them read
+/// them: JSON from `rsc_leaf_invoke`, wire values from
+/// `rsc_leaf_invoke_wire`. A handler gets them in its own form.
+#[doc(hidden)]
+pub enum Args {
+    Json(Vec<serde_json::Value>),
+    Wire(Vec<LeafValue>),
+}
+
+impl Args {
+    fn json(&mut self) -> &[serde_json::Value] {
+        if let Args::Wire(values) = self {
+            *self = Args::Json(values.iter().map(LeafValue::to_json).collect());
+        }
+        match self {
+            Args::Json(values) => values,
+            Args::Wire(_) => &[],
+        }
+    }
+
+    fn values(&mut self) -> &[LeafValue] {
+        if let Args::Json(values) = self {
+            *self = Args::Wire(values.iter().map(LeafValue::from_json).collect());
+        }
+        match self {
+            Args::Wire(values) => values,
+            Args::Json(_) => &[],
+        }
+    }
+}
+
+/// The answer of a handler, in its own form.
+#[doc(hidden)]
+pub enum Reply {
+    Json(serde_json::Value),
+    Wire(LeafValue),
+}
+
+impl Reply {
+    fn into_json(self) -> serde_json::Value {
+        match self {
+            Reply::Json(value) => value,
+            Reply::Wire(value) => value.to_json(),
+        }
+    }
+
+    fn into_wire(self) -> LeafValue {
+        match self {
+            Reply::Json(value) => LeafValue::from_json(&value),
+            Reply::Wire(value) => value,
+        }
+    }
+}
+
+/// One part of what [`export_leaf!`] exports: the plain functions or the
+/// capabilities of the leaf, over JSON or over wire values. `None` for a
+/// target that is not of its kind.
+#[doc(hidden)]
+pub trait LeafPart {
+    fn call(self, target: Target<'_>, args: &mut Args) -> Option<Result<Reply, LeafError>>;
+}
+
+#[doc(hidden)]
+pub struct NoPart;
+
+impl LeafPart for NoPart {
+    fn call(self, _target: Target<'_>, _args: &mut Args) -> Option<Result<Reply, LeafError>> {
+        None
+    }
+}
+
+#[doc(hidden)]
+pub struct JsonFunctions<F>(pub F);
+
+impl<F, E> LeafPart for JsonFunctions<F>
+where
+    F: FnOnce(&str, &[serde_json::Value]) -> Result<serde_json::Value, E>,
+    E: Into<LeafError>,
+{
+    fn call(self, target: Target<'_>, args: &mut Args) -> Option<Result<Reply, LeafError>> {
+        let Target::Function(name) = target else {
+            return None;
+        };
+        Some(
+            (self.0)(name, args.json())
+                .map(Reply::Json)
+                .map_err(Into::into),
+        )
+    }
+}
+
+#[doc(hidden)]
+pub struct JsonCapabilities<F>(pub F);
+
+impl<F, E> LeafPart for JsonCapabilities<F>
+where
+    F: FnOnce(&str, &str, &[serde_json::Value]) -> Result<serde_json::Value, E>,
+    E: Into<LeafError>,
+{
+    fn call(self, target: Target<'_>, args: &mut Args) -> Option<Result<Reply, LeafError>> {
+        let Target::Method { capability, method } = target else {
+            return None;
+        };
+        Some(
+            (self.0)(capability, method, args.json())
+                .map(Reply::Json)
+                .map_err(Into::into),
+        )
+    }
+}
+
+#[doc(hidden)]
+pub struct ValueFunctions<F>(pub F);
+
+impl<F, E> LeafPart for ValueFunctions<F>
+where
+    F: FnOnce(&str, &[LeafValue]) -> Result<LeafValue, E>,
+    E: Into<LeafError>,
+{
+    fn call(self, target: Target<'_>, args: &mut Args) -> Option<Result<Reply, LeafError>> {
+        let Target::Function(name) = target else {
+            return None;
+        };
+        Some(
+            (self.0)(name, args.values())
+                .map(Reply::Wire)
+                .map_err(Into::into),
+        )
+    }
+}
+
+#[doc(hidden)]
+pub struct ValueCapabilities<F>(pub F);
+
+impl<F, E> LeafPart for ValueCapabilities<F>
+where
+    F: FnOnce(&str, &str, &[LeafValue]) -> Result<LeafValue, E>,
+    E: Into<LeafError>,
+{
+    fn call(self, target: Target<'_>, args: &mut Args) -> Option<Result<Reply, LeafError>> {
+        let Target::Method { capability, method } = target else {
+            return None;
+        };
+        Some(
+            (self.0)(capability, method, args.values())
+                .map(Reply::Wire)
+                .map_err(Into::into),
+        )
+    }
+}
+
+#[doc(hidden)]
+pub fn __coerce_value_functions<F, E>(handler: F) -> F
+where
+    F: FnOnce(&str, &[LeafValue]) -> Result<LeafValue, E>,
+    E: Into<LeafError>,
+{
+    handler
+}
+
+#[doc(hidden)]
+pub fn __coerce_value_capabilities<F, E>(handler: F) -> F
+where
+    F: FnOnce(&str, &str, &[LeafValue]) -> Result<LeafValue, E>,
+    E: Into<LeafError>,
+{
+    handler
+}
+
+/// The target of a call as text, or the error to answer.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes when `len > 0`.
+unsafe fn target_text<'a>(ptr: *const u8, len: usize) -> Result<&'a str, LeafError> {
+    let bytes = if len == 0 {
+        &[][..]
+    } else if ptr.is_null() {
+        return Err(LeafError::internal("null method pointer"));
+    } else {
+        unsafe { std::slice::from_raw_parts(ptr, len) }
+    };
+    std::str::from_utf8(bytes).map_err(|_| LeafError::internal("method name is not valid UTF-8"))
+}
+
+/// The arguments of a call as bytes, or the error to answer.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes when `len > 0`.
+unsafe fn arg_bytes<'a>(ptr: *const u8, len: usize) -> Result<&'a [u8], LeafError> {
+    if len == 0 {
+        Ok(&[])
+    } else if ptr.is_null() {
+        Err(LeafError::internal("null args pointer"))
+    } else {
+        Ok(unsafe { std::slice::from_raw_parts(ptr, len) })
+    }
+}
+
+/// Calls the part of the leaf that handles `target`, and turns a panic of a
+/// handler into an error.
+fn call_parts<A: LeafPart, B: LeafPart>(
+    target: &str,
+    args: &mut Args,
+    first: A,
+    second: B,
+) -> Result<Reply, LeafError> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let parsed = parse_target(target);
+        if let Some(reply) = first.call(parsed, args) {
+            return reply;
+        }
+        if let Some(reply) = second.call(parsed, args) {
+            return reply;
+        }
+        Err(LeafError::internal(match parsed {
+            Target::Function(name) => unknown_function(name),
+            Target::Method { capability, method } => unknown_method(capability, method),
+        }))
+    })) {
+        Ok(reply) => reply,
+        Err(payload) => {
+            let msg = payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(|s| s.as_str()))
+                .unwrap_or("unknown panic");
+            Err(LeafError::internal(format!(
+                "leaf panicked in `{target}`: {msg}"
+            )))
+        }
+    }
+}
+
+/// `rsc_leaf_invoke` of [`export_leaf!`]: arguments and reply as JSON, for
+/// an `rsc` that does not speak the wire format.
+///
+/// # Safety
+/// The same as for [`dispatch_raw_invocation`].
+#[doc(hidden)]
+pub unsafe fn dispatch_json_parts<A: LeafPart, B: LeafPart>(
+    target_ptr: *const u8,
+    target_len: usize,
+    args_ptr: *const u8,
+    args_len: usize,
+    first: A,
+    second: B,
+) -> RscBuf {
+    let reply = (|| {
+        let target = unsafe { target_text(target_ptr, target_len) }?;
+        let bytes = unsafe { arg_bytes(args_ptr, args_len) }?;
+        let args = if bytes.is_empty() {
+            Vec::new()
+        } else {
+            serde_json::from_slice(bytes)
+                .map_err(|e| LeafError::internal(format!("invalid JSON argument array: {e}")))?
+        };
+        call_parts(target, &mut Args::Json(args), first, second).map(Reply::into_json)
+    })();
+    into_rsc_buf(reply)
+}
+
+/// `rsc_leaf_invoke_wire` of [`export_leaf!`]: arguments and reply in the
+/// wire format of [`wire`].
+///
+/// # Safety
+/// The same as for [`dispatch_raw_invocation`].
+#[doc(hidden)]
+pub unsafe fn dispatch_wire_parts<A: LeafPart, B: LeafPart>(
+    target_ptr: *const u8,
+    target_len: usize,
+    args_ptr: *const u8,
+    args_len: usize,
+    first: A,
+    second: B,
+) -> RscBuf {
+    let reply = (|| {
+        let target = unsafe { target_text(target_ptr, target_len) }?;
+        let bytes = unsafe { arg_bytes(args_ptr, args_len) }?;
+        let args = wire::decode_args(bytes)
+            .map_err(|e| LeafError::internal(format!("invalid wire argument list: {e}")))?;
+        call_parts(target, &mut Args::Wire(args), first, second).map(Reply::into_wire)
+    })();
+    vec_into_rsc_buf(wire::encode_reply(&reply))
+}
+
+/// Hands `bytes` to `rsc` as an [`RscBuf`], freed with [`free_rsc_buf`].
+pub fn vec_into_rsc_buf(bytes: Vec<u8>) -> RscBuf {
+    let mut buf = ManuallyDrop::new(bytes);
+    RscBuf {
+        ptr: buf.as_mut_ptr(),
+        len: buf.len(),
+        cap: buf.capacity(),
+    }
+}
+
 /// Exports the C ABI entry points of a native RustScript leaf (`cdylib`):
-/// `rsc_leaf_invoke`, `rsc_leaf_free` and `rsc_leaf_interface`.
+/// `rsc_leaf_invoke`, `rsc_leaf_invoke_wire`, `rsc_leaf_free`,
+/// `rsc_leaf_interface` and `rsc_leaf_wire`.
 ///
 /// `functions` handles the plain functions of the contract by name
 /// (`"slugify"`, `"query::escape"`), `capabilities` the methods of its
-/// capabilities. A single closure handles the methods of a leaf that has one
-/// capability, whatever the capability is called.
+/// capabilities, both over `serde_json::Value`. `value_functions` and
+/// `value_capabilities` do the same over [`LeafValue`], which holds `Bytes`
+/// as they are; a leaf takes one of each pair. A single closure handles the
+/// methods of a leaf that has one capability, whatever the capability is
+/// called.
 #[macro_export]
 macro_rules! export_leaf {
-    (functions: $functions:expr, capabilities: $capabilities:expr $(,)?) => {
+    ($first_key:ident : $first:expr, $second_key:ident : $second:expr $(,)?) => {
         $crate::__export_leaf_entry_points!(
-            $crate::__coerce_handler($functions),
-            $crate::__coerce_capabilities($capabilities)
+            $crate::__leaf_part!($first_key, $first),
+            $crate::__leaf_part!($second_key, $second)
         );
     };
-    (capabilities: $capabilities:expr, functions: $functions:expr $(,)?) => {
-        $crate::export_leaf!(functions: $functions, capabilities: $capabilities);
-    };
-    (functions: $functions:expr $(,)?) => {
-        $crate::__export_leaf_entry_points!(
-            $crate::__coerce_handler($functions),
-            $crate::__no_capabilities
-        );
-    };
-    (capabilities: $capabilities:expr $(,)?) => {
-        $crate::__export_leaf_entry_points!(
-            $crate::__no_functions,
-            $crate::__coerce_capabilities($capabilities)
-        );
+    ($key:ident : $part:expr $(,)?) => {
+        $crate::__export_leaf_entry_points!($crate::__leaf_part!($key, $part), $crate::NoPart);
     };
     ($handler:expr) => {
-        $crate::__export_leaf_entry_points!($crate::__no_functions, |_capability, method, args| {
-            $crate::__coerce_handler($handler)(method, args)
-        });
+        $crate::__export_leaf_entry_points!(
+            $crate::JsonCapabilities(
+                |_capability: &str, method: &str, args: &[$crate::serde_json::Value]| {
+                    $crate::__coerce_handler($handler)(method, args)
+                }
+            ),
+            $crate::NoPart
+        );
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __leaf_part {
+    (functions, $handler:expr) => {
+        $crate::JsonFunctions($crate::__coerce_handler($handler))
+    };
+    (capabilities, $handler:expr) => {
+        $crate::JsonCapabilities($crate::__coerce_capabilities($handler))
+    };
+    (value_functions, $handler:expr) => {
+        $crate::ValueFunctions($crate::__coerce_value_functions($handler))
+    };
+    (value_capabilities, $handler:expr) => {
+        $crate::ValueCapabilities($crate::__coerce_value_capabilities($handler))
     };
 }
 
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __export_leaf_entry_points {
-    ($functions:expr, $capabilities:expr) => {
+    ($first:expr, $second:expr) => {
         #[unsafe(no_mangle)]
         pub extern "C" fn rsc_leaf_interface() -> u32 {
             $crate::LEAF_INTERFACE
         }
 
+        #[unsafe(no_mangle)]
+        pub extern "C" fn rsc_leaf_wire() -> u32 {
+            $crate::LEAF_WIRE
+        }
+
+        // The pointers come from `rsc`, which keeps them valid for the call.
+        #[allow(clippy::not_unsafe_ptr_arg_deref)]
         #[unsafe(no_mangle)]
         pub extern "C" fn rsc_leaf_invoke(
             target_ptr: *const u8,
@@ -402,13 +755,24 @@ macro_rules! __export_leaf_entry_points {
             args_len: usize,
         ) -> $crate::RscBuf {
             unsafe {
-                $crate::dispatch_target(
-                    target_ptr,
-                    target_len,
-                    args_ptr,
-                    args_len,
-                    $functions,
-                    $capabilities,
+                $crate::dispatch_json_parts(
+                    target_ptr, target_len, args_ptr, args_len, $first, $second,
+                )
+            }
+        }
+
+        // The pointers come from `rsc`, which keeps them valid for the call.
+        #[allow(clippy::not_unsafe_ptr_arg_deref)]
+        #[unsafe(no_mangle)]
+        pub extern "C" fn rsc_leaf_invoke_wire(
+            target_ptr: *const u8,
+            target_len: usize,
+            args_ptr: *const u8,
+            args_len: usize,
+        ) -> $crate::RscBuf {
+            unsafe {
+                $crate::dispatch_wire_parts(
+                    target_ptr, target_len, args_ptr, args_len, $first, $second,
                 )
             }
         }
@@ -521,6 +885,149 @@ mod tests {
         assert_eq!(
             invoke("Counter.reset", "[]"),
             serde_json::json!({ "err": "the leaf library has no method `Counter.reset`" })
+        );
+    }
+
+    fn invoke_wire(target: &str, args: &[LeafValue]) -> Result<LeafValue, LeafError> {
+        let args = wire::encode_args(args);
+        let buf = rsc_leaf_invoke_wire(target.as_ptr(), target.len(), args.as_ptr(), args.len());
+        unsafe {
+            let reply = wire::decode_reply(std::slice::from_raw_parts(buf.ptr, buf.len)).unwrap();
+            rsc_leaf_free(buf);
+            reply
+        }
+    }
+
+    fn value_part()
+    -> ValueFunctions<impl FnOnce(&str, &[LeafValue]) -> Result<LeafValue, LeafError>> {
+        ValueFunctions(__coerce_value_functions(
+            |name, args: &[LeafValue]| match name {
+                "reverse" => {
+                    let mut data = args[0].as_bytes().ok_or("not bytes")?.into_owned();
+                    data.reverse();
+                    Ok(LeafValue::Bytes(data))
+                }
+                "find" => Err(LeafError::not_found("no such thing")),
+                other => Err(unknown_function(other).into()),
+            },
+        ))
+    }
+
+    fn call_value_part_over_wire(target: &str, args: &[LeafValue]) -> Result<LeafValue, LeafError> {
+        let args = wire::encode_args(args);
+        let buf = unsafe {
+            dispatch_wire_parts(
+                target.as_ptr(),
+                target.len(),
+                args.as_ptr(),
+                args.len(),
+                value_part(),
+                NoPart,
+            )
+        };
+        unsafe {
+            let reply = wire::decode_reply(std::slice::from_raw_parts(buf.ptr, buf.len)).unwrap();
+            free_rsc_buf(buf);
+            reply
+        }
+    }
+
+    #[test]
+    fn library_reports_the_wire_format_of_the_sdk() {
+        assert_eq!(rsc_leaf_wire(), LEAF_WIRE);
+    }
+
+    #[test]
+    fn json_handler_called_over_the_wire_gets_and_gives_json() {
+        assert_eq!(
+            invoke_wire("echo", &[LeafValue::Bytes(vec![1, 2])]),
+            Ok(LeafValue::List(vec![LeafValue::Int(1), LeafValue::Int(2)]))
+        );
+    }
+
+    #[test]
+    fn error_over_the_wire_carries_its_kind() {
+        assert_eq!(
+            invoke_wire("Counter.find", &[]),
+            Err(LeafError::not_found("no counter"))
+        );
+    }
+
+    #[test]
+    fn unknown_method_over_the_wire_is_an_error_that_names_it() {
+        assert_eq!(
+            invoke_wire("Counter.reset", &[]),
+            Err(LeafError::internal(
+                "the leaf library has no method `Counter.reset`"
+            ))
+        );
+    }
+
+    #[test]
+    fn value_handler_gets_and_gives_bytes_as_they_are() {
+        assert_eq!(
+            call_value_part_over_wire("reverse", &[LeafValue::Bytes(vec![1, 2, 3])]),
+            Ok(LeafValue::Bytes(vec![3, 2, 1]))
+        );
+    }
+
+    #[test]
+    fn value_handler_error_keeps_its_kind() {
+        assert_eq!(
+            call_value_part_over_wire("find", &[]),
+            Err(LeafError::not_found("no such thing"))
+        );
+    }
+
+    #[test]
+    fn value_handler_called_through_json_reads_bytes_from_numbers() {
+        let target = "reverse";
+        let args = "[[1,2,3]]";
+        let buf = unsafe {
+            dispatch_json_parts(
+                target.as_ptr(),
+                target.len(),
+                args.as_ptr(),
+                args.len(),
+                value_part(),
+                NoPart,
+            )
+        };
+        let json: serde_json::Value = unsafe {
+            let parsed =
+                serde_json::from_slice(std::slice::from_raw_parts(buf.ptr, buf.len)).unwrap();
+            free_rsc_buf(buf);
+            parsed
+        };
+
+        assert_eq!(json, serde_json::json!({ "ok": [3, 2, 1] }));
+    }
+
+    #[test]
+    fn panic_of_a_handler_over_the_wire_is_an_internal_error() {
+        let target = "boom";
+        let args = wire::encode_args(&[]);
+        let buf = unsafe {
+            dispatch_wire_parts(
+                target.as_ptr(),
+                target.len(),
+                args.as_ptr(),
+                args.len(),
+                ValueFunctions(__coerce_value_functions(
+                    |_name, _args: &[LeafValue]| -> Result<LeafValue, String> { panic!("kaputt") },
+                )),
+                NoPart,
+            )
+        };
+        let reply = unsafe {
+            let reply = wire::decode_reply(std::slice::from_raw_parts(buf.ptr, buf.len)).unwrap();
+            free_rsc_buf(buf);
+            reply
+        };
+
+        assert_eq!(
+            reply,
+            Err(LeafError::internal("leaf panicked in `boom`: kaputt"))
         );
     }
 

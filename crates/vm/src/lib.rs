@@ -575,95 +575,257 @@ impl Value {
         out: &mut String,
         enums: &HashMap<String, IrEnumDef>,
     ) -> Result<(), String> {
+        self.emit(&mut JsonText(out), enums)
+    }
+
+    /// Writes the value for a leaf library that speaks the wire format of
+    /// `rsc-leaf-sdk`: the shape of [`Value::to_json`], with `Bytes` as one
+    /// raw block and a `Float` that is not a number as it is.
+    pub fn write_wire(
+        &self,
+        writer: &mut rsc_leaf_sdk::wire::Writer,
+        enums: &HashMap<String, IrEnumDef>,
+    ) -> Result<(), String> {
+        self.emit(&mut Wire(writer), enums)
+    }
+
+    /// The JSON shape of the value, written into `sink`.
+    fn emit<S: JsonSink>(
+        &self,
+        sink: &mut S,
+        enums: &HashMap<String, IrEnumDef>,
+    ) -> Result<(), String> {
         match self {
-            Value::Lazy(field) => field.settle()?.write_json(out, enums)?,
-            Value::Unit | Value::Option(None) => out.push_str("null"),
-            Value::Option(Some(v)) => v.write_json(out, enums)?,
-            Value::Bool(b) => out.push_str(&b.to_string()),
-            Value::Int(n) => out.push_str(&n.to_string()),
-            Value::Float(n) if !n.is_finite() => {
-                return Err(format!("cannot encode {n} as JSON"));
-            }
-            Value::Float(n) => out.push_str(&n.to_string()),
-            Value::Decimal(d) => out.push_str(&format!("\"{d}\"")),
-            Value::BigInt(n) => out.push_str(&format!("\"{n}\"")),
-            Value::String(s) => json_quote_into(s, out),
-            Value::DateTime(ts) => json_quote_into(&time::format_iso(*ts), out),
-            Value::Duration(d) => json_quote_into(&time::format_duration(*d), out),
-            Value::Date(days) => json_quote_into(&time::format_date(*days), out),
-            Value::Zone(zone) => json_quote_into(&zone.name, out),
-            Value::Html(h) => json_quote_into(&h.render(), out),
-            Value::Bytes(b) => out.push_str(&format!("{b:?}")),
-            Value::Tuple(vs) | Value::List(vs) => {
-                out.push('[');
-                for (index, v) in vs.iter().enumerate() {
-                    if index > 0 {
-                        out.push(',');
-                    }
-                    v.write_json(out, enums)?;
-                }
-                out.push(']');
-            }
+            Value::Lazy(field) => field.settle()?.emit(sink, enums)?,
+            Value::Unit | Value::Option(None) => sink.null(),
+            Value::Option(Some(v)) => v.emit(sink, enums)?,
+            Value::Bool(b) => sink.bool(*b),
+            Value::Int(n) => sink.int(*n),
+            Value::Float(n) => sink.float(*n)?,
+            Value::Decimal(d) => sink.string(&d.to_string()),
+            Value::BigInt(n) => sink.string(&n.to_string()),
+            Value::String(s) => sink.string(s),
+            Value::DateTime(ts) => sink.string(&time::format_iso(*ts)),
+            Value::Duration(d) => sink.string(&time::format_duration(*d)),
+            Value::Date(days) => sink.string(&time::format_date(*days)),
+            Value::Zone(zone) => sink.string(&zone.name),
+            Value::Html(h) => sink.string(&h.render()),
+            Value::Bytes(b) => sink.bytes(b),
+            Value::Tuple(vs) | Value::List(vs) => emit_list(vs, sink, enums)?,
             Value::Map(entries) => {
-                out.push('{');
+                sink.begin_object(entries.len());
                 for (index, (k, v)) in entries.iter().enumerate() {
-                    if index > 0 {
-                        out.push(',');
-                    }
-                    json_quote_into(&k.to_string(), out);
-                    out.push(':');
-                    v.write_json(out, enums)?;
+                    sink.key(index, &k.to_string());
+                    v.emit(sink, enums)?;
                 }
-                out.push('}');
+                sink.end_object();
             }
             Value::Struct(s) => {
-                out.push('{');
-                write_json_fields(&s.fields, out, enums, true)?;
-                out.push('}');
+                let fields = present_fields(&s.fields, enums);
+                sink.begin_object(fields.len());
+                emit_fields(&fields, sink, enums, 0)?;
+                sink.end_object();
             }
             Value::Enum(e) if e.enum_name == "Json" && !enums.contains_key("Json") => match &e.data
             {
-                EnumData::Tuple(vs) if vs.len() == 1 => vs[0].write_json(out, enums)?,
-                _ => out.push_str("null"),
+                EnumData::Tuple(vs) if vs.len() == 1 => vs[0].emit(sink, enums)?,
+                _ => sink.null(),
             },
             Value::Enum(e) if is_patch_value(e, enums) => match &e.data {
                 EnumData::Tuple(vs) if e.variant == JSON_PATCH_SET && vs.len() == 1 => {
-                    vs[0].write_json(out, enums)?;
+                    vs[0].emit(sink, enums)?;
                 }
-                _ => out.push_str("null"),
+                _ => sink.null(),
             },
             Value::Enum(e) if enums.get(&e.enum_name).is_some_and(IrEnumDef::is_unit_only) => {
-                json_quote_into(&e.variant, out);
+                sink.string(&e.variant);
             }
-            Value::Enum(e) => {
-                out.push_str("{\"type\":");
-                json_quote_into(&e.variant, out);
-                match &e.data {
-                    EnumData::Unit => {}
-                    EnumData::Tuple(vs) => {
-                        out.push_str(",\"value\":[");
-                        for (index, v) in vs.iter().enumerate() {
-                            if index > 0 {
-                                out.push(',');
-                            }
-                            v.write_json(out, enums)?;
-                        }
-                        out.push(']');
-                    }
-                    EnumData::Struct(fs) => write_json_fields(fs, out, enums, false)?,
+            Value::Enum(e) => match &e.data {
+                EnumData::Unit => {
+                    sink.begin_object(1);
+                    sink.key(0, "type");
+                    sink.string(&e.variant);
+                    sink.end_object();
                 }
-                out.push('}');
-            }
+                EnumData::Tuple(vs) => {
+                    sink.begin_object(2);
+                    sink.key(0, "type");
+                    sink.string(&e.variant);
+                    sink.key(1, "value");
+                    emit_list(vs, sink, enums)?;
+                    sink.end_object();
+                }
+                EnumData::Struct(fs) => {
+                    let fields = present_fields(fs, enums);
+                    sink.begin_object(1 + fields.len());
+                    sink.key(0, "type");
+                    sink.string(&e.variant);
+                    emit_fields(&fields, sink, enums, 1)?;
+                    sink.end_object();
+                }
+            },
             Value::Result { is_ok, val } => {
-                let tag = if *is_ok { "Ok" } else { "Err" };
-                out.push_str(&format!("{{\"type\":\"{tag}\",\"value\":"));
-                val.write_json(out, enums)?;
-                out.push('}');
+                sink.begin_object(2);
+                sink.key(0, "type");
+                sink.string(if *is_ok { "Ok" } else { "Err" });
+                sink.key(1, "value");
+                val.emit(sink, enums)?;
+                sink.end_object();
             }
-            Value::Closure(_) => out.push_str("\"<fn>\""),
+            Value::Closure(_) => sink.string("<fn>"),
         }
         Ok(())
     }
+}
+
+/// Where the JSON shape of a value goes: the text of `to_json`, or the wire
+/// of a leaf call. A list is `begin_list`, then `item` before each element,
+/// then `end_list`; an object the same with `key` before each value.
+trait JsonSink {
+    fn null(&mut self);
+    fn bool(&mut self, b: bool);
+    fn int(&mut self, n: i64);
+    fn float(&mut self, n: f64) -> Result<(), String>;
+    fn string(&mut self, s: &str);
+    fn bytes(&mut self, b: &[u8]);
+    fn begin_list(&mut self, len: usize);
+    fn item(&mut self, index: usize);
+    fn end_list(&mut self);
+    fn begin_object(&mut self, len: usize);
+    fn key(&mut self, index: usize, key: &str);
+    fn end_object(&mut self);
+}
+
+struct JsonText<'a>(&'a mut String);
+
+impl JsonSink for JsonText<'_> {
+    fn null(&mut self) {
+        self.0.push_str("null");
+    }
+    fn bool(&mut self, b: bool) {
+        self.0.push_str(if b { "true" } else { "false" });
+    }
+    fn int(&mut self, n: i64) {
+        self.0.push_str(&n.to_string());
+    }
+    /// A `Float` that is not a number has no JSON form: the error says
+    /// which one it met.
+    fn float(&mut self, n: f64) -> Result<(), String> {
+        if !n.is_finite() {
+            return Err(format!("cannot encode {n} as JSON"));
+        }
+        self.0.push_str(&n.to_string());
+        Ok(())
+    }
+    fn string(&mut self, s: &str) {
+        json_quote_into(s, self.0);
+    }
+    fn bytes(&mut self, b: &[u8]) {
+        self.0.push_str(&format!("{b:?}"));
+    }
+    fn begin_list(&mut self, _len: usize) {
+        self.0.push('[');
+    }
+    fn item(&mut self, index: usize) {
+        if index > 0 {
+            self.0.push(',');
+        }
+    }
+    fn end_list(&mut self) {
+        self.0.push(']');
+    }
+    fn begin_object(&mut self, _len: usize) {
+        self.0.push('{');
+    }
+    fn key(&mut self, index: usize, key: &str) {
+        if index > 0 {
+            self.0.push(',');
+        }
+        json_quote_into(key, self.0);
+        self.0.push(':');
+    }
+    fn end_object(&mut self) {
+        self.0.push('}');
+    }
+}
+
+struct Wire<'a>(&'a mut rsc_leaf_sdk::wire::Writer);
+
+impl JsonSink for Wire<'_> {
+    fn null(&mut self) {
+        self.0.null();
+    }
+    fn bool(&mut self, b: bool) {
+        self.0.bool(b);
+    }
+    fn int(&mut self, n: i64) {
+        self.0.int(n);
+    }
+    fn float(&mut self, n: f64) -> Result<(), String> {
+        self.0.float(n);
+        Ok(())
+    }
+    fn string(&mut self, s: &str) {
+        self.0.string(s);
+    }
+    fn bytes(&mut self, b: &[u8]) {
+        self.0.bytes(b);
+    }
+    fn begin_list(&mut self, len: usize) {
+        self.0.list(len);
+    }
+    fn item(&mut self, _index: usize) {}
+    fn end_list(&mut self) {}
+    fn begin_object(&mut self, len: usize) {
+        self.0.object(len);
+    }
+    fn key(&mut self, _index: usize, key: &str) {
+        self.0.key(key);
+    }
+    fn end_object(&mut self) {}
+}
+
+fn emit_list<S: JsonSink>(
+    values: &[Value],
+    sink: &mut S,
+    enums: &HashMap<String, IrEnumDef>,
+) -> Result<(), String> {
+    sink.begin_list(values.len());
+    for (index, v) in values.iter().enumerate() {
+        sink.item(index);
+        v.emit(sink, enums)?;
+    }
+    sink.end_list();
+    Ok(())
+}
+
+/// The fields of an object that are written: a `Patch::Absent` field is
+/// left out.
+fn present_fields<'a>(
+    fields: &'a [(String, Value)],
+    enums: &HashMap<String, IrEnumDef>,
+) -> Vec<&'a (String, Value)> {
+    fields
+        .iter()
+        .filter(|(_, v)| {
+            !matches!(v, Value::Enum(e) if e.variant == JSON_PATCH_ABSENT && is_patch_value(e, enums))
+        })
+        .collect()
+}
+
+/// The fields of an object, the first of them at position `first` of its
+/// keys.
+fn emit_fields<S: JsonSink>(
+    fields: &[&(String, Value)],
+    sink: &mut S,
+    enums: &HashMap<String, IrEnumDef>,
+    first: usize,
+) -> Result<(), String> {
+    for (index, (k, v)) in fields.iter().enumerate() {
+        sink.key(first + index, k);
+        v.emit(sink, enums)?;
+    }
+    Ok(())
 }
 
 /// Whether `e` is a value of the `Patch<T>` of `std/json`.
@@ -671,32 +833,6 @@ fn is_patch_value(e: &EnumVal, enums: &HashMap<String, IrEnumDef>) -> bool {
     enums
         .get(&e.enum_name)
         .is_some_and(|def| is_json_patch(&e.enum_name, &def.variant_order))
-}
-
-/// The fields of an object, each behind a comma unless `first` and it is
-/// the first written. A `Patch::Absent` field is left out.
-fn write_json_fields(
-    fields: &[(String, Value)],
-    out: &mut String,
-    enums: &HashMap<String, IrEnumDef>,
-    mut first: bool,
-) -> Result<(), String> {
-    for (k, v) in fields {
-        if let Value::Enum(e) = v
-            && e.variant == JSON_PATCH_ABSENT
-            && is_patch_value(e, enums)
-        {
-            continue;
-        }
-        if !first {
-            out.push(',');
-        }
-        first = false;
-        json_quote_into(k, out);
-        out.push(':');
-        v.write_json(out, enums)?;
-    }
-    Ok(())
 }
 
 /// Whether `value` is a value of `ty`, as far as a value shows it: a

@@ -1,0 +1,7 @@
+[package]
+name = "bytes_json_app"
+version = "0.1.0"
+kind = "app"
+
+[dependencies]
+bytes_leaf = { path = "../bytes_json_leaf" }

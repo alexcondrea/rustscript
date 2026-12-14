@@ -4,6 +4,7 @@
 
 use rsc_conformance::{ProjectFixture, RepositoryProject};
 use rsc_diagnostics::MODULE_SEPARATOR;
+use rsc_pkg::LeafTransport;
 
 const APP_TOML: &str = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nkind = \"app\"\n\n[dependencies]\ntext = { path = \"../text\" }\n";
 const LEAF_TOML: &str = "[package]\nname = \"text\"\nversion = \"0.1.0\"\nkind = \"leaf\"\n";
@@ -579,9 +580,10 @@ fn leaf_without_a_capability_registers_none() {
     assert_eq!(
         (
             project.leafs[0].capabilities.clone(),
-            project.leafs[0].interface
+            project.leafs[0].interface,
+            project.leafs[0].transport
         ),
-        (Vec::<String>::new(), 2)
+        (Vec::<String>::new(), 2, LeafTransport::Wire)
     );
 }
 
@@ -659,9 +661,11 @@ fn leaf_lists_the_capabilities_of_all_its_contracts() {
 fn leaf_library_without_an_interface_symbol_still_runs() {
     let project = RepositoryProject::with_leafs("legacy_app");
 
+    let leaf = &project.load().unwrap().leafs[0];
+
     assert_eq!(
-        (project.load().unwrap().leafs[0].interface, project.run()),
-        (1, Ok("cba".to_string()))
+        (leaf.interface, leaf.transport, project.run()),
+        (1, LeafTransport::Json, Ok("cba".to_string()))
     );
 }
 
@@ -692,4 +696,74 @@ pub fn demo() -> Bool {
 "#;
 
     assert_eq!(errors_of_main(main), Vec::new());
+}
+
+/// What the functions of `bytes_app` and `bytes_json_app` answer: a
+/// megabyte of `Bytes` there and back, a struct and an enum as answer and
+/// as argument, and an error of kind `NotFound`.
+const BYTES_ANSWERS: [(&str, &str); 6] = [
+    ("megabyte_there_and_back", "1048576 true ba"),
+    ("digest_of_a_megabyte", "1048576 97 98"),
+    ("shapes", "empty, run 97x3, mixed 2"),
+    ("levels", "low high"),
+    ("lookups", "found 1; NotFound no entry `two`"),
+    ("arguments", "3 times 97; Mixed; 2 3 4"),
+];
+
+fn answers_of(app: &str) -> Vec<(String, Result<String, String>)> {
+    let project = RepositoryProject::with_leafs(app);
+    BYTES_ANSWERS
+        .iter()
+        .map(|(name, _)| (name.to_string(), project.call(name)))
+        .collect()
+}
+
+fn expected_bytes_answers() -> Vec<(String, Result<String, String>)> {
+    BYTES_ANSWERS
+        .iter()
+        .map(|(name, answer)| (name.to_string(), Ok(answer.to_string())))
+        .collect()
+}
+
+#[test]
+fn leaf_built_with_this_sdk_is_called_over_the_wire() {
+    let project = RepositoryProject::with_leafs("bytes_app").load().unwrap();
+
+    assert_eq!(project.leafs[0].transport, LeafTransport::Wire);
+}
+
+#[test]
+fn bytes_structs_enums_and_errors_cross_the_wire() {
+    assert_eq!(answers_of("bytes_app"), expected_bytes_answers());
+}
+
+#[test]
+fn leaf_built_before_the_wire_is_called_with_json() {
+    let project = RepositoryProject::with_leafs("bytes_json_app")
+        .load()
+        .unwrap();
+
+    assert_eq!(
+        (project.leafs[0].interface, project.leafs[0].transport),
+        (2, LeafTransport::Json)
+    );
+}
+
+#[test]
+fn bytes_structs_enums_and_errors_cross_json_to_an_older_library() {
+    assert_eq!(answers_of("bytes_json_app"), expected_bytes_answers());
+}
+
+#[test]
+fn apps_over_the_wire_and_over_json_run_the_same_source() {
+    let source = |app: &str| {
+        std::fs::read_to_string(
+            RepositoryProject::with_leafs(app)
+                .dir()
+                .join("src/main.rsx"),
+        )
+        .unwrap()
+    };
+
+    assert_eq!(source("bytes_app"), source("bytes_json_app"));
 }

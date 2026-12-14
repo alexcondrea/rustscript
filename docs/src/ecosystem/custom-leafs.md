@@ -99,7 +99,35 @@ rsc_leaf_sdk::export_leaf! {
 }
 ```
 
-Either part may be left out. Arguments arrive as JSON values in the order of the signature, and the answer is JSON that `rsc` reads into the return type of the contract. `Err(message)` becomes an `Err(Error { message })` of kind `Internal` where the contract returns a `Result` (the message itself where the error type is `String`), and a runtime error otherwise. `Err(rsc_leaf_sdk::LeafError::not_found(message))` (also `invalid`, `conflict`, `internal`) gives the `Error` that kind, so that a route answers `404` for it as for a standard module; a `String` turns into a `LeafError` of kind `Internal` with `.into()` where one handler returns both. A library built before errors carried a kind keeps working: its errors are `Internal`.
+Either part may be left out. Arguments arrive as JSON values (`serde_json::Value`) in the order of the signature, and the answer is JSON that `rsc` reads into the return type of the contract. `Err(message)` becomes an `Err(Error { message })` of kind `Internal` where the contract returns a `Result` (the message itself where the error type is `String`), and a runtime error otherwise. `Err(rsc_leaf_sdk::LeafError::not_found(message))` (also `invalid`, `conflict`, `internal`) gives the `Error` that kind, so that a route answers `404` for it as for a standard module; a `String` turns into a `LeafError` of kind `Internal` with `.into()` where one handler returns both. A library built before errors carried a kind keeps working: its errors are `Internal`.
+
+### Bytes and `LeafValue`
+
+A JSON handler gets a `Bytes` argument as an array of numbers. A leaf that works on bytes (images, archives, keys) writes `value_functions` and `value_capabilities` instead, whose handlers take and give `rsc_leaf_sdk::LeafValue`: the same shape as the JSON, with `Bytes` held as they are.
+
+<!-- ignore: Rust code of the leaf library, not RustScript -->
+```rust,ignore
+use rsc_leaf_sdk::{LeafError, LeafValue};
+
+rsc_leaf_sdk::export_leaf! {
+    // `pub fn thumbnail(image: Bytes, width: Int) -> Result<Bytes, Error>`
+    value_functions: |name, args| match name {
+        "thumbnail" => {
+            let image = args[0].as_bytes().ok_or("expected Bytes")?;
+            let width = args[1].as_i64().unwrap_or(128);
+            match resize(&image, width) {
+                Ok(png) => Ok(LeafValue::Bytes(png)),
+                Err(e) => Err(LeafError::invalid(e.to_string())),
+            }
+        }
+        other => Err(rsc_leaf_sdk::unknown_function(other).into()),
+    },
+}
+```
+
+- **`as_bytes()`** borrows the bytes of the argument without a copy; `as_str`, `as_i64`, `as_f64`, `as_bool`, `as_list` and `get("field")` read the rest.
+- **A struct** is a `LeafValue::Object` of its fields (`LeafValue::object([("size", LeafValue::Int(3))])`), **an enum without data** the name of its variant as a `String`, any other enum an `Object` with the variant under `"type"`. `Decimal`, `BigInt`, `DateTime`, `Date` and `Duration` are text as `json::encode` writes them, `None` and `()` are `Null`.
+- **A leaf takes one of each pair:** `functions` or `value_functions`, `capabilities` or `value_capabilities`.
 
 ## 5. Call It from `.rsx`
 
@@ -133,4 +161,5 @@ test "a new post gets the slug the capability answers" {
 - **Where the library is looked for:** in `release/` of the target directory cargo uses, which is `target/` of the leaf unless `CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET_DIR` or `build.target-dir` of a `.cargo/config.toml` names another; after a build, where cargo says it put it.
 - **A library in the target directory is rebuilt** when the `Cargo.toml` or a file under `src/` of the leaf is newer than it. A library in `prebuilt/` is used as it is.
 - **Interfaces:** a library says which interface of `rsc-leaf-sdk` it speaks. Interface 1 (a library built before plain functions existed) is called with the bare name of a method of its one capability; it keeps working for a contract with one capability and no plain functions. A contract with plain functions or more than one capability needs a library built against the current `rsc-leaf-sdk`; `rsc` says so instead of calling into the old one.
+- **The wire:** `rsc` calls a library built with the current `rsc-leaf-sdk` in a compact binary format, where `Bytes` and `String` cross as raw blocks, whatever the handlers take. A library built before it is called with JSON as it was, unchanged; so is a library whose wire format this `rsc` does not know. Errors carry their kind either way.
 - **The single-closure form** `export_leaf!(|method, args| ...)` still works for a leaf with one capability.

@@ -6,6 +6,7 @@ use rsc_diagnostics::{
     JSON_PATCH, JSON_PATCH_ABSENT, JSON_PATCH_NULL, JSON_PATCH_SET, display_name, is_json_patch,
 };
 use rsc_ir::{Decimal, Ty};
+use rsc_leaf_sdk::LeafValue;
 use rsc_typeck::VariantInfo;
 use rsc_vm::{
     BigInt, CapabilityCallCtx, CompiledProgram, EnumData, EnumVal, FieldDefaults, StructVal, Value,
@@ -65,28 +66,46 @@ fn invalid(msg: String) -> Value {
 /// (`Json::Null`, `Json::Bool`, `Json::Number`, `Json::Str`, `Json::Arr`, `Json::Obj`).
 /// A whole number that fits an `Int` is held as an `Int`, any other as a `Float`.
 pub fn json_to_dynamic_value(val: &serde_json::Value) -> Value {
-    let (variant, data) = match val {
-        serde_json::Value::Null => ("Null", EnumData::Unit),
-        serde_json::Value::Bool(b) => ("Bool", EnumData::Tuple(vec![Value::Bool(*b)])),
-        serde_json::Value::Number(n) => {
+    dynamic_value(val)
+}
+
+fn dynamic_value<N: Node>(val: &N) -> Value {
+    let (variant, data) = match val.view() {
+        View::Null => ("Null", EnumData::Unit),
+        View::Bool(b) => ("Bool", EnumData::Tuple(vec![Value::Bool(b)])),
+        View::Number(n) => {
             let number = match n.as_i64() {
                 Some(whole) => Value::Int(whole),
                 None => Value::Float(n.as_f64().unwrap_or(0.0)),
             };
             ("Number", EnumData::Tuple(vec![number]))
         }
-        serde_json::Value::String(s) => (
+        View::Str(s) => (
             "Str",
-            EnumData::Tuple(vec![Value::String(Arc::new(s.clone()))]),
+            EnumData::Tuple(vec![Value::String(Arc::new(s.to_string()))]),
         ),
-        serde_json::Value::Array(arr) => {
-            let items = arr.iter().map(json_to_dynamic_value).collect();
+        View::Bytes(bytes) => {
+            let items = bytes
+                .iter()
+                .map(|&byte| {
+                    Value::Enum(Arc::new(EnumVal {
+                        enum_name: "Json".to_string(),
+                        variant: "Number".to_string(),
+                        data: EnumData::Tuple(vec![Value::Int(i64::from(byte))]),
+                    }))
+                })
+                .collect();
             ("Arr", EnumData::Tuple(vec![Value::List(Arc::new(items))]))
         }
-        serde_json::Value::Object(map) => {
-            let entries = map
-                .iter()
-                .map(|(k, v)| (Value::String(Arc::new(k.clone())), json_to_dynamic_value(v)))
+        View::Array(arr) => {
+            let items = arr.iter().map(dynamic_value).collect();
+            ("Arr", EnumData::Tuple(vec![Value::List(Arc::new(items))]))
+        }
+        View::Object => {
+            let entries = val
+                .entries()
+                .into_iter()
+                .map(|(k, v)| (Value::String(Arc::new(k.to_string())), dynamic_value(v)))
                 .collect();
             ("Obj", EnumData::Tuple(vec![Value::Map(Arc::new(entries))]))
         }
@@ -96,6 +115,161 @@ pub fn json_to_dynamic_value(val: &serde_json::Value) -> Value {
         variant: variant.to_string(),
         data,
     }))
+}
+
+/// A number of a decoded value: one of JSON, or of the wire of a leaf.
+pub enum Num<'a> {
+    Json(&'a serde_json::Number),
+    Int(i64),
+    UInt(u64),
+    Float(f64),
+}
+
+impl Num<'_> {
+    fn as_i64(&self) -> Option<i64> {
+        match self {
+            Num::Json(n) => n.as_i64(),
+            Num::Int(n) => Some(*n),
+            Num::UInt(n) => i64::try_from(*n).ok(),
+            Num::Float(_) => None,
+        }
+    }
+
+    fn as_u64(&self) -> Option<u64> {
+        match self {
+            Num::Json(n) => n.as_u64(),
+            Num::Int(n) => u64::try_from(*n).ok(),
+            Num::UInt(n) => Some(*n),
+            Num::Float(_) => None,
+        }
+    }
+
+    fn as_f64(&self) -> Option<f64> {
+        match self {
+            Num::Json(n) => n.as_f64(),
+            Num::Int(n) => Some(*n as f64),
+            Num::UInt(n) => Some(*n as f64),
+            Num::Float(n) => Some(*n),
+        }
+    }
+}
+
+/// A number as JSON writes it.
+impl std::fmt::Display for Num<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Num::Json(n) => write!(f, "{n}"),
+            Num::Int(n) => write!(f, "{n}"),
+            Num::UInt(n) => write!(f, "{n}"),
+            Num::Float(n) => match serde_json::Number::from_f64(*n) {
+                Some(number) => write!(f, "{number}"),
+                None => write!(f, "{n}"),
+            },
+        }
+    }
+}
+
+/// What a decoded value is, as far as the typed decoder asks.
+pub enum View<'a, N> {
+    Null,
+    Bool(bool),
+    Number(Num<'a>),
+    Str(&'a str),
+    /// Raw bytes, which only the wire of a leaf has.
+    Bytes(&'a [u8]),
+    Array(&'a [N]),
+    Object,
+}
+
+/// A decoded value that the typed decoder reads into a RustScript value:
+/// parsed JSON, or a value that a leaf library sent over the wire.
+pub trait Node: Sized {
+    fn view(&self) -> View<'_, Self>;
+    /// The value of the field `key` of an object.
+    fn get(&self, key: &str) -> Option<&Self>;
+    /// The fields of an object, in order.
+    fn entries(&self) -> Vec<(&str, &Self)>;
+    /// The value as an error message shows it.
+    fn shown(&self) -> String;
+
+    fn as_str(&self) -> Option<&str> {
+        match self.view() {
+            View::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+}
+
+impl Node for serde_json::Value {
+    fn view(&self) -> View<'_, Self> {
+        match self {
+            serde_json::Value::Null => View::Null,
+            serde_json::Value::Bool(b) => View::Bool(*b),
+            serde_json::Value::Number(n) => View::Number(Num::Json(n)),
+            serde_json::Value::String(s) => View::Str(s),
+            serde_json::Value::Array(items) => View::Array(items),
+            serde_json::Value::Object(_) => View::Object,
+        }
+    }
+
+    fn get(&self, key: &str) -> Option<&Self> {
+        serde_json::Value::get(self, key)
+    }
+
+    fn entries(&self) -> Vec<(&str, &Self)> {
+        match self {
+            serde_json::Value::Object(fields) => {
+                fields.iter().map(|(k, v)| (k.as_str(), v)).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn shown(&self) -> String {
+        self.to_string()
+    }
+}
+
+impl Node for LeafValue {
+    fn view(&self) -> View<'_, Self> {
+        match self {
+            LeafValue::Null => View::Null,
+            LeafValue::Bool(b) => View::Bool(*b),
+            LeafValue::Int(n) => View::Number(Num::Int(*n)),
+            LeafValue::UInt(n) => View::Number(Num::UInt(*n)),
+            LeafValue::Float(n) => View::Number(Num::Float(*n)),
+            LeafValue::String(s) => View::Str(s),
+            LeafValue::Bytes(b) => View::Bytes(b),
+            LeafValue::List(items) => View::Array(items),
+            LeafValue::Object(_) => View::Object,
+        }
+    }
+
+    fn get(&self, key: &str) -> Option<&Self> {
+        LeafValue::get(self, key)
+    }
+
+    fn entries(&self) -> Vec<(&str, &Self)> {
+        match self {
+            LeafValue::Object(fields) => fields.iter().map(|(k, v)| (k.as_str(), v)).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn shown(&self) -> String {
+        self.to_json().to_string()
+    }
+}
+
+/// Reads a value that a leaf library sent over the wire into `ty`, the way
+/// [`json_value_to_rsc`] reads JSON.
+pub fn leaf_value_to_rsc(
+    val: &LeafValue,
+    ty: &Ty,
+    program: &CompiledProgram,
+    defaults: &FieldDefaults,
+) -> Result<Value, String> {
+    decode_value(val, ty, program, defaults).map_err(DecodeError::render)
 }
 
 /// Converts a `serde_json::Value` into a strongly-typed RustScript `Value` guided by `ty`
@@ -173,18 +347,18 @@ impl From<String> for DecodeError {
     }
 }
 
-fn decode_value(
-    val: &serde_json::Value,
+fn decode_value<N: Node>(
+    val: &N,
     ty: &Ty,
     program: &CompiledProgram,
     defaults: &FieldDefaults,
 ) -> Result<Value, DecodeError> {
     if let Some(inner) = patch_inner(ty, program) {
-        let patch = match val {
-            serde_json::Value::Null => patch_value(JSON_PATCH_NULL, EnumData::Unit),
-            other => patch_value(
+        let patch = match val.view() {
+            View::Null => patch_value(JSON_PATCH_NULL, EnumData::Unit),
+            _ => patch_value(
                 JSON_PATCH_SET,
-                EnumData::Tuple(vec![decode_value(other, inner, program, defaults)?]),
+                EnumData::Tuple(vec![decode_value(val, inner, program, defaults)?]),
             ),
         };
         return Ok(patch);
@@ -240,44 +414,49 @@ fn absent_field(
     }
 }
 
-fn decode_scalar(val: &serde_json::Value, ty: &Ty) -> Result<Value, String> {
+fn decode_scalar<N: Node>(val: &N, ty: &Ty) -> Result<Value, String> {
+    let view = val.view();
+    let other = || val.shown();
     match ty {
-        Ty::Unit => match val {
-            serde_json::Value::Null => Ok(Value::Unit),
-            other => Err(format!("expected null for `()`, got {other}")),
+        Ty::Unit => match view {
+            View::Null => Ok(Value::Unit),
+            _ => Err(format!("expected null for `()`, got {}", other())),
         },
-        Ty::Bool => match val {
-            serde_json::Value::Bool(b) => Ok(Value::Bool(*b)),
-            other => Err(format!("expected Bool, got {other}")),
+        Ty::Bool => match view {
+            View::Bool(b) => Ok(Value::Bool(b)),
+            _ => Err(format!("expected Bool, got {}", other())),
         },
-        Ty::Int => match val {
-            serde_json::Value::Number(n) => n
+        Ty::Int => match view {
+            View::Number(n) => n
                 .as_i64()
                 .map(Value::Int)
                 .ok_or_else(|| format!("expected Int, got {n}")),
-            other => Err(format!("expected Int, got {other}")),
+            _ => Err(format!("expected Int, got {}", other())),
         },
-        Ty::Float => match val {
-            serde_json::Value::Number(n) => n
+        Ty::Float => match view {
+            View::Number(n) => n
                 .as_f64()
                 .map(Value::Float)
                 .ok_or_else(|| format!("expected Float, got {n}")),
-            other => Err(format!("expected Float, got {other}")),
+            _ => Err(format!("expected Float, got {}", other())),
         },
-        Ty::Decimal => match val {
-            serde_json::Value::String(s) => Decimal::parse(s)
+        Ty::Decimal => match view {
+            View::Str(s) => Decimal::parse(s)
                 .map(Value::Decimal)
                 .ok_or_else(|| format!("invalid Decimal string `{s}`")),
-            serde_json::Value::Number(n) => Decimal::parse(&n.to_string())
+            View::Number(n) => Decimal::parse(&n.to_string())
                 .map(Value::Decimal)
                 .ok_or_else(|| format!("invalid Decimal number `{n}`")),
-            other => Err(format!("expected Decimal string or number, got {other}")),
+            _ => Err(format!(
+                "expected Decimal string or number, got {}",
+                other()
+            )),
         },
-        Ty::BigInt => match val {
-            serde_json::Value::String(s) => parse_big_int(s)
+        Ty::BigInt => match view {
+            View::Str(s) => parse_big_int(s)
                 .map(|n| Value::BigInt(Arc::new(n)))
                 .ok_or_else(|| format!("invalid BigInt string `{s}`")),
-            serde_json::Value::Number(n) => n
+            View::Number(n) => n
                 .as_i64()
                 .map(BigInt::from)
                 .or_else(|| n.as_u64().map(BigInt::from))
@@ -285,67 +464,70 @@ fn decode_scalar(val: &serde_json::Value, ty: &Ty) -> Result<Value, String> {
                 .ok_or_else(|| {
                     format!("expected a whole number for BigInt, got {n}; a number beyond 64 bits is written as a JSON string")
                 }),
-            other => Err(format!("expected BigInt string or number, got {other}")),
+            _ => Err(format!("expected BigInt string or number, got {}", other())),
         },
-        Ty::String => match val {
-            serde_json::Value::String(s) => Ok(Value::String(Arc::new(s.clone()))),
-            other => Err(format!("expected String, got {other}")),
+        Ty::String => match view {
+            View::Str(s) => Ok(Value::String(Arc::new(s.to_string()))),
+            _ => Err(format!("expected String, got {}", other())),
         },
-        Ty::Bytes => match val {
-            serde_json::Value::Array(arr) => {
+        Ty::Bytes => match view {
+            View::Bytes(bytes) => Ok(Value::Bytes(Arc::new(bytes.to_vec()))),
+            View::Array(arr) => {
                 let mut bytes = Vec::with_capacity(arr.len());
                 for item in arr {
-                    let b = item
-                        .as_u64()
-                        .and_then(|n| u8::try_from(n).ok())
-                        .ok_or_else(|| format!("expected byte 0..=255, got {item}"))?;
+                    let b = match item.view() {
+                        View::Number(n) => n.as_u64().and_then(|n| u8::try_from(n).ok()),
+                        _ => None,
+                    }
+                    .ok_or_else(|| format!("expected byte 0..=255, got {}", item.shown()))?;
                     bytes.push(b);
                 }
                 Ok(Value::Bytes(Arc::new(bytes)))
             }
-            serde_json::Value::String(s) => Ok(Value::Bytes(Arc::new(s.as_bytes().to_vec()))),
-            other => Err(format!("expected Bytes array or string, got {other}")),
+            View::Str(s) => Ok(Value::Bytes(Arc::new(s.as_bytes().to_vec()))),
+            _ => Err(format!("expected Bytes array or string, got {}", other())),
         },
-        Ty::DateTime => match val {
-            serde_json::Value::String(s) => parse_iso_instant(s)
+        Ty::DateTime => match view {
+            View::Str(s) => parse_iso_instant(s)
                 .map(Value::DateTime)
                 .ok_or_else(|| format!("invalid ISO-8601 DateTime string `{s}`")),
-            serde_json::Value::Number(n) => n
+            View::Number(n) => n
                 .as_i64()
                 .map(instant_of_unix)
                 .ok_or_else(|| format!("invalid unix timestamp `{n}`")),
-            other => Err(format!(
-                "expected DateTime ISO string or unix int, got {other}"
+            _ => Err(format!(
+                "expected DateTime ISO string or unix int, got {}",
+                other()
             )),
         },
-        Ty::Duration => match val {
-            serde_json::Value::String(s) => rsc_vm::time::parse_duration(s)
+        Ty::Duration => match view {
+            View::Str(s) => rsc_vm::time::parse_duration(s)
                 .map(Value::Duration)
                 .ok_or_else(|| {
                     format!("invalid Duration `{s}`, expected such as `1h30m` or `250ms`")
                 }),
-            other => Err(format!(
-                "expected Duration string such as `1h30m`, got {other}"
+            _ => Err(format!(
+                "expected Duration string such as `1h30m`, got {}",
+                other()
             )),
         },
-        Ty::Date => match val {
-            serde_json::Value::String(s) => parse_ymd(s)
+        Ty::Date => match view {
+            View::Str(s) => parse_ymd(s)
                 .and_then(|(year, month, day)| rsc_vm::time::date_from_parts(year, month, day))
                 .map(Value::Date)
                 .ok_or_else(|| format!("invalid Date `{s}`, expected `YYYY-MM-DD`")),
-            other => Err(format!("expected Date string `YYYY-MM-DD`, got {other}")),
+            _ => Err(format!("expected Date string `YYYY-MM-DD`, got {}", other())),
         },
-        Ty::Zone => match val {
-            serde_json::Value::String(s) => {
-                rsc_vm::time::zone_named(s).map(Value::Zone).ok_or_else(|| {
-                    format!("unknown time zone `{s}`, expected such as `Europe/Berlin`")
-                })
-            }
-            other => Err(format!(
-                "expected time zone name such as `Europe/Berlin`, got {other}"
+        Ty::Zone => match view {
+            View::Str(s) => rsc_vm::time::zone_named(s).map(Value::Zone).ok_or_else(|| {
+                format!("unknown time zone `{s}`, expected such as `Europe/Berlin`")
+            }),
+            _ => Err(format!(
+                "expected time zone name such as `Europe/Berlin`, got {}",
+                other()
             )),
         },
-        Ty::Json | Ty::Dynamic => Ok(json_to_dynamic_value(val)),
+        Ty::Json | Ty::Dynamic => Ok(dynamic_value(val)),
         other => Err(format!(
             "cannot decode JSON into unsupported type `{}`",
             other.display()
@@ -353,21 +535,21 @@ fn decode_scalar(val: &serde_json::Value, ty: &Ty) -> Result<Value, String> {
     }
 }
 
-fn decode_container(
-    val: &serde_json::Value,
+fn decode_container<N: Node>(
+    val: &N,
     ty: &Ty,
     program: &CompiledProgram,
     defaults: &FieldDefaults,
 ) -> Result<Value, DecodeError> {
     match ty {
-        Ty::Option(inner) => match val {
-            serde_json::Value::Null => Ok(Value::Option(None)),
-            other => Ok(Value::Option(Some(Box::new(decode_value(
-                other, inner, program, defaults,
+        Ty::Option(inner) => match val.view() {
+            View::Null => Ok(Value::Option(None)),
+            _ => Ok(Value::Option(Some(Box::new(decode_value(
+                val, inner, program, defaults,
             )?)))),
         },
-        Ty::List(inner) => match val {
-            serde_json::Value::Array(arr) => {
+        Ty::List(inner) => match val.view() {
+            View::Array(arr) => {
                 let mut out = Vec::with_capacity(arr.len());
                 for (index, item) in arr.iter().enumerate() {
                     out.push(
@@ -377,10 +559,16 @@ fn decode_container(
                 }
                 Ok(Value::List(Arc::new(out)))
             }
-            other => Err(format!("expected JSON array for List, got {other}").into()),
+            View::Bytes(bytes) if matches!(inner.as_ref(), Ty::Int) => Ok(Value::List(Arc::new(
+                bytes
+                    .iter()
+                    .map(|&byte| Value::Int(i64::from(byte)))
+                    .collect(),
+            ))),
+            _ => Err(format!("expected JSON array for List, got {}", val.shown()).into()),
         },
-        Ty::Tuple(elems) => match val {
-            serde_json::Value::Array(arr) if arr.len() == elems.len() => {
+        Ty::Tuple(elems) => match val.view() {
+            View::Array(arr) if arr.len() == elems.len() => {
                 let mut out = Vec::with_capacity(elems.len());
                 for (index, (item, elem_ty)) in arr.iter().zip(elems.iter()).enumerate() {
                     out.push(
@@ -390,34 +578,35 @@ fn decode_container(
                 }
                 Ok(Value::Tuple(Arc::new(out)))
             }
-            serde_json::Value::Array(arr) => Err(format!(
+            View::Array(arr) => Err(format!(
                 "expected tuple of length {}, got array of length {}",
                 elems.len(),
                 arr.len()
             )
             .into()),
-            other => Err(format!("expected JSON array for tuple, got {other}").into()),
+            _ => Err(format!("expected JSON array for tuple, got {}", val.shown()).into()),
         },
-        Ty::Map(k_ty, v_ty) => match val {
-            serde_json::Value::Object(obj) => {
-                let mut entries = Vec::with_capacity(obj.len());
-                for (k, v) in obj {
+        Ty::Map(k_ty, v_ty) => match val.view() {
+            View::Object => {
+                let fields = val.entries();
+                let mut entries = Vec::with_capacity(fields.len());
+                for (k, v) in fields {
                     let key_val = parse_map_key(k, k_ty)?;
                     let val_rsc = decode_value(v, v_ty, program, defaults)
-                        .map_err(|e| e.at(Step::Key(k.clone())))?;
+                        .map_err(|e| e.at(Step::Key(k.to_string())))?;
                     entries.push((key_val, val_rsc));
                 }
                 Ok(Value::Map(Arc::new(rsc_vm::map_keeping_first(entries))))
             }
-            other => Err(format!("expected JSON object for Map, got {other}").into()),
+            _ => Err(format!("expected JSON object for Map, got {}", val.shown()).into()),
         },
-        Ty::Result(ok_ty, err_ty) => match val {
-            serde_json::Value::Object(obj) => {
-                let tag = obj
+        Ty::Result(ok_ty, err_ty) => match val.view() {
+            View::Object => {
+                let tag = val
                     .get("type")
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| "expected `type` tag on Result JSON".to_string())?;
-                let inner_val = obj
+                let inner_val = val
                     .get("value")
                     .ok_or_else(|| "expected `value` field on Result JSON".to_string())?;
                 match tag {
@@ -438,7 +627,7 @@ fn decode_container(
                     other => Err(format!("invalid Result tag `{other}`").into()),
                 }
             }
-            other => Err(format!("expected JSON object for Result, got {other}").into()),
+            _ => Err(format!("expected JSON object for Result, got {}", val.shown()).into()),
         },
         Ty::Struct { name, .. } => decode_struct(val, name, program, defaults),
         Ty::Enum { name, .. } => decode_enum(val, name, program, defaults),
@@ -471,8 +660,8 @@ fn parse_map_key(raw: &str, k_ty: &Ty) -> Result<Value, String> {
     }
 }
 
-fn decode_struct(
-    val: &serde_json::Value,
+fn decode_struct<N: Node>(
+    val: &N,
     name: &str,
     program: &CompiledProgram,
     defaults: &FieldDefaults,
@@ -481,13 +670,17 @@ fn decode_struct(
     let Some(struct_def) = program.structs.get(name) else {
         return Err(format!("unknown struct `{shown}`").into());
     };
-    let serde_json::Value::Object(obj) = val else {
-        return Err(format!("expected JSON object for struct `{shown}`, got {val}").into());
+    let View::Object = val.view() else {
+        return Err(format!(
+            "expected JSON object for struct `{shown}`, got {}",
+            val.shown()
+        )
+        .into());
     };
 
     let mut fields = Vec::with_capacity(struct_def.fields.len());
     for f in &struct_def.fields {
-        let fv = if let Some(json_v) = obj.get(&f.name) {
+        let fv = if let Some(json_v) = val.get(&f.name) {
             decode_value(json_v, &f.ty, program, defaults)
                 .map_err(|e| e.at(Step::Field(f.name.clone())))?
         } else if let Some(absent) =
@@ -506,16 +699,16 @@ fn decode_struct(
     })))
 }
 
-fn decode_enum(
-    val: &serde_json::Value,
+fn decode_enum<N: Node>(
+    val: &N,
     name: &str,
     program: &CompiledProgram,
     defaults: &FieldDefaults,
 ) -> Result<Value, DecodeError> {
     if let Some(def) = crate::unit_enum(name, program) {
-        let shown = match val {
-            serde_json::Value::String(text) => text.clone(),
-            other => other.to_string(),
+        let shown = match val.as_str() {
+            Some(text) => text.to_string(),
+            None => val.shown(),
         };
         return Ok(crate::unit_enum_from_text(def, val.as_str(), &shown, None)?);
     }
@@ -523,13 +716,14 @@ fn decode_enum(
     let Some(enum_def) = program.enums.get(name) else {
         return Err(format!("unknown enum `{shown}`").into());
     };
-    let serde_json::Value::Object(obj) = val else {
+    let View::Object = val.view() else {
         return Err(format!(
-            "expected JSON object with `\"type\"` tag for enum `{shown}`, got {val}"
+            "expected JSON object with `\"type\"` tag for enum `{shown}`, got {}",
+            val.shown()
         )
         .into());
     };
-    let variant = obj
+    let variant = val
         .get("type")
         .and_then(|v| v.as_str())
         .ok_or_else(|| format!("missing `\"type\"` discriminator for enum `{shown}`"))?;
@@ -541,11 +735,11 @@ fn decode_enum(
     let data = match v_info {
         VariantInfo::Unit => EnumData::Unit,
         VariantInfo::Tuple(tys) => {
-            let raw_val = obj.get("value").ok_or_else(|| {
+            let raw_val = val.get("value").ok_or_else(|| {
                 format!("missing `\"value\"` field for tuple variant `{shown}::{variant}`")
             })?;
-            let items = match raw_val {
-                serde_json::Value::Array(arr) => {
+            let items = match raw_val.view() {
+                View::Array(arr) => {
                     if arr.len() != tys.len() {
                         return Err(format!(
                             "variant `{shown}::{variant}` expected {} payload items, got {}",
@@ -562,15 +756,16 @@ fn decode_enum(
                     }
                     out
                 }
-                single if tys.len() == 1 => {
+                _ if tys.len() == 1 => {
                     vec![
-                        decode_value(single, &tys[0], program, defaults)
+                        decode_value(raw_val, &tys[0], program, defaults)
                             .map_err(|e| e.at(Step::Field("value".into())))?,
                     ]
                 }
-                other => {
+                _ => {
                     return Err(format!(
-                        "expected array payload for `{shown}::{variant}`, got {other}"
+                        "expected array payload for `{shown}::{variant}`, got {}",
+                        raw_val.shown()
                     )
                     .into());
                 }
@@ -580,7 +775,7 @@ fn decode_enum(
         VariantInfo::Struct(field_infos) => {
             let mut fs = Vec::with_capacity(field_infos.len());
             for fi in field_infos {
-                let fv = if let Some(json_v) = obj.get(&fi.name) {
+                let fv = if let Some(json_v) = val.get(&fi.name) {
                     decode_value(json_v, &fi.ty, program, defaults)
                         .map_err(|e| e.at(Step::Field(fi.name.clone())))?
                 } else if let Some(absent) = absent_field(
@@ -660,4 +855,220 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let doy = (153 * m_adj + 2) / 5 + day - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146_097 + doe - 719_468
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use rsc_ir::IrEnumDef;
+    use rsc_leaf_sdk::wire;
+
+    use super::*;
+
+    fn enum_def(name: &str, variants: &[(&str, VariantInfo)]) -> IrEnumDef {
+        IrEnumDef {
+            name: name.to_string(),
+            variants: variants
+                .iter()
+                .map(|(variant, info)| (variant.to_string(), info.clone()))
+                .collect(),
+            variant_order: variants.iter().map(|(v, _)| v.to_string()).collect(),
+            default_fns: HashMap::new(),
+        }
+    }
+
+    fn enums() -> HashMap<String, IrEnumDef> {
+        [
+            enum_def(
+                "Level",
+                &[("Low", VariantInfo::Unit), ("High", VariantInfo::Unit)],
+            ),
+            enum_def(
+                "Shape",
+                &[
+                    ("Empty", VariantInfo::Unit),
+                    ("Mixed", VariantInfo::Tuple(vec![Ty::Int, Ty::String])),
+                ],
+            ),
+            enum_def(
+                JSON_PATCH,
+                &[
+                    (JSON_PATCH_ABSENT, VariantInfo::Unit),
+                    (JSON_PATCH_NULL, VariantInfo::Unit),
+                    (JSON_PATCH_SET, VariantInfo::Tuple(vec![Ty::Int])),
+                ],
+            ),
+        ]
+        .into_iter()
+        .map(|def| (def.name.clone(), def))
+        .collect()
+    }
+
+    fn enum_value(enum_name: &str, variant: &str, data: EnumData) -> Value {
+        Value::Enum(Arc::new(EnumVal {
+            enum_name: enum_name.to_string(),
+            variant: variant.to_string(),
+            data,
+        }))
+    }
+
+    fn text(s: &str) -> Value {
+        Value::String(Arc::new(s.to_string()))
+    }
+
+    fn corpus() -> Vec<Value> {
+        let map = rsc_vm::map_keeping_first([
+            (Value::Int(2), text("two")),
+            (Value::Int(-1), text("minus")),
+        ]);
+        vec![
+            Value::Unit,
+            Value::Bool(true),
+            Value::Int(i64::MIN),
+            Value::Float(1.0),
+            Value::Float(-0.0),
+            Value::Float(1.5),
+            Value::Float(1e300),
+            Value::Decimal(Decimal::parse("12.50").unwrap()),
+            Value::BigInt(Arc::new(
+                parse_big_int("123456789012345678901234567890").unwrap(),
+            )),
+            text("grüße \"quoted\" \n 🦀"),
+            Value::Bytes(Arc::new(vec![0, 1, 255])),
+            Value::Bytes(Arc::new(Vec::new())),
+            Value::DateTime(1_700_000_000_123_456_789),
+            Value::Date(19_000),
+            Value::Duration(5_400_000_000_000),
+            Value::Zone(rsc_vm::time::zone_named("Europe/Berlin").unwrap()),
+            Value::Tuple(Arc::new(vec![Value::Int(1), text("a")])),
+            Value::List(Arc::new(Vec::new())),
+            Value::Map(Arc::new(map)),
+            Value::Option(Some(Box::new(Value::Option(None)))),
+            Value::Option(Some(Box::new(Value::Int(3)))),
+            Value::Struct(Arc::new(StructVal {
+                name: "Row".to_string(),
+                fields: vec![
+                    ("id".to_string(), Value::Int(1)),
+                    (
+                        "gone".to_string(),
+                        enum_value(JSON_PATCH, JSON_PATCH_ABSENT, EnumData::Unit),
+                    ),
+                    (
+                        "set".to_string(),
+                        enum_value(
+                            JSON_PATCH,
+                            JSON_PATCH_SET,
+                            EnumData::Tuple(vec![Value::Int(4)]),
+                        ),
+                    ),
+                    (
+                        "cleared".to_string(),
+                        enum_value(JSON_PATCH, JSON_PATCH_NULL, EnumData::Unit),
+                    ),
+                ],
+            })),
+            enum_value("Level", "High", EnumData::Unit),
+            enum_value("Shape", "Empty", EnumData::Unit),
+            enum_value(
+                "Shape",
+                "Mixed",
+                EnumData::Tuple(vec![Value::Int(2), text("x")]),
+            ),
+            enum_value(
+                "Shape",
+                "Run",
+                EnumData::Struct(vec![
+                    ("byte".to_string(), Value::Int(97)),
+                    (
+                        "skipped".to_string(),
+                        enum_value(JSON_PATCH, JSON_PATCH_ABSENT, EnumData::Unit),
+                    ),
+                ]),
+            ),
+            json_to_dynamic_value(&serde_json::json!({ "a": [1, 2.5, null, "s"] })),
+            Value::Result {
+                is_ok: false,
+                val: Box::new(text("boom")),
+            },
+        ]
+    }
+
+    fn over_the_wire(value: &Value) -> LeafValue {
+        let mut writer = wire::Writer::new();
+        value.write_wire(&mut writer, &enums()).unwrap();
+        wire::decode(&writer.into_bytes()).unwrap()
+    }
+
+    #[test]
+    fn json_handler_sees_over_the_wire_the_json_it_saw_before() {
+        for value in corpus() {
+            let json: serde_json::Value =
+                serde_json::from_str(&value.to_json(&enums()).unwrap()).unwrap();
+
+            assert_eq!(over_the_wire(&value).to_json(), json, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn bytes_cross_the_wire_as_one_raw_block() {
+        assert_eq!(
+            over_the_wire(&Value::Bytes(Arc::new(vec![7; 1000]))),
+            LeafValue::Bytes(vec![7; 1000])
+        );
+    }
+
+    #[test]
+    fn float_that_is_not_a_number_crosses_the_wire() {
+        assert!(matches!(
+            over_the_wire(&Value::Float(f64::NAN)),
+            LeafValue::Float(n) if n.is_nan()
+        ));
+    }
+
+    #[test]
+    fn dynamic_json_of_raw_bytes_is_an_array_of_numbers() {
+        assert_eq!(
+            dynamic_value(&LeafValue::Bytes(vec![1, 2])),
+            json_to_dynamic_value(&serde_json::json!([1, 2]))
+        );
+    }
+
+    #[test]
+    fn scalar_from_the_wire_decodes_as_from_json() {
+        let cases: Vec<(LeafValue, serde_json::Value, Ty)> = vec![
+            (
+                LeafValue::Bytes(vec![1, 2]),
+                serde_json::json!([1, 2]),
+                Ty::Bytes,
+            ),
+            (LeafValue::Float(1.0), serde_json::json!(1.0), Ty::Decimal),
+            (
+                LeafValue::UInt(u64::MAX),
+                serde_json::json!(u64::MAX),
+                Ty::BigInt,
+            ),
+            (LeafValue::Int(7), serde_json::json!(7), Ty::Float),
+            (
+                LeafValue::from("2026-12-12"),
+                serde_json::json!("2026-12-12"),
+                Ty::Date,
+            ),
+        ];
+        for (leaf, json, ty) in cases {
+            assert_eq!(
+                decode_scalar(&leaf, &ty),
+                decode_scalar(&json, &ty),
+                "{ty:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn wrong_scalar_from_the_wire_names_the_value_as_json_does() {
+        assert_eq!(
+            decode_scalar(&LeafValue::from("x"), &Ty::Int),
+            decode_scalar(&serde_json::json!("x"), &Ty::Int)
+        );
+    }
 }
