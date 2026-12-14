@@ -442,6 +442,8 @@ struct Trace {
     tls_done: Option<std::time::Instant>,
     first_byte: Option<std::time::Instant>,
     reused: bool,
+    /// How many requests the call has started, the first and each redirect.
+    requests: u64,
 }
 
 impl Default for Trace {
@@ -453,6 +455,7 @@ impl Default for Trace {
             tls_done: None,
             first_byte: None,
             reused: false,
+            requests: 0,
         }
     }
 }
@@ -484,6 +487,7 @@ impl Resolver for TracedResolver {
             *trace = Trace {
                 started: trace.started,
                 dns_done: Some(std::time::Instant::now()),
+                requests: trace.requests + 1,
                 ..Trace::default()
             };
         }
@@ -523,8 +527,8 @@ impl Connector for ClientConnector {
         Ok(Some(match &self.trace {
             Some(trace) => Box::new(TracedTransport {
                 inner: transport,
+                request: lock_trace(trace).requests,
                 trace: Arc::clone(trace),
-                answered: false,
             }),
             None => transport,
         }))
@@ -540,13 +544,14 @@ impl ClientConnector {
 }
 
 /// A connection that tells `trace` when the first byte of an answer
-/// arrives, and whether a request goes out on it after an answer came,
-/// which is a kept connection reused.
+/// arrives, and whether a later request of the call than the one it was
+/// opened or last used for goes out on it, which is a kept connection
+/// reused.
 #[derive(Debug)]
 struct TracedTransport {
     inner: Box<dyn Transport>,
     trace: SharedTrace,
-    answered: bool,
+    request: u64,
 }
 
 impl Transport for TracedTransport {
@@ -555,17 +560,18 @@ impl Transport for TracedTransport {
     }
 
     fn transmit_output(&mut self, amount: usize, timeout: NextTimeout) -> Result<(), ureq::Error> {
-        if self.answered {
-            self.answered = false;
-            lock_trace(&self.trace).reused = true;
+        let mut trace = lock_trace(&self.trace);
+        if trace.requests != self.request {
+            self.request = trace.requests;
+            trace.reused = true;
         }
+        drop(trace);
         self.inner.transmit_output(amount, timeout)
     }
 
     fn await_input(&mut self, timeout: NextTimeout) -> Result<bool, ureq::Error> {
         let more = self.inner.await_input(timeout)?;
-        if !self.answered && !self.inner.buffers().input().is_empty() {
-            self.answered = true;
+        if !self.inner.buffers().input().is_empty() {
             let mut trace = lock_trace(&self.trace);
             if trace.first_byte.is_none() {
                 trace.first_byte = Some(std::time::Instant::now());

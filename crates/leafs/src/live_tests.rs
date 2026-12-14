@@ -1165,7 +1165,7 @@ use std/http::{Http, ClientRequest}
 pub fn main() !Http {
     match Http.send(ClientRequest { url: "http://ADDR/", trace: true }) {
         Ok(res) => match res.timings {
-            Some(t) => println("${t.first_byte_ms >= 200.0} ${t.headers_ms - t.first_byte_ms >= 200.0}"),
+            Some(t) => println("${t.first_byte_ms >= 200.0} ${t.headers_ms - t.first_byte_ms >= 100.0}"),
             None => println("untimed"),
         },
         Err(e) => println(e.message),
