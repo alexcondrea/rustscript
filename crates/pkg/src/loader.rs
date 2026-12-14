@@ -1204,7 +1204,10 @@ fn resolve_or_build_leaf_library(
     }
 
     match built_library(&output.stdout, &lib_filename) {
-        Some(library) if library.is_file() => Ok(library),
+        Some(library) if library.is_file() => {
+            mark_up_to_date(&library, leaf_dir);
+            Ok(library)
+        }
         _ => Err(format!(
             "built leaf `{}`, but cargo reported no library `{lib_filename}` (looked for it in `{}` too)",
             manifest.package.name,
@@ -1266,9 +1269,11 @@ fn cargo_target_dir(leaf_dir: &Path) -> PathBuf {
     leaf_dir.join("target")
 }
 
-/// A library that `cargo build` left in `target/` is rebuilt when the crate
-/// of the leaf changed after it: its `Cargo.toml` or a file under `src/`.
-/// Without a `Cargo.toml` there is nothing to build it from.
+/// A library that `cargo build` left in `target/` is rebuilt when what it was
+/// built from changed after it: `Cargo.toml`, `Cargo.lock`, a file under
+/// `src/`, or a source file that cargo listed in the `.d` file next to the
+/// library, which names the files of path dependencies such as
+/// `rsc-leaf-sdk`. Without a `Cargo.toml` there is nothing to build it from.
 fn is_older_than_source(library: &Path, leaf_dir: &Path) -> bool {
     fn newest(path: &Path, latest: &mut Option<std::time::SystemTime>) {
         let Ok(meta) = fs::metadata(path) else {
@@ -1296,8 +1301,53 @@ fn is_older_than_source(library: &Path, leaf_dir: &Path) -> bool {
     };
     let mut latest = None;
     newest(&cargo_toml, &mut latest);
+    newest(&leaf_dir.join("Cargo.lock"), &mut latest);
     newest(&leaf_dir.join("src"), &mut latest);
+    for source in dep_info_sources(&library.with_extension("d")) {
+        newest(&source, &mut latest);
+    }
     latest.is_some_and(|latest| latest > built)
+}
+
+/// A build that found nothing to do leaves the library as old as it was, so
+/// a touched `Cargo.lock` or source file would send every later run to cargo
+/// again; the library is dated now once cargo has said it is current.
+fn mark_up_to_date(library: &Path, leaf_dir: &Path) {
+    if is_older_than_source(library, leaf_dir)
+        && let Ok(file) = fs::File::options().write(true).open(library)
+    {
+        let _ = file.set_modified(std::time::SystemTime::now());
+    }
+}
+
+/// The source files of the first rule of a dep-info file that `cargo build`
+/// writes next to a library (`target: source source`, a space inside a path
+/// escaped as `\ `); none when the file is missing.
+fn dep_info_sources(dep_info: &Path) -> Vec<PathBuf> {
+    let Ok(text) = fs::read_to_string(dep_info) else {
+        return Vec::new();
+    };
+    let Some(rule) = text.lines().next() else {
+        return Vec::new();
+    };
+    let mut paths = Vec::new();
+    let mut current = String::new();
+    let mut chars = rule.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if chars.peek() == Some(&' ') => current.push(chars.next().unwrap_or(' ')),
+            ' ' => paths.push(std::mem::take(&mut current)),
+            _ => current.push(c),
+        }
+    }
+    paths.push(current);
+    paths
+        .into_iter()
+        .filter(|path| !path.is_empty())
+        .skip_while(|path| !path.ends_with(':'))
+        .skip(1)
+        .map(PathBuf::from)
+        .collect()
 }
 
 fn resolve_leaf_crate_name(
@@ -2047,5 +2097,87 @@ mod tests {
             ),
             (rsc_vm::ERROR_KIND_INTERNAL, rsc_vm::ERROR_KIND_INTERNAL)
         );
+    }
+
+    fn built_leaf(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!("rsc_stale_{name}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let leaf_dir = root.join("leaf");
+        let dependency = root.join("sdk").join("lib.rs");
+        fs::create_dir_all(leaf_dir.join("src")).unwrap();
+        fs::create_dir_all(dependency.parent().unwrap()).unwrap();
+        fs::write(leaf_dir.join("Cargo.toml"), "[package]\nname = \"leaf\"\n").unwrap();
+        fs::write(leaf_dir.join("src").join("lib.rs"), "").unwrap();
+        fs::write(&dependency, "").unwrap();
+        let release = leaf_dir.join("target").join("release");
+        fs::create_dir_all(&release).unwrap();
+        let library = release.join("libleaf.dylib");
+        fs::write(&library, "").unwrap();
+        fs::write(
+            release.join("libleaf.d"),
+            format!("{}: {}\n", library.display(), dependency.display()),
+        )
+        .unwrap();
+        let built = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        for file in [
+            leaf_dir.join("Cargo.toml"),
+            leaf_dir.join("src").join("lib.rs"),
+            dependency.clone(),
+        ] {
+            fs::File::options()
+                .write(true)
+                .open(&file)
+                .unwrap()
+                .set_modified(built - std::time::Duration::from_secs(60))
+                .unwrap();
+        }
+        fs::File::options()
+            .write(true)
+            .open(&library)
+            .unwrap()
+            .set_modified(built)
+            .unwrap();
+        (leaf_dir, library, dependency)
+    }
+
+    fn touch(file: &Path) {
+        fs::File::options()
+            .write(true)
+            .open(file)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now())
+            .unwrap();
+    }
+
+    #[test]
+    fn a_built_leaf_is_kept_while_nothing_it_was_built_from_changed() {
+        let (leaf_dir, library, _) = built_leaf("kept");
+
+        assert!(!is_older_than_source(&library, &leaf_dir));
+    }
+
+    #[test]
+    fn a_built_leaf_is_rebuilt_when_a_path_dependency_changed() {
+        let (leaf_dir, library, dependency) = built_leaf("dependency");
+        touch(&dependency);
+
+        assert!(is_older_than_source(&library, &leaf_dir));
+    }
+
+    #[test]
+    fn a_leaf_cargo_found_current_is_not_rebuilt_on_the_next_run() {
+        let (leaf_dir, library, dependency) = built_leaf("current");
+        touch(&dependency);
+        mark_up_to_date(&library, &leaf_dir);
+
+        assert!(!is_older_than_source(&library, &leaf_dir));
+    }
+
+    #[test]
+    fn a_built_leaf_is_rebuilt_when_its_lock_file_changed() {
+        let (leaf_dir, library, _) = built_leaf("lock");
+        fs::write(leaf_dir.join("Cargo.lock"), "").unwrap();
+
+        assert!(is_older_than_source(&library, &leaf_dir));
     }
 }
