@@ -848,6 +848,8 @@ fn cmd_run(target: &Path) -> ExitCode {
         }
     };
 
+    let located = exec.source_map.clone();
+    rsc_leafs::server::set_error_locator(Arc::new(move |span| located.location(span)));
     let mut vm = exec.make_vm(sql_state);
 
     let (result, at) = rsc_vm::on_vm_stack(move || {

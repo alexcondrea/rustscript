@@ -1,5 +1,5 @@
-//! Tokio + Axum HTTP server (`rsc dev`), HTTP/1.1 and over TLS HTTP/2, bridging incoming requests to a RustScript
-//! `routes(req: Request) -> Result<Response, Error>` entrypoint and optional static assets.
+//! The Tokio + Axum HTTP server of `Http.serve`, HTTP/1.1 and over TLS
+//! HTTP/2: every request runs the handler of the program in a VM of its own.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -55,9 +55,21 @@ fn request_fields(method: &str, path: &str, at: Option<String>) -> Vec<(String, 
     fields
 }
 
+/// Where a request gets its VM.
+pub type MakeVm = Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>;
+
+/// What runs the handler of the program for a request in its VM.
+pub type Handler = Arc<dyn Fn(&mut Vm, Value) -> Result<Value, String> + Send + Sync>;
+
+/// The handler of a program that answers with `routes(req)`.
+pub fn routes_handler() -> Handler {
+    Arc::new(|vm: &mut Vm, req: Value| vm.call_named("routes", &[req]))
+}
+
 struct ServerState {
     static_dir: Option<PathBuf>,
-    make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>,
+    make_vm: MakeVm,
+    handler: Handler,
     body_limit: usize,
     request_timeout: Option<std::time::Duration>,
 }
@@ -194,11 +206,163 @@ pub fn serve_http(
         let state = Arc::new(ServerState {
             static_dir,
             make_vm,
+            handler: routes_handler(),
             body_limit: settings.body_limit,
             request_timeout: settings.request_timeout,
         });
         serve(listener, state, tls, stop_signal()).await
     })
+}
+
+/// `Http.serve(handle, server)`: binds the address of `server`, logs where
+/// it serves and answers every request with `handle` in a VM of its own
+/// until Ctrl-C or SIGTERM stops the servers of the program; then answers
+/// the requests already running and returns `Ok(())`. An address that
+/// cannot be held, TLS files that cannot be read and settings out of range
+/// are an `Err`.
+pub fn serve_program(call: rsc_vm::HttpServeCall) -> Result<Value, String> {
+    if tokio::runtime::Handle::try_current().is_ok() {
+        return Err(
+            "`Http.serve` is called where the runtime of another server runs; start every server from `main`, next to each other with `concurrent`".to_string(),
+        );
+    }
+    let (address, settings) = match server_of(&call.server) {
+        Ok(found) => found,
+        Err(message) => return Ok(invalid(message)),
+    };
+    if crate::serving::stopped() {
+        return Ok(crate::make_ok_result(Value::Unit));
+    }
+    let tls = match tls_config(&settings) {
+        Ok(tls) => tls,
+        Err(message) => return Ok(invalid(message)),
+    };
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(rsc_vm::VM_STACK_SIZE)
+        .build()
+        .map_err(|e| format!("`Http.serve` cannot start its runtime: {e}"))?;
+    let factory = call.make_vm;
+    let handler = call.handler;
+    let state = Arc::new(ServerState {
+        static_dir: None,
+        make_vm: Arc::new(move || Ok(factory())),
+        handler: Arc::new(move |vm: &mut Vm, req: Value| vm.call_closure(&handler, &[req])),
+        body_limit: settings.body_limit,
+        request_timeout: settings.request_timeout,
+    });
+    let scheme = if tls.is_some() { "https" } else { "http" };
+    runtime.block_on(async move {
+        let listener = match tokio::net::TcpListener::bind(&address).await {
+            Ok(listener) => listener,
+            Err(e) => return Ok(bind_error(&address, &e)),
+        };
+        let bound = match listener.local_addr() {
+            Ok(bound) => bound,
+            Err(e) => return Ok(bind_error(&address, &e)),
+        };
+        crate::serving::begin();
+        crate::log::emit(
+            crate::log::Level::Info,
+            "serving HTTP",
+            &[("address".to_string(), format!("{scheme}://{bound}"))],
+        );
+        let served = serve(listener, state, tls, crate::serving::until_stopped()).await;
+        crate::serving::end();
+        served.map(|()| crate::make_ok_result(Value::Unit))
+    })
+}
+
+fn invalid(message: String) -> Value {
+    crate::std_error_result_of_kind(message, rsc_vm::ERROR_KIND_INVALID)
+}
+
+/// The error of an address that cannot be held: in use is `Conflict`, not
+/// of this machine `Invalid`.
+fn bind_error(address: &str, error: &std::io::Error) -> Value {
+    let kind = match error.kind() {
+        std::io::ErrorKind::AddrInUse => rsc_vm::ERROR_KIND_CONFLICT,
+        std::io::ErrorKind::AddrNotAvailable | std::io::ErrorKind::InvalidInput => {
+            rsc_vm::ERROR_KIND_INVALID
+        }
+        _ => rsc_vm::ERROR_KIND_INTERNAL,
+    };
+    crate::std_error_result_of_kind(format!("cannot hold `{address}`: {error}"), kind)
+}
+
+/// The address and settings of an `HttpServer` value.
+fn server_of(server: &Value) -> Result<(String, ServerSettings), String> {
+    let Value::Struct(server) = server else {
+        return Err(format!(
+            "`Http.serve` expects an `HttpServer`, got {server}"
+        ));
+    };
+    let field = |name: &str| {
+        server
+            .fields
+            .iter()
+            .find(|(field, _)| field == name)
+            .map(|(_, value)| value)
+    };
+    let Some(Value::String(address)) = field("address") else {
+        return Err("`HttpServer` has no `address`".to_string());
+    };
+    let body_limit = match field("body_limit") {
+        Some(Value::Int(limit)) if *limit > 0 => *limit as usize,
+        Some(Value::Int(limit)) => {
+            return Err(format!(
+                "`body_limit` is the largest request body in bytes, 1 or more; found {limit}"
+            ));
+        }
+        _ => DEFAULT_BODY_LIMIT,
+    };
+    let request_timeout = match field("request_timeout_ms") {
+        Some(Value::Option(Some(ms))) => match ms.as_ref() {
+            Value::Int(ms) if *ms > 0 => Some(std::time::Duration::from_millis(*ms as u64)),
+            other => {
+                return Err(format!(
+                    "`request_timeout_ms` is a number of milliseconds above zero, or `None` for no limit; found {other}"
+                ));
+            }
+        },
+        _ => None,
+    };
+    let tls = match field("tls") {
+        Some(Value::Option(Some(tls))) => {
+            let Value::Struct(tls) = tls.as_ref() else {
+                return Err("`tls` of `HttpServer` is an `HttpTls`".to_string());
+            };
+            let path = |name: &str| {
+                tls.fields.iter().find(|(field, _)| field == name).and_then(
+                    |(_, value)| match value {
+                        Value::String(path) => Some(PathBuf::from(path.as_str())),
+                        Value::Option(Some(inner)) => match inner.as_ref() {
+                            Value::String(path) => Some(PathBuf::from(path.as_str())),
+                            _ => None,
+                        },
+                        _ => None,
+                    },
+                )
+            };
+            let (Some(certificate), Some(key)) = (path("certificate"), path("key")) else {
+                return Err("`HttpTls` needs `certificate` and `key`".to_string());
+            };
+            Some(ServerTls {
+                certificate,
+                key,
+                client_ca: path("client_ca"),
+            })
+        }
+        _ => None,
+    };
+    Ok((
+        address.as_str().to_string(),
+        ServerSettings {
+            tls,
+            body_limit,
+            request_timeout,
+        },
+    ))
 }
 
 fn tls_config(settings: &ServerSettings) -> Result<Option<Arc<rustls::ServerConfig>>, String> {
@@ -233,6 +397,7 @@ pub(crate) async fn serve_http_until_with(
     let state = Arc::new(ServerState {
         static_dir: None,
         make_vm,
+        handler: routes_handler(),
         body_limit: settings.body_limit,
         request_timeout: settings.request_timeout,
     });
@@ -297,6 +462,7 @@ pub async fn serve_http_until(
     let state = Arc::new(ServerState {
         static_dir,
         make_vm,
+        handler: routes_handler(),
         body_limit: DEFAULT_BODY_LIMIT,
         request_timeout: None,
     });
@@ -550,6 +716,7 @@ async fn answer_request(
     };
 
     let make_vm = state.make_vm.clone();
+    let handler = state.handler.clone();
     let call_res = tokio::task::spawn_blocking(move || {
         let mut vm = match make_vm() {
             Ok(vm) => vm,
@@ -558,9 +725,9 @@ async fn answer_request(
         if let Some(deadline) = deadline {
             vm.set_deadline(deadline);
         }
-        let result = vm.call_named("routes", &[rsc_req]);
+        let result = handler(&mut vm, rsc_req);
         // The rest of a body the program left unread is read as before
-        // `routes` ran: one over the limit is still refused.
+        // the handler ran: one over the limit is still refused.
         let failed = source.and_then(|source| source.bytes().err());
         (result, vm.error_span(), failed)
     })
@@ -819,12 +986,12 @@ fn rsc_result_to_axum_with_vm(
     match val {
         Value::Result { is_ok: true, val } => rsc_response_to_axum(&val, make_vm),
         Value::Result { is_ok: false, val } => Err((
-            format!("`routes` returned Err: {}", extract_error_message(&val)),
+            format!("the handler returned Err: {}", extract_error_message(&val)),
             None,
         )),
         other @ Value::Struct(_) => rsc_response_to_axum(&other, make_vm),
         other => Err((
-            format!("unexpected return value from `routes`: {other}"),
+            format!("unexpected return value from the handler: {other}"),
             None,
         )),
     }
@@ -843,7 +1010,7 @@ fn rsc_response_to_axum(
         _ => 200,
     };
     crate::http::check_status(status)
-        .map_err(|message| (format!("the response of `routes`: {message}"), None))?;
+        .map_err(|message| (format!("the response of the handler: {message}"), None))?;
     let status_code = u16::try_from(status)
         .ok()
         .and_then(|code| StatusCode::from_u16(code).ok())
@@ -858,7 +1025,7 @@ fn rsc_response_to_axum(
             let name = HeaderName::from_bytes(ks.as_bytes()).map_err(|_| {
                 (
                     format!(
-                        "the response of `routes` has the header name {:?}, which HTTP does not allow; a name is letters, digits and `-`",
+                        "the response of the handler has the header name {:?}, which HTTP does not allow; a name is letters, digits and `-`",
                         ks.as_str()
                     ),
                     None,
@@ -867,7 +1034,7 @@ fn rsc_response_to_axum(
             let value = HeaderValue::from_str(vs).map_err(|_| {
                 (
                     format!(
-                        "the response of `routes` has the header `{}` with the value {:?}, which HTTP does not allow; a value has no line breaks",
+                        "the response of the handler has the header `{}` with the value {:?}, which HTTP does not allow; a value has no line breaks",
                         ks.as_str(),
                         vs.as_str()
                     ),
@@ -885,7 +1052,7 @@ fn rsc_response_to_axum(
             let value = HeaderValue::from_str(cookie).map_err(|_| {
                 (
                     format!(
-                        "the response of `routes` has the cookie {:?} in `set_cookies`, which HTTP does not allow; a cookie has no line breaks",
+                        "the response of the handler has the cookie {:?} in `set_cookies`, which HTTP does not allow; a cookie has no line breaks",
                         cookie.as_str()
                     ),
                     None,

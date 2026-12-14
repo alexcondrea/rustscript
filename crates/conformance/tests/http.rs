@@ -524,3 +524,62 @@ test "proxied" {
         Ok("201 http://api/items".into())
     );
 }
+
+#[test]
+fn mocked_http_server_hands_the_mock_the_handler_and_the_server() {
+    let source = r#"
+use std/http::{Http, HttpServer, Method, Request, Response, Error}
+
+fn routes(req: Request) -> Result<Response, Error> {
+    match (req.method, req.segments) {
+        (Method::Get, ["hi"]) => Ok(http::text("hello")),
+        _ => Ok(http::not_found()),
+    }
+}
+
+pub fn main() -> Result<(), Error> !Http {
+    Http.serve(routes, HttpServer { address: "0.0.0.0:8080" })
+}
+
+test "serves" {
+    let got = mock Http {
+        serve(handle, server) => match handle(Request.get("/hi")) {
+            Ok(res) => Err(Error { message: "${server.address} ${res.status} ${res.body}" }),
+            Err(e) => Err(e),
+        },
+    } in {
+        main()
+    }
+    println("${got}")
+}
+"#;
+
+    assert_eq!(
+        run_test_source(source),
+        Ok("Err(Error { message: \"0.0.0.0:8080 200 hello\", kind: ErrorKind::Internal, cause: None })".into())
+    );
+}
+
+#[test]
+fn routes_stays_a_function_a_test_calls() {
+    let source = r#"
+use std/http::{Http, Request, Response, Error}
+
+pub fn routes(req: Request) -> Result<Response, Error> {
+    Ok(http::text(req.path))
+}
+
+pub fn main() -> Result<(), Error> !Http {
+    Http.serve(routes)
+}
+
+test "routes" {
+    match routes(Request.get("/a")) {
+        Ok(res) => println(res.body),
+        Err(e) => println(e.message),
+    }
+}
+"#;
+
+    assert_eq!(run_test_source(source), Ok("/a".into()));
+}

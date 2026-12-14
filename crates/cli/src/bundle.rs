@@ -573,6 +573,8 @@ fn execute_extracted_bundle(bundle_root: &Path) -> ExitCode {
         if bundled_static.is_dir() {
             rsc_leafs::fs::set_static_dir(bundled_static);
         }
+        let located = proj.source_map.clone();
+        rsc_leafs::server::set_error_locator(Arc::new(move |span| located.location(span)));
         let mut vm = proj.new_vm(sql_state);
         return match rsc_vm::on_vm_stack(move || vm.run_main()) {
             Ok(Value::Result { is_ok: false, val }) => {

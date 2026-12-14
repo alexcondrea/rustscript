@@ -2219,6 +2219,22 @@ static NEXT_TRANSACTION: AtomicU64 = AtomicU64::new(1);
 pub type HostCapabilityHandler =
     Arc<dyn Fn(&CapabilityCallCtx<'_>, &[Value]) -> Result<Value, String> + Send + Sync>;
 
+/// A fresh VM for one request of `Http.serve`: the program, capabilities
+/// and mocks of the VM that called it, its own call depth and error place.
+pub type RequestVmFactory = Arc<dyn Fn() -> Vm + Send + Sync>;
+
+/// What `Http.serve` hands the host that runs the server: the `HttpServer`
+/// value, the handler and where each request gets its VM.
+pub struct HttpServeCall {
+    pub server: Value,
+    pub handler: ClosureVal,
+    pub make_vm: RequestVmFactory,
+}
+
+/// The host side of `Http.serve`: serves until the program is told to
+/// stop and answers with the `Result<(), Error>` of the call.
+pub type HttpServeHost = Arc<dyn Fn(HttpServeCall) -> Result<Value, String> + Send + Sync>;
+
 /// A handler of an active `mock`, with the shared variables behind the
 /// captures it changes or that another handler changes: `(capture, variable)`.
 #[derive(Debug, Clone)]
@@ -2283,6 +2299,11 @@ pub struct Vm {
     /// What the `fuzz` calls of the running test tried, for its report.
     fuzz_report: Option<FuzzReport>,
     pub stdout: Vec<String>,
+    /// What runs the server of `Http.serve`, set by the standard leafs.
+    http_server: Option<HttpServeHost>,
+    /// Whether this VM answers a request of `Http.serve`, or runs a task
+    /// such a VM started: a server cannot start there.
+    in_http_handler: bool,
 }
 
 /// The default value of a field by type and field: `("Account", "status")`
@@ -2488,6 +2509,8 @@ impl Vm {
             fuzz: None,
             fuzz_report: None,
             stdout: Vec::new(),
+            http_server: None,
+            in_http_handler: false,
         }
     }
 
@@ -2526,6 +2549,11 @@ impl Vm {
     /// Lets `cap.method` get a lazy field of its arguments unsettled.
     pub fn pass_lazy_fields_to(&mut self, cap: &str, method: &str) {
         self.lazy_takers.push((cap.to_string(), method.to_string()));
+    }
+
+    /// Lets `Http.serve` start a server through `host`.
+    pub fn set_http_server_host(&mut self, host: HttpServeHost) {
+        self.http_server = Some(host);
     }
 
     pub fn set_builtin_extension(&mut self, handler: HostCapabilityHandler) {
@@ -3313,6 +3341,13 @@ impl Vm {
         {
             return self.run_server(method, endpoint, handle, *limit);
         }
+        if cap == "Http"
+            && method == "serve"
+            && !self.mock_stack.iter().any(|(mock_cap, _)| mock_cap == cap)
+            && let [Value::Closure(handle), server] = args
+        {
+            return self.run_http_server(handle, server);
+        }
         if cap == "State"
             && !self.mock_stack.iter().any(|(mock_cap, _)| mock_cap == cap)
             && let Some(answer) = self.run_state(method, ret_ty, args)?
@@ -3369,6 +3404,35 @@ impl Vm {
         Err(format!(
             "capability `{cap}.{method}` called without an active `mock {cap}` or host provider"
         ))
+    }
+
+    /// `Http.serve`: the host runs the server, and every request runs
+    /// `handle` in a VM of its own made from this one. A server cannot
+    /// start inside a request, where it would hold the request forever.
+    fn run_http_server(&mut self, handle: &ClosureVal, server: &Value) -> Result<Value, String> {
+        if self.in_http_handler {
+            return Err(
+                "`Http.serve` is called while a request of `Http.serve` is answered; start every server from `main`, next to each other with `concurrent`".to_string(),
+            );
+        }
+        let Some(host) = self.http_server.clone() else {
+            return Err(
+                "capability `Http.serve` called without an active `mock Http` or host provider"
+                    .to_string(),
+            );
+        };
+        let template = Mutex::new(self.task_vm());
+        let make_vm: RequestVmFactory = Arc::new(move || {
+            template
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .request_vm()
+        });
+        host(HttpServeCall {
+            server: server.clone(),
+            handler: ClosureVal::clone(handle),
+            make_vm,
+        })
     }
 
     /// `Net.serve_tcp` and `Net.serve_udp`: `limit` tasks, each a VM as
@@ -4434,7 +4498,23 @@ impl Vm {
             fuzz: None,
             fuzz_report: None,
             stdout: Vec::new(),
+            http_server: self.http_server.clone(),
+            in_http_handler: self.in_http_handler,
         }
+    }
+
+    /// A VM for one request of `Http.serve` started by this one: a task VM
+    /// with its own error place and call depth, outside any transaction.
+    fn request_vm(&self) -> Vm {
+        let mut vm = self.task_vm();
+        vm.error_span = Arc::default();
+        vm.call_depth = 0;
+        vm.deadline = None;
+        vm.transaction = None;
+        vm.state_claimed = None;
+        vm.in_shared_handler = false;
+        vm.in_http_handler = true;
+        vm
     }
 
     fn exec_method_by_name(

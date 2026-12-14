@@ -219,6 +219,28 @@ pub struct CookieJar {
     pub cookies: List<Cookie> = [],
 }
 
+// Where and how `Http.serve` serves: `address` is the host and port to
+// listen on (`0.0.0.0:8080` for every interface, port `0` for one the
+// system chooses), `tls` serves HTTPS, a request body larger than
+// `body_limit` bytes is answered `400`, and a request that runs longer than
+// `request_timeout_ms` is answered `503`; `None` is no time limit.
+pub struct HttpServer {
+    pub address: String = "127.0.0.1:3000",
+    pub tls: HttpTls? = None,
+    pub body_limit: Int = 10485760,
+    pub request_timeout_ms: Int? = None,
+}
+
+// The PEM files `Http.serve` answers HTTPS with, by path: the certificate
+// chain and its private key, read again when they change on disk. With
+// `client_ca` every client has to prove itself with a certificate those
+// authorities signed; the request carries it in `client_cert`.
+pub struct HttpTls {
+    pub certificate: String,
+    pub key: String,
+    pub client_ca: String? = None,
+}
+
 pub fn json<T>(data: T, status: Int = 200) -> Response
 pub fn html(markup: Html, status: Int = 200) -> Response
 pub fn text(body: String, status: Int = 200) -> Response
@@ -284,6 +306,15 @@ pub fn not_found(message: String = "Not found") -> Response
 pub fn redirect(location: String, status: Int = 302) -> Response
 
 pub capability Http {
+    // Serves HTTP as `server` says and answers every request with
+    // `handle`, each in a VM of its own: an `Err` of kind `Invalid`,
+    // `NotFound` or `Conflict` is a 400, 404 or 409 with its message, any
+    // other `Err` or runtime error a 500 whose details go to the log only.
+    // Logs the address it serves on, then runs until Ctrl-C or SIGTERM,
+    // which stops every server of the program, answers the requests already
+    // running and returns `Ok(())`. An address that cannot be held and TLS
+    // files that cannot be read are an `Err`.
+    fn serve(handle: fn(Request) -> Result<Response, Error>, server: HttpServer = HttpServer {}) -> Result<(), Error>
     fn static_file(dir: String, req: Request) -> Response?
     // Any status is an `Ok(Response)`; `Err` is a failed connection, a
     // body that cannot be read or the timeout.
