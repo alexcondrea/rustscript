@@ -10,16 +10,13 @@ use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
 use rsc_diagnostics::{Diagnostic, SourceMap, Span};
 use rsc_fmt::format_source;
 use rsc_ir::{lower_module, lower_module_covering};
-use rsc_leafs::{
-    ServerSettings, SqlState, attach_std_leafs, emit_typescript_dts, leaf_contract, list_std_leafs,
-    serve_http,
-};
+use rsc_leafs::{SqlState, attach_std_leafs, emit_typescript_dts, leaf_contract, list_std_leafs};
 use rsc_parser::Module;
 use rsc_pkg::{
     LoadedLeaf, add_dependency, check_loose_structured, check_project_structured,
@@ -71,6 +68,7 @@ fn main() -> ExitCode {
             }
         },
         "dev" => cmd_dev(&args[1..]),
+        DEV_PROGRAM => cmd_dev_program(&args[1..]),
         "doc" => cmd_doc(args.get(1).map(|s| s.as_str())),
         "types" => cmd_types(&args[1..]),
         "-h" | "--help" | "help" => {
@@ -103,19 +101,13 @@ fn print_usage() {
            rsc fix [file.rsx|dir]                  Automatically apply compiler fixes (e.g. missing `!Capabilities`)\n  \
            rsc fmt [--check|--stdin] [file|dir]    Format `.rsx` sources in canonical zero-config style\n  \
            rsc symbols [--json] [file.rsx|dir]     Index project symbols & signatures for IDE hover/go-to-def\n  \
-           rsc dev [file.rsx|dir] [options]        Start live-reload HTTP server + emit `.rsc/types.d.ts`\n  \
+           rsc dev [file.rsx|dir] [options]        Run `main` again on every change + emit `.rsc/types.d.ts`\n  \
            rsc doc [std/sql|std/http|...]          Print compact LLM-ready signatures for a Capability Leaf\n  \
            rsc types [file.rsx|dir] [-o out.d.ts]  Emit TypeScript definitions for `pub struct` / `pub enum`\n\n\
          BUILD / DEV OPTIONS:\n  \
            -o, --out <PATH>    Output executable / `.d.ts` path\n  \
-           --port <PORT>       Port to listen on (default: 3000)\n  \
-           --static <DIR>      Optional static frontend asset directory (e.g. ./web/dist)\n  \
-           --db <PATH>         SQLite database path or `:memory:` (default: RSC_DATABASE_URL or ./app.db)\n  \
-           --tls-cert <FILE>   PEM certificate chain: serve HTTPS, HTTP/2 or 1.1 (default: RSC_TLS_CERT; plain HTTP/1.1 without)\n  \
-           --tls-key <FILE>    PEM private key of the certificate (default: RSC_TLS_KEY)\n  \
-           --tls-client-ca <FILE>  PEM CAs: require a client certificate they signed (default: RSC_TLS_CLIENT_CA)\n  \
-           --body-limit <N>    Largest request body in bytes (default: RSC_BODY_LIMIT or 10485760)\n  \
-           --request-timeout <MS>  Longest a request may run, then 503 (default: RSC_REQUEST_TIMEOUT or no limit)\n  \
+           --static <DIR>      Folder of files shipped with the program (e.g. web/dist): read by `Fs.read_static`, `Http.static_file`\n  \
+           --db <PATH>         SQLite database of `rsc dev`, or `:memory:` (default: RSC_DATABASE_URL or ./app.db)\n  \
            --dts <PATH>        Output path for synced TypeScript definitions (default: ./.rsc/types.d.ts)",
         env!("CARGO_PKG_VERSION")
     );
@@ -833,10 +825,7 @@ fn cmd_run(target: &Path) -> ExitCode {
     };
 
     if exec.program.entry_fn.is_none() {
-        eprintln!(
-            "error: no `fn main()` entrypoint found in `{}` (use `rsc dev` to serve HTTP `routes`)",
-            target.display()
-        );
+        eprintln!("{}", no_main_error(target, &exec.program));
         return ExitCode::FAILURE;
     }
 
@@ -1217,67 +1206,61 @@ fn cmd_types(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-struct CachedExec {
-    mtime: Option<SystemTime>,
-    watched_files: Vec<PathBuf>,
-    program: Arc<CompiledProgram>,
-    leafs: Vec<LoadedLeaf>,
-    source_map: SourceMap,
-}
+/// The server flags `rsc dev` and built executables took before a server was
+/// a call of `main`; each is now a field of `HttpServer`.
+const SERVER_FLAGS: [&str; 6] = [
+    "--port",
+    "--tls-cert",
+    "--tls-key",
+    "--tls-client-ca",
+    "--body-limit",
+    "--request-timeout",
+];
 
+/// How often `rsc dev` looks whether a watched file changed.
+const DEV_POLL: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// `rsc dev`: checks the program, writes its TypeScript definitions and
+/// runs `main` in a process of its own; when a watched file changes and the
+/// program still checks, it writes them again and runs `main` afresh. A
+/// process is the one way to stop everything a `main` started (servers,
+/// workers, a loop that never calls a capability) and to start it clean.
 fn cmd_dev(args: &[String]) -> ExitCode {
     let mut target = PathBuf::from(".");
-    let mut port: u16 = 3000;
     let mut static_dir: Option<PathBuf> = None;
     let mut db_path: Option<String> = None;
     let mut dts_path = PathBuf::from(".rsc/types.d.ts");
 
     let mut i = 0;
     while i < args.len() {
+        let value = args.get(i + 1);
         match args[i].as_str() {
-            "--port" => {
-                if let Some(p) = args.get(i + 1).and_then(|v| v.parse::<u16>().ok()) {
-                    port = p;
-                }
-                i += 2;
+            "--static" | "--db" | "--dts" if value.is_none() => {
+                eprintln!("error: `{}` needs a value after it", args[i]);
+                return ExitCode::FAILURE;
             }
-            "--static" => {
-                if let Some(d) = args.get(i + 1) {
-                    static_dir = Some(PathBuf::from(d));
-                }
-                i += 2;
+            "--static" => static_dir = value.map(PathBuf::from),
+            "--db" => db_path = value.cloned(),
+            "--dts" => dts_path = value.map(PathBuf::from).unwrap_or(dts_path),
+            flag if SERVER_FLAGS.contains(&flag) => {
+                eprintln!(
+                    "error: `rsc dev` has no flag `{flag}`; the program sets up its server in `main`\n  = help: `Http.serve(routes, HttpServer {{ address: \"127.0.0.1:8080\", tls: Some(HttpTls {{ certificate: \"cert.pem\", key: \"key.pem\" }}), body_limit: 10485760, request_timeout_ms: Some(30000) }})`"
+                );
+                return ExitCode::FAILURE;
             }
-            "--db" => {
-                if let Some(d) = args.get(i + 1) {
-                    db_path = Some(d.clone());
-                }
-                i += 2;
+            flag if flag.starts_with('-') => {
+                eprintln!(
+                    "error: `rsc dev` has no flag `{flag}`; it takes `--static <dir>`, `--db <path>` and `--dts <path>`"
+                );
+                return ExitCode::FAILURE;
             }
-            "--dts" => {
-                if let Some(d) = args.get(i + 1) {
-                    dts_path = PathBuf::from(d);
-                }
-                i += 2;
-            }
-            "--tls-cert" | "--tls-key" | "--tls-client-ca" | "--body-limit"
-            | "--request-timeout" => i += 2,
-            other if !other.starts_with('-') => {
+            other => {
                 target = PathBuf::from(other);
                 i += 1;
+                continue;
             }
-            _ => i += 1,
         }
-    }
-
-    let settings = match ServerSettings::from_args_and_env(args) {
-        Ok(settings) => settings,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
-    if let Some(dir) = &static_dir {
-        rsc_leafs::fs::set_static_dir(dir.clone());
+        i += 2;
     }
 
     let t0 = Instant::now();
@@ -1288,122 +1271,151 @@ fn cmd_dev(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-
-    // Emit initial `.rsc/types.d.ts` automatically!
-    let dts = emit_typescript_dts(&exec.user_module, &exec.env);
-    if let Some(parent) = dts_path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        let _ = fs::create_dir_all(parent);
-    }
-    let _ = fs::write(&dts_path, dts);
-
-    if !exec.program.fn_by_name.contains_key("routes") {
-        eprintln!(
-            "error: `{}` does not define `pub fn routes(req: Request) -> Result<Response, Error>`",
-            target.display()
-        );
+    if exec.program.entry_fn.is_none() {
+        eprintln!("{}", no_main_error(&target, &exec.program));
         return ExitCode::FAILURE;
     }
+    write_dts(&dts_path, &exec);
 
     let resolved_db = db_path
         .or_else(|| env::var("RSC_DATABASE_URL").ok())
         .unwrap_or_else(|| "./app.db".to_string());
-    let sql_state = match if resolved_db == ":memory:" {
-        SqlState::in_memory()
-    } else {
-        SqlState::open_file(&resolved_db)
-    } {
-        Ok(s) => s,
+    let start = || run_dev_program(&target, static_dir.as_deref(), &resolved_db);
+    let mut running = match start() {
+        Ok(child) => child,
         Err(e) => {
             eprintln!("error: {e}");
             return ExitCode::FAILURE;
         }
     };
-
-    // Run `boot()` once at startup if defined!
-    if exec.program.fn_by_name.contains_key("boot") {
-        let mut boot_vm = exec.make_vm(sql_state.clone());
-        match rsc_vm::on_vm_stack(move || boot_vm.call_named("boot", &[])) {
-            Ok(Value::Result { is_ok: false, val }) => {
-                eprintln!("error: `boot()` returned Err({})", val.debug_str());
-                return ExitCode::FAILURE;
-            }
-            Err(e) => {
-                eprintln!("error: `boot()` failed: {e}");
-                return ExitCode::FAILURE;
-            }
-            _ => {}
-        }
-    }
-
-    let startup_ms = t0.elapsed().as_secs_f64() * 1000.0;
-    let addr = format!("127.0.0.1:{port}");
-    let ready = format!(
-        "module: `{}`\n  sqlite: `{resolved_db}`\n  types:  `{}`",
+    println!(
+        "rsc dev ready in {:.2}ms\n  module: `{}`\n  sqlite: `{resolved_db}`\n  types:  `{}`",
+        t0.elapsed().as_secs_f64() * 1000.0,
         target.display(),
         dts_path.display()
     );
 
-    let cache = Arc::new(Mutex::new(CachedExec {
-        mtime: exec.latest_mtime,
-        watched_files: exec.watched_files,
-        program: exec.program,
-        leafs: exec.leafs,
-        source_map: exec.source_map,
-    }));
-    let located = Arc::clone(&cache);
-    rsc_leafs::server::set_error_locator(Arc::new(move |span| {
-        located.lock().ok()?.source_map.location(span)
-    }));
-
-    let target_clone = target.clone();
-    let dts_clone = dts_path.clone();
-    let sql_clone = sql_state.clone();
-
-    let make_vm = Arc::new(move || -> Result<Vm, String> {
-        let (prog, leafs) = {
-            let mut guard = cache.lock().unwrap();
-            let current_mtime = latest_mtime_of(&guard.watched_files);
-            if current_mtime != guard.mtime {
-                let refreshed = load_executable(&target_clone)?;
-                let refreshed_dts = emit_typescript_dts(&refreshed.user_module, &refreshed.env);
-                let _ = fs::write(&dts_clone, refreshed_dts);
-                guard.program = refreshed.program;
-                guard.leafs = refreshed.leafs;
-                guard.source_map = refreshed.source_map;
-                guard.watched_files = refreshed.watched_files;
-                guard.mtime = refreshed.latest_mtime;
-                println!(
-                    "  reloaded `{}` & synced `{}`",
-                    target_clone.display(),
-                    dts_clone.display()
-                );
-            }
-            (guard.program.clone(), guard.leafs.clone())
-        };
-
-        let mut vm = Vm::from_arc(prog);
-        attach_std_leafs(&mut vm, sql_clone.clone());
-        for leaf in &leafs {
-            leaf.attach(&mut vm);
+    let mut watched = exec.watched_files;
+    let mut mtime = exec.latest_mtime;
+    let mut ended = false;
+    loop {
+        std::thread::sleep(DEV_POLL);
+        if !ended && let Ok(Some(status)) = running.try_wait() {
+            ended = true;
+            println!("  `main` ended ({status}); waiting for a change");
         }
-        Ok(vm)
-    });
-
-    let scheme = if settings.tls.is_some() {
-        "https"
-    } else {
-        "http"
-    };
-    let announce = move |bound: std::net::SocketAddr| {
-        println!("rsc dev ready in {startup_ms:.2}ms -> {scheme}://{bound}\n  {ready}");
-    };
-    if let Err(e) = serve_http(&addr, static_dir, make_vm, settings, announce) {
-        eprintln!("server error: {e}");
-        return ExitCode::FAILURE;
+        let current = latest_mtime_of(&watched);
+        if current == mtime {
+            continue;
+        }
+        mtime = current;
+        let exec = match load_executable(&target) {
+            Ok(exec) => exec,
+            Err(msg) => {
+                eprint!("{msg}");
+                continue;
+            }
+        };
+        if exec.program.entry_fn.is_none() {
+            eprintln!("{}", no_main_error(&target, &exec.program));
+            continue;
+        }
+        write_dts(&dts_path, &exec);
+        watched = exec.watched_files;
+        mtime = exec.latest_mtime;
+        let _ = running.kill();
+        let _ = running.wait();
+        running = match start() {
+            Ok(child) => child,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        ended = false;
+        println!(
+            "  reloaded `{}` & synced `{}`",
+            target.display(),
+            dts_path.display()
+        );
     }
-    ExitCode::SUCCESS
+}
+
+/// The error of a program without `main`, whose help shows how a program
+/// that has `routes` serves it.
+fn no_main_error(target: &Path, program: &CompiledProgram) -> String {
+    if program.fn_by_name.contains_key("routes") {
+        format!(
+            "error: `{}` has no `pub fn main()`; a server is started by `main`\n  = help: serve `routes` from it:\n\n    pub fn main() -> Result<(), Error> !Http {{\n        Http.serve(routes)\n    }}",
+            target.display()
+        )
+    } else {
+        format!(
+            "error: no `fn main()` entrypoint found in `{}`",
+            target.display()
+        )
+    }
+}
+
+fn write_dts(path: &Path, exec: &ExecutableBundle) {
+    let dts = emit_typescript_dts(&exec.user_module, &exec.env);
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(path, dts);
+}
+
+/// The command `rsc dev` runs the program of `target` with: this `rsc`, with
+/// its standard input a pipe that `rsc dev` holds, so the program ends when
+/// `rsc dev` does, however it ends.
+fn run_dev_program(
+    target: &Path,
+    static_dir: Option<&Path>,
+    database: &str,
+) -> Result<std::process::Child, String> {
+    let rsc = env::current_exe().map_err(|e| format!("cannot find `rsc` itself: {e}"))?;
+    let mut command = std::process::Command::new(rsc);
+    command.arg(DEV_PROGRAM);
+    if let Some(dir) = static_dir {
+        command.arg("--static").arg(dir);
+    }
+    command
+        .arg(target)
+        .env("RSC_DATABASE_URL", database)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot start the program: {e}"))
+}
+
+/// The hidden command a program of `rsc dev` runs under.
+const DEV_PROGRAM: &str = "__dev-program";
+
+/// `rsc __dev-program [--static <dir>] <target>`: `rsc run` of `target`
+/// for `rsc dev`, ending as soon as its standard input closes.
+fn cmd_dev_program(args: &[String]) -> ExitCode {
+    let (static_dir, target) = match args {
+        [flag, dir, target] if flag == "--static" => (Some(PathBuf::from(dir)), target),
+        [target] => (None, target),
+        _ => {
+            eprintln!("error: `{DEV_PROGRAM}` is started by `rsc dev`");
+            return ExitCode::FAILURE;
+        }
+    };
+    if let Some(dir) = static_dir {
+        rsc_leafs::fs::set_static_dir(dir);
+    }
+    std::thread::spawn(|| {
+        let mut buffer = [0u8; 64];
+        while let Ok(read) = std::io::stdin().read(&mut buffer) {
+            if read == 0 {
+                break;
+            }
+        }
+        std::process::exit(0);
+    });
+    cmd_run(Path::new(target))
 }
 
 #[cfg(test)]

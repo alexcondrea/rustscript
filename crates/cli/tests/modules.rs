@@ -113,6 +113,20 @@ impl Project {
         Self { dir }
     }
 
+    /// The shop with a `main` that serves `routes` on a free port, for
+    /// `rsc dev`.
+    fn serving_from_main(&self) -> &Self {
+        let main = MAIN
+            .replace("use std/http::{Method,", "use std/http::{Http, HttpServer, Method,")
+            .replace(
+                "pub fn main() {\n    let invoice = billing::first()\n    println(\"${invoice} ${billing::total([invoice])} ${shipping::total([2, 3])}\")\n}",
+                "pub fn main() -> Result<(), Error> !Http {\n    Http.serve(routes, HttpServer { address: \"127.0.0.1:0\" })\n}",
+            );
+        assert_ne!(main, MAIN);
+        fs::write(self.dir.join("src/main.rsx"), main).unwrap();
+        self
+    }
+
     /// What the binary `name` in the project directory prints. `rsc build`
     /// unpacks a binary below the home directory, so that is the project.
     fn run_binary(&self, name: &str) -> String {
@@ -286,7 +300,9 @@ fn rsc_dev_serves_a_type_of_a_module_and_names_functions_as_written() {
     let project = Project::new("dev");
     let database = project.dir.join("dev.sqlite").display().to_string();
     let (_server, address) = serving(
-        &mut project.rsc(&["dev", ".", "--port", "0", "--db", &database]),
+        &mut project
+            .serving_from_main()
+            .rsc(&["dev", ".", "--db", &database]),
         &project.dir,
     );
 
@@ -306,7 +322,9 @@ fn rsc_dev_writes_the_types_of_modules_under_the_names_they_are_written_with() {
     let project = Project::new("dts");
     let database = project.dir.join("dev.sqlite").display().to_string();
     let (_server, _address) = serving(
-        &mut project.rsc(&["dev", ".", "--port", "0", "--db", &database]),
+        &mut project
+            .serving_from_main()
+            .rsc(&["dev", ".", "--db", &database]),
         &project.dir,
     );
 

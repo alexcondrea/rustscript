@@ -11,12 +11,12 @@ use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Instant;
 
-use rsc_leafs::{SqlState, attach_std_leafs, serve_http};
+use rsc_leafs::SqlState;
 use rsc_pkg::{Manifest, PackageLayout, find_project_root, load_project};
-use rsc_vm::{Value, Vm};
+use rsc_vm::Value;
 use sha2::{Digest, Sha256};
 
 const BUNDLE_MAGIC: &[u8; 16] = b"RSC_STANDALONE03";
@@ -561,7 +561,6 @@ fn execute_extracted_bundle(bundle_root: &Path) -> ExitCode {
         }
     };
 
-    // CLI / batch entrypoint (`main()`)
     if proj.program.entry_fn.is_some() {
         let db = env::var("RSC_DATABASE_URL").unwrap_or_else(|_| ":memory:".to_string());
         let sql_state = match if db == ":memory:" {
@@ -601,119 +600,6 @@ fn execute_extracted_bundle(bundle_root: &Path) -> ExitCode {
         };
     }
 
-    // HTTP server entrypoint (`routes(req)`)
-    if proj.program.fn_by_name.contains_key("routes") {
-        let args: Vec<String> = env::args().skip(1).collect();
-        let mut port: u16 = env::var("PORT")
-            .ok()
-            .and_then(|v| v.parse::<u16>().ok())
-            .unwrap_or(3000);
-        let bundled_static = bundle_root.join("static");
-        let mut static_dir: Option<PathBuf> = bundled_static.is_dir().then_some(bundled_static);
-        let mut db_path: Option<String> = None;
-
-        let mut i = 0;
-        while i < args.len() {
-            match args[i].as_str() {
-                "--port" => {
-                    if let Some(p) = args.get(i + 1).and_then(|v| v.parse::<u16>().ok()) {
-                        port = p;
-                    }
-                    i += 2;
-                }
-                "--static" => {
-                    if let Some(d) = args.get(i + 1) {
-                        static_dir = Some(PathBuf::from(d));
-                    }
-                    i += 2;
-                }
-                "--db" => {
-                    if let Some(d) = args.get(i + 1) {
-                        db_path = Some(d.clone());
-                    }
-                    i += 2;
-                }
-                "--tls-cert" | "--tls-key" | "--tls-client-ca" | "--body-limit"
-                | "--request-timeout" => i += 2,
-                _ => i += 1,
-            }
-        }
-
-        if let Some(dir) = &static_dir {
-            rsc_leafs::fs::set_static_dir(dir.clone());
-        }
-        let settings = match rsc_leafs::ServerSettings::from_args_and_env(&args) {
-            Ok(settings) => settings,
-            Err(e) => {
-                eprintln!("error: {e}");
-                return ExitCode::FAILURE;
-            }
-        };
-        let scheme = if settings.tls.is_some() {
-            "https"
-        } else {
-            "http"
-        };
-
-        let resolved_db = db_path
-            .or_else(|| env::var("RSC_DATABASE_URL").ok())
-            .unwrap_or_else(|| "./app.db".to_string());
-        let sql_state = match if resolved_db == ":memory:" {
-            SqlState::in_memory()
-        } else {
-            SqlState::open_file(&resolved_db)
-        } {
-            Ok(s) => s,
-            Err(e) => {
-                eprintln!("error: {e}");
-                return ExitCode::FAILURE;
-            }
-        };
-
-        if proj.program.fn_by_name.contains_key("boot") {
-            let mut boot_vm = proj.new_vm(sql_state.clone());
-            match rsc_vm::on_vm_stack(move || boot_vm.call_named("boot", &[])) {
-                Ok(Value::Result { is_ok: false, val }) => {
-                    eprintln!("error: `boot()` returned Err({})", val.debug_str());
-                    return ExitCode::FAILURE;
-                }
-                Err(e) => {
-                    eprintln!("error: `boot()` failed: {e}");
-                    return ExitCode::FAILURE;
-                }
-                _ => {}
-            }
-        }
-
-        let addr = format!("0.0.0.0:{port}");
-        let name = proj.manifest.package.name.clone();
-
-        let prog = proj.program.clone();
-        let source_map = proj.source_map.clone();
-        rsc_leafs::server::set_error_locator(Arc::new(move |span| source_map.location(span)));
-        let leafs = Arc::new(Mutex::new(proj.leafs));
-        let sql_clone = sql_state.clone();
-        let make_vm = Arc::new(move || -> Result<Vm, String> {
-            let mut vm = Vm::from_arc(prog.clone());
-            attach_std_leafs(&mut vm, sql_clone.clone());
-            if let Ok(guard) = leafs.lock() {
-                for leaf in guard.iter() {
-                    leaf.attach(&mut vm);
-                }
-            }
-            Ok(vm)
-        });
-
-        let announce = move |bound: std::net::SocketAddr| {
-            println!("{name} listening on {scheme}://{bound} (sqlite: `{resolved_db}`)");
-        };
-        if let Err(e) = serve_http(&addr, static_dir, make_vm, settings, announce) {
-            eprintln!("server error: {e}");
-            return ExitCode::FAILURE;
-        }
-        return ExitCode::SUCCESS;
-    }
-
-    eprintln!("error: bundled app contains neither `main()` nor `routes(req)`");
+    eprintln!("error: the bundled app has no `pub fn main()`");
     ExitCode::FAILURE
 }

@@ -156,12 +156,25 @@ fn rsc_build_prints_the_warning_and_builds() {
 #[test]
 fn rsc_dev_prints_the_warning_and_serves() {
     let project = Project::new("dev");
+    fs::write(
+        project.dir.join("src/main.rsx"),
+        MAIN.replace("use std/http::{Request,", "use std/http::{Http, HttpServer, Request,")
+            .replace(
+                "pub fn main() {",
+                "pub fn main() -> Result<(), Error> !Http {",
+            )
+            .replace(
+                "        println(\"finished\")\n    }\n}",
+                "        println(\"finished\")\n    }\n    Http.serve(routes, HttpServer { address: \"127.0.0.1:0\" })\n}",
+            ),
+    )
+    .unwrap();
     let database = project.dir.join("dev.sqlite").display().to_string();
     let log = project.dir.join("server.log");
     let output = fs::File::create(&log).unwrap();
     let _server = Running(
         project
-            .rsc(&["dev", ".", "--port", "0", "--db", &database])
+            .rsc(&["dev", ".", "--db", &database])
             .stdout(output.try_clone().unwrap())
             .stderr(output)
             .spawn()

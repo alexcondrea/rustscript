@@ -11,20 +11,18 @@ use axum::http::{HeaderName, HeaderValue, Method as HttpMethod, StatusCode};
 use axum::response::Response as AxumResponse;
 use rsc_vm::{EnumData, EnumVal, StructVal, Value, Vm};
 
-use crate::http::read_static_file;
-
 /// What turns the place of a runtime error into `file:line:col` for the
 /// log of the server; set once by the command that starts it.
 type ErrorLocator = Arc<dyn Fn(rsc_diagnostics::Span) -> Option<String> + Send + Sync>;
 
 static ERROR_LOCATOR: std::sync::OnceLock<ErrorLocator> = std::sync::OnceLock::new();
 
-/// Lets the server log where a runtime error of `routes` happened.
+/// Lets the server log where a runtime error of a handler happened.
 pub fn set_error_locator(locate: ErrorLocator) {
     let _ = ERROR_LOCATOR.set(locate);
 }
 
-/// What the client sees of an error inside `routes`: the details are in the
+/// What the client sees of an error inside a handler: the details are in the
 /// log, never in the response, where they could show SQL or file paths.
 const INTERNAL_ERROR_BODY: &str = "internal error";
 
@@ -61,13 +59,13 @@ pub type MakeVm = Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>;
 /// What runs the handler of the program for a request in its VM.
 pub type Handler = Arc<dyn Fn(&mut Vm, Value) -> Result<Value, String> + Send + Sync>;
 
-/// The handler of a program that answers with `routes(req)`.
-pub fn routes_handler() -> Handler {
+/// The handler of the test programs, which answer with `routes(req)`.
+#[cfg(test)]
+fn routes_handler() -> Handler {
     Arc::new(|vm: &mut Vm, req: Value| vm.call_named("routes", &[req]))
 }
 
 struct ServerState {
-    static_dir: Option<PathBuf>,
     make_vm: MakeVm,
     handler: Handler,
     body_limit: usize,
@@ -75,12 +73,12 @@ struct ServerState {
 }
 
 /// The largest request body a server takes unless told otherwise: 10 MiB.
-pub const DEFAULT_BODY_LIMIT: usize = 10 * 1024 * 1024;
+pub(crate) const DEFAULT_BODY_LIMIT: usize = 10 * 1024 * 1024;
 
-/// How the server of `rsc dev` and of a built executable is set up beyond
-/// its address and folder: plain HTTP with a 10 MiB body limit by default.
+/// How a server of `Http.serve` is set up beyond its address, from its
+/// `HttpServer`: plain HTTP with a 10 MiB body limit by default.
 #[derive(Debug, Clone)]
-pub struct ServerSettings {
+pub(crate) struct ServerSettings {
     /// PEM files of the certificate chain and the private key; with them
     /// the server answers HTTPS only.
     pub tls: Option<ServerTls>,
@@ -103,115 +101,12 @@ impl Default for ServerSettings {
 }
 
 #[derive(Debug, Clone)]
-pub struct ServerTls {
+pub(crate) struct ServerTls {
     pub certificate: PathBuf,
     pub key: PathBuf,
     /// PEM file of the certificate authorities a client certificate must
     /// be signed by; with it every client has to prove itself.
     pub client_ca: Option<PathBuf>,
-}
-
-impl ServerSettings {
-    /// Reads `--tls-cert <file>`, `--tls-key <file>`, `--tls-client-ca
-    /// <file>`, `--body-limit <bytes>` and `--request-timeout <ms>` from
-    /// `args`, each falling back to `RSC_TLS_CERT`, `RSC_TLS_KEY`,
-    /// `RSC_TLS_CLIENT_CA`, `RSC_BODY_LIMIT` and `RSC_REQUEST_TIMEOUT`. A
-    /// certificate without a key, or the other way round, client CAs
-    /// without a certificate, a limit that is not a number and a time limit
-    /// of zero are errors.
-    pub fn from_args_and_env(args: &[String]) -> Result<Self, String> {
-        let flag = |name: &str, variable: &str| -> Result<Option<String>, String> {
-            match args.iter().position(|arg| arg == name) {
-                Some(at) => match args.get(at + 1).filter(|value| !value.starts_with("--")) {
-                    Some(value) => Ok(Some(value.clone())),
-                    None => Err(format!("`{name}` needs a value after it")),
-                },
-                None => Ok(std::env::var(variable).ok().filter(|v| !v.is_empty())),
-            }
-        };
-        let client_ca = flag("--tls-client-ca", "RSC_TLS_CLIENT_CA")?.map(PathBuf::from);
-        let tls = match (
-            flag("--tls-cert", "RSC_TLS_CERT")?,
-            flag("--tls-key", "RSC_TLS_KEY")?,
-        ) {
-            (Some(certificate), Some(key)) => Some(ServerTls {
-                certificate: PathBuf::from(certificate),
-                key: PathBuf::from(key),
-                client_ca,
-            }),
-            (None, None) if client_ca.is_some() => {
-                return Err(
-                    "`--tls-client-ca` needs `--tls-cert` and `--tls-key`: client certificates are checked over HTTPS only".into(),
-                );
-            }
-            (None, None) => None,
-            (Some(_), None) => {
-                return Err(
-                    "`--tls-cert` needs `--tls-key`, the private key of the certificate".into(),
-                );
-            }
-            (None, Some(_)) => {
-                return Err("`--tls-key` needs `--tls-cert`, the certificate of the key".into());
-            }
-        };
-        let body_limit = match flag("--body-limit", "RSC_BODY_LIMIT")? {
-            Some(text) => text.parse::<usize>().map_err(|_| {
-                format!("`--body-limit` is a number of bytes, as in `--body-limit 52428800`; found `{text}`")
-            })?,
-            None => DEFAULT_BODY_LIMIT,
-        };
-        let request_timeout = match flag("--request-timeout", "RSC_REQUEST_TIMEOUT")? {
-            Some(text) => match text.parse::<u64>() {
-                Ok(ms) if ms > 0 => Some(std::time::Duration::from_millis(ms)),
-                _ => {
-                    return Err(format!(
-                        "`--request-timeout` is a number of milliseconds above zero, as in `--request-timeout 30000`; leave it out for no limit; found `{text}`"
-                    ));
-                }
-            },
-            None => None,
-        };
-        Ok(Self {
-            tls,
-            body_limit,
-            request_timeout,
-        })
-    }
-}
-
-/// Starts a blocking Tokio + Axum HTTP server on `addr`, forwarding requests to `routes(req)`
-/// (or serving matching static files from `static_dir` when present). `announce` is called
-/// once the server listens, with the address it got (port 0 picks a free one).
-pub fn serve_http(
-    addr: &str,
-    static_dir: Option<PathBuf>,
-    make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>,
-    settings: ServerSettings,
-    announce: impl FnOnce(std::net::SocketAddr),
-) -> Result<(), String> {
-    let tls = tls_config(&settings)?;
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .thread_stack_size(rsc_vm::VM_STACK_SIZE)
-        .build()
-        .map_err(|e| format!("failed to initialize Tokio runtime: {e}"))?;
-    rt.block_on(async move {
-        let listener = tokio::net::TcpListener::bind(addr)
-            .await
-            .map_err(|e| format!("failed to bind HTTP listener on `{addr}`: {e}"))?;
-        let bound = listener
-            .local_addr()
-            .map_err(|e| format!("failed to read the address of the HTTP listener: {e}"))?;
-        announce(bound);
-        let state = Arc::new(ServerState {
-            static_dir,
-            make_vm,
-            handler: routes_handler(),
-            body_limit: settings.body_limit,
-            request_timeout: settings.request_timeout,
-        });
-        serve(listener, state, tls, stop_signal()).await
-    })
 }
 
 /// `Http.serve(handle, server)`: binds the address of `server`, logs where
@@ -245,7 +140,6 @@ pub fn serve_program(call: rsc_vm::HttpServeCall) -> Result<Value, String> {
     let factory = call.make_vm;
     let handler = call.handler;
     let state = Arc::new(ServerState {
-        static_dir: None,
         make_vm: Arc::new(move || Ok(factory())),
         handler: Arc::new(move |vm: &mut Vm, req: Value| vm.call_closure(&handler, &[req])),
         body_limit: settings.body_limit,
@@ -379,7 +273,7 @@ fn tls_config(settings: &ServerSettings) -> Result<Option<Arc<rustls::ServerConf
 #[cfg(test)]
 pub(crate) async fn serve_http_on_with(
     listener: tokio::net::TcpListener,
-    make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>,
+    make_vm: MakeVm,
     settings: ServerSettings,
 ) -> Result<(), String> {
     serve_http_until_with(listener, make_vm, settings, std::future::pending()).await
@@ -389,13 +283,12 @@ pub(crate) async fn serve_http_on_with(
 #[cfg(test)]
 pub(crate) async fn serve_http_until_with(
     listener: tokio::net::TcpListener,
-    make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>,
+    make_vm: MakeVm,
     settings: ServerSettings,
     stop: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> Result<(), String> {
     let tls = tls_config(&settings)?;
     let state = Arc::new(ServerState {
-        static_dir: None,
         make_vm,
         handler: routes_handler(),
         body_limit: settings.body_limit,
@@ -404,69 +297,25 @@ pub(crate) async fn serve_http_until_with(
     serve(listener, state, tls, stop).await
 }
 
-/// Async version of [`serve_http`] for callers already running inside a Tokio runtime.
-pub async fn serve_http_async(
-    addr: &str,
-    static_dir: Option<PathBuf>,
-    make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>,
-) -> Result<(), String> {
-    let listener = tokio::net::TcpListener::bind(addr)
-        .await
-        .map_err(|e| format!("failed to bind HTTP listener on `{addr}`: {e}"))?;
-    serve_http_on(listener, static_dir, make_vm).await
-}
-
-/// Serves on a listener the caller has bound, for a caller that needs the
-/// address before the server runs (port 0 picks a free one). Ctrl-C or
-/// `SIGTERM` stops it gracefully: no new connection is taken and the
-/// requests already running are answered.
-pub async fn serve_http_on(
+/// Serves `routes` of the VMs `make_vm` gives on a listener a test has
+/// bound, with the default settings, until the test ends.
+#[cfg(test)]
+pub(crate) async fn serve_http_on(
     listener: tokio::net::TcpListener,
-    static_dir: Option<PathBuf>,
-    make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>,
+    make_vm: MakeVm,
 ) -> Result<(), String> {
-    serve_http_until(listener, static_dir, make_vm, stop_signal()).await
+    serve_http_until(listener, make_vm, std::future::pending()).await
 }
 
-/// Ctrl-C, or `SIGTERM` where there is one: what a terminal or a service
-/// manager sends to stop the server.
-async fn stop_signal() {
-    let interrupt = async {
-        let _ = tokio::signal::ctrl_c().await;
-    };
-    #[cfg(unix)]
-    let terminate = async {
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            Ok(mut signal) => {
-                signal.recv().await;
-            }
-            Err(_) => std::future::pending::<()>().await,
-        }
-    };
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-    tokio::select! {
-        () = interrupt => {}
-        () = terminate => {}
-    }
-}
-
-/// Serves until `stop` completes, then answers the requests already running
-/// and returns.
-pub async fn serve_http_until(
+/// [`serve_http_on`] until `stop` completes, then answers the requests
+/// already running and returns.
+#[cfg(test)]
+pub(crate) async fn serve_http_until(
     listener: tokio::net::TcpListener,
-    static_dir: Option<PathBuf>,
-    make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>,
+    make_vm: MakeVm,
     stop: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> Result<(), String> {
-    let state = Arc::new(ServerState {
-        static_dir,
-        make_vm,
-        handler: routes_handler(),
-        body_limit: DEFAULT_BODY_LIMIT,
-        request_timeout: None,
-    });
-    serve(listener, state, None, stop).await
+    serve_http_until_with(listener, make_vm, ServerSettings::default(), stop).await
 }
 
 async fn serve(
@@ -660,19 +509,6 @@ async fn answer_request(
             ))
             .unwrap_or_else(|_| AxumResponse::new(Body::empty()));
     };
-    let is_get_or_head = matches!(parts.method, HttpMethod::GET | HttpMethod::HEAD);
-
-    if is_get_or_head && let Some(dir) = &state.static_dir {
-        // Only shadow `routes` when an actual static file matches (not SPA fallback for API paths).
-        if let Some((ctype, bytes)) = read_static_file(dir, &req_path, false) {
-            return AxumResponse::builder()
-                .status(StatusCode::OK)
-                .header("content-type", ctype)
-                .body(Body::from(bytes))
-                .unwrap_or_else(|_| AxumResponse::new(Body::empty()));
-        }
-    }
-
     let declared_length = parts
         .headers
         .get(axum::http::header::CONTENT_LENGTH)

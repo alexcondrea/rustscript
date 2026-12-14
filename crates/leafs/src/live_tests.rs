@@ -13,9 +13,9 @@ use rsc_parser::parse_source;
 use rsc_typeck::check_module;
 use rsc_vm::{CompiledProgram, Vm, compile_program};
 
+use crate::server::serve_http_on;
 use crate::{
     SqlState, attach_std_leafs, parse_std_preamble, preamble_for_imports, resolve_std_calls,
-    serve_http_on,
 };
 
 fn compile(src: &str) -> Arc<CompiledProgram> {
@@ -46,7 +46,7 @@ async fn serve(src: &str) -> String {
         Arc::new(move || new_vm(&program));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap().to_string();
-    tokio::spawn(async move { serve_http_on(listener, None, make_vm).await });
+    tokio::spawn(async move { serve_http_on(listener, make_vm).await });
     addr
 }
 
@@ -1631,7 +1631,7 @@ pub fn routes(req: Request) -> Result<Response, Error> !Clock {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap().to_string();
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    let server = tokio::spawn(crate::serve_http_until(listener, None, make_vm, async {
+    let server = tokio::spawn(crate::server::serve_http_until(listener, make_vm, async {
         let _ = stopped.await;
     }));
     let running = tokio::spawn({
@@ -1660,12 +1660,12 @@ pub fn routes(req: Request) -> Result<Response, Error> {
 "#;
 
 /// Serves `ECHO_LENGTH` with `settings` on a free port; the address.
-async fn serve_with(settings: crate::ServerSettings) -> String {
+async fn serve_with(settings: crate::server::ServerSettings) -> String {
     serve_program_with(ECHO_LENGTH, settings).await
 }
 
 /// Serves `routes` of `src` with `settings` on a free port; the address.
-async fn serve_program_with(src: &str, settings: crate::ServerSettings) -> String {
+async fn serve_program_with(src: &str, settings: crate::server::ServerSettings) -> String {
     let program = compile(src);
     let make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync> =
         Arc::new(move || new_vm(&program));
@@ -1676,7 +1676,7 @@ async fn serve_program_with(src: &str, settings: crate::ServerSettings) -> Strin
 /// address.
 async fn serve_vms_with(
     make_vm: Arc<dyn Fn() -> Result<Vm, String> + Send + Sync>,
-    settings: crate::ServerSettings,
+    settings: crate::server::ServerSettings,
 ) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap().to_string();
@@ -1686,14 +1686,14 @@ async fn serve_vms_with(
     addr
 }
 
-fn https_settings() -> crate::ServerSettings {
-    crate::ServerSettings {
-        tls: Some(crate::ServerTls {
+fn https_settings() -> crate::server::ServerSettings {
+    crate::server::ServerSettings {
+        tls: Some(crate::server::ServerTls {
             certificate: testdata("server.pem").into(),
             key: testdata("server.key").into(),
             client_ca: None,
         }),
-        ..crate::ServerSettings::default()
+        ..crate::server::ServerSettings::default()
     }
 }
 
@@ -1719,7 +1719,7 @@ pub fn routes(req: Request) -> Result<Response, Error> {
 }
 "#;
 
-fn mutual_tls_settings() -> crate::ServerSettings {
+fn mutual_tls_settings() -> crate::server::ServerSettings {
     let mut settings = https_settings();
     if let Some(tls) = settings.tls.as_mut() {
         tls.client_ca = Some(testdata("ca.pem").into());
@@ -1795,13 +1795,13 @@ async fn server_takes_a_renewed_certificate_without_a_restart() {
     let (certificate, key) = (dir.join("cert.pem"), dir.join("key.pem"));
     std::fs::copy(testdata("server.pem"), &certificate).unwrap();
     std::fs::copy(testdata("server.key"), &key).unwrap();
-    let addr = serve_with(crate::ServerSettings {
-        tls: Some(crate::ServerTls {
+    let addr = serve_with(crate::server::ServerSettings {
+        tls: Some(crate::server::ServerTls {
             certificate: certificate.clone(),
             key: key.clone(),
             client_ca: None,
         }),
-        ..crate::ServerSettings::default()
+        ..crate::server::ServerSettings::default()
     })
     .await;
     let before = send_trusting(&addr, &testdata("ca.pem")).await;
@@ -1816,13 +1816,6 @@ async fn server_takes_a_renewed_certificate_without_a_restart() {
         (before, while_broken, after),
         ("200".into(), "200".into(), "200".into())
     );
-}
-
-#[test]
-fn client_cas_without_a_certificate_are_refused() {
-    let args = ["--tls-client-ca".to_string(), "ca.pem".to_string()];
-
-    assert!(crate::ServerSettings::from_args_and_env(&args).is_err());
 }
 
 #[tokio::test]
@@ -1997,7 +1990,7 @@ async fn server_streams_events_over_http2() {
 async fn server_refuses_a_body_over_its_limit_over_http2() {
     let addr = serve_program_with(
         H2_ROUTES,
-        crate::ServerSettings {
+        crate::server::ServerSettings {
             body_limit: 4,
             ..https_settings()
         },
@@ -2024,7 +2017,7 @@ async fn server_refuses_a_body_over_its_limit_over_http2() {
 async fn request_past_its_time_limit_is_answered_503_over_http2() {
     let addr = serve_program_with(
         SLOW_THEN_WRITE,
-        crate::ServerSettings {
+        crate::server::ServerSettings {
             request_timeout: Some(Duration::from_millis(100)),
             ..https_settings()
         },
@@ -2090,9 +2083,9 @@ pub fn routes(req: Request) -> Result<Response, Error> !Clock {
 
 #[tokio::test]
 async fn server_refuses_a_body_over_its_limit() {
-    let addr = serve_with(crate::ServerSettings {
+    let addr = serve_with(crate::server::ServerSettings {
         body_limit: 4,
-        ..crate::ServerSettings::default()
+        ..crate::server::ServerSettings::default()
     })
     .await;
     let src = r#"
@@ -2111,20 +2104,6 @@ pub fn main() !Http {
     assert_eq!(client(src, &addr).await, "200 got 4 400");
 }
 
-#[test]
-fn a_flag_without_its_value_is_refused() {
-    let args = ["--body-limit".to_string()];
-
-    assert!(crate::ServerSettings::from_args_and_env(&args).is_err());
-}
-
-#[test]
-fn a_certificate_without_a_key_is_refused() {
-    let args = ["--tls-cert".to_string(), "cert.pem".to_string()];
-
-    assert!(crate::ServerSettings::from_args_and_env(&args).is_err());
-}
-
 /// Sleeps for the milliseconds of the path, then writes the file named in
 /// the query: the write shows whether the program went on.
 const SLOW_THEN_WRITE: &str = r#"
@@ -2140,10 +2119,10 @@ pub fn routes(req: Request) -> Result<Response, Error> !Clock, !Fs {
 }
 "#;
 
-fn timeout_settings(ms: u64) -> crate::ServerSettings {
-    crate::ServerSettings {
+fn timeout_settings(ms: u64) -> crate::server::ServerSettings {
+    crate::server::ServerSettings {
         request_timeout: Some(Duration::from_millis(ms)),
-        ..crate::ServerSettings::default()
+        ..crate::server::ServerSettings::default()
     }
 }
 
@@ -2206,32 +2185,6 @@ async fn request_past_its_time_limit_stops_at_its_next_capability_call() {
     tokio::time::sleep(Duration::from_millis(800)).await;
 
     assert!(!file.exists());
-}
-
-#[test]
-fn request_timeout_is_read_in_milliseconds() {
-    let args = ["--request-timeout".to_string(), "250".to_string()];
-
-    assert_eq!(
-        crate::ServerSettings::from_args_and_env(&args)
-            .unwrap()
-            .request_timeout,
-        Some(Duration::from_millis(250))
-    );
-}
-
-#[test]
-fn request_timeout_of_zero_is_refused() {
-    let args = ["--request-timeout".to_string(), "0".to_string()];
-
-    assert!(crate::ServerSettings::from_args_and_env(&args).is_err());
-}
-
-#[test]
-fn request_timeout_that_is_not_a_number_is_refused() {
-    let args = ["--request-timeout".to_string(), "30s".to_string()];
-
-    assert!(crate::ServerSettings::from_args_and_env(&args).is_err());
 }
 
 #[tokio::test]
@@ -2785,9 +2738,9 @@ pub fn routes(req: Request) -> Result<Response, Error> !Http {
 }
 "#
         .replace("UPSTREAM", &upstream),
-        crate::ServerSettings {
+        crate::server::ServerSettings {
             body_limit: 4,
-            ..crate::ServerSettings::default()
+            ..crate::server::ServerSettings::default()
         },
     )
     .await;
@@ -2892,9 +2845,9 @@ pub fn routes(req: Request) -> Result<Response, Error> {
     Ok(http::text("ignored ${req.path}"))
 }
 "#,
-        crate::ServerSettings {
+        crate::server::ServerSettings {
             body_limit: 4,
-            ..crate::ServerSettings::default()
+            ..crate::server::ServerSettings::default()
         },
     )
     .await;
@@ -2912,9 +2865,9 @@ pub fn routes(req: Request) -> Result<Response, Error> {
 async fn serve_with_a_time_limit(src: &str) -> String {
     serve_program_with(
         src,
-        crate::ServerSettings {
+        crate::server::ServerSettings {
             request_timeout: Some(Duration::from_secs(2)),
-            ..crate::ServerSettings::default()
+            ..crate::server::ServerSettings::default()
         },
     )
     .await

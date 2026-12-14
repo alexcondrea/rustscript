@@ -1,5 +1,5 @@
-//! A server setting that cannot be read stops `rsc dev` before it serves:
-//! the error names the flag and the form it takes.
+//! A server is a call of `main`: `rsc dev` takes no server flag, and a
+//! program with `routes` but no `main` is told how to serve it.
 
 use std::{fs, path::PathBuf, process::Command};
 
@@ -10,26 +10,21 @@ pub fn routes(req: Request) -> Result<Response, Error> {
 }
 "#;
 
-/// The standard error of `rsc dev` with `flags`, and whether it failed.
-fn dev_with(name: &str, flags: &[&str]) -> (String, bool) {
-    dev_with_env(name, flags, None)
-}
-
-/// [`dev_with`] with `RSC_REQUEST_TIMEOUT` set to `timeout`, or unset.
-fn dev_with_env(name: &str, flags: &[&str], timeout: Option<&str>) -> (String, bool) {
+/// The standard error of `rsc <command> <flags> app.rsx` for [`ROUTES`],
+/// and whether it failed.
+fn rsc_with(name: &str, command: &str, flags: &[&str]) -> (String, bool) {
     let dir: PathBuf =
         std::env::temp_dir().join(format!("rsc_server_flags_{}_{name}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let file = dir.join("app.rsx");
     fs::write(&file, ROUTES).unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_rsc"));
-    command.arg("dev").args(flags).arg(&file);
-    match timeout {
-        Some(value) => command.env("RSC_REQUEST_TIMEOUT", value),
-        None => command.env_remove("RSC_REQUEST_TIMEOUT"),
-    };
-    let output = command.output().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_rsc"))
+        .arg(command)
+        .args(flags)
+        .arg(&file)
+        .output()
+        .unwrap();
     let _ = fs::remove_dir_all(&dir);
     (
         String::from_utf8_lossy(&output.stderr).trim().to_string(),
@@ -38,34 +33,53 @@ fn dev_with_env(name: &str, flags: &[&str], timeout: Option<&str>) -> (String, b
 }
 
 #[test]
-fn request_timeout_of_zero_stops_rsc_dev() {
-    assert_eq!(
-        dev_with("zero", &["--request-timeout", "0"]),
-        (
-            "error: `--request-timeout` is a number of milliseconds above zero, as in `--request-timeout 30000`; leave it out for no limit; found `0`".to_string(),
-            true
-        )
+fn rsc_dev_refuses_a_server_flag_and_names_the_field_of_main_instead() {
+    let (stderr, failed) = rsc_with("port", "dev", &["--port", "8080"]);
+
+    assert!(
+        failed
+            && stderr.starts_with(
+                "error: `rsc dev` has no flag `--port`; the program sets up its server in `main`"
+            )
+            && stderr.contains("HttpServer { address:"),
+        "{stderr}"
     );
 }
 
 #[test]
-fn request_timeout_without_a_value_stops_rsc_dev() {
-    assert_eq!(
-        dev_with("missing", &["--request-timeout", "--port", "0"]),
-        (
-            "error: `--request-timeout` needs a value after it".to_string(),
-            true
-        )
+fn rsc_dev_refuses_every_server_flag_it_had() {
+    for flag in [
+        "--tls-cert",
+        "--tls-key",
+        "--tls-client-ca",
+        "--body-limit",
+        "--request-timeout",
+    ] {
+        let (stderr, failed) = rsc_with(&flag[2..], "dev", &[flag, "1"]);
+        assert!(
+            failed && stderr.contains(&format!("has no flag `{flag}`")),
+            "{flag}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn rsc_dev_of_routes_without_main_shows_the_main_that_serves_it() {
+    let (stderr, failed) = rsc_with("no_main", "dev", &[]);
+
+    assert!(
+        failed
+            && stderr.contains("has no `pub fn main()`; a server is started by `main`")
+            && stderr.contains(
+                "pub fn main() -> Result<(), Error> !Http {\n        Http.serve(routes)\n    }"
+            ),
+        "{stderr}"
     );
 }
 
 #[test]
-fn request_timeout_from_the_environment_is_checked_as_the_flag_is() {
-    assert_eq!(
-        dev_with_env("environment", &[], Some("abc")),
-        (
-            "error: `--request-timeout` is a number of milliseconds above zero, as in `--request-timeout 30000`; leave it out for no limit; found `abc`".to_string(),
-            true
-        )
-    );
+fn rsc_run_of_routes_without_main_shows_the_main_that_serves_it() {
+    let (stderr, failed) = rsc_with("run_no_main", "run", &[]);
+
+    assert!(failed && stderr.contains("Http.serve(routes)"), "{stderr}");
 }

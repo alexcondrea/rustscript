@@ -1,5 +1,5 @@
 //! Runaway recursion ends in a "call depth exceeded" error on every way into
-//! a program: `rsc run`, `rsc test` and a request to `rsc dev`. None of them
+//! a program: `rsc run`, `rsc test` and a request to a server of `rsc dev`. None of them
 //! may end with the process overflowing its stack.
 
 use std::{
@@ -36,6 +36,9 @@ test "deep" {
 }
 "#;
 
+/// The `main` of [`RUNAWAY`] for `rsc dev`: it serves `routes` on a free port.
+const SERVING_MAIN: &str = "pub fn main() -> Result<(), Error> !Http {\n    Http.serve(routes, HttpServer { address: \"127.0.0.1:0\" })\n}";
+
 struct Project {
     dir: PathBuf,
 }
@@ -46,6 +49,13 @@ impl Project {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("app.rsx"), RUNAWAY).unwrap();
+        let serving = RUNAWAY
+            .replace(
+                "pub fn main() {\n    let _ = depth(1000000)\n}",
+                SERVING_MAIN,
+            )
+            .replace("{Http, Method,", "{Http, HttpServer, Method,");
+        fs::write(dir.join("serve.rsx"), serving).unwrap();
         Self { dir }
     }
 
@@ -196,7 +206,7 @@ fn rsc_dev_answers_runaway_recursion_with_an_error_and_keeps_serving() {
     let project = Project::new("dev");
     let database = database_in(&project.dir);
     let (_server, address) = serving(
-        &mut project.rsc(&["dev", "app.rsx", "--port", "0", "--db", &database]),
+        &mut project.rsc(&["dev", "serve.rsx", "--db", &database]),
         &project.dir,
     );
 

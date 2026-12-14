@@ -44,9 +44,6 @@ pub mod url;
 pub mod xml;
 
 pub use dts::emit_typescript_dts;
-pub use server::{
-    ServerSettings, ServerTls, serve_http, serve_http_async, serve_http_on, serve_http_until,
-};
 pub use sql::SqlState;
 pub use std_contracts::{
     ERROR_DECL, Export, STD_MODULES_WITH_ERROR, check_imports, exports_of, leaf_contract,
@@ -1003,7 +1000,7 @@ pub fn routes(req: Request) -> Result<Response, Error> {
         let addr = listener.local_addr().unwrap().to_string();
         let server_task = tokio::spawn({
             let make_vm = Arc::clone(&make_vm);
-            async move { serve_http_on(listener, None, make_vm).await }
+            async move { crate::server::serve_http_on(listener, make_vm).await }
         });
 
         // 1. Stream live SSE events over TCP
