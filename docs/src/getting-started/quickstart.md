@@ -93,4 +93,4 @@ rsc build -o ./my-app
 RSC_DATABASE_URL=./app.db ./my-app
 ```
 
-`rsc build` bundles your `.rsx` app, pure packages, and prebuilt native Leafs into a single self-contained native executable, which runs `main` (with an in-memory database unless `RSC_DATABASE_URL` names a file).
+`rsc build` bundles your `.rsx` app, pure packages, and prebuilt native Leafs into a single self-contained native executable, which runs `main` (with the SQLite database `./app.db` unless `RSC_DATABASE_URL` names another file or `:memory:`).

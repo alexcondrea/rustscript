@@ -565,7 +565,7 @@ fn execute_extracted_bundle(bundle_root: &Path) -> ExitCode {
     };
 
     if proj.program.entry_fn.is_some() {
-        let db = env::var("RSC_DATABASE_URL").unwrap_or_else(|_| ":memory:".to_string());
+        let db = env::var("RSC_DATABASE_URL").unwrap_or_else(|_| "./app.db".to_string());
         let sql_state = match if db == ":memory:" {
             SqlState::in_memory()
         } else {

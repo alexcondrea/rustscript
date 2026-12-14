@@ -131,6 +131,6 @@ pub fn find_degree(code: String) -> Result<Degree?, Error> !Sql {
 
 ## Database Path Configuration
 
-- `rsc dev --db ./app.db` (the default of `rsc dev`) or `RSC_DATABASE_URL=./app.db` for persistent SQLite storage; `rsc run` and a built executable read `RSC_DATABASE_URL` only.
-- `rsc dev --db :memory:` for an in-memory database that is gone when the program stops, and when `rsc dev` runs it again after a change; `rsc run` and a built executable use one when `RSC_DATABASE_URL` is not set.
+- `rsc dev --db ./app.db` or `RSC_DATABASE_URL=./app.db` for persistent SQLite storage; `./app.db` is the default of `rsc dev` and of a built executable, which reads `RSC_DATABASE_URL` only; `rsc run` reads `RSC_DATABASE_URL` only.
+- `rsc dev --db :memory:` for an in-memory database that is gone when the program stops, and when `rsc dev` runs it again after a change; `rsc run` uses one when `RSC_DATABASE_URL` is not set, a built executable when `RSC_DATABASE_URL=:memory:`.
 - `rsc test` opens no database for the code under test: a test that calls a function with `!Sql` mocks `Sql` (see [Capabilities & Deterministic Testing](../language/capabilities-testing.md)), and an unmocked `Sql` call in a test is a compile error.

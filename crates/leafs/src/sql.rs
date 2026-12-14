@@ -1,7 +1,7 @@
 //! Native SQLite Capability Leaf (`std/sql`) powered by `rusqlite`.
 
-use std::path::Path;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 
 use rsc_diagnostics::display_name;
 use rsc_ir::{Decimal, IrEnumDef, Ty};
@@ -18,7 +18,11 @@ use crate::json::{instant_of_unix, parse_iso_instant};
 /// Shared SQLite database handle backing `Sql.query`, `Sql.query_optional`, and `Sql.execute`.
 #[derive(Clone)]
 pub struct SqlState {
-    conn: Arc<Mutex<Connection>>,
+    conn: Arc<OnceLock<Mutex<Connection>>>,
+    /// The file a database opened with [`SqlState::open_file`] lives in,
+    /// opened at the first `Sql` call so a program that never uses `Sql`
+    /// leaves no file behind.
+    file: Option<Arc<PathBuf>>,
     /// The `Sql.transaction` that is open, if one is. A call from outside it
     /// waits until it ends, so nothing else is written into it.
     open: Arc<(Mutex<Option<TransactionId>>, Condvar)>,
@@ -34,20 +38,20 @@ impl SqlState {
         Ok(Self::over(conn))
     }
 
-    /// Opens (or creates) a file-backed SQLite database.
+    /// A file-backed SQLite database, opened (or created) at the first
+    /// `Sql` call; a path that cannot be opened is an error of that call.
     pub fn open_file(path: impl AsRef<Path>) -> Result<Self, String> {
-        let conn = Connection::open(path.as_ref()).map_err(|e| {
-            format!(
-                "failed to open SQLite database `{}`: {e}",
-                path.as_ref().display()
-            )
-        })?;
-        Ok(Self::over(conn))
+        Ok(Self {
+            conn: Arc::default(),
+            file: Some(Arc::new(path.as_ref().to_path_buf())),
+            open: Arc::default(),
+        })
     }
 
     fn over(conn: Connection) -> Self {
         Self {
-            conn: Arc::new(Mutex::new(conn)),
+            conn: Arc::new(OnceLock::from(Mutex::new(conn))),
+            file: None,
             open: Arc::default(),
         }
     }
@@ -73,7 +77,18 @@ impl SqlState {
     }
 
     fn lock_conn(&self) -> Result<MutexGuard<'_, Connection>, String> {
-        self.conn.lock().map_err(|_| POISONED.to_string())
+        if self.conn.get().is_none()
+            && let Some(path) = &self.file
+        {
+            let conn = Connection::open(path.as_path())
+                .map_err(|e| format!("failed to open SQLite database `{}`: {e}", path.display()))?;
+            let _ = self.conn.set(Mutex::new(conn));
+        }
+        self.conn
+            .get()
+            .ok_or_else(|| "no SQLite database is open".to_string())?
+            .lock()
+            .map_err(|_| POISONED.to_string())
     }
 
     fn wait_until_closed<'a>(
@@ -604,5 +619,38 @@ fn cell_to_rsc(
         },
         Ty::Enum { name, .. } => enum_from_cell(cell, name, column, program),
         other => Err(format!("cannot decode SQL cell into `{}`", other.display())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SqlState;
+
+    fn database_file(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("rsc_sql_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("app.db")
+    }
+
+    #[test]
+    fn a_file_database_is_not_created_while_no_sql_runs() {
+        let file = database_file("unused");
+
+        let _database = SqlState::open_file(&file).unwrap();
+
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn a_file_database_is_created_at_the_first_sql_call() {
+        let file = database_file("used");
+        let database = SqlState::open_file(&file).unwrap();
+
+        database
+            .execute_batch("CREATE TABLE t (id INTEGER)")
+            .unwrap();
+
+        assert!(file.exists());
     }
 }
