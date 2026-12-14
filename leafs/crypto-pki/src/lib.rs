@@ -1,8 +1,8 @@
 //! The leaf `crypto_pki`: what `std/crypto` leaves out. Hashes beyond
 //! SHA-256, SHA-384 and SHA-512 (MD5, SHA-1, SHA-224, SHA-3, SHAKE),
 //! checksums, PBKDF2, AES-GCM and ChaCha20-Poly1305, public keys,
-//! signatures, RSA encryption and ECDH, and X.509 certificates, signing
-//! requests, revocation lists and chain checks.
+//! signatures, RSA encryption and ECDH, ML-KEM, and X.509 certificates,
+//! signing requests, revocation lists and chain checks.
 //!
 //! Everything that only computes is a function of the contract; what draws
 //! on the system's randomness (new keys, randomized signatures, nonces) is a
@@ -15,6 +15,7 @@ mod crypto_certificate;
 mod crypto_create;
 mod crypto_crl;
 mod crypto_keys;
+mod crypto_mlkem;
 mod value;
 
 use std::sync::Arc;
@@ -29,8 +30,8 @@ use rsc_leaf_sdk::serde_json::Value as Json;
 use sha3::digest::{ExtendableOutput, Update, XofReader};
 
 use crate::value::{
-    CERTIFICATE, CERTIFICATE_TEMPLATE, CRL, PRIVATE_KEY, PUBLIC_KEY, REVOKED_CERTIFICATE, Shape,
-    Value,
+    CERTIFICATE, CERTIFICATE_TEMPLATE, CRL, MLKEM_KEY, PRIVATE_KEY, PUBLIC_KEY,
+    REVOKED_CERTIFICATE, Shape, Value,
 };
 
 rsc_leaf_sdk::export_leaf! {
@@ -91,6 +92,10 @@ fn parameters(name: &str) -> Option<&'static [Shape]> {
         "generate_key" => &[Enum("KeyKind"), Int],
         "sign" => &[PRIVATE_KEY, Bytes, HASH, Enum("RsaPadding")],
         "encrypt" => &[PUBLIC_KEY, Bytes, HASH],
+        "mlkem_generate" => &[Enum("MlKem")],
+        "mlkem_encapsulation_key" => &[MLKEM_KEY],
+        "mlkem_encapsulate" => &[Bytes],
+        "mlkem_decapsulate" => &[MLKEM_KEY, Bytes],
         _ => return None,
     })
 }
@@ -406,6 +411,32 @@ fn handle(method: &str, args: &[Value]) -> Result<Value, LeafError> {
                 crypto_crl::check_revocation(&leaf, &intermediates, &roots, &crls?)
             });
             outcome.map(|()| Value::Unit).map_err(LeafError::invalid)
+        }
+        "mlkem_generate" => {
+            let params = crypto_mlkem::Params::of_variant(arg.variant(0, "MlKem768")?)?;
+            Ok(crypto_mlkem::key_value(
+                params,
+                crypto_mlkem::generate_seed(),
+            ))
+        }
+        "mlkem_encapsulation_key" => {
+            let (params, seed) = crypto_mlkem::key_of(arg.value(0)?)?;
+            answer(crypto_mlkem::encapsulation_key(params, seed))
+        }
+        "mlkem_encapsulate" => {
+            let key = arg.bytes(0)?;
+            let mut m = [0u8; 32];
+            rand::rngs::OsRng.fill_bytes(&mut m);
+            invalid_or(
+                crypto_mlkem::encapsulate(key, &m).map(|(shared_key, ciphertext)| {
+                    crypto_mlkem::encapsulation_value(shared_key, ciphertext)
+                }),
+            )
+        }
+        "mlkem_decapsulate" => {
+            let (params, seed) = crypto_mlkem::key_of(arg.value(0)?)?;
+            let ciphertext = arg.bytes(1)?;
+            answer(crypto_mlkem::decapsulate(params, seed, ciphertext))
         }
         other => Err(rsc_leaf_sdk::unknown_function(other).into()),
     }

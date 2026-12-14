@@ -38,6 +38,7 @@ rcgen = { version = "0.14", default-features = false }
 time = { version = "0.3", default-features = false, features = ["formatting", "parsing"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 webpki-root-certs = "1"
+ml-kem = { version = "0.3", features = ["hazmat", "zeroize"] }
 
 # RSA key generation searches for primes with big integers; unoptimised it
 # takes seconds per key in debug builds and tests.

@@ -129,6 +129,38 @@ pub fn decrypt(key: PrivateKey, ciphertext: Bytes, hash: Hash = Hash::Sha256) ->
 // from it with `hkdf`, before using it as a key. `Invalid` for keys of two
 // kinds, an Ed25519 key, and a peer key of small order.
 pub fn shared_secret(key: PrivateKey, peer: PublicKey) -> Result<Bytes, Error>
+// The parameter sets of ML-KEM (FIPS 203), the post-quantum key
+// encapsulation: ML-KEM-768, the usual one, and ML-KEM-1024.
+pub enum MlKem {
+    MlKem768,
+    MlKem1024,
+}
+
+// An ML-KEM decapsulation key as its 64-byte seed, the form FIPS 203 and
+// Go's `DecapsulationKey.Bytes` use. Keep it secret; anyone with the seed
+// opens every ciphertext made for it.
+pub struct MlKemKey {
+    pub params: MlKem,
+    pub seed: Bytes,
+}
+
+// What `Pki.mlkem_encapsulate` gives: the 32-byte key both sides now
+// share, and the ciphertext to send to the holder of the decapsulation key.
+pub struct MlKemEncapsulation {
+    pub shared_key: Bytes,
+    pub ciphertext: Bytes,
+}
+
+// The encapsulation key to hand out for `key`: 1184 bytes on ML-KEM-768,
+// 1568 on ML-KEM-1024. `Invalid` for a seed that is not 64 bytes long.
+pub fn mlkem_encapsulation_key(key: MlKemKey) -> Result<Bytes, Error>
+// The shared key in `ciphertext`, 32 bytes. A ciphertext of the right
+// length that was not made for `key` or was changed on the way gives a key
+// unrelated to the sender's and no error (implicit rejection), so the
+// first message sealed with it fails to open. `Invalid` for a seed that is
+// not 64 bytes long and a ciphertext of another length than the parameter
+// set's (1088 bytes on ML-KEM-768, 1568 on ML-KEM-1024).
+pub fn mlkem_decapsulate(key: MlKemKey, ciphertext: Bytes) -> Result<Bytes, Error>
 // What an X.509 certificate (RFC 5280) says. `subject` and `issuer` are
 // distinguished names as text (RFC 4514, `CN=example.com,O=Example`);
 // `serial` is the serial number in hex; the names are those of the
@@ -301,4 +333,11 @@ pub capability Pki {
     // random 12-byte nonce, the ciphertext and a 16-byte tag. `Invalid`
     // for a key of the wrong length.
     fn seal(key: Bytes, plaintext: Bytes, associated: Bytes = Bytes.from_utf8(""), cipher: Cipher = Cipher::AesGcm) -> Result<Bytes, Error>
+    // A new ML-KEM decapsulation key: a fresh random seed.
+    fn mlkem_generate(params: MlKem = MlKem::MlKem768) -> MlKemKey
+    // A fresh shared key and the ciphertext that carries it to the holder of
+    // the decapsulation key behind `encapsulation_key`; its length says
+    // the parameter set. `Invalid` for a key of another length or one whose
+    // bytes FIPS 203 does not accept.
+    fn mlkem_encapsulate(encapsulation_key: Bytes) -> Result<MlKemEncapsulation, Error>
 }

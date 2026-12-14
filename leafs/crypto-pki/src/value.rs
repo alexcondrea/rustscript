@@ -64,6 +64,10 @@ pub(crate) enum Shape {
 const KEY_FIELDS: &[(&str, Shape)] = &[("kind", Shape::Enum("KeyKind")), ("der", Shape::Bytes)];
 pub(crate) const PRIVATE_KEY: Shape = Shape::Struct("PrivateKey", KEY_FIELDS);
 pub(crate) const PUBLIC_KEY: Shape = Shape::Struct("PublicKey", KEY_FIELDS);
+pub(crate) const MLKEM_KEY: Shape = Shape::Struct(
+    "MlKemKey",
+    &[("params", Shape::Enum("MlKem")), ("seed", Shape::Bytes)],
+);
 const STRINGS: Shape = Shape::List(&Shape::String);
 /// A `Certificate` or a `Crl` is read from its `der` alone: the other
 /// fields are what the bytes say.
