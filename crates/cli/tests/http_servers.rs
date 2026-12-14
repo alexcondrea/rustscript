@@ -326,6 +326,47 @@ pub fn main() !Http {
     );
 }
 
+#[test]
+fn settings_out_of_range_and_missing_tls_files_are_an_err_of_http_serve() {
+    let mut running = start(
+        "settings",
+        r#"use std/http::{Http, HttpServer, HttpTls, Request, Response, Error}
+
+fn answer(_req: Request) -> Result<Response, Error> {
+    Ok(http::text(""))
+}
+
+pub fn main() !Http {
+    let timeout = Http.serve(answer, HttpServer { address: "127.0.0.1:0", request_timeout_ms: Some(0) })
+    println("${timeout}")
+    let tls = Http.serve(answer, HttpServer { address: "127.0.0.1:0", tls: Some(HttpTls { certificate: "missing-cert.pem", key: "missing-key.pem" }) })
+    match tls {
+        Err(error) => println("${error.kind}"),
+        Ok(_) => println("served"),
+    }
+}
+"#,
+    );
+    let started = Instant::now();
+    while running.child.try_wait().unwrap().is_none() {
+        assert!(started.elapsed() < LIMIT, "the program did not end");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut printed = String::new();
+    running.stdout.read_to_string(&mut printed).unwrap();
+
+    let lines: Vec<&str> = printed.lines().collect();
+
+    assert_eq!(
+        (
+            lines[0].contains("`request_timeout_ms`"),
+            lines.get(1).copied()
+        ),
+        (true, Some("ErrorKind::Invalid")),
+        "{printed}"
+    );
+}
+
 const LIMITED: &str = r#"use std/http::{Http, HttpServer, Method, Request, Response, Error}
 use std/clock::{Clock}
 

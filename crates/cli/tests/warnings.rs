@@ -193,7 +193,8 @@ fn rsc_dev_prints_the_warning_and_serves() {
     let served = get(&address, "/anything");
 
     assert!(
-        served.ends_with("served") && fs::read_to_string(&log).unwrap().contains(WARNING),
+        served.ends_with("served")
+            && fs::read_to_string(&log).unwrap().matches(WARNING).count() == 1,
         "{served}"
     );
 }

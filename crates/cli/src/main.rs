@@ -143,7 +143,11 @@ fn cmd_build_cli(args: &[String]) -> ExitCode {
     }
 
     bundle::cmd_build(&target, out_opt.as_deref(), static_dir.as_deref(), |p| {
-        load_and_check(p).map(|_| ())
+        let exec = load_executable(p)?;
+        match exec.program.entry_fn {
+            Some(_) => Ok(()),
+            None => Err(format!("{}\n", no_main_error(p, &exec.program))),
+        }
     })
 }
 
@@ -440,11 +444,21 @@ fn load_and_check_structured(target: &Path) -> Result<CheckedBundle, Result<Chec
     }
 }
 
+/// Set for the program `rsc dev` runs: `rsc dev` has printed its warnings.
+static WARNINGS_PRINTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Prints `warnings` to stderr, unless `rsc dev` has printed them.
+fn print_warnings(source_map: &SourceMap, warnings: &[Diagnostic]) {
+    if !WARNINGS_PRINTED.load(std::sync::atomic::Ordering::Relaxed) {
+        eprint!("{}", render_all(source_map, warnings));
+    }
+}
+
 /// Checks `target`; the warnings are printed to stderr and do not fail it.
 fn load_and_check(target: &Path) -> Result<CheckedBundle, String> {
     match load_and_check_structured(target) {
         Ok(b) => {
-            eprint!("{}", render_all(&b.source_map, &b.warnings));
+            print_warnings(&b.source_map, &b.warnings);
             Ok(b)
         }
         Err(Ok(fail)) => Err(render_all(&fail.sm, &fail.diagnostics)),
@@ -477,7 +491,7 @@ impl ExecutableBundle {
 fn load_executable(target: &Path) -> Result<ExecutableBundle, String> {
     if let Some(proj_root) = find_project_root(target) {
         let proj = load_project(&proj_root)?;
-        eprint!("{}", render_all(&proj.source_map, &proj.warnings));
+        print_warnings(&proj.source_map, &proj.warnings);
         let latest_mtime = latest_mtime_of(&proj.loaded_files);
         return Ok(ExecutableBundle {
             user_module: proj.user_module,
@@ -1343,7 +1357,7 @@ fn cmd_dev(args: &[String]) -> ExitCode {
 
 /// The error of a program without `main`, whose help shows how a program
 /// that has `routes` serves it.
-fn no_main_error(target: &Path, program: &CompiledProgram) -> String {
+pub(crate) fn no_main_error(target: &Path, program: &CompiledProgram) -> String {
     if program.fn_by_name.contains_key("routes") {
         format!(
             "error: `{}` has no `pub fn main()`; a server is started by `main`\n  = help: serve `routes` from it:\n\n    pub fn main() -> Result<(), Error> !Http {{\n        Http.serve(routes)\n    }}",
@@ -1406,6 +1420,7 @@ fn cmd_dev_program(args: &[String]) -> ExitCode {
     if let Some(dir) = static_dir {
         rsc_leafs::fs::set_static_dir(dir);
     }
+    WARNINGS_PRINTED.store(true, std::sync::atomic::Ordering::Relaxed);
     std::thread::spawn(|| {
         let mut buffer = [0u8; 64];
         while let Ok(read) = std::io::stdin().read(&mut buffer) {

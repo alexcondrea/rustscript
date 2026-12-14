@@ -145,6 +145,9 @@ fn package_rsc_project(
     for warning in &loaded.warnings {
         eprintln!("{}", loaded.source_map.render(warning));
     }
+    if loaded.program.entry_fn.is_none() {
+        return Err(crate::no_main_error(proj_root, &loaded.program));
+    }
     let app_name = loaded.manifest.package.name.clone();
 
     // Every package the project uses gets a folder of its own under `deps/`,

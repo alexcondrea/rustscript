@@ -83,3 +83,10 @@ fn rsc_run_of_routes_without_main_shows_the_main_that_serves_it() {
 
     assert!(failed && stderr.contains("Http.serve(routes)"), "{stderr}");
 }
+
+#[test]
+fn rsc_build_of_routes_without_main_shows_the_main_that_serves_it() {
+    let (stderr, failed) = rsc_with("build_no_main", "build", &[]);
+
+    assert!(failed && stderr.contains("Http.serve(routes)"), "{stderr}");
+}
