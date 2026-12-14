@@ -1,0 +1,18 @@
+[workspace]
+
+[package]
+name = "archive"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "RustScript leaf: gzip, zlib and deflate, and zip and tar archives as values"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+rsc-leaf-sdk = { path = "../../crates/leaf-sdk" }
+flate2 = "1.1.11"
+tar = { version = "0.4", default-features = false }
+zip = { version = "2", default-features = false, features = ["deflate"] }

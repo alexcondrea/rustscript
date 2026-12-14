@@ -11,6 +11,12 @@ categories.workspace = true
 [dependencies]
 rsc-diagnostics.workspace = true
 rsc-ir.workspace = true
+rsc-leaf-sdk.workspace = true
+indexmap.workspace = true
+jiff.workspace = true
+unicode-properties.workspace = true
+num-bigint.workspace = true
+num-traits.workspace = true
 
 [dev-dependencies]
 rsc-parser.workspace = true

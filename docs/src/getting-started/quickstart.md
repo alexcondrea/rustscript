@@ -27,25 +27,30 @@ pub struct Task {
     pub done: Bool = false,
 }
 
+pub fn main() -> Result<(), Error> !Sql, !Http {
+    Sql.execute("CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0)")?
+    Http.serve(routes)
+}
+
 pub fn routes(req: Request) -> Result<Response, Error> !Sql {
     match (req.method, req.segments) {
         (Method::Get, ["tasks"]) => {
             let rows = Sql.query<Task>("SELECT id, title, done FROM tasks ORDER BY id")?
-            Ok(Http.json(rows))
+            Ok(http::json(rows))
         }
         (Method::Get, ["tasks", raw_id]) => {
             let Some(id) = Int.parse(raw_id) else {
-                return Ok(Http.bad_request("invalid task id"))
+                return Ok(http::bad_request("invalid task id"))
             }
             let Some(task) = Sql.query_optional<Task>(
                 "SELECT id, title, done FROM tasks WHERE id = ?",
                 [id],
             )? else {
-                return Ok(Http.not_found("task not found"))
+                return Ok(http::not_found("task not found"))
             }
-            Ok(Http.json(task))
+            Ok(http::json(task))
         }
-        _ => Ok(Http.not_found()),
+        _ => Ok(http::not_found()),
     }
 }
 
@@ -76,16 +81,16 @@ rsc test          # Run inline `test "..."` blocks (<10ms)
 ## 4. Run the Dev Server
 
 ```bash
-rsc dev --port 3000 --db ./app.db
+rsc dev --db ./app.db
 ```
 
-`rsc dev` starts a live-reloading Tokio HTTP server and automatically emits `.rsc/types.d.ts` for your `pub struct` and `pub enum` definitions.
+`rsc dev` runs `main`, whose `Http.serve(routes)` serves on `127.0.0.1:3000` (`Http.serve(routes, HttpServer { address: "0.0.0.0:8080" })` picks another address), restarts the program whenever a source file changes and writes `.rsc/types.d.ts` for your `pub struct` and `pub enum` definitions on start and on every restart. `routes` is a plain function: the test above calls it without a server.
 
 ## 5. Build a Standalone Binary
 
 ```bash
 rsc build -o ./my-app
-./my-app
+RSC_DATABASE_URL=./app.db ./my-app
 ```
 
-`rsc build` bundles your `.rsx` app, pure packages, and prebuilt native Leafs into a single self-contained native executable.
+`rsc build` bundles your `.rsx` app, pure packages, and prebuilt native Leafs into a single self-contained native executable, which runs `main` (with the SQLite database `./app.db` unless `RSC_DATABASE_URL` names another file or `:memory:`).

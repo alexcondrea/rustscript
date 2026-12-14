@@ -35,6 +35,7 @@ mkdir -p "$OUT_DIR"
 - [SQL (std/sql)](${BASE_URL}/standard-leafs/sql.html)
 - [HTTP & JSON (std/http, std/json)](${BASE_URL}/standard-leafs/http-and-json.html)
 - [System Leafs (crypto, fs, env, clock, proc, log)](${BASE_URL}/standard-leafs/system-leafs.html)
+- [Lists, Maps & Texts (std/list, std/map, std/text)](${BASE_URL}/standard-leafs/lists-maps-and-texts.html)
 - [Packages & Standalone Builds](${BASE_URL}/ecosystem/packages.html)
 - [Authoring Native Rust Leafs](${BASE_URL}/ecosystem/custom-leafs.html)
 - [Frontend Interop & TypeScript Definitions](${BASE_URL}/ecosystem/frontend-interop.html)
@@ -62,7 +63,10 @@ EOF
     file="docs/src/${rel_path#./}"
     if [[ -f "$file" ]]; then
       printf '\n---\n\n<!-- source: %s -->\n\n' "$file"
-      cat "$file"
+      # Leave out the lines mdBook hides in a `rust` block (`# ` and a lone `#`).
+      awk '/^```/ { in_rust = !in_rust && /^```rust/; print; next }
+           in_rust && /^#( |$)/ { next }
+           { print }' "$file"
       printf '\n'
     fi
   done < <(sed -n 's/.*(\(\.\/[^)]*\.md\)).*/\1/p' docs/src/SUMMARY.md)

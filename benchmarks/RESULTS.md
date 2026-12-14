@@ -53,7 +53,13 @@ Testing the two-stage cost-optimization pipeline via [run_nemotron_drafts.mjs](.
 
 ---
 
-## 4. Reproducing Locally
+## 4. Compiler-guided repair (November 2026)
+
+Language models wrote RustScript from the Rosetta Stone alone, with the output of `rsc check` and `rsc test` as their only feedback. Large hosted models solved every task, mostly on the first draft; a local 3B model did not get a draft through the compiler. Where models repeated a habit from Rust, the compiler now answers with one targeted error and a fix to copy. Tasks, runners and detailed numbers are kept outside this repository.
+
+---
+
+## 5. Reproducing Locally
 
 ```bash
 ./benchmarks/eval.sh

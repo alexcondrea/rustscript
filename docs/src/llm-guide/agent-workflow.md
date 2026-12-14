@@ -20,7 +20,7 @@ rsc doc std/sql
 # 2. Typecheck & verify !Capabilities with machine-readable JSON diagnostics
 rsc check --json
 
-# 3. Auto-apply unambiguous fixes (e.g. adding missing `!Sql, Http` to signatures)
+# 3. Auto-apply unambiguous fixes (e.g. adding missing `!Sql, !Http` to signatures)
 rsc fix
 
 # 4. Run inline deterministic tests + format canonically

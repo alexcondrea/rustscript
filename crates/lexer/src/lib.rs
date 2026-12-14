@@ -26,10 +26,12 @@ pub enum TokenKind {
     Match,
     Test,
     Mock,
+    Requires,
     True,
     False,
     SelfKw,
     Mut,
+    Const,
 
     // Identifiers & Literals
     Ident(String),
@@ -87,11 +89,47 @@ pub enum TokenKind {
     SlashEq,
     Percent,
     AmpAmp,
+    Amp,
+    AmpEq,
     PipePipe,
     Pipe,
+    PipeEq,
+    Caret,
+    CaretEq,
 
     Eof,
 }
+
+/// The reserved words, each with its token. The lexer reads a word as a
+/// keyword only when it is listed here.
+pub const KEYWORDS: &[(&str, TokenKind)] = &[
+    ("pub", TokenKind::Pub),
+    ("fn", TokenKind::Fn),
+    ("struct", TokenKind::Struct),
+    ("enum", TokenKind::Enum),
+    ("interface", TokenKind::Interface),
+    ("impl", TokenKind::Impl),
+    ("capability", TokenKind::Capability),
+    ("use", TokenKind::Use),
+    ("let", TokenKind::Let),
+    ("var", TokenKind::Var),
+    ("if", TokenKind::If),
+    ("else", TokenKind::Else),
+    ("for", TokenKind::For),
+    ("in", TokenKind::In),
+    ("continue", TokenKind::Continue),
+    ("break", TokenKind::Break),
+    ("return", TokenKind::Return),
+    ("match", TokenKind::Match),
+    ("test", TokenKind::Test),
+    ("mock", TokenKind::Mock),
+    ("requires", TokenKind::Requires),
+    ("true", TokenKind::True),
+    ("false", TokenKind::False),
+    ("self", TokenKind::SelfKw),
+    ("mut", TokenKind::Mut),
+    ("const", TokenKind::Const),
+];
 
 impl TokenKind {
     pub fn describe(&self) -> &'static str {
@@ -116,10 +154,12 @@ impl TokenKind {
             TokenKind::Match => "`match`",
             TokenKind::Test => "`test`",
             TokenKind::Mock => "`mock`",
+            TokenKind::Requires => "`requires`",
             TokenKind::True => "`true`",
             TokenKind::False => "`false`",
             TokenKind::SelfKw => "`self`",
             TokenKind::Mut => "`mut`",
+            TokenKind::Const => "`const`",
             TokenKind::Ident(_) => "identifier",
             TokenKind::IntLit(_) => "integer literal",
             TokenKind::FloatLit(_) => "float literal",
@@ -168,8 +208,13 @@ impl TokenKind {
             TokenKind::SlashEq => "`/=`",
             TokenKind::Percent => "`%`",
             TokenKind::AmpAmp => "`&&`",
+            TokenKind::Amp => "`&`",
+            TokenKind::AmpEq => "`&=`",
             TokenKind::PipePipe => "`||`",
             TokenKind::Pipe => "`|`",
+            TokenKind::PipeEq => "`|=`",
+            TokenKind::Caret => "`^`",
+            TokenKind::CaretEq => "`^=`",
             TokenKind::Eof => "end of file",
         }
     }
@@ -407,10 +452,30 @@ impl<'a> Lexer<'a> {
                     self.pos += 2;
                     self.push(TokenKind::AmpAmp, start, self.pos);
                 }
+                b'&' if self.peek_at(1) == Some(b'=') => {
+                    self.pos += 2;
+                    self.push(TokenKind::AmpEq, start, self.pos);
+                }
+                b'&' => {
+                    self.pos += 1;
+                    self.push(TokenKind::Amp, start, self.pos);
+                }
+                b'^' => {
+                    if self.peek_at(1) == Some(b'=') {
+                        self.pos += 2;
+                        self.push(TokenKind::CaretEq, start, self.pos);
+                    } else {
+                        self.pos += 1;
+                        self.push(TokenKind::Caret, start, self.pos);
+                    }
+                }
                 b'|' => {
                     if self.peek_at(1) == Some(b'|') {
                         self.pos += 2;
                         self.push(TokenKind::PipePipe, start, self.pos);
+                    } else if self.peek_at(1) == Some(b'=') {
+                        self.pos += 2;
+                        self.push(TokenKind::PipeEq, start, self.pos);
                     } else {
                         self.pos += 1;
                         self.push(TokenKind::Pipe, start, self.pos);
@@ -441,13 +506,8 @@ impl<'a> Lexer<'a> {
                         self.span(start, self.pos),
                     );
                     if ch == '\'' {
-                        diag = diag.with_help(
-                            "RustScript uses double quotes `\"...\"` for all strings",
-                        );
-                    } else if ch == '&' {
-                        diag = diag.with_help(
-                            "RustScript has Copy-on-Write value semantics and no `&` references; pass values directly (`x` instead of `&x`)",
-                        );
+                        diag = diag
+                            .with_help("RustScript uses double quotes `\"...\"` for all strings");
                     }
                     self.diagnostics.push(diag);
                 }
@@ -534,33 +594,13 @@ impl<'a> Lexer<'a> {
             }
         }
         let word = &self.src[start..self.pos];
-        let kind = match word {
-            "pub" => TokenKind::Pub,
-            "fn" => TokenKind::Fn,
-            "struct" => TokenKind::Struct,
-            "enum" => TokenKind::Enum,
-            "interface" => TokenKind::Interface,
-            "impl" => TokenKind::Impl,
-            "capability" => TokenKind::Capability,
-            "use" => TokenKind::Use,
-            "let" => TokenKind::Let,
-            "var" => TokenKind::Var,
-            "if" => TokenKind::If,
-            "else" => TokenKind::Else,
-            "for" => TokenKind::For,
-            "in" => TokenKind::In,
-            "continue" => TokenKind::Continue,
-            "break" => TokenKind::Break,
-            "return" => TokenKind::Return,
-            "match" => TokenKind::Match,
-            "test" => TokenKind::Test,
-            "mock" => TokenKind::Mock,
-            "true" => TokenKind::True,
-            "false" => TokenKind::False,
-            "self" => TokenKind::SelfKw,
-            "mut" => TokenKind::Mut,
-            _ => TokenKind::Ident(word.to_string()),
-        };
+        let kind = KEYWORDS
+            .iter()
+            .find(|(keyword, _)| *keyword == word)
+            .map_or_else(
+                || TokenKind::Ident(word.to_string()),
+                |(_, kind)| kind.clone(),
+            );
         self.push(kind, start, self.pos);
     }
 
@@ -575,9 +615,7 @@ impl<'a> Lexer<'a> {
         }
 
         let mut is_float = false;
-        if self.peek() == Some(b'.')
-            && self.peek_at(1).is_some_and(|n| n.is_ascii_digit())
-        {
+        if self.peek() == Some(b'.') && self.peek_at(1).is_some_and(|n| n.is_ascii_digit()) {
             is_float = true;
             self.pos += 1;
             while let Some(b) = self.peek() {
@@ -589,13 +627,48 @@ impl<'a> Lexer<'a> {
             }
         }
 
+        if matches!(self.peek(), Some(b'e' | b'E')) {
+            let sign = usize::from(matches!(self.peek_at(1), Some(b'+' | b'-')));
+            if self.peek_at(1 + sign).is_some_and(|b| b.is_ascii_digit()) {
+                let digits_from = self.pos + 1 + sign;
+                self.pos = digits_from;
+                while self.peek().is_some_and(|b| b.is_ascii_digit()) {
+                    self.pos += 1;
+                }
+                let written = &self.src[start..self.pos];
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "lexer",
+                        format!("a number is not written with an exponent: `{written}`"),
+                        self.span(start, self.pos),
+                    )
+                    .with_help(match written_out(written) {
+                        Some(number) => format!("write the number out: `{number}`"),
+                        None => "write the number out in full: a `Float` has no exponent form"
+                            .to_string(),
+                    }),
+                );
+                self.push(TokenKind::FloatLit(0.0), start, self.pos);
+                return;
+            }
+        }
+
+        let is_decimal =
+            self.peek() == Some(b'd') && !self.peek_at(1).is_some_and(is_ident_continue);
+        self.report_other_spelling_of_number(start, is_float, is_decimal);
+
         // Check `d` suffix for exact Decimal literals (`19.99d`, `0d`)
-        if self.peek() == Some(b'd') && !self.peek_at(1).is_some_and(is_ident_continue) {
+        if is_decimal {
             let num_raw: String = self.src[start..self.pos]
                 .chars()
                 .filter(|&c| c != '_')
                 .collect();
             self.pos += 1;
+            if let Some(diagnostic) = decimal_literal_error(&num_raw, self.span(start, self.pos)) {
+                self.diagnostics.push(diagnostic);
+                self.push(TokenKind::DecimalLit("0".to_string()), start, self.pos);
+                return;
+            }
             self.push(TokenKind::DecimalLit(num_raw), start, self.pos);
             return;
         }
@@ -630,6 +703,53 @@ impl<'a> Lexer<'a> {
                 ),
             }
         }
+    }
+
+    /// A number has one spelling: no `_` between digits, no zeros in front,
+    /// and for a `Float` no zero at the end of the fraction (`1.5`, not
+    /// `1.50`). A `Decimal` keeps the digits of its fraction, they are part of
+    /// its value. The token is still produced, so the line is parsed.
+    fn report_other_spelling_of_number(&mut self, start: usize, is_float: bool, is_decimal: bool) {
+        let written = &self.src[start..self.pos];
+        let suffix = if is_decimal { "d" } else { "" };
+        let end = self.pos + suffix.len();
+        let plain: String = written.chars().filter(|&c| c != '_').collect();
+        let (whole, fraction) = match plain.split_once('.') {
+            Some((whole, fraction)) => (whole, Some(fraction)),
+            None => (plain.as_str(), None),
+        };
+        let whole_without_zeros = match whole.trim_start_matches('0') {
+            "" => "0",
+            rest => rest,
+        };
+        let fraction_without_zeros = fraction.map(|fraction| {
+            if is_float && !is_decimal {
+                match fraction.trim_end_matches('0') {
+                    "" => "0",
+                    rest => rest,
+                }
+            } else {
+                fraction
+            }
+        });
+        let one_way = match fraction_without_zeros {
+            Some(fraction) => format!("{whole_without_zeros}.{fraction}{suffix}"),
+            None => format!("{whole_without_zeros}{suffix}"),
+        };
+
+        let message = if written.contains('_') {
+            format!("`{written}{suffix}` is written without `_`")
+        } else if whole != whole_without_zeros {
+            format!("`{written}{suffix}` is written without zeros in front")
+        } else if fraction != fraction_without_zeros {
+            format!("`{written}{suffix}` is written without the zero at the end")
+        } else {
+            return;
+        };
+        self.diagnostics.push(
+            Diagnostic::error("spelling", message, self.span(start, end))
+                .with_help(format!("write `{one_way}`")),
+        );
     }
 
     fn lex_double_string(&mut self) {
@@ -678,7 +798,27 @@ impl<'a> Lexer<'a> {
                             b't' => buf.push('\t'),
                             b'"' => buf.push('"'),
                             b'\\' => buf.push('\\'),
-                            b'$' => buf.push('$'),
+                            b'u' => {
+                                let escape_start = self.pos - 2;
+                                if let Some(ch) = self.lex_unicode_escape(escape_start) {
+                                    buf.push(ch);
+                                }
+                            }
+                            b'$' => {
+                                if self.peek() != Some(b'{') {
+                                    self.diagnostics.push(
+                                        Diagnostic::error(
+                                            "spelling",
+                                            "`\\$` is written `$`",
+                                            self.span(self.pos - 2, self.pos),
+                                        )
+                                        .with_help(
+                                            "remove the `\\`: a `$` needs it only before `{`, as in `\\${name}`",
+                                        ),
+                                    );
+                                }
+                                buf.push('$');
+                            }
                             _ => {
                                 self.diagnostics.push(
                                     Diagnostic::error(
@@ -687,7 +827,7 @@ impl<'a> Lexer<'a> {
                                         self.span(self.pos - 2, self.pos),
                                     )
                                     .with_help(
-                                        "valid escapes are `\\n`, `\\r`, `\\t`, `\\\"`, `\\\\`, `\\$`",
+                                        "valid escapes are `\\n`, `\\r`, `\\t`, `\\\"`, `\\\\`, `\\u{e9}` and `\\${` for a literal `${`",
                                     ),
                                 );
                             }
@@ -710,6 +850,55 @@ impl<'a> Lexer<'a> {
             )
             .with_help("add a closing `\"`"),
         );
+    }
+
+    /// The rest of `\u{...}`, after the `u`: 1 to 6 hex digits of a Unicode
+    /// scalar value between braces. One error for a form that is not that.
+    fn lex_unicode_escape(&mut self, escape_start: usize) -> Option<char> {
+        let digits_start = self.pos;
+        if self.peek() != Some(b'{') {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "lexer",
+                    "`\\u` is written with its digits between braces",
+                    self.span(escape_start, self.pos),
+                )
+                .with_help("write `\\u{e9}`: 1 to 6 hex digits of a Unicode scalar value"),
+            );
+            return None;
+        }
+        self.pos += 1;
+        let hex_start = self.pos;
+        while self
+            .peek()
+            .is_some_and(|b| b != b'}' && b != b'"' && b != b'\n')
+        {
+            self.pos += 1;
+        }
+        let hex = self.src[hex_start..self.pos].to_string();
+        let closed = self.peek() == Some(b'}');
+        if closed {
+            self.pos += 1;
+        }
+        let value = (closed && (1..=6).contains(&hex.len()))
+            .then(|| u32::from_str_radix(&hex, 16).ok())
+            .flatten()
+            .and_then(char::from_u32);
+        if value.is_none() {
+            let written = &self.src[escape_start..self.pos.max(digits_start)];
+            self.diagnostics.push(
+                Diagnostic::error(
+                    "lexer",
+                    format!("`{written}` is not a Unicode character"),
+                    self.span(escape_start, self.pos),
+                )
+                .with_help(format!(
+                    "write 1 to 6 hex digits of a Unicode scalar value, as in `\\u{{e9}}`; `D800` to `DFFF` and values above `10FFFF` are not characters{}",
+                    if closed { "" } else { " (and close the braces with `}`)" }
+                )),
+            );
+        }
+        value
     }
 
     fn lex_triple_string(&mut self) {
@@ -765,6 +954,18 @@ impl<'a> Lexer<'a> {
 
         // If no unescaped `${`, emit a single StringLit; otherwise re-lex as an interpolated string!
         if !contains_unescaped_interp(&dedented) {
+            if has_needless_dollar_escape(&dedented) {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "spelling",
+                        "`\\$` is written `$`",
+                        self.span(str_start, self.pos),
+                    )
+                    .with_help(
+                        "remove the `\\`: a `$` needs it only before `{`, as in `\\${name}`",
+                    ),
+                );
+            }
             self.push(
                 TokenKind::StringLit(unescape_multiline(&dedented)),
                 str_start,
@@ -807,14 +1008,13 @@ fn dedent_triple_quoted(raw: &str) -> String {
 
     // Swift-style: if the final line before `"""` is whitespace-only, its length defines the base indent
     // and that trailing newline before `"""` is stripped.
-    let (content_lines, closing_indent) = if lines.len() >= 2
-        && lines.last().is_some_and(|l| l.trim().is_empty())
-    {
-        let indent = lines.last().unwrap().len();
-        (&lines[..lines.len() - 1], Some(indent))
-    } else {
-        (&lines[..], None)
-    };
+    let (content_lines, closing_indent) =
+        if lines.len() >= 2 && lines.last().is_some_and(|l| l.trim().is_empty()) {
+            let indent = lines.last().unwrap().len();
+            (&lines[..lines.len() - 1], Some(indent))
+        } else {
+            (&lines[..], None)
+        };
 
     let min_indent = closing_indent.unwrap_or_else(|| {
         content_lines
@@ -856,6 +1056,23 @@ fn contains_unescaped_interp(s: &str) -> bool {
     false
 }
 
+/// Whether a text has a `\\$` that is not followed by `{`.
+fn has_needless_dollar_escape(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            if bytes.get(i + 1) == Some(&b'$') && bytes.get(i + 2) != Some(&b'{') {
+                return true;
+            }
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    false
+}
+
 fn unescape_multiline(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars();
@@ -869,6 +1086,23 @@ fn unescape_multiline(s: &str) -> String {
                     '"' => out.push('"'),
                     '\\' => out.push('\\'),
                     '$' => out.push('$'),
+                    'u' => {
+                        let rest = chars.as_str();
+                        let escaped = rest
+                            .strip_prefix('{')
+                            .and_then(|inner| inner.split_once('}'))
+                            .filter(|(hex, _)| (1..=6).contains(&hex.len()))
+                            .and_then(|(hex, _)| u32::from_str_radix(hex, 16).ok())
+                            .and_then(char::from_u32);
+                        match escaped {
+                            Some(ch) => {
+                                out.push(ch);
+                                let used = rest.find('}').map_or(0, |at| at + 1);
+                                chars = rest[used..].chars();
+                            }
+                            None => out.push_str("\\u"),
+                        }
+                    }
                     other => {
                         out.push('\\');
                         out.push(other);
@@ -890,13 +1124,57 @@ fn is_ident_continue(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80
 }
 
+/// `1.5e3` as the `Float` literal `1500.0`, when that is short enough to read.
+fn written_out(with_exponent: &str) -> Option<String> {
+    let value: f64 = with_exponent.replace('_', "").parse().ok()?;
+    let mut text = format!("{value}");
+    if !text.contains('.') {
+        text.push_str(".0");
+    }
+    (value.is_finite() && text.len() <= 24).then_some(text)
+}
+
+/// A `Decimal` keeps its digits in a 128-bit integer and has at most 255
+/// fractional digits; a literal beyond that cannot be stored.
+fn decimal_literal_error(literal: &str, span: Span) -> Option<Diagnostic> {
+    const MAX_FRACTION_DIGITS: usize = 255;
+    let (whole, fraction) = literal.split_once('.').unwrap_or((literal, ""));
+    let fits = |fraction: &str| format!("{whole}{fraction}").parse::<i128>().is_ok();
+    if fraction.len() <= MAX_FRACTION_DIGITS && fits(fraction) {
+        return None;
+    }
+    let mut kept = &fraction[..fraction.len().min(MAX_FRACTION_DIGITS)];
+    while !kept.is_empty() && !fits(kept) {
+        kept = &kept[..kept.len() - 1];
+    }
+    let limit = "a `Decimal` has at most 39 digits and 255 fractional digits";
+    let help = if fits(kept) {
+        let nearest = if kept.is_empty() {
+            whole.to_string()
+        } else {
+            format!("{whole}.{kept}")
+        };
+        format!("{limit}; the nearest literal that fits is `{nearest}d`")
+    } else {
+        format!("{limit}; this whole part is too large")
+    };
+    Some(
+        Diagnostic::error(
+            "lexer",
+            format!("decimal literal `{literal}d` does not fit in a `Decimal`"),
+            span,
+        )
+        .with_help(help),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn lexes_decimals_ints_and_floats() {
-        let (tokens, diags) = tokenize(0, "42 1_000 3.14 19.99d 0d");
+        let (tokens, diags) = tokenize(0, "42 1000 2.5 19.99d 0d");
         assert!(diags.is_empty(), "{diags:?}");
         let kinds: Vec<_> = tokens.into_iter().map(|t| t.kind).collect();
         assert_eq!(
@@ -904,7 +1182,7 @@ mod tests {
             vec![
                 TokenKind::IntLit(42),
                 TokenKind::IntLit(1000),
-                TokenKind::FloatLit(3.14),
+                TokenKind::FloatLit(2.5),
                 TokenKind::DecimalLit("19.99".into()),
                 TokenKind::DecimalLit("0".into()),
                 TokenKind::Eof,

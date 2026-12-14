@@ -1,0 +1,4 @@
+[package]
+name = "shop_leaf"
+version = "0.1.0"
+kind = "leaf"

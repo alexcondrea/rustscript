@@ -1,6 +1,6 @@
 [package]
 name = "rsc-leafs"
-description = "Standard Tokio-backed Capability Leafs (std/sql, std/http, std/json, std/crypto, std/fs, std/env, std/clock, std/proc, std/log) for RustScript"
+description = "Native standard modules (std/*) of RustScript, their .rsx contracts and the HTTP server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -14,14 +14,36 @@ rsc-parser.workspace = true
 rsc-typeck.workspace = true
 rsc-ir.workspace = true
 rsc-vm.workspace = true
+rsc-leaf-sdk.workspace = true
 
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs", "sync", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs", "sync", "time", "signal"] }
 axum = { version = "0.8" }
+hyper-util = { version = "0.1.21", features = ["server-auto", "server-graceful", "service", "tokio"] }
 futures-core = "0.3"
 rusqlite = { version = "0.34", features = ["bundled"] }
 serde_json = "1"
-sha2 = "0.10"
-hmac = "0.12"
 argon2 = { version = "0.5", features = ["std"] }
 rand = "0.8"
-ureq = { version = "2.12", features = ["json"] }
+ureq = { version = "3.6", default-features = false }
+flate2 = "1"
+rustls.workspace = true
+rustls-pki-types.workspace = true
+tokio-rustls.workspace = true
+webpki-roots.workspace = true
+lettre.workspace = true
+image.workspace = true
+sha2.workspace = true
+hmac.workspace = true
+hkdf.workspace = true
+subtle.workspace = true
+regex-lite.workspace = true
+html-escape.workspace = true
+quick-xml.workspace = true
+hostname.workspace = true
+hickory-resolver.workspace = true
+
+[dev-dependencies]
+hyper = { version = "1", features = ["client", "http2"] }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true

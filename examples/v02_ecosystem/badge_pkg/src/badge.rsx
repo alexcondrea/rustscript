@@ -1,3 +1,5 @@
+use std/text
+
 pub interface Formatter {
     fn format_title(self, raw: String) -> String
 }
@@ -5,7 +7,7 @@ pub interface Formatter {
 pub struct AcademicFormatter {}
 
 impl Formatter for AcademicFormatter {
-    pub fn format_title(self, raw: String) -> String {
+    fn format_title(self, raw: String) -> String {
         "BSc · ${raw.trim()}"
     }
 }

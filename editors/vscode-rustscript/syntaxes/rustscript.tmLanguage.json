@@ -176,11 +176,11 @@
       "patterns": [
         {
           "name": "keyword.control.rustscript",
-          "match": "\\b(if|else|for|in|match|return|break|continue|mock)\\b"
+          "match": "\\b(if|else|for|in|match|return|break|continue|mock|requires)\\b"
         },
         {
           "name": "storage.type.rustscript",
-          "match": "\\b(fn|struct|enum|interface|impl|capability|let|var|test)\\b"
+          "match": "\\b(fn|struct|enum|interface|impl|capability|const|let|var|test)\\b"
         },
         {
           "name": "keyword.other.rustscript",
@@ -205,6 +205,10 @@
         {
           "name": "support.type.primitive.rustscript",
           "match": "\\b(Int|Float|Decimal|Bool|String|Bytes|DateTime|Html|Json|Unit|List|Map|Option|Result|SqlParam|Error|Request|Response|Method|ProcOutput)\\b"
+        },
+        {
+          "name": "support.type.bound.rustscript",
+          "match": "\\b(Equatable|Ordered)\\b"
         },
         {
           "name": "entity.name.type.rustscript",

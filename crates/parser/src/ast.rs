@@ -16,8 +16,22 @@ pub enum Item {
     Interface(InterfaceDecl),
     Impl(ImplDecl),
     Capability(CapabilityDecl),
+    Const(ConstDecl),
     Fn(FnDecl),
+    /// A function without a body: what the contract of a native leaf declares
+    /// for a function that the leaf's library implements.
+    FnSig(FnSig),
     Test(TestDecl),
+}
+
+/// `const MAX: Int = 10`: a named value known when the program is compiled.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConstDecl {
+    pub is_pub: bool,
+    pub name: String,
+    pub ty: TypeExpr,
+    pub value: Expr,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -80,10 +94,46 @@ pub struct InterfaceDecl {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImplDecl {
     pub type_params: Vec<String>,
+    /// The bounds written in the type parameters (`impl<T: Ordered> ...`).
+    pub bounds: Vec<TypeBound>,
     pub interface: Option<String>,
     pub interface_type_args: Vec<TypeExpr>,
     pub target: String,
+    /// The type arguments written after the target of an `impl` of a
+    /// built-in generic type (`impl List<String>`, `impl<V> Map<String, V>`);
+    /// empty when the type parameters stand for them (`impl<T> List`).
+    pub target_args: Vec<TypeExpr>,
     pub methods: Vec<FnDecl>,
+    /// Methods declared without a body: what a native standard module adds
+    /// to a built-in type (`pub fn sum(self) -> T`).
+    pub native: Vec<FnSig>,
+    /// The module whose files declare this `impl`, as a file writes it in a
+    /// `use` line (`std/text`, `billing`); empty until a pass fills it in.
+    pub module: String,
+    pub span: Span,
+}
+
+/// What a generic parameter must support: `Ordered` implies `Equatable`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bound {
+    Equatable,
+    Ordered,
+}
+
+impl Bound {
+    pub fn name(self) -> &'static str {
+        match self {
+            Bound::Equatable => "Equatable",
+            Bound::Ordered => "Ordered",
+        }
+    }
+}
+
+/// `T: Ordered` in the type parameters of a function or an `impl`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeBound {
+    pub param: String,
+    pub bound: Bound,
     pub span: Span,
 }
 
@@ -110,15 +160,29 @@ pub struct Param {
     pub span: Span,
 }
 
+/// `requires <condition> else "<message>"` after a signature: what the
+/// arguments of a call must satisfy.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Requirement {
+    pub condition: Expr,
+    /// The condition as it is written in the source.
+    pub text: String,
+    pub message: String,
+    pub span: Span,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct FnSig {
     pub is_pub: bool,
     pub name: String,
     pub type_params: Vec<String>,
+    /// The bounds written in the type parameters (`<T: Ordered>`).
+    pub bounds: Vec<TypeBound>,
     pub receiver: Receiver,
     pub params: Vec<Param>,
     pub return_type: Option<TypeExpr>,
     pub capabilities: Vec<String>,
+    pub requires: Vec<Requirement>,
     pub span: Span,
 }
 
@@ -180,6 +244,29 @@ pub enum AssignOp {
     SubAssign,
     MulAssign,
     DivAssign,
+    BitAndAssign,
+    BitOrAssign,
+    BitXorAssign,
+    ShlAssign,
+    ShrAssign,
+}
+
+impl AssignOp {
+    /// The operator a compound assignment applies: `x <<= n` is `x = x << n`.
+    pub fn operator(self) -> Option<BinOp> {
+        Some(match self {
+            AssignOp::Assign => return None,
+            AssignOp::AddAssign => BinOp::Add,
+            AssignOp::SubAssign => BinOp::Sub,
+            AssignOp::MulAssign => BinOp::Mul,
+            AssignOp::DivAssign => BinOp::Div,
+            AssignOp::BitAndAssign => BinOp::BitAnd,
+            AssignOp::BitOrAssign => BinOp::BitOr,
+            AssignOp::BitXorAssign => BinOp::BitXor,
+            AssignOp::ShlAssign => BinOp::Shl,
+            AssignOp::ShrAssign => BinOp::Shr,
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -234,6 +321,46 @@ pub enum BinOp {
     And,
     Or,
     NullCoalesce,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
+}
+
+impl BinOp {
+    /// `&`, `|`, `^`, `<<` and `>>`: the operators on the bits of an `Int`.
+    pub fn is_bitwise(self) -> bool {
+        matches!(
+            self,
+            BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr
+        )
+    }
+
+    /// The operator as it is written.
+    pub fn symbol(self) -> &'static str {
+        match self {
+            BinOp::Add => "+",
+            BinOp::Sub => "-",
+            BinOp::Mul => "*",
+            BinOp::Div => "/",
+            BinOp::Rem => "%",
+            BinOp::Eq => "==",
+            BinOp::NotEq => "!=",
+            BinOp::Lt => "<",
+            BinOp::LtEq => "<=",
+            BinOp::Gt => ">",
+            BinOp::GtEq => ">=",
+            BinOp::And => "&&",
+            BinOp::Or => "||",
+            BinOp::NullCoalesce => "??",
+            BinOp::BitAnd => "&",
+            BinOp::BitOr => "|",
+            BinOp::BitXor => "^",
+            BinOp::Shl => "<<",
+            BinOp::Shr => ">>",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -328,6 +455,12 @@ pub enum Expr {
         rhs: Box<Expr>,
         span: Span,
     },
+    /// `start..end`: the `Int`s from `start` up to, not including, `end`.
+    Range {
+        start: Box<Expr>,
+        end: Box<Expr>,
+        span: Span,
+    },
     Field {
         base: Box<Expr>,
         field: String,
@@ -410,6 +543,7 @@ impl Expr {
             | Expr::StructLit { span: s, .. }
             | Expr::Unary { span: s, .. }
             | Expr::Binary { span: s, .. }
+            | Expr::Range { span: s, .. }
             | Expr::Field { span: s, .. }
             | Expr::Index { span: s, .. }
             | Expr::Call { span: s, .. }
@@ -458,10 +592,7 @@ pub enum Pattern {
 pub enum VariantPatternKind {
     Unit,
     Tuple(Vec<Pattern>),
-    Struct {
-        fields: Vec<FieldPattern>,
-        has_rest: bool,
-    },
+    Struct { fields: Vec<FieldPattern> },
 }
 
 impl Pattern {
